@@ -17,9 +17,13 @@ package librariansrc_test
 // ONE DOCUMENT AT A TIME, NOT ECHOING IT. The prompt gives the model one document and asks for one
 // question answered by a fact the document states, that stands on its own, that does not reuse the
 // document's title, headings or any run of three words, and that describes what it is about in
-// other words than naming it. The prompt is the prevention; the measure is the overlap computed
-// afterwards (scripts/an_questions.py: each question against its document and against all the
-// others) and no question is selected or dropped on that overlap.
+// other words than naming it. The prompt is the first prevention. The second is mechanical and
+// looks at the question and its document only: a question that repeats a run of three or more
+// consecutive words of its document is sent back to the model with that phrase named (the prompt
+// is genRewritePrompt, the conversation is kept whole), twice at most, and a question that still
+// repeats one after two rewrites is dropped and counted. Then the overlap is MEASURED afterwards
+// (an_echo.py: each question against its document and against all the others, and the BM25 rank of
+// its own document), and nothing is selected or dropped on that.
 //
 // CHECKED. A generated question is kept only if
 //
@@ -109,6 +113,10 @@ DOCUMENT:
 
 Reply with exactly one word: YES or NO.`
 
+const genRewritePrompt = `Your question reuses this phrase from the document, word for word: "%s".
+
+Rewrite the question so that no three consecutive words of it appear, in that order, in the document. Describe the subject in your own words instead of naming it, and ask for the same fact. Reply with the single JSON object again, in the same form.`
+
 var (
 	genYesNo     = regexp.MustCompile(`\b(YES|NO)\b`)
 	genMetaWords = regexp.MustCompile(`(?i)\b(the|this|that|above|following)\s+(document|passage|article|text|page|excerpt|paragraph)\b|\bmentioned (above|earlier|in)\b`)
@@ -137,15 +145,31 @@ type genChat struct {
 	reused     int
 }
 
+type genMsg struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 func (g *genChat) ask(ctx context.Context, kind, key, prompt string, maxTokens int) (string, error) {
+	return g.askMsgs(ctx, kind, key, []genMsg{{"user", prompt}}, maxTokens)
+}
+
+// askMsgs is one chat completion over a conversation. The call's identity for the record is its
+// kind, its key and the whole conversation, rendered.
+func (g *genChat) askMsgs(ctx context.Context, kind, key string, msgs []genMsg, maxTokens int) (string, error) {
 	k := kind + "|" + key
+	prompt := msgs[0].Content
+	if len(msgs) > 1 {
+		b, _ := json.Marshal(msgs)
+		prompt = string(b)
+	}
 	if c, ok := g.done[k]; ok && c.Prompt == prompt {
 		g.reused++
 		return c.Content, nil
 	}
 	req := map[string]any{
 		"model":       g.model,
-		"messages":    []map[string]string{{"role": "user", "content": prompt}},
+		"messages":    msgs,
 		"temperature": 0,
 		"max_tokens":  maxTokens,
 	}
@@ -212,6 +236,29 @@ func genLoadCalls(path string) (map[string]genCall, error) {
 		out[c.Kind+"|"+c.Key] = c
 	}
 	return out, sc.Err()
+}
+
+// genLongestRun returns the longest run of consecutive words of the question that occurs as
+// consecutive words in the document (both lowercased letters-and-digits words), and the run.
+func genLongestRun(question, doc string) (int, []string) {
+	q, d := genTokens(question), genTokens(doc)
+	at := map[string][]int{}
+	for i, w := range d {
+		at[w] = append(at[w], i)
+	}
+	best, from := 0, 0
+	for i := range q {
+		for _, j := range at[q[i]] {
+			n := 0
+			for i+n < len(q) && j+n < len(d) && q[i+n] == d[j+n] {
+				n++
+			}
+			if n > best {
+				best, from = n, i
+			}
+		}
+	}
+	return best, q[from : from+best]
 }
 
 // ---- BM25 over the corpus -----------------------------------------------------------------------
@@ -305,12 +352,23 @@ type genAttempt struct {
 	Question    string          `json:"question,omitempty"`
 	Answer      string          `json:"answer,omitempty"`
 	Evidence    string          `json:"evidence,omitempty"`
+	Rewrites    int             `json:"rewrites,omitempty"`
+	FirstRun    int             `json:"first_echo_run"`
+	FinalRun    int             `json:"final_echo_run"`
 	OwnAnswer   string          `json:"own_answer,omitempty"`
 	Same        string          `json:"same_fact,omitempty"`
 	Competitors []genCompetitor `json:"competitors,omitempty"`
 }
 
-func genFold(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+var genTypography = strings.NewReplacer(
+	"\u201c", "\"", "\u201d", "\"", "\u2018", "'", "\u2019", "'", "\u2013", "-", "\u2014", "-", "\u2212", "-",
+	"\u00a0", " ", "\u2009", " ", "\u202f", " ", "\u2026", "...")
+
+// genFold lowercases, folds typographic quotes and dashes to their plain forms, and folds
+// whitespace, so a sentence copied back with curly quotes is still the sentence.
+func genFold(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(genTypography.Replace(s))), " ")
+}
 
 func genVerdict(s string) string {
 	m := genYesNo.FindStringSubmatch(strings.ToUpper(s))
@@ -384,8 +442,9 @@ func TestDiagGenerateDatasetQuestions(t *testing.T) {
 	}
 
 	var sources []libbench.PassageDoc
+	only := os.Getenv("SHOKA_GEN_ONLY") // a probe's narrowing; unset in the measurement
 	for _, d := range docs {
-		if d.Source == "wikipedia" || d.Source == "legalbench" {
+		if (d.Source == "wikipedia" || d.Source == "legalbench") && (only == "" || only == d.Source) {
 			sources = append(sources, d)
 		}
 	}
@@ -406,14 +465,36 @@ func TestDiagGenerateDatasetQuestions(t *testing.T) {
 			reasons[why]++
 		}
 		func() {
-			raw, err := g.ask(ctx, "generate", d.Path, fmt.Sprintf(genPrompt, strings.TrimSpace(d.Content)), 1024)
-			if err != nil {
-				t.Fatalf("DIAG FAIL: %s: %v", d.Path, err)
-			}
+			conv := []genMsg{{"user", fmt.Sprintf(genPrompt, strings.TrimSpace(d.Content))}}
 			var gen struct{ Question, Answer, Evidence string }
-			if err := genJSON(raw, &gen); err != nil || strings.TrimSpace(gen.Question) == "" {
-				drop("generation did not give a question as JSON")
-				return
+			for try := 0; ; try++ {
+				kind := "generate"
+				if try > 0 {
+					kind = fmt.Sprintf("rewrite%d", try)
+				}
+				raw, err := g.askMsgs(ctx, kind, d.Path, conv, 1024)
+				if err != nil {
+					t.Fatalf("DIAG FAIL: %s: %v", d.Path, err)
+				}
+				gen = struct{ Question, Answer, Evidence string }{}
+				if err := genJSON(raw, &gen); err != nil || strings.TrimSpace(gen.Question) == "" {
+					drop("generation did not give a question as JSON")
+					return
+				}
+				run, words := genLongestRun(gen.Question, d.Content)
+				if try == 0 {
+					a.FirstRun = run
+				}
+				a.FinalRun, a.Rewrites = run, try
+				if run < 3 {
+					break
+				}
+				if try == 2 {
+					a.Question = strings.TrimSpace(gen.Question)
+					drop("the question still repeats a run of three or more words of its document after two rewrites")
+					return
+				}
+				conv = append(conv, genMsg{"assistant", raw}, genMsg{"user", fmt.Sprintf(genRewritePrompt, strings.Join(words, " "))})
 			}
 			a.Question, a.Answer, a.Evidence = strings.TrimSpace(gen.Question), strings.TrimSpace(gen.Answer), strings.TrimSpace(gen.Evidence)
 			if genMetaWords.MatchString(a.Question) {

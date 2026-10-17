@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,20 @@ func TestGenReadsAReplyAndAVerdict(t *testing.T) {
 	require.True(t, genMetaWords.MatchString("As mentioned above, who left?"))
 	require.False(t, genMetaWords.MatchString("Who wrote the first novel of the series?"))
 	require.Equal(t, "a b c", genFold("  A\n b\tC "))
+}
+
+func TestGenFindsTheLongestRunOfWordsAQuestionSharesWithItsDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenFindsTheLongestRunOfWordsAQuestionSharesWithItsDocument")()
+	doc := "The International Space Station must remain a viable and productive facility through 2030."
+	n, run := genLongestRun("Until when must it remain a viable and productive facility?", doc)
+	require.Equal(t, 6, n)
+	require.Equal(t, "remain a viable and productive facility", strings.Join(run, " "))
+	n, _ = genLongestRun("What orbiting laboratory is meant to stay useful?", doc)
+	require.Less(t, n, 3, "a question that describes the subject in other words repeats no run of three")
+	n, run = genLongestRun("", doc)
+	require.Equal(t, 0, n)
+	require.Empty(t, run)
+	require.Equal(t, genFold("He said \u201chello\u201d \u2013 twice"), genFold("he said \"hello\" - twice"), "typographic quotes and dashes fold to the plain forms")
 }
 
 func TestGenChoosesTheOtherDocumentsByBM25(t *testing.T) {
