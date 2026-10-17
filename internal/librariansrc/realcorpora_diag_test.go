@@ -172,7 +172,11 @@ func TestDiagRealCorpora(t *testing.T) {
 			t.Fatalf("DIAG FAIL: store over %s: %v", base, serr)
 		}
 		defer s.Close()
-		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: built, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL})
+		// The store's ladder is run on an embedder that does not ask the endpoint's METADATA: that rung
+		// issues GET <base>/models, GET <base>/models/<id>, POST /api/show and GET /api/v0/models, and
+		// the directives forbid /v1/models. Every other rung runs unchanged (nometadata_test.go pins both).
+		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL})
 		s.StartVectorWorker(ctx, 0)
 		for _, pr := range [][2]string{{"rohrpost", "rohrpost-dev"}, {"shoka", "maintenance"}} {
 			t0 := time.Now()
@@ -421,7 +425,11 @@ func TestDiagRankersOnDatasets(t *testing.T) {
 				}
 			}
 		}
-		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: built, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL})
+		// The store's ladder is run on an embedder that does not ask the endpoint's METADATA: that rung
+		// issues GET <base>/models, GET <base>/models/<id>, POST /api/show and GET /api/v0/models, and
+		// the directives forbid /v1/models. Every other rung runs unchanged (nometadata_test.go pins both).
+		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL})
 		s.StartVectorWorker(ctx, 0)
 		for proj := range corpora {
 			t0 := time.Now()
