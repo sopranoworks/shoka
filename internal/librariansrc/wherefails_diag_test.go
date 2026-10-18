@@ -46,6 +46,12 @@ package librariansrc_test
 // ranker's about the ORIGINAL order and nothing downstream sees a permutation. Each row records the pool
 // in the order the ranker was asked in. Depth 0 is the ranker over the order as it came. Rankers: bge, s1.
 //
+// MODE recency (SHOKA_WF_MODE=recency, SHOKA_WF_MATERIAL as in measure): the same corpus, and each question asked
+// under each phrase with NO judge installed at all, recording the answer's order and its reading. The recency
+// place declines a seat the judge promoted (pkg/search/reading.go), and the capture judge of the other modes
+// scores the fused order descending, so every one of its top five is "promoted": the reading recorded there is
+// not the shipped no-ranking reading. This mode is.
+//
 // No ranker is a judge of what is kept. Which questions are "failed" is read from the capture's pool in
 // the analysis. The store's capacity rung does not read the endpoint's metadata (nometadata_test.go).
 //
@@ -229,8 +235,8 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 	work, out := os.Getenv("SHOKA_WF_WORK"), os.Getenv("SHOKA_WF_OUT")
 	embs := strings.Split(os.Getenv("SHOKA_WF_EMBEDDERS"), ",")
 	mode := os.Getenv("SHOKA_WF_MODE")
-	if work == "" || out == "" || os.Getenv("SHOKA_WF_EMBEDDERS") == "" || (mode != "measure" && mode != "demote") {
-		t.Fatalf("DIAG FAIL: SHOKA_WF_WORK, SHOKA_WF_OUT, SHOKA_WF_EMBEDDERS and SHOKA_WF_MODE (measure|demote) are all required")
+	if work == "" || out == "" || os.Getenv("SHOKA_WF_EMBEDDERS") == "" || (mode != "measure" && mode != "demote" && mode != "recency") {
+		t.Fatalf("DIAG FAIL: SHOKA_WF_WORK, SHOKA_WF_OUT, SHOKA_WF_EMBEDDERS and SHOKA_WF_MODE (measure|demote|recency) are all required")
 	}
 	if cached, what := libbench.QuestionSetCached(); !cached {
 		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches.", what)
@@ -241,7 +247,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 		}
 	}
 	var mat wfMaterial
-	if mode == "measure" {
+	if mode == "measure" || mode == "recency" {
 		b, err := os.ReadFile(os.Getenv("SHOKA_WF_MATERIAL"))
 		if err != nil {
 			t.Fatalf("DIAG FAIL: SHOKA_WF_MATERIAL: %v", err)
@@ -329,7 +335,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 		Lib         string
 	}
 	var qs []wq
-	if mode == "measure" {
+	if mode == "measure" || mode == "recency" {
 		for _, q := range mat.Questions {
 			qs = append(qs, wq{libbench.SetQuestion{ID: q.ID, Source: "wf", Origin: "generated", Query: q.Query, Answers: q.Answers}, q.Kind, q.Variant, q.LibQuery})
 		}
@@ -430,6 +436,10 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 			t.Fatalf("DIAG FAIL: index build: unindexed=%d err=%v", unindexed, werr)
 		}
 		s.SetRerankJudge(capt)
+		if mode == "recency" {
+			// no judge at all: the shipped no-ranking path, whose reading is the one the recency place decides
+			s.SetRerankJudge(nil)
+		}
 		wr := &wfWriter{inner: diagChatWriter{to: chatClient}}
 		selfJudge, serr2 := search.Hypothetical(wr, built)
 		if serr2 != nil {
@@ -500,6 +510,11 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 							ask(q, q.SetQuestion.Query, "q", a.name, a.judge, d, perm)
 						}
 					}
+				}
+			} else if mode == "recency" {
+				ask(q, q.SetQuestion.Query, "q", "nojudge", nil, 0, nil)
+				if q.Lib != "" && strings.TrimSpace(q.Lib) != strings.TrimSpace(q.SetQuestion.Query) {
+					ask(q, q.Lib, "lib", "nojudge", nil, 0, nil)
 				}
 			} else {
 				phrases := []struct{ name, text string }{{"q", q.SetQuestion.Query}}
