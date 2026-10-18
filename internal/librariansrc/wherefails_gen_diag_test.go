@@ -162,6 +162,13 @@ Note 1 says the defect was fixed, and how. Note 2 says the defect came back and 
 Reply with a single JSON object and nothing else:
 {"component": "<two to four words naming the component>", "defect": "<three to six words naming the defect as a noun phrase, not a sentence>", "notes": ["<note 1>", "<note 2>", "<note 3>"]}`
 
+const wfPromptNotesSix = `You are writing test documents for a document search benchmark. Write six short status notes, each from a different team, about the SAME defect of ONE component of a software system. The system's area: %s. %s
+
+Note 1 says the defect was fixed, and how. Each of notes 2 to 6 says the defect came back and was fixed again, by a different change than any earlier note describes. Each note is 40 to 60 words, and each names the component and the defect in exactly the same words. No note may contain a date, a version number, a year, or the words "first", "second", "third", "latest", "newest" or "earlier".
+
+Reply with a single JSON object and nothing else:
+{"component": "<two to four words naming the component>", "defect": "<three to six words naming the defect as a noun phrase, not a sentence>", "notes": ["<note 1>", "<note 2>", "<note 3>", "<note 4>", "<note 5>", "<note 6>"]}`
+
 const wfNotesAvoid = `The component must NOT be any of these, which already exist: %s.`
 
 var (
@@ -456,6 +463,153 @@ func (p *wfLibrarianProbe) Identify(context.Context, string, librarian.Hints) ([
 	return nil, nil
 }
 
+// wfLatestSpec is one family of latest-fix groups.
+type wfLatestSpec struct {
+	Tag        string // "1" (three notes) or "1x" (six): the kind, and the ids' prefix
+	PathPrefix string // "latest" or "latest6": the documents' top directory, before the variant
+	N          int    // notes per group
+	Groups     int    // groups per variant
+	Prompt     string // the notes prompt, with the area and the avoid line in it
+	MaxTokens  int
+	Dirs       []string
+	Seed       int64
+}
+
+// wfLatest makes the groups of one family into mat and records an attempt for each.
+func wfLatest(ctx context.Context, t *testing.T, g *genChat, mat *wfMaterial, record func(wfAttempt), clip func(int) int, sp wfLatestSpec) {
+	domains := []string{"billing", "authentication", "job scheduling", "search indexing", "file upload", "email delivery",
+		"payment processing", "report export", "push notifications", "session caching", "data import", "mobile sync",
+		"audit logging", "rate limiting", "backups", "user profiles", "calendar invitations", "inventory counts",
+		"translation memory", "checkout"}
+	used := map[string][]string{}
+	usedComponent := map[string]bool{}
+	firstWords := map[string]bool{}
+	for _, variant := range []string{"text", "commit"} {
+		for gi := 0; gi < clip(sp.Groups); gi++ {
+			id := fmt.Sprintf("k%s-%s-%03d", sp.Tag, variant, gi)
+			domain := domains[gi%len(domains)]
+			avoid := ""
+			if u := used[domain]; len(u) > 0 {
+				avoid = fmt.Sprintf(wfNotesAvoid, strings.Join(u, "; "))
+			}
+			prompt := fmt.Sprintf(sp.Prompt, domain, avoid)
+			a := wfAttempt{ID: id, Kind: sp.Tag + "-" + variant, Path: id}
+			conv := []genMsg{{"user", prompt}}
+			type notesT struct {
+				Component, Defect string
+				Notes             []string
+			}
+			// complaint says what is wrong with a group, or "" when nothing is. It is also what the model
+			// is told on a retry (at most two), so a group is dropped only after it was asked to mend it.
+			complaint := func(n notesT) string {
+				comp, def := strings.TrimSpace(n.Component), strings.TrimSpace(n.Defect)
+				if usedComponent[genFold(comp)] {
+					return fmt.Sprintf("The component \"%s\" already exists. Choose a different component and a different defect.", comp)
+				}
+				cw, dw := wfContentWords(comp), wfContentWords(def)
+				for k, note := range n.Notes {
+					nw := wfContentWords(note)
+					for w := range cw {
+						if !nw[w] {
+							return fmt.Sprintf("Note %d does not name the component \"%s\" in those words. Every note must contain those exact words.", k+1, comp)
+						}
+					}
+					have := 0
+					for w := range dw {
+						if nw[w] {
+							have++
+						}
+					}
+					if len(dw) > 0 && have*2 < len(dw) {
+						return fmt.Sprintf("Note %d does not name the defect \"%s\" in the same words. Every note must use those words.", k+1, def)
+					}
+					if wfNoDates.MatchString(note) {
+						return fmt.Sprintf("Note %d contains a date, a version number or one of the words first, second, third, latest, newest or earlier. Remove it.", k+1)
+					}
+					if f := genFold(note); firstWords[f[:min(80, len(f))]] {
+						return fmt.Sprintf("Note %d begins like a note that already exists. Write it differently.", k+1)
+					}
+				}
+				return ""
+			}
+			var n notesT
+			var why string
+			for try := 0; ; try++ {
+				kind := "notes"
+				if try > 0 {
+					kind = fmt.Sprintf("notes-retry%d", try)
+				}
+				raw, err := g.askMsgs(ctx, kind, id, conv, sp.MaxTokens)
+				if err != nil {
+					t.Fatalf("DIAG FAIL: %s: %v", id, err)
+				}
+				n = notesT{}
+				if err := genJSON(raw, &n); err != nil || len(n.Notes) != sp.N || strings.TrimSpace(n.Component) == "" || strings.TrimSpace(n.Defect) == "" {
+					why = "generation did not give the notes as JSON"
+					break
+				}
+				for k := range n.Notes {
+					n.Notes[k] = strings.TrimSpace(n.Notes[k])
+				}
+				why = complaint(n)
+				if why == "" || try == 2 {
+					break
+				}
+				conv = append(conv, genMsg{"assistant", raw}, genMsg{"user", why + " Reply with the single JSON object again, in the same form."})
+			}
+			if why != "" {
+				a.Status, a.Reason = "dropped", why
+				if i := strings.Index(why, "\""); i > 0 {
+					a.Reason = strings.TrimSpace(why[:i])
+				}
+				record(a)
+				continue
+			}
+			used[domain] = append(used[domain], strings.TrimSpace(n.Component))
+			usedComponent[genFold(n.Component)] = true
+			for _, note := range n.Notes {
+				firstWords[genFold(note)[:min(80, len(genFold(note)))]] = true
+			}
+			// DERIVED from the group's number only: the dates, the directories and the filing order.
+			rng := rand.New(rand.NewSource(sp.Seed + int64(gi)*2 + map[string]int64{"text": 0, "commit": 1}[variant]))
+			base := time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 11*gi)
+			dates := []string{base.Format("2006-01-02")}
+			for k := 1; k < sp.N; k++ {
+				prev, _ := time.Parse("2006-01-02", dates[k-1])
+				dates = append(dates, prev.AddDate(0, 0, 21+rng.Intn(50)).Format("2006-01-02"))
+			}
+			dirOf := rng.Perm(sp.N)  // note k is filed in directory dirs[dirOf[k]]
+			fileAs := rng.Perm(sp.N) // variant text: round r writes note fileAs[r]
+			slug := strings.Trim(wfSlugRe.ReplaceAllString(strings.ToLower(n.Component+" "+n.Defect), "-"), "-")
+			title := strings.TrimSpace(n.Component) + ": " + strings.TrimSpace(n.Defect)
+			var group []string
+			roundOf := make([]int, sp.N)
+			for r := 0; r < sp.N; r++ {
+				if variant == "commit" {
+					roundOf[r] = r + 1
+				} else {
+					roundOf[fileAs[r]] = r + 1
+				}
+			}
+			for k := 0; k < sp.N; k++ {
+				p := fmt.Sprintf("%s-%s/%s/%s-%03d.md", sp.PathPrefix, variant, sp.Dirs[dirOf[k]], slug, gi)
+				var body string
+				if variant == "text" {
+					body = fmt.Sprintf("# %s\n\nDate: %s\n\n%s\n", title, dates[k], n.Notes[k])
+				} else {
+					body = fmt.Sprintf("# %s\n\n%s\n", title, n.Notes[k])
+				}
+				mat.Docs = append(mat.Docs, wfDoc{Path: p, Content: body, Kind: sp.Tag + "-" + variant, Round: roundOf[k], Date: dates[k]})
+				group = append(group, p)
+			}
+			q := fmt.Sprintf("What is the latest fix for the %s in the %s?", strings.TrimSpace(n.Defect), strings.TrimSpace(n.Component))
+			mat.Questions = append(mat.Questions, wfQuestion{ID: id, Kind: sp.Tag, Variant: variant, Query: q, Answers: []string{group[sp.N-1]}, Group: group, Latest: group[sp.N-1]})
+			a.Status, a.Question = "kept", q
+			record(a)
+		}
+	}
+}
+
 func TestDiagGenerateFailureMaterial(t *testing.T) {
 	cfg := gateBenchConfig(t) // a ladder head: refuses in the hermetic scope by construction
 	out := os.Getenv("SHOKA_WF_OUT")
@@ -523,9 +677,11 @@ func TestDiagGenerateFailureMaterial(t *testing.T) {
 		return n
 	}
 
-	var mat wfMaterial
+	var mat, six wfMaterial
 	mat.Version, mat.Model = 1, cfg.Model
+	six.Version, six.Model = 1, cfg.Model
 	mat.About = "Questions over material where retrieval has a reason to fail: five kinds (the latest fix, dense near-duplicates, questions that do not use the document's words, across languages, a detail deep in a long document). Generated by the configured chat model at temperature 0, checked, and saved with the documents that were made for them; the corpus of the set is the dataset-questions corpus without the removed documents, plus these. Made by TestDiagGenerateFailureMaterial."
+	six.About = "The latest fix of six: groups of six notes about the same defect of one component, in six directories, for the recency place and a ranker to find the latest of; made like kind 1 (the date in the text, or only in the commit instant). Made by TestDiagGenerateFailureMaterial, in a corpus of its own: the dataset-questions corpus plus these documents."
 	var attempts []wfAttempt
 	reasons := map[string]map[string]int{}
 	tried, kept := map[string]int{}, map[string]int{}
@@ -547,137 +703,13 @@ func TestDiagGenerateFailureMaterial(t *testing.T) {
 
 	// ---- kind 1: the latest fix -----------------------------------------------------------------
 	if want("1") {
-		domains := []string{"billing", "authentication", "job scheduling", "search indexing", "file upload", "email delivery",
-			"payment processing", "report export", "push notifications", "session caching", "data import", "mobile sync",
-			"audit logging", "rate limiting", "backups", "user profiles", "calendar invitations", "inventory counts",
-			"translation memory", "checkout"}
-		dirs := []string{"team-alpha", "team-bravo", "team-charlie"}
-		const groupsPerVariant = 100
-		used := map[string][]string{}
-		usedComponent := map[string]bool{}
-		firstWords := map[string]bool{}
-		for _, variant := range []string{"text", "commit"} {
-			for gi := 0; gi < clip(groupsPerVariant); gi++ {
-				id := fmt.Sprintf("k1-%s-%03d", variant, gi)
-				domain := domains[gi%len(domains)]
-				avoid := ""
-				if u := used[domain]; len(u) > 0 {
-					avoid = fmt.Sprintf(wfNotesAvoid, strings.Join(u, "; "))
-				}
-				prompt := fmt.Sprintf(wfPromptNotes, domain, avoid)
-				a := wfAttempt{ID: id, Kind: "1-" + variant, Path: id}
-				conv := []genMsg{{"user", prompt}}
-				type notesT struct {
-					Component, Defect string
-					Notes             []string
-				}
-				// complaint says what is wrong with a group, or "" when nothing is. It is also what the model
-				// is told on a retry (at most two), so a group is dropped only after it was asked to mend it.
-				complaint := func(n notesT) string {
-					comp, def := strings.TrimSpace(n.Component), strings.TrimSpace(n.Defect)
-					if usedComponent[genFold(comp)] {
-						return fmt.Sprintf("The component \"%s\" already exists. Choose a different component and a different defect.", comp)
-					}
-					cw, dw := wfContentWords(comp), wfContentWords(def)
-					for k, note := range n.Notes {
-						nw := wfContentWords(note)
-						for w := range cw {
-							if !nw[w] {
-								return fmt.Sprintf("Note %d does not name the component \"%s\" in those words. Every note must contain those exact words.", k+1, comp)
-							}
-						}
-						have := 0
-						for w := range dw {
-							if nw[w] {
-								have++
-							}
-						}
-						if len(dw) > 0 && have*2 < len(dw) {
-							return fmt.Sprintf("Note %d does not name the defect \"%s\" in the same words. Every note must use those words.", k+1, def)
-						}
-						if wfNoDates.MatchString(note) {
-							return fmt.Sprintf("Note %d contains a date, a version number or one of the words first, second, third, latest, newest or earlier. Remove it.", k+1)
-						}
-						if f := genFold(note); firstWords[f[:min(80, len(f))]] {
-							return fmt.Sprintf("Note %d begins like a note that already exists. Write it differently.", k+1)
-						}
-					}
-					return ""
-				}
-				var n notesT
-				var why string
-				for try := 0; ; try++ {
-					kind := "notes"
-					if try > 0 {
-						kind = fmt.Sprintf("notes-retry%d", try)
-					}
-					raw, err := g.askMsgs(ctx, kind, id, conv, 1024)
-					if err != nil {
-						t.Fatalf("DIAG FAIL: %s: %v", id, err)
-					}
-					n = notesT{}
-					if err := genJSON(raw, &n); err != nil || len(n.Notes) != 3 || strings.TrimSpace(n.Component) == "" || strings.TrimSpace(n.Defect) == "" {
-						why = "generation did not give three notes as JSON"
-						break
-					}
-					for k := range n.Notes {
-						n.Notes[k] = strings.TrimSpace(n.Notes[k])
-					}
-					why = complaint(n)
-					if why == "" || try == 2 {
-						break
-					}
-					conv = append(conv, genMsg{"assistant", raw}, genMsg{"user", why + " Reply with the single JSON object again, in the same form."})
-				}
-				if why != "" {
-					a.Status, a.Reason = "dropped", why
-					if i := strings.Index(why, "\""); i > 0 {
-						a.Reason = strings.TrimSpace(why[:i])
-					}
-					record(a)
-					continue
-				}
-				used[domain] = append(used[domain], strings.TrimSpace(n.Component))
-				usedComponent[genFold(n.Component)] = true
-				for _, note := range n.Notes {
-					firstWords[genFold(note)[:min(80, len(genFold(note)))]] = true
-				}
-				// DERIVED from the group's number only: the dates, the directories and the filing order.
-				rng := rand.New(rand.NewSource(20261018 + int64(gi)*2 + map[string]int64{"text": 0, "commit": 1}[variant]))
-				base := time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 11*gi)
-				dates := []string{base.Format("2006-01-02"), base.AddDate(0, 0, 21+rng.Intn(50)).Format("2006-01-02"), ""}
-				d2, _ := time.Parse("2006-01-02", dates[1])
-				dates[2] = d2.AddDate(0, 0, 21+rng.Intn(50)).Format("2006-01-02")
-				dirOf := rng.Perm(3)  // note k is filed in directory dirs[dirOf[k]]
-				fileAs := rng.Perm(3) // variant text: round r writes note fileAs[r]
-				slug := strings.Trim(wfSlugRe.ReplaceAllString(strings.ToLower(n.Component+" "+n.Defect), "-"), "-")
-				title := strings.TrimSpace(n.Component) + ": " + strings.TrimSpace(n.Defect)
-				var group []string
-				roundOf := [3]int{}
-				for r := 0; r < 3; r++ {
-					if variant == "commit" {
-						roundOf[r] = r + 1
-					} else {
-						roundOf[fileAs[r]] = r + 1
-					}
-				}
-				for k := 0; k < 3; k++ {
-					p := fmt.Sprintf("latest-%s/%s/%s-%03d.md", variant, dirs[dirOf[k]], slug, gi)
-					var body string
-					if variant == "text" {
-						body = fmt.Sprintf("# %s\n\nDate: %s\n\n%s\n", title, dates[k], n.Notes[k])
-					} else {
-						body = fmt.Sprintf("# %s\n\n%s\n", title, n.Notes[k])
-					}
-					mat.Docs = append(mat.Docs, wfDoc{Path: p, Content: body, Kind: "1-" + variant, Round: roundOf[k], Date: dates[k]})
-					group = append(group, p)
-				}
-				q := fmt.Sprintf("What is the latest fix for the %s in the %s?", strings.TrimSpace(n.Defect), strings.TrimSpace(n.Component))
-				mat.Questions = append(mat.Questions, wfQuestion{ID: id, Kind: "1", Variant: variant, Query: q, Answers: []string{group[2]}, Group: group, Latest: group[2]})
-				a.Status, a.Question = "kept", q
-				record(a)
-			}
-		}
+		wfLatest(ctx, t, g, &mat, record, clip, wfLatestSpec{Tag: "1", PathPrefix: "latest", N: 3, Groups: 100, Prompt: wfPromptNotes, MaxTokens: 1024,
+			Dirs: []string{"team-alpha", "team-bravo", "team-charlie"}, Seed: 20261018})
+	}
+	// ---- kind 1x: the latest of six, written to a file of its own and measured in a corpus of its own ----
+	if want("1x") {
+		wfLatest(ctx, t, g, &six, record, clip, wfLatestSpec{Tag: "1x", PathPrefix: "latest6", N: 6, Groups: 60, Prompt: wfPromptNotesSix, MaxTokens: 2048,
+			Dirs: []string{"team-alpha", "team-bravo", "team-charlie", "team-delta", "team-echo", "team-foxtrot"}, Seed: 20261019})
 	}
 
 	// ---- the partition of the wikipedia articles -------------------------------------------------
@@ -874,40 +906,50 @@ func TestDiagGenerateFailureMaterial(t *testing.T) {
 	}
 	lib := librarian.New(client, 1)
 	noQuery := 0
-	for i := range mat.Questions {
-		q := &mat.Questions[i]
-		if v, ok := libDone[q.ID]; ok {
-			q.LibQuery = v
-			continue
-		}
-		// DERIVED: a hang bound over one librarian run that is stopped at its first search: at most one
-		// chat request, which the configured request ceiling bounds, and the run's own wrapper, so twice that ceiling.
-		actx, acancel := context.WithTimeout(ctx, cfg.RequestTimeout*2)
-		probe := &wfLibrarianProbe{cancel: acancel}
-		_, _ = lib.Ask(actx, librarian.Request{Question: q.Query, Root: "/", IgnorePatterns: []string{".shoka*"}, Corpus: probe})
-		acancel()
-		q.LibQuery = strings.TrimSpace(probe.query)
-		line, _ := json.Marshal(map[string]string{"id": q.ID, "question": q.Query, "query": q.LibQuery})
-		_, _ = lq.Write(append(line, '\n'))
-		if q.LibQuery == "" {
-			noQuery++
+	for _, m := range []*wfMaterial{&mat, &six} {
+		for i := range m.Questions {
+			q := &m.Questions[i]
+			if v, ok := libDone[q.ID]; ok {
+				q.LibQuery = v
+				continue
+			}
+			// DERIVED: a hang bound over one librarian run that is stopped at its first search: at most one
+			// chat request, which the configured request ceiling bounds, and the run's own wrapper, so twice that ceiling.
+			actx, acancel := context.WithTimeout(ctx, cfg.RequestTimeout*2)
+			probe := &wfLibrarianProbe{cancel: acancel}
+			_, _ = lib.Ask(actx, librarian.Request{Question: q.Query, Root: "/", IgnorePatterns: []string{".shoka*"}, Corpus: probe})
+			acancel()
+			q.LibQuery = strings.TrimSpace(probe.query)
+			line, _ := json.Marshal(map[string]string{"id": q.ID, "question": q.Query, "query": q.LibQuery})
+			_, _ = lq.Write(append(line, '\n'))
+			if q.LibQuery == "" {
+				noQuery++
+			}
 		}
 	}
-	t.Logf("the librarian's first search query: recorded for %d questions, %d without one", len(mat.Questions), noQuery)
+	t.Logf("the librarian's first search query: recorded for %d questions, %d without one", len(mat.Questions)+len(six.Questions), noQuery)
 
 	// ---- write -----------------------------------------------------------------------------------
-	sort.SliceStable(mat.Questions, func(i, j int) bool {
-		a, b := mat.Questions[i], mat.Questions[j]
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
-		}
-		return a.ID < b.ID
-	})
-	sort.SliceStable(mat.Docs, func(i, j int) bool { return mat.Docs[i].Path < mat.Docs[j].Path })
-	sort.Strings(mat.Removed)
+	for _, m := range []*wfMaterial{&mat, &six} {
+		sort.SliceStable(m.Questions, func(i, j int) bool {
+			a, b := m.Questions[i], m.Questions[j]
+			if a.Kind != b.Kind {
+				return a.Kind < b.Kind
+			}
+			return a.ID < b.ID
+		})
+		sort.SliceStable(m.Docs, func(i, j int) bool { return m.Docs[i].Path < m.Docs[j].Path })
+		sort.Strings(m.Removed)
+	}
 	mb, _ := json.MarshalIndent(mat, "", " ")
 	if err := os.WriteFile(filepath.Join(out, "material.json"), append(mb, '\n'), 0o644); err != nil {
 		t.Fatalf("DIAG FAIL: %v", err)
+	}
+	if len(six.Questions) > 0 {
+		sb6, _ := json.MarshalIndent(six, "", " ")
+		if err := os.WriteFile(filepath.Join(out, "material-six.json"), append(sb6, '\n'), 0o644); err != nil {
+			t.Fatalf("DIAG FAIL: %v", err)
+		}
 	}
 	ab, _ := json.MarshalIndent(attempts, "", " ")
 	_ = os.WriteFile(filepath.Join(out, "attempts.json"), ab, 0o644)
