@@ -12,9 +12,12 @@ package librariansrc_test
 // fused order. No ranker is contacted: the only server it reaches is the embedder, to build the
 // index and embed each question, as the records' own run did.
 //
-// The recorded paths are the fused order of the pool and are compared, by the analysis, with the
-// paths of the earlier run's fused arm: a question whose pool or order differs is reported and its
-// recorded ranker scores are not paired with these evaluations.
+// SHOKA_FS_RANKERS (bge, systemone; unset = none) also asks those rankers, through the same
+// providers the ranking diagnostic builds, with the judge wrapped so that the SAME search records the
+// pool, the evaluations and the ranker's scores: nothing is paired afterwards. The first capture of
+// this diagnostic ran without rankers and was compared with the earlier run's records; the index is
+// rebuilt each run, and 52 (embeddinggemma-2) and 113 (nomic-embed-text) of 1,382 questions had a
+// pool in a different order, so the earlier ranker scores could not be put beside these evaluations.
 //
 // The store's capacity rung does not read the endpoint's metadata (nometadata_test.go).
 //
@@ -27,6 +30,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -49,34 +53,65 @@ type fsRow struct {
 	Paths    []string  `json:"paths"` // the answer's order, which is the pool's when the judge keeps it
 	AnswerAt int       `json:"answer_rank"`
 	Asked    int       `json:"judge_asked"`
+	Ranker   string    `json:"ranker,omitempty"` // "" = the capture alone
+	Repeat   int       `json:"repeat"`
+	Scores   []float64 `json:"judge_scores,omitempty"` // the ranker's, by pool position
+	Refusal  string    `json:"judge_refusal,omitempty"`
+	JudgeMS  float64   `json:"judge_ms,omitempty"`
 }
 
-// fsCapture records the pool and keeps its order (descending scores in the order handed over).
+// fsCapture records the pool and, with no inner judge, keeps its order (descending scores in the
+// order handed over). With one, it asks it and returns its verdict untouched, recording the scores.
 type fsCapture struct {
-	mu    sync.Mutex
-	asked int
-	pool  []string
-	evals []float64
+	mu      sync.Mutex
+	inner   search.Judge
+	asked   int
+	pool    []string
+	evals   []float64
+	scores  []float64
+	refusal string
+	ms      float64
 }
 
 func (c *fsCapture) reset() {
 	c.mu.Lock()
-	c.asked, c.pool, c.evals = 0, nil, nil
+	c.asked, c.pool, c.evals, c.scores, c.refusal, c.ms = 0, nil, nil, nil, "", 0
 	c.mu.Unlock()
 }
 
-func (c *fsCapture) Rank(_ context.Context, _ string, cs []search.Candidate) ([]search.Score, error) {
+func (c *fsCapture) Rank(ctx context.Context, phrase string, cs []search.Candidate) ([]search.Score, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.asked++
-	c.pool, c.evals = nil, nil
-	out := make([]search.Score, len(cs))
-	for i, it := range cs {
+	c.pool, c.evals, c.scores, c.refusal = nil, nil, nil, ""
+	for _, it := range cs {
 		c.pool = append(c.pool, it.Key())
 		c.evals = append(c.evals, it.Evaluation())
-		out[i] = search.Score{At: i, Value: float64(len(cs) - i)}
 	}
-	return out, nil
+	inner := c.inner
+	c.mu.Unlock()
+	if inner == nil {
+		out := make([]search.Score, len(cs))
+		for i := range cs {
+			out[i] = search.Score{At: i, Value: float64(len(cs) - i)}
+		}
+		return out, nil
+	}
+	t0 := time.Now()
+	got, err := inner.Rank(ctx, phrase, cs)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ms = float64(time.Since(t0)) / float64(time.Millisecond)
+	if err != nil {
+		c.refusal = err.Error()
+		return got, err
+	}
+	c.scores = make([]float64, len(cs))
+	for _, sc := range got {
+		if sc.At >= 0 && sc.At < len(c.scores) {
+			c.scores[sc.At] = sc.Value
+		}
+	}
+	return got, nil
 }
 
 func TestDiagFusedScoresOfTheSet(t *testing.T) {
@@ -109,8 +144,47 @@ func TestDiagFusedScoresOfTheSet(t *testing.T) {
 	// DERIVED: a hang bound over the whole diagnostic; go test -timeout bounds it too.
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
 	defer cancel()
-	t.Logf("configured: embed endpoint %s; limit %d, read places %d; %d questions; no ranker is contacted",
-		cfg.BaseURL, libbench.RankLimit(), librarian.AutoReadPlaces(), len(qs))
+	// The arms: the capture alone, and each ranker named in SHOKA_FS_RANKERS, each REPEATS times.
+	type fsArm struct {
+		name  string
+		judge search.Judge
+	}
+	arms := []fsArm{{"", nil}}
+	if v := os.Getenv("SHOKA_FS_RANKERS"); v != "" {
+		for _, name := range strings.Split(v, ",") {
+			switch name {
+			case "bge":
+				svc, rerr := libbench.RankingService(cfg)
+				if rerr != nil {
+					t.Fatalf("DIAG FAIL: the configured cross-encoder: %v", rerr)
+				}
+				arms = append(arms, fsArm{name, search.Sending(svc)})
+			case "systemone":
+				dcfg := loadDecisionConfig(t)
+				if len(dcfg.Models) != 1 {
+					t.Fatalf("DIAG FAIL: testdata/decision.yaml names %d decision models, want the one", len(dcfg.Models))
+				}
+				svc, rerr := llm.NewRanker(llm.LLMConfig{Provider: llm.RankProviderSystemOne, BaseURL: dcfg.URL, Model: dcfg.Models[0],
+					RequestTimeout: cfg.RequestTimeout})
+				if rerr != nil {
+					t.Fatalf("DIAG FAIL: the systemone provider: %v", rerr)
+				}
+				arms = append(arms, fsArm{name, search.Sending(svc)})
+			default:
+				t.Fatalf("DIAG FAIL: SHOKA_FS_RANKERS names %q, want bge or systemone", name)
+			}
+		}
+	}
+	repeats := 1
+	if v := os.Getenv("SHOKA_FS_REPEATS"); v != "" {
+		n, aerr := strconv.Atoi(v)
+		if aerr != nil || n < 1 {
+			t.Fatalf("DIAG FAIL: SHOKA_FS_REPEATS=%q, want a count >= 1", v)
+		}
+		repeats = n
+	}
+	t.Logf("configured: embed endpoint %s; limit %d, read places %d; %d questions; %d arms (the capture alone contacts no ranker), %d repeats of each ranker",
+		cfg.BaseURL, libbench.RankLimit(), librarian.AutoReadPlaces(), len(qs), len(arms), repeats)
 
 	const ns, proj = "dq", "set"
 	capt := &fsCapture{}
@@ -150,14 +224,24 @@ func TestDiagFusedScoresOfTheSet(t *testing.T) {
 		}
 		s.SetRerankJudge(capt)
 		for qi, q := range qs {
-			capt.reset()
-			ans := libbench.AskSetQuestion(ctx, s, ns, proj, q)
-			capt.mu.Lock()
-			row := fsRow{Embedder: E, Source: q.Source, ID: q.ID, At: time.Now().Format(time.RFC3339),
-				Pool: capt.pool, Evals: capt.evals, Paths: ans.Paths, AnswerAt: ans.AnswerAt, Asked: capt.asked}
-			capt.mu.Unlock()
-			if err := enc.Encode(row); err != nil {
-				t.Fatalf("DIAG FAIL: %v", err)
+			for _, arm := range arms {
+				n := repeats
+				if arm.judge == nil {
+					n = 1
+				}
+				for r := 0; r < n; r++ {
+					capt.reset()
+					capt.inner = arm.judge
+					ans := libbench.AskSetQuestion(ctx, s, ns, proj, q)
+					capt.mu.Lock()
+					row := fsRow{Embedder: E, Source: q.Source, ID: q.ID, At: time.Now().Format(time.RFC3339),
+						Pool: capt.pool, Evals: capt.evals, Paths: ans.Paths, AnswerAt: ans.AnswerAt, Asked: capt.asked,
+						Ranker: arm.name, Repeat: r, Scores: capt.scores, Refusal: capt.refusal, JudgeMS: capt.ms}
+					capt.mu.Unlock()
+					if err := enc.Encode(row); err != nil {
+						t.Fatalf("DIAG FAIL: %v", err)
+					}
+				}
 			}
 			if (qi+1)%200 == 0 || qi == len(qs)-1 {
 				t.Logf("%-18s %d of %d questions done", E, qi+1, len(qs))
