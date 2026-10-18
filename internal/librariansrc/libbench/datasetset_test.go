@@ -110,7 +110,7 @@ func TestTheQuestionSetCaseRefusesWhenTheDatasetsAreNotCached(t *testing.T) {
 
 func TestSetCasesAreTheirOwnRegistry(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSetCasesAreTheirOwnRegistry")()
-	require.Equal(t, []string{"dataset-questions"}, SetCaseNames())
+	require.Equal(t, []string{"dataset-questions", "where-retrieval-fails"}, SetCaseNames())
 	for _, n := range SetCaseNames() {
 		_, joined := Cases[n]
 		require.Falsef(t, joined, "%s is a set case; Cases is the fixed registry a baseline is diffed against", n)
