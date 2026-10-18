@@ -6,7 +6,7 @@ package libbench
 // (QuestionSetDocs) without the documents the file names as removed - the English originals of the
 // articles that were translated into Japanese for kind 4b.
 //
-// Documents carry a commit round. Round 0 is written with the dataset's documents; rounds 1 to 3 are
+// Documents carry a commit round. Round 0 is written with the dataset's documents; rounds 1 to 6 are
 // written one after another with a pause that puts them on different commit seconds, so that for the
 // "commit" variant of kind 1 (no date anywhere) the commit instant is what says which note is the latest.
 
@@ -22,6 +22,9 @@ import (
 
 //go:embed testdata/where-retrieval-fails.json
 var failureSetFileBytes []byte
+
+//go:embed testdata/where-retrieval-fails-six.json
+var failureSetSixBytes []byte
 
 // FailureDoc is a document made for the failure material.
 type FailureDoc struct {
@@ -57,9 +60,19 @@ type FailureSetFile struct {
 
 // LoadFailureSet parses and validates the saved file.
 func LoadFailureSet() (FailureSetFile, error) {
+	return loadFailureSet(failureSetFileBytes, "where-retrieval-fails.json")
+}
+
+// LoadLatestOfSixSet parses and validates the second saved file: groups of six notes about one defect, with
+// nothing else, in a corpus of its own.
+func LoadLatestOfSixSet() (FailureSetFile, error) {
+	return loadFailureSet(failureSetSixBytes, "where-retrieval-fails-six.json")
+}
+
+func loadFailureSet(b []byte, name string) (FailureSetFile, error) {
 	var f FailureSetFile
-	if err := json.Unmarshal(failureSetFileBytes, &f); err != nil {
-		return f, fmt.Errorf("where-retrieval-fails.json: %w", err)
+	if err := json.Unmarshal(b, &f); err != nil {
+		return f, fmt.Errorf("%s: %w", name, err)
 	}
 	return f, ValidateFailureSet(f)
 }
@@ -80,8 +93,8 @@ func ValidateFailureSet(f FailureSetFile) error {
 		if _, dup := docs[d.Path]; dup {
 			return fmt.Errorf("document %s appears twice", d.Path)
 		}
-		if d.Round < 0 || d.Round > 3 {
-			return fmt.Errorf("document %s: round %d, want 0 to 3", d.Path, d.Round)
+		if d.Round < 0 || d.Round > 6 {
+			return fmt.Errorf("document %s: round %d, want 0 to 6", d.Path, d.Round)
 		}
 		docs[d.Path] = d
 	}
@@ -99,11 +112,12 @@ func ValidateFailureSet(f FailureSetFile) error {
 				return fmt.Errorf("question %s: answer %q is neither a document of this file nor of a dataset", q.ID, a)
 			}
 		}
-		if q.Kind != "1" {
+		if q.Kind != "1" && q.Kind != "1x" {
 			continue
 		}
-		if len(q.Group) != 3 || q.Latest != q.Group[2] || len(q.Answers) != 1 || q.Answers[0] != q.Latest {
-			return fmt.Errorf("question %s: kind 1 wants a group of three whose last is the latest and the only answer", q.ID)
+		n := map[string]int{"1": 3, "1x": 6}[q.Kind]
+		if len(q.Group) != n || q.Latest != q.Group[n-1] || len(q.Answers) != 1 || q.Answers[0] != q.Latest {
+			return fmt.Errorf("question %s: kind %s wants a group of %d whose last is the latest and the only answer", q.ID, q.Kind, n)
 		}
 		dirs := map[string]bool{}
 		for _, p := range q.Group {
@@ -112,21 +126,24 @@ func ValidateFailureSet(f FailureSetFile) error {
 				return fmt.Errorf("question %s: note %s is not a document of this file", q.ID, p)
 			}
 			dirs[p[:strings.LastIndex(p, "/")]] = true
-			if d.Kind != "1-"+q.Variant {
-				return fmt.Errorf("question %s: note %s is kind %s, want 1-%s", q.ID, p, d.Kind, q.Variant)
+			if d.Kind != q.Kind+"-"+q.Variant {
+				return fmt.Errorf("question %s: note %s is kind %s, want %s-%s", q.ID, p, d.Kind, q.Kind, q.Variant)
 			}
 		}
-		if len(dirs) != 3 {
-			return fmt.Errorf("question %s: the three notes are in %d directories, want 3", q.ID, len(dirs))
+		if len(dirs) != n {
+			return fmt.Errorf("question %s: the %d notes are in %d directories, want %d", q.ID, n, len(dirs), n)
 		}
-		dates := []string{docs[q.Group[0]].Date, docs[q.Group[1]].Date, docs[q.Group[2]].Date}
-		if !(dates[0] < dates[1] && dates[1] < dates[2]) {
-			return fmt.Errorf("question %s: the dates %v do not increase", q.ID, dates)
+		for k := 1; k < n; k++ {
+			if !(docs[q.Group[k-1]].Date < docs[q.Group[k]].Date) {
+				return fmt.Errorf("question %s: the dates do not increase at note %d", q.ID, k+1)
+			}
 		}
 		switch q.Variant {
 		case "commit":
-			if r := []int{docs[q.Group[0]].Round, docs[q.Group[1]].Round, docs[q.Group[2]].Round}; !(r[0] < r[1] && r[1] < r[2]) {
-				return fmt.Errorf("question %s: rounds %v do not increase, so the commit instant would not say which is latest", q.ID, r)
+			for k := 1; k < n; k++ {
+				if !(docs[q.Group[k-1]].Round < docs[q.Group[k]].Round) {
+					return fmt.Errorf("question %s: rounds do not increase at note %d, so the commit instant would not say which is latest", q.ID, k+1)
+				}
 			}
 			for _, p := range q.Group {
 				if strings.Contains(docs[p].Content, "Date:") {
@@ -146,12 +163,24 @@ func ValidateFailureSet(f FailureSetFile) error {
 	return nil
 }
 
-type whereRetrievalFails struct{}
+type whereRetrievalFails struct{ six bool }
 
-func (whereRetrievalFails) Name() string { return "where-retrieval-fails" }
+func (c whereRetrievalFails) Name() string {
+	if c.six {
+		return "where-retrieval-fails-latest-of-six"
+	}
+	return "where-retrieval-fails"
+}
 
-func (whereRetrievalFails) Questions() ([]SetQuestion, error) {
-	f, err := LoadFailureSet()
+func (c whereRetrievalFails) load() (FailureSetFile, error) {
+	if c.six {
+		return LoadLatestOfSixSet()
+	}
+	return LoadFailureSet()
+}
+
+func (c whereRetrievalFails) Questions() ([]SetQuestion, error) {
+	f, err := c.load()
 	if err != nil {
 		return nil, err
 	}
@@ -165,8 +194,8 @@ func (whereRetrievalFails) Questions() ([]SetQuestion, error) {
 // Build writes the dataset-questions corpus without the removed documents, then the documents of the file
 // by round. A writer that can Sync (the store's) is synced after each round and the next round waits for a
 // new commit second; a writer that cannot gets the documents in one run.
-func (whereRetrievalFails) Build(_ context.Context, w CorpusWriter) error {
-	f, err := LoadFailureSet()
+func (c whereRetrievalFails) Build(_ context.Context, w CorpusWriter) error {
+	f, err := c.load()
 	if err != nil {
 		return err
 	}

@@ -28,6 +28,20 @@ func TestTheSavedFailureMaterialIsAWellFormedSet(t *testing.T) {
 	require.Len(t, qs, len(f.Questions))
 }
 
+func TestTheSavedLatestOfSixMaterialIsAWellFormedSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSavedLatestOfSixMaterialIsAWellFormedSet")()
+	f, err := LoadLatestOfSixSet()
+	require.NoError(t, err)
+	require.NotEmpty(t, f.Questions)
+	for _, q := range f.Questions {
+		require.Equal(t, "1x", q.Kind)
+		require.Len(t, q.Group, 6)
+	}
+	qs, err := whereRetrievalFails{six: true}.Questions()
+	require.NoError(t, err)
+	require.Len(t, qs, len(f.Questions))
+}
+
 func TestValidateFailureSetRefusesWhatIsNotTheMaterial(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestValidateFailureSetRefusesWhatIsNotTheMaterial")()
 	note := func(p, date, body string, round int) FailureDoc {
