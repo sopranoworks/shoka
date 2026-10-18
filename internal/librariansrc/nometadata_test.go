@@ -44,6 +44,7 @@ var noMetadataDiagFiles = []string{
 	"realcorpora_diag_test.go",
 	"datasetquestions_rank_diag_test.go",
 	"fusedscores_diag_test.go",
+	"wherefails_diag_test.go",
 	"systemonelabels_diag_test.go",
 }
 
