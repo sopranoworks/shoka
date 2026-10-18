@@ -43,6 +43,7 @@ var metadataPaths = []string{"/v1/models", "/v1/models/m", "/api/show", "/api/v0
 var noMetadataDiagFiles = []string{
 	"realcorpora_diag_test.go",
 	"datasetquestions_rank_diag_test.go",
+	"fusedscores_diag_test.go",
 	"systemonelabels_diag_test.go",
 }
 

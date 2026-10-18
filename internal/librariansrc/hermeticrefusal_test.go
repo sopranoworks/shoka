@@ -114,6 +114,7 @@ func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 		{"systemonelabels_diag_test.go", "TestDiagSystemOneLabels"},
 		{"datasetquestions_diag_test.go", "TestDiagGenerateDatasetQuestions"},
 		{"datasetquestions_rank_diag_test.go", "TestDiagRankersOnDatasetQuestions"},
+		{"fusedscores_diag_test.go", "TestDiagFusedScoresOfTheSet"},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
 		require.NoError(t, err)
