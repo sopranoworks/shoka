@@ -74,8 +74,8 @@ type SetCase interface {
 // SetCases is the registry of set cases, separate from Cases.
 func SetCases() map[string]SetCase {
 	return map[string]SetCase{
-		datasetQuestions{}.Name():    datasetQuestions{},
-		whereRetrievalFails{}.Name(): whereRetrievalFails{},
+		datasetQuestions{}.Name():             datasetQuestions{},
+		whereRetrievalFails{}.Name():          whereRetrievalFails{},
 		whereRetrievalFails{six: true}.Name(): whereRetrievalFails{six: true},
 	}
 }
