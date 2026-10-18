@@ -116,6 +116,7 @@ func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 		{"datasetquestions_rank_diag_test.go", "TestDiagRankersOnDatasetQuestions"},
 		{"fusedscores_diag_test.go", "TestDiagFusedScoresOfTheSet"},
 		{"wherefails_gen_diag_test.go", "TestDiagGenerateFailureMaterial"},
+		{"wherefails_diag_test.go", "TestDiagWhereRetrievalFails"},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
 		require.NoError(t, err)
