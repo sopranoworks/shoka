@@ -880,6 +880,8 @@ func TestDiagGenerateFailureMaterial(t *testing.T) {
 			q.LibQuery = v
 			continue
 		}
+		// DERIVED: a hang bound over one librarian run that is stopped at its first search: at most one
+		// chat request, which the configured request ceiling bounds, and the run's own wrapper, so twice that ceiling.
 		actx, acancel := context.WithTimeout(ctx, cfg.RequestTimeout*2)
 		probe := &wfLibrarianProbe{cancel: acancel}
 		_, _ = lib.Ask(actx, librarian.Request{Question: q.Query, Root: "/", IgnorePatterns: []string{".shoka*"}, Corpus: probe})
