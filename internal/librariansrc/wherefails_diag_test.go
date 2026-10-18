@@ -28,6 +28,10 @@ package librariansrc_test
 //	              s1per = the same decision model, one question per candidate (the "noul" layout of
 //	              reports/2026-10-14-two-decision-models.md), s1 = its Choice over all
 //
+// Kind 1x is the same with six notes to a group (its own material file and its own corpus: the dataset-questions
+// corpus plus those notes), so that the latest can be outside the first three places and the recency place has
+// something to act on; its rounds run to six.
+//
 // The text variant of kind 1 already has its date in the passage ("with" is as written, "without"
 // strips the line); the commit variant has none ("without" is as written, "with" prepends the date the
 // note stands for, a line "Date: YYYY-MM-DD", the form the text variant uses).
@@ -57,6 +61,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,7 +300,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 	type dated struct{ key, date string }
 	var datedNotes []dated
 	for _, d := range mat.Docs {
-		if d.Kind == "1-commit" {
+		if strings.HasPrefix(d.Kind, "1") && strings.HasSuffix(d.Kind, "-commit") {
 			body := d.Content
 			if i := strings.Index(body, "\n\n"); i >= 0 {
 				body = body[i+2:]
@@ -393,10 +398,14 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 		if !w.Sync() {
 			t.Fatalf("DIAG FAIL: the WAL did not drain")
 		}
-		for r := 1; r <= 3; r++ {
-			if len(round[r]) == 0 {
-				continue
+		var rounds []int
+		for r := range round {
+			if r > 0 {
+				rounds = append(rounds, r)
 			}
+		}
+		sort.Ints(rounds)
+		for _, r := range rounds {
 			// DERIVED: a commit's time has the resolution of a second; the next round is written
 			// after the second has passed so the rounds differ on the record.
 			time.Sleep(1200 * time.Millisecond)
@@ -498,7 +507,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 					phrases = append(phrases, struct{ name, text string }{"lib", q.Lib})
 				}
 				arms := plain
-				if q.Kind == "1" {
+				if strings.HasPrefix(q.Kind, "1") {
 					arms = kind1
 				}
 				for _, ph := range phrases {
