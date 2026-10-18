@@ -76,6 +76,7 @@ func SetCases() map[string]SetCase {
 	return map[string]SetCase{
 		datasetQuestions{}.Name():    datasetQuestions{},
 		whereRetrievalFails{}.Name(): whereRetrievalFails{},
+		whereRetrievalFails{six: true}.Name(): whereRetrievalFails{six: true},
 	}
 }
 
