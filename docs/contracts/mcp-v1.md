@@ -1316,7 +1316,7 @@ Apply to every tool unless noted:
   when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
-  - `citations` (array of `{path, status, cited?, candidates?, fabricated?}`, `status` ∈
+  - `citations` (array of `{path, status, cited?, candidates?, fabricated?, referenced?}`, `status` ∈
     `admitted | present_not_read | absent | ambiguous | unresolved`) — every document path the answer
     *names*, checked against what retrieval actually admitted. `absent` marks a
     path the answer named that is not in the project; `fabricated` (bool, omitted
@@ -1324,7 +1324,10 @@ Apply to every tool unless noted:
     that path as a source in its own voice. Naming an absent path is ordinary,
     because a document may itself mention a file that moved, was deleted, or
     lives elsewhere, and an answer reproducing that sentence is reporting what it
-    read; only a `fabricated` path is annotated in `answer`. A calling agent that
+    read; `referenced` (bool, omitted when false) marks an `absent` path that
+    occurs, as a token, in the text of a document the run read — a reference the
+    material itself makes, which is never `fabricated` and is not annotated, in
+    whatever voice the answer used it. Only a `fabricated` path is annotated in `answer`. A calling agent that
     branches on "did this answer invent a source" reads `fabricated`, not
     `status`. `path` is the **document** the answer named, not the spelling it
     used: a leading `/` and a `./` are removed and the path is cleaned, so

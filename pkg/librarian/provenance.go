@@ -401,6 +401,50 @@ func (p *Provenance) extensions() map[string]bool {
 	return citationExtensions(paths)
 }
 
+// References reports whether the path-shaped token `name` occurs, as a token, in the text of
+// a document this run put in front of the model.
+//
+// It is the second of the two facts that keep a name from being a fabrication, and it is a
+// different fact from Carried. Carried asks whether the answer REPRODUCED a run of words from
+// a document; this asks whether the MATERIAL contains the name at all. An answer that
+// restates "the instructions were added to README.md" in its own words reproduces nothing and
+// still names a file its source names — the name is a reference the material makes, and the
+// answer was handed it (2026-10-19, `ProductionPath` and `LiveBackend` on README.md).
+//
+// Decided from the read documents' text and from nothing the answer wrote: no word such as
+// "added to" or "see" is consulted. The comparison is of whole tokens, cut by the same
+// scanner and folded by the same fold that found the citation (textfold.PathsIn,
+// textfold.WrittenPath, corpusPath), so `README.md` is not found inside `docs/README.md`
+// and a typographic dash does not hide a name. Tokens are compared as the lookup path, which
+// is what the citation is keyed by.
+func (p *Provenance) References(name string) bool {
+	if p == nil {
+		return false
+	}
+	want := corpusPath(textfold.WrittenPath(name).String())
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, bodies := range p.served {
+		for _, body := range bodies {
+			found := false
+			prose := textfold.PathsIn(body)
+			prose.EachToken(func(lo, hi int) {
+				if found {
+					return
+				}
+				raw := prose.Token(lo, prose.TrimTrailingPunct(lo, hi))
+				if raw != "" && corpusPath(textfold.WrittenPath(raw).String()) == want {
+					found = true
+				}
+			})
+			if found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // reproduces reports whether this piece of an answer was taken from a document the run
 // admitted.
 //

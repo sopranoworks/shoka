@@ -141,6 +141,14 @@ type Citation struct {
 	// read a document whose name ENDS that way is a third fact, it is not this one, and
 	// no object here holds it.
 	Fabricated bool `json:"fabricated,omitempty"`
+	// Referenced reports that the name occurs, as a token, in the text of a document this run
+	// read (Provenance.References), so the answer was handed it. It is a reference the
+	// MATERIAL makes: an absent path that is Referenced is never Fabricated, whatever
+	// voice the answer used for it, and is not annotated in the answer. It is decided from
+	// the read documents' text and from no word of the answer's phrasing.
+	//
+	// Set only for an absent path; omitted when false.
+	Referenced bool `json:"referenced,omitempty"`
 }
 
 // maxCheckedCitations bounds the lookups one answer can trigger. An answer citing more
@@ -460,16 +468,19 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 			}
 		}
 		prov.record(p, cp.occ)
+		// A name the material itself contains is a reference the material makes, not a
+		// source the answer invented: decided from the text of what the run read.
+		referenced := st == CitationAbsent && prov.References(cp.lookup)
 		// Fabricated is decided HERE, beside the status, because here is the only place
 		// that has both the corpus and what the loop served. A rubric asking "did this
 		// answer fabricate a source" reads this; it does not read the status and guess.
 		cites = append(cites, Citation{Path: p, Status: st, Cited: wrote, Candidates: candidates,
-			Fabricated: st == CitationAbsent && claimed})
+			Fabricated: st == CitationAbsent && claimed && !referenced, Referenced: referenced})
 		// Marked at every place the answer wrote it, because the reader has to see the
 		// marker beside the path they are reading — EXCEPT where the answer is
 		// reproducing a document it read, which is not a citation being offered and where
 		// a bracket would falsify a quotation.
-		absentPath[i] = st == CitationAbsent
+		absentPath[i] = st == CitationAbsent && !referenced
 	}
 	marked := markCitations(answer, cited, order, absentPath)
 

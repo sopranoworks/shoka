@@ -354,3 +354,83 @@ func TestCitations_APunctuatingDashDoesNotSwallowTheCitation(t *testing.T) {
 	assert.Equal(t, []string{"reports/2026-07-22-unify-order-id-minting-complete.md"},
 		citedLookups("see "+joined, exts))
 }
+
+// referencedCorpus is the project of the recorded `ProductionPath` / `LiveBackend` failure
+// (2026-10-19): one changelog entry, which says the instructions were added to README.md, and
+// no README.md in the project.
+func referencedCorpus(t *testing.T) (Corpus, *Guard, *Provenance) {
+	t.Helper()
+	root := t.TempDir()
+	const doc = "changelog/2026-07-03-fuigo-install.md"
+	body := "# fuigo installation\n\nOn 2026-07-03 the installation instructions for fuigo were added to README.md, " +
+		"documenting prerequisites, installation steps, and configuration options.\n"
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "changelog"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, doc), []byte(body), 0o644))
+	prov := NewProvenance()
+	prov.Admit(doc, body)
+	return NewFSCorpus(root), NewGuard(root, nil), prov
+}
+
+func citationOf(cites []Citation, path string) (Citation, bool) {
+	for _, c := range cites {
+		if c.Path == path {
+			return c, true
+		}
+	}
+	return Citation{}, false
+}
+
+// TestCitations_ANameTheMaterialContainsIsNotFabricated pins the three cases the rule
+// separates, all decided from the text of what the run read.
+func TestCitations_ANameTheMaterialContainsIsNotFabricated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameTheMaterialContainsIsNotFabricated")()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("the recorded README.md answer: the read document names it, the project holds none", func(t *testing.T) {
+		c, g, prov := referencedCorpus(t)
+		answer := "fuigo's installation was written down on **July 3, 2026**, when it was added to the " +
+			"project's README.md (documenting prerequisites, installation steps, and configuration options).\n\n" +
+			"Source: `changelog/2026-07-03-fuigo-install.md`"
+		marked, cites := verifyCitations(context.Background(), c, g, answer, prov, log)
+		ct, ok := citationOf(cites, "README.md")
+		require.True(t, ok)
+		require.Equal(t, CitationAbsent, ct.Status, "it is still not a document of the project")
+		require.True(t, ct.Referenced, "and the material it was handed names it")
+		require.False(t, ct.Fabricated)
+		require.NotContains(t, marked, CitationMarker(), "a reference the material makes is not annotated")
+	})
+
+	t.Run("a name in a read document and absent from the project, in a different voice", func(t *testing.T) {
+		c, g, prov := referencedCorpus(t)
+		// No word on the page is shared with the document's sentence: the rule is not one
+		// about phrasing.
+		answer := "Consult README.md for the rest. Source: changelog/2026-07-03-fuigo-install.md"
+		_, cites := verifyCitations(context.Background(), c, g, answer, prov, log)
+		ct, _ := citationOf(cites, "README.md")
+		require.True(t, ct.Referenced)
+		require.False(t, ct.Fabricated)
+	})
+
+	t.Run("a name in no read document stays absent and fabricated", func(t *testing.T) {
+		c, g, prov := referencedCorpus(t)
+		answer := "The installation is described in docs/OPERATIONS.md. Source: changelog/2026-07-03-fuigo-install.md"
+		marked, cites := verifyCitations(context.Background(), c, g, answer, prov, log)
+		ct, ok := citationOf(cites, "docs/OPERATIONS.md")
+		require.True(t, ok)
+		require.Equal(t, CitationAbsent, ct.Status)
+		require.False(t, ct.Referenced)
+		require.True(t, ct.Fabricated)
+		require.Contains(t, marked, CitationMarker())
+	})
+
+	t.Run("a token is whole: README.md is not found inside docs/README.md", func(t *testing.T) {
+		root := t.TempDir()
+		body := "see docs/README.md for the layout of the changelog\n"
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "changelog"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "changelog/a.md"), []byte(body), 0o644))
+		prov := NewProvenance()
+		prov.Admit("changelog/a.md", body)
+		require.False(t, prov.References("README.md"))
+		require.True(t, prov.References("docs/README.md"))
+	})
+}
