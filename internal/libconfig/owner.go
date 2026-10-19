@@ -325,7 +325,7 @@ func (jc JudgeConfig) judgeModel() string {
 }
 
 // ResolveJudge is the judge cfg would install. It installs nothing. An absent
-// `librarian.rerank_provider` is `crossencoder` (config.LLMConfig.ResolvedRerankProvider
+// `librarian.rerank_provider` is `systemone` (config.LLMConfig.ResolvedRerankProvider
 // says why not the parent's); an absent or zero `librarian.rerank_in_flight` is that
 // PROVIDER's argued default, llm.DefaultRankInFlight, resolved HERE like the other two
 // roles' counts; the ceiling is `librarian.request_timeout`, the same one the chat role

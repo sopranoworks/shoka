@@ -85,8 +85,9 @@ func gateBenchConfig(t *testing.T) libbench.Config {
 		// was a result about a ranking the deployment does not produce. A deployment
 		// that configures no rerank_url still gets a nil judge, which is then its own
 		// shipped ranking and correct for it.
-		RerankURL:   backend.RerankURL,
-		RerankModel: backend.RerankModel,
+		RerankURL:      backend.RerankURL,
+		RerankModel:    backend.RerankModel,
+		RerankProvider: backend.RerankProvider,
 		// Resolved by livecfg, so a deployment that omits the key is graded at the
 		// 90s the server gives it rather than with no ceiling at all.
 		RequestTimeout: backend.RequestTimeout,

@@ -250,6 +250,7 @@ func TestRedundancySweep(t *testing.T) {
 	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
 	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
 	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+	cfg.RerankProvider = diagRerankProvider()
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
 	diagKey(t)

@@ -364,7 +364,7 @@ func TestRerankDistribution(t *testing.T) {
 	cfg := libbench.Config{
 		Name: "rdist", Provider: "openai", BaseURL: base, Model: synth,
 		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
-		RerankURL: p.srv.URL, RerankModel: model,
+		RerankURL: p.srv.URL, RerankModel: model, RerankProvider: diagRerankProvider(),
 	}
 	for _, c := range libbench.NotFoundCases() {
 		p.begin(c.Name(), c.Answerable())
@@ -621,7 +621,7 @@ func TestRerankAnchor(t *testing.T) {
 	cfg := libbench.Config{
 		Name: "ranchor", Provider: "openai", BaseURL: base, Model: synth,
 		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
-		RerankURL: p.srv.URL, RerankModel: model,
+		RerankURL: p.srv.URL, RerankModel: model, RerankProvider: diagRerankProvider(),
 	}
 	for _, c := range libbench.NotFoundCases() {
 		p.begin(c.Name(), c.Answerable())

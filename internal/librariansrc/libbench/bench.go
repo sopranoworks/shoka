@@ -72,8 +72,8 @@ type Config struct {
 	// llm.RankProviders' four ranking shapes or one of llm.RankChatWires' three chat
 	// shapes, agreed with internal/config's own `librarian.rerank_provider` key
 	// (TestLivecfgAgreesWithTheServersRerankKeys). Empty — the default — resolves to
-	// `crossencoder`, matching config.LLMConfig.ResolvedRerankProvider, so every
-	// existing arm naming only RerankURL/RerankModel is unchanged (open.md item CV).
+	// `systemone`, matching config.LLMConfig.ResolvedRerankProvider (2026-10-19), so an
+	// arm that names a /v1/rerank server says `crossencoder` (open.md item CV).
 	RerankProvider string `yaml:"rerank_provider" json:"rerank_provider,omitempty"`
 	// RerankProject is the ranking service's project, sent for providers that need one
 	// (google). Inert for every other provider, the same as the server's own key.
@@ -1171,7 +1171,7 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 }
 
 // resolvedRerankProvider is the ranking provider a trial's judge is built for: the
-// field's value, or `crossencoder` when it is absent — the same default
+// field's value, or `systemone` when it is absent — the same default
 // config.LLMConfig.ResolvedRerankProvider resolves to on the server, duplicated for the
 // reason internal/config's own copy of the wire names is duplicated: libbench does not
 // import internal/config.
@@ -1179,7 +1179,7 @@ func resolvedRerankProvider(cfg Config) string {
 	if p := strings.TrimSpace(cfg.RerankProvider); p != "" {
 		return p
 	}
-	return llm.RankProviderCrossEncoder
+	return llm.RankProviderSystemOne
 }
 
 // Judge is the ranking judge a trial installs for cfg's reranker, built through the one

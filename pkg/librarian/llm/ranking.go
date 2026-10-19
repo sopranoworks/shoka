@@ -71,8 +71,8 @@ type Ranker interface {
 
 // Ranking provider names accepted by NewRanker. They are the values of
 // `librarian.rerank_provider` (internal/config), where an absent key is
-// RankProviderCrossEncoder — the one provider every deployment that has set
-// `rerank_url` since 2026-08-07 is already running.
+// RankProviderSystemOne (since 2026-10-19; before it, RankProviderCrossEncoder, which a
+// deployment that runs a /v1/rerank server now names).
 const (
 	// RankProviderCrossEncoder is a self-hosted cross-encoder server speaking the
 	// `/v1/rerank` shape (llama.cpp, TEI, vLLM), addressed by `rerank_url`. See

@@ -163,6 +163,11 @@ var testConfigRerankURL = sync.OnceValue(func() string {
 	return configs[0].RerankURL
 })
 
+// diagRerankProvider is the ranking wire the repository's test configuration names for the
+// address diagRerankURL returns. The diagnostics name it from the file rather than leaning
+// on the default: the address is the cross-encoder server's, and the file says so.
+func diagRerankProvider() string { return diagBackendOnce().RerankProvider }
+
 // diagKey supplies the bearer token a diagnostic's SDK client needs.
 //
 // The diagnostics used to STAMP a literal ("ollama", "ablate", "seats", …) over
@@ -261,6 +266,7 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		// generation unbounded, which is not the degrade route — it is no route at all.
 		RerankURL:      backend.RerankURL,
 		RerankModel:    backend.RerankModel,
+		RerankProvider: backend.RerankProvider,
 		RequestTimeout: backend.RequestTimeout,
 	}
 	t.Logf("configured backend: provider=%s model=%s endpoint=%s (from %s)",
@@ -406,6 +412,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 		// one, which is a different measurement rather than a better one.
 		RerankURL:      backend.RerankURL,
 		RerankModel:    backend.RerankModel,
+		RerankProvider: backend.RerankProvider,
 		RequestTimeout: backend.RequestTimeout,
 	}
 	if cfg.RerankURL != "" {

@@ -495,8 +495,9 @@ catalog: {}
 # address. A SHAPE NONE OF THE SEVEN SPEAK CANNOT BE EXPRESSED: there is no name to
 # give and no key to describe it with.
 #
-#   rerank_provider: "crossencoder"
-#                                      # (string) Which wire this judge speaks.
+#   rerank_provider: "systemone"
+#                                      # (string) Which wire this judge speaks. The
+#                                      # decision model, `systemone`, is the default.
 #                                      # RANKING WIRES:
 #                                      #   systemone     a decision model's /v1/systemone
 #                                      #                 shape: the query is the state, the
@@ -528,20 +529,21 @@ catalog: {}
 #                                      #                 smaller, cheaper writer of the
 #                                      #                 same vendor; name a different one
 #                                      #                 and state rerank_model.
-#                                      # ABSENT => crossencoder, not the chat `provider`
-#                                      # above — it is the wire every existing rerank_url
-#                                      # configuration already speaks. Nothing is ever
+#                                      # ABSENT => systemone, not the chat `provider`
+#                                      # above (until 2026-10-19 it was crossencoder: a
+#                                      # deployment running a /v1/rerank server now writes
+#                                      # `rerank_provider: "crossencoder"`). Nothing is ever
 #                                      # inferred: a deployment with a chat model and an
 #                                      # embedder does not thereby acquire a judge.
 #                                      # A ranking name outside the four is NOT refused at
 #                                      # load: the file is valid and the judge is a
 #                                      # recorded failure, because the refusal belongs to
 #                                      # the layer that cannot serve the shape.
-#   rerank_url: "http://127.0.0.1:8090/v1/rerank"
+#   rerank_url: "http://127.0.0.1:8090/v1/systemone"
 #                                      # (string) Where the request goes.
 #                                      # REQUIRED for a ranking wire: YOU say where the
 #                                      # ranking goes. Set alone, with no rerank_provider,
-#                                      # it IS the crossencoder wire — a THIRD API shape
+#                                      # it IS the systemone wire — a THIRD API shape
 #                                      # that `base_url` above cannot serve, so it needs
 #                                      # its own address even on the same host.
 #                                      # OPTIONAL for a chat wire: absent means that
@@ -564,7 +566,7 @@ catalog: {}
 #                                      # A judge that does not answer degrades to the
 #                                      # unreranked order rather than failing the query,
 #                                      # and the server logs that it did.
-#   rerank_model: "bge-reranker-v2-m3"
+#   rerank_model: "d1-3b"
 #                                      # (string) The model asked for — the ranking
 #                                      # service's, or for a chat wire the model that
 #                                      # WRITES the hypothetical answer.
@@ -576,7 +578,8 @@ catalog: {}
 #                                      #     here and nothing else changes);
 #                                      #   - voyage and cohere, whose services take a
 #                                      #     model in every request and publish none.
-#                                      # MAY BE OMITTED for crossencoder (a single-model
+#                                      # MAY BE OMITTED for systemone (the endpoint decides),
+#                                      # for crossencoder (a single-model
 #                                      # server ranks with what it loaded and may reject a
 #                                      # model it was not built for) and for google (the
 #                                      # Ranking API applies its own current default).
@@ -595,7 +598,20 @@ catalog: {}
 #                                      # Refused for every other. Not a secret, but it
 #                                      # reaches no log or error.
 #
+# HOW THE JUDGE'S VERDICT IS USED. It ADDS to retrieval's order and never replaces it:
+# a candidate the judge places higher than retrieval did gains a bonus of one mean
+# step per place raised, and a candidate the judge places lower loses nothing. The
+# factor is one because that is the largest for which the candidate retrieval put
+# first cannot be passed by a raised one, for any number of candidates (the proof is
+# in pkg/search/rerank.go, byBonus). A judge that refuses or fails leaves retrieval's
+# order as it was.
+#
 # A SERVER OF YOUR OWN — the name is the wire it speaks, not the vendor it came from:
+#
+#   # a decision-model server you run (the default wire):
+#   rerank_provider: "systemone"
+#   rerank_url: "http://decision-box.internal:11434/v1/systemone"
+#   rerank_model: "d1-3b"             # optional: omitted, the endpoint decides
 #
 #   # a ranking server you run (llama.cpp --reranking, TEI, vLLM):
 #   rerank_provider: "crossencoder"
