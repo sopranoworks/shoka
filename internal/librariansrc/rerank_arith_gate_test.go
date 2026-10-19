@@ -124,9 +124,10 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	// one every other row uses, and because a rung that is not met FAILS here and says so.
 	backend := testConfiguredBackend(t, unchecked)
 
-	if strings.TrimSpace(backend.RerankURL) == "" {
+	xenc := testCrossEncoder()
+	if strings.TrimSpace(xenc.URL) == "" {
 		livegate.Unmet(t, fmt.Sprintf(
-			"%s names an empty rerank_url. The key is THERE and unfilled, which is a real "+
+			"%s names an empty cross_encoder rerank_url. The key is THERE and unfilled, which is a real "+
 				"configuration — a nil judge and the fusion's own order, what a deployment "+
 				"configuring no rerank_url ships — and it leaves this gate nothing to ask: its "+
 				"subject is a CONFIGURED cross-encoder's verdicts reaching the order. Fill "+
@@ -136,8 +137,8 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"(reports/2026-08-27-the-address-was-in-a-report.md)",
 			backend.Source, backend.Source), unchecked)
 	}
-	ce := crossEncoderService(t, backend.RerankURL, backend.RerankModel)
-	require.NotNil(t, ce, "a non-empty rerank_url constructs the cross-encoder")
+	ce := crossEncoderService(t, xenc.URL, xenc.Model)
+	require.NotNil(t, ce, "a non-empty cross_encoder rerank_url constructs the cross-encoder")
 
 	// A small store the search retrieves from OFFLINE — the judge is this gate's
 	// only live surface. Six documents on one subject; which the retrieval favours

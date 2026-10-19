@@ -78,6 +78,12 @@ type Config struct {
 	// RerankProject is the ranking service's project, sent for providers that need one
 	// (google). Inert for every other provider, the same as the server's own key.
 	RerankProject string `yaml:"rerank_project" json:"rerank_project,omitempty"`
+	// CrossEncoder is the ranker the CROSS-ENCODER rows and diagnostics ask — the ones whose
+	// subject is a /v1/rerank server — beside the entry's own rerank_* keys, which name the
+	// ranker the product ships and which every other row ranks with (2026-10-19). It is the
+	// same three keys in the product's own spelling, not a second way of configuring a
+	// backend; empty is a deployment that has no cross-encoder to ask.
+	CrossEncoder Ranker `yaml:"cross_encoder" json:"cross_encoder,omitempty"`
 	// RequestTimeout is the CEILING on one model round-trip, the same one the server
 	// applies from librarian.request_timeout. Zero — the default — is no ceiling,
 	// which is what an offline or sweep trial wants and what every trial had until
@@ -1168,6 +1174,21 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 		case <-time.After(time.Until(deadline)):
 		}
 	}
+}
+
+// Ranker is a ranking provider's three keys in the product's spelling
+// (librarian.rerank_provider, rerank_url, rerank_model).
+type Ranker struct {
+	Provider string `yaml:"rerank_provider" json:"rerank_provider,omitempty"`
+	URL      string `yaml:"rerank_url" json:"rerank_url,omitempty"`
+	Model    string `yaml:"rerank_model" json:"rerank_model,omitempty"`
+}
+
+// Config returns c with its rerank_* keys replaced by the ranker's: the trial a
+// cross-encoder row asks.
+func (r Ranker) Config(c Config) Config {
+	c.RerankProvider, c.RerankURL, c.RerankModel = r.Provider, r.URL, r.Model
+	return c
 }
 
 // resolvedRerankProvider is the ranking provider a trial's judge is built for: the

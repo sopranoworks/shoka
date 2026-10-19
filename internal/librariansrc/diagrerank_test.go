@@ -15,8 +15,15 @@ package librariansrc_test
 // can look up.
 
 import (
-	"github.com/sopranoworks/shoka/pkg/testspan"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestTheDiagnosticsRerankAddressHasOneHome pins that the configuration supplies it, so a
@@ -36,5 +43,41 @@ func TestTheDiagnosticsRerankAddressHasOneHome(t *testing.T) {
 	t.Setenv("SHOKA_TEST_RERANK_OVERRIDE", override)
 	if got := slotEnv("SHOKA_TEST_RERANK_OVERRIDE", diagRerankURL()); got != override {
 		t.Errorf("the environment override no longer wins: got %q, want %q", got, override)
+	}
+}
+
+// TestTheShippedRankerIsTheDecisionModelDecisionYamlNames pins the test configuration's two
+// rankers (2026-10-19): the entry's own rerank_* keys are the product's default ranker, the
+// decision model, at the address and model testdata/decision.yaml names (one home for them,
+// stated twice and held equal), and the cross_encoder block is the /v1/rerank server the
+// cross-encoder rows and diagnostics ask. Every row that ranks without being about the
+// cross-encoder therefore ranks with what the product ships.
+func TestTheShippedRankerIsTheDecisionModelDecisionYamlNames(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheShippedRankerIsTheDecisionModelDecisionYamlNames")()
+	configs, err := libbench.LoadConfigs(testBackendConfigPath)
+	if err != nil || len(configs) != 1 {
+		t.Fatalf("test configuration: %v (%d configs)", err, len(configs))
+	}
+	c := configs[0]
+	raw, rerr := os.ReadFile(filepath.Join("testdata", "decision.yaml"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var d struct {
+		URL   string `yaml:"url"`
+		Model string `yaml:"model"`
+	}
+	if uerr := yaml.Unmarshal(raw, &d); uerr != nil {
+		t.Fatal(uerr)
+	}
+	if c.RerankProvider != "systemone" || c.RerankURL != d.URL || c.RerankModel != d.Model {
+		t.Errorf("the entry's ranker = (%q, %q, %q), want (systemone, %q, %q) - decision.yaml's",
+			c.RerankProvider, c.RerankURL, c.RerankModel, d.URL, d.Model)
+	}
+	if c.CrossEncoder.Provider != "crossencoder" || !strings.HasSuffix(c.CrossEncoder.URL, "/v1/rerank") {
+		t.Errorf("the cross_encoder block = %+v, want the crossencoder wire at a /v1/rerank address", c.CrossEncoder)
+	}
+	if diagRerankURL() != c.CrossEncoder.URL || diagRerankProvider() != c.CrossEncoder.Provider {
+		t.Errorf("the /v1/rerank diagnostics must ask the cross_encoder block, not the shipped ranker")
 	}
 }

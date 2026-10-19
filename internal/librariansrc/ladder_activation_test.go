@@ -298,14 +298,15 @@ func TestEveryLadderRowEnforcesWhatItDeclaresItNeeds(t *testing.T) {
 	// The Go field each configuration key is read through, so the check accepts either
 	// spelling. Both are the same fact; which one a file writes is the file's business.
 	field := map[string]string{
-		"provider":        "Provider",
-		"base_url":        "BaseURL",
-		"model":           "Model",
-		"embed_model":     "EmbedModel",
-		"rerank_url":      "RerankURL",
-		"rerank_model":    "RerankModel",
-		"rerank_provider": "RerankProvider",
-		"rerank_project":  "RerankProject",
+		"provider":          "Provider",
+		"base_url":          "BaseURL",
+		"model":             "Model",
+		"embed_model":       "EmbedModel",
+		"rerank_url":        "RerankURL",
+		"rerank_model":      "RerankModel",
+		"rerank_provider":   "RerankProvider",
+		"rerank_project":    "RerankProject",
+		"cross_encoder_url": "CrossEncoder",
 	}
 	for _, r := range l.Rows {
 		enforcement := readRepoFile(t, r.File) + "\n" + readRepoFile(t, r.Package+"/testconfig_test.go")
@@ -425,11 +426,12 @@ func TestTheActivationIsDecidedByTheConfiguration(t *testing.T) {
 	l := loadLadderRegistry(t)
 
 	full := libbench.Config{
-		Provider:   "provider-under-test",
-		BaseURL:    "http://endpoint.invalid/v1",
-		Model:      "chat-model-under-test",
-		EmbedModel: "embed-model-under-test",
-		RerankURL:  "http://endpoint.invalid/v1/rerank",
+		Provider:     "provider-under-test",
+		BaseURL:      "http://endpoint.invalid/v1",
+		Model:        "chat-model-under-test",
+		EmbedModel:   "embed-model-under-test",
+		RerankURL:    "http://endpoint.invalid/v1/systemone",
+		CrossEncoder: libbench.Ranker{URL: "http://endpoint.invalid/v1/rerank"},
 	}
 	for _, r := range l.Rows {
 		a := libbench.Activates(full, r)
@@ -451,6 +453,8 @@ func TestTheActivationIsDecidedByTheConfiguration(t *testing.T) {
 				thin.EmbedModel = ""
 			case "rerank_url":
 				thin.RerankURL = ""
+			case "cross_encoder_url":
+				thin.CrossEncoder.URL = ""
 			case "rerank_model":
 				thin.RerankModel = ""
 			case "rerank_provider":
