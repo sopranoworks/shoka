@@ -116,7 +116,7 @@ func LoadLadder(path string) (LadderFile, error) {
 // the set [ConfigValue] can read. A `needs:` entry outside it is malformed rather than
 // quietly unsatisfiable.
 func LadderNeedKeys() []string {
-	return []string{"provider", "base_url", "model", "embed_model", "rerank_url", "rerank_model"}
+	return []string{"provider", "base_url", "model", "embed_model", "rerank_url", "rerank_model", "cross_encoder_url"}
 }
 
 // ConfigValue reads one configuration key off an arm, by the name the YAML uses.
