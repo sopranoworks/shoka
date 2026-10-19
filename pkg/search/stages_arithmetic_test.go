@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -294,12 +296,12 @@ func TestRRF_EveryFusedScoreIsTheReciprocalRankSumOfTheHalves(t *testing.T) {
 //
 //   - the judge is shown the pool — the first additions(limit) candidates of the
 //     receiver — and nothing past it; a candidate beyond the pool is NEVER scored;
-//   - the top 5 of the pool by the judge's scores, descending, stably (equal
-//     scores keep the receiver's order), are promoted to the front in that order —
-//     5 is the promotion width the stage fixes (rerankPicks), written here as the
-//     definition so a drift in the stage's constant is reported;
-//   - every other candidate — scored but unpromoted, and unscored beyond the pool
-//     alike — keeps its place relative to the rest: the receiver's own order.
+//   - the pool is reordered by retrieval's order plus a bonus of one mean step (s) for each
+//     place the judge raised a candidate, ties to the lower fused place; a candidate the
+//     judge placed lower gains and loses nothing;
+//   - every candidate past the pool keeps the receiver's order, after the pool.
+//
+// The rule is recomputed here in exact rationals, by a different route from the stage's.
 func TestRerank_TheOrderOutIsTheScoresOrderOverThePoolItWasGiven(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerank_TheOrderOutIsTheScoresOrderOverThePoolItWasGiven")()
 	const limit = 7
@@ -314,37 +316,49 @@ func TestRerank_TheOrderOutIsTheScoresOrderOverThePoolItWasGiven(t *testing.T) {
 	require.Equal(t, 0, res.Degraded)
 	require.Len(t, j.gotPass, limit, "the pool is what the answer can hold; h.md and i.md were never scored")
 
-	// The rule, recomputed independently: rank pool indices by score descending,
-	// stable; promote the first 5; everything else in receiver order.
-	type is struct {
-		i int
-		s float64
-	}
-	ranked := make([]is, limit)
-	for i := range ranked {
-		ranked[i] = is{i, j.scores[i]}
-	}
-	for i := 1; i < len(ranked); i++ { // insertion sort, stable, descending
-		for k := i; k > 0 && ranked[k].s > ranked[k-1].s; k-- {
-			ranked[k], ranked[k-1] = ranked[k-1], ranked[k]
-		}
-	}
-	promoted := map[string]bool{}
-	want := make([]string, 0, len(keys))
-	for _, r := range ranked[:5] {
-		promoted[keys[r.i]] = true
-		want = append(want, keys[r.i])
-	}
-	for _, k := range keys {
-		if !promoted[k] {
-			want = append(want, k)
-		}
-	}
-	require.Equal(t, want, out.Keys(),
-		"every position: the 5 promoted in the judge's score order (stable on the tie), then b.md and c.md — scored, "+
-			"unpromoted — and h.md, i.md — never scored — all in the receiver's order")
+	// The rule, recomputed independently with exact fractions: A(p)=1/(rrfK+p+1),
+	// s=(A(0)-A(P-1))/(P-1), score=A(f)+s*max(0,f-r).
+	want := bonusOracle(j.scores, keys[:limit])
+	want = append(want, keys[limit:]...)
+	require.Equal(t, want, out.Keys(), "every position, and h.md, i.md — never scored — after the pool in the receiver's order")
 
-	// Spelled out once, so the shape this fixture pins is visible in the failure:
-	// f(7) d(6) then the 4.0 tie broken by receiver order b before e, then g(3).
-	require.Equal(t, []string{"f.md", "d.md", "b.md", "e.md", "g.md", "a.md", "c.md", "h.md", "i.md"}, out.Keys())
+	// Spelled out once, so the shape this fixture pins is visible in the failure: the
+	// judge's first, f.md, is raised five places but cannot pass a.md.
+	require.Equal(t, []string{"a.md", "f.md", "b.md", "d.md", "c.md", "e.md", "g.md", "h.md", "i.md"}, out.Keys())
+}
+
+// bonusOracle is the stage's rule in exact fractions, for a pool whose judge scored every
+// candidate: rank by score descending, stable; score each as A(f)+s*max(0,f-r); order by
+// score descending, ties to the lower fused place.
+func bonusOracle(values []float64, keys []string) []string {
+	p := len(keys)
+	a := func(x int) *big.Rat { return big.NewRat(1, int64(60+x+1)) } // 60 on purpose: the literal, not the stage's constant
+	s := new(big.Rat).Quo(new(big.Rat).Sub(a(0), a(p-1)), big.NewRat(int64(p-1), 1))
+	place := make([]int, p)
+	for i := range place {
+		r := 0
+		for k := range values {
+			if values[k] > values[i] || (values[k] == values[i] && k < i) {
+				r++
+			}
+		}
+		place[i] = r
+	}
+	score := make([]*big.Rat, p)
+	for f := 0; f < p; f++ {
+		score[f] = a(f)
+		if d := f - place[f]; d > 0 {
+			score[f].Add(score[f], new(big.Rat).Mul(s, big.NewRat(int64(d), 1)))
+		}
+	}
+	idx := make([]int, p)
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(x, y int) bool { return score[idx[x]].Cmp(score[idx[y]]) > 0 })
+	out := make([]string, p)
+	for i, f := range idx {
+		out[i] = keys[f]
+	}
+	return out
 }
