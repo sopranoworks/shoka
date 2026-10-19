@@ -23,6 +23,7 @@ package librariansrc_test
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 	"testing"
@@ -109,7 +110,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder")()
 	const unchecked = "that the deployment's configured cross-encoder's verdicts reach a search's " +
 		"order unmangled — the order out of the door being the endpoint's own scores' order " +
-		"under the stage's rule (top rerankPicks promoted descending, the rest in retrieval order)"
+		"under the stage's rule (retrieval's order plus a bonus for each place the judge raised a candidate)"
 
 	// The REPOSITORY'S test configuration, through the same reader and the same rungs rows
 	// 1-6 walk (testconfig_test.go). It was `livecfg.Resolve()` until 2026-08-28, which reads
@@ -219,8 +220,10 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	t.Logf("order after the judge: %v", got)
 }
 
-// expectedJudgedOrder is the stage's rule, written once: the top rerankPicks by score,
-// descending and stable, then the rest in the pre-judge order.
+// expectedJudgedOrder is the stage's rule, written once: retrieval's order plus a bonus of
+// one mean step for each place the judge raised a candidate (pkg/search, byBonus), ties to
+// the lower fused place. The pool is the candidates the judge was given; what is past it
+// follows in the pre-judge order.
 //
 // It is a function rather than an inline computation in the live gate because the moved
 // gate beside it (rerank_arith_movedgate_test.go) asserts the same arithmetic with a
@@ -230,27 +233,40 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 // anything about what a judge should say, only about what the stage does with what it
 // said.
 func expectedJudgedOrder(pre []string, scores []float64) []string {
-	idx := make([]int, len(scores))
+	p := len(scores)
+	if p > len(pre) {
+		p = len(pre)
+	}
+	if p < 2 {
+		return append([]string{}, pre...)
+	}
+	// Exact fractions, 60 written as the literal on purpose: A(x)=1/(60+x+1), s the mean
+	// step over the pool, score=A(f)+s*max(0,f-r), ties to the lower fused place.
+	a := func(x int) *big.Rat { return big.NewRat(1, int64(60+x+1)) }
+	s := new(big.Rat).Quo(new(big.Rat).Sub(a(0), a(p-1)), big.NewRat(int64(p-1), 1))
+	score := make([]*big.Rat, p)
+	for f := 0; f < p; f++ {
+		r := 0
+		for k := 0; k < p; k++ {
+			if scores[k] > scores[f] || (scores[k] == scores[f] && k < f) {
+				r++
+			}
+		}
+		score[f] = a(f)
+		if d := f - r; d > 0 {
+			score[f].Add(score[f], new(big.Rat).Mul(s, big.NewRat(int64(d), 1)))
+		}
+	}
+	idx := make([]int, p)
 	for i := range idx {
 		idx[i] = i
 	}
-	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
-	picks := 5
-	if picks > len(idx) {
-		picks = len(idx)
-	}
-	promoted := map[string]bool{}
+	sort.SliceStable(idx, func(x, y int) bool { return score[idx[x]].Cmp(score[idx[y]]) > 0 })
 	want := make([]string, 0, len(pre))
-	for _, i := range idx[:picks] {
-		promoted[pre[i]] = true
+	for _, i := range idx {
 		want = append(want, pre[i])
 	}
-	for _, p := range pre {
-		if !promoted[p] {
-			want = append(want, p)
-		}
-	}
-	return want
+	return append(want, pre[p:]...)
 }
 
 func matchPaths(ms []storage.SearchMatch) []string {
