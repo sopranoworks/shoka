@@ -96,7 +96,7 @@
 #   TestTemporalScaleRequiresALift        (via runTemporalGate; a diagnostic, not a gate)
 #
 # Empty, each of those ranks by the fusion alone. Filled, each of them installs the
-# cross-encoder as the judge of the ranking itself, and its quality figures become figures
+# configured ranker as the judge of the ranking itself, and its quality figures become figures
 # about a DIFFERENT ranking - not a better-measured one. A result taken before and a result
 # taken after are not comparable, and neither is wrong.
 #
@@ -121,6 +121,9 @@
 #                 process on its own port; all three surfaces answer on one.
 #   rerank_model  `bge-reranker-v2-m3`.
 #
+# In `configs:` below, the entry's own rerank_* keys name the decision model (`d1-3b` at
+# `/v1/systemone`); the two rerank values above are those of its `cross_encoder:` block.
+#
 # This backend NAMES its rerank model, and a named
 # model is sent. `calibration.yaml`'s reranker role still records the identity as
 # unverifiable-from-configuration; that entry is about what a tuned test could compare and is
@@ -138,10 +141,18 @@ configs:
     # It names its model,
     # so a model is sent.
     #
-    # `rerank_provider: crossencoder` is named because an absent provider is
-    # `systemone`: this address IS a /v1/rerank server and the model is a
-    # cross-encoder, and TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder's subject is
-    # that judge. It is named for a reason; it is not the default's.
-    rerank_provider: "crossencoder"
-    rerank_url: "http://127.0.0.1:11434/v1/rerank"
-    rerank_model: "bge-reranker-v2-m3"
+    # The entry's own rerank_* keys name the ranker the PRODUCT SHIPS: the decision model,
+    # systemone, which every row that ranks reads - ProductionPath, LiveBackend,
+    # TemporalSameDay and the rest. The address and the model are the ones
+    # testdata/decision.yaml names (TestTheShippedRankerIsTheDecisionModelDecisionYamlNames).
+    rerank_provider: "systemone"
+    rerank_url: "http://127.0.0.1:11434/v1/systemone"
+    rerank_model: "d1-3b"
+    # The CROSS-ENCODER rows and the diagnostics that speak /v1/rerank
+    # (TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder, the rerank_* diagnostics) ask
+    # this ranker instead, in the same three keys: their subject IS a /v1/rerank server, so
+    # it is named for a reason and not because it was once the default.
+    cross_encoder:
+      rerank_provider: "crossencoder"
+      rerank_url: "http://127.0.0.1:11434/v1/rerank"
+      rerank_model: "bge-reranker-v2-m3"

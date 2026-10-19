@@ -137,6 +137,8 @@ func ConfigValue(c Config, key string) (string, bool) {
 		return c.RerankURL, true
 	case "rerank_provider":
 		return c.RerankProvider, true
+	case "cross_encoder_url":
+		return c.CrossEncoder.URL, true
 	case "rerank_project":
 		return c.RerankProject, true
 	}
