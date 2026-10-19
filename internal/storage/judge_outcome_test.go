@@ -17,7 +17,7 @@ import (
 
 // What a gate can — and cannot — establish about the ranking judge from the door.
 //
-// It CAN establish the judge's effect on the ORDER, and TestTheJudgesChoiceOpensTheAnswer
+// It CAN establish the judge's effect on the ORDER, and TestTheJudgesChoiceIsRaisedBehindPlaceOne
 // (rows_pins_test.go) already does: a document the retrieval puts last and the judge scores
 // highest opens the answer. Nothing new was needed for that and nothing new was added.
 //
@@ -167,8 +167,9 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 		require.Equal(t, "1", lines[0].Attrs["calls"])
 
 		rows, unjudged := pinRows(res), pinRows(noJudge)
-		require.Equal(t, unjudged[len(unjudged)-1], rows[0],
-			"the judge's verdict is the order, so the gate needs nothing beyond the rows to see it")
+		require.Equal(t, unjudged[0], rows[0], "retrieval's first stays first: the judge adds, it does not replace")
+		require.Equal(t, unjudged[len(unjudged)-1], rows[1],
+			"the judge's verdict is in the order, so the gate needs nothing beyond the rows to see it")
 		require.False(t, res.Degraded)
 	})
 

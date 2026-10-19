@@ -82,7 +82,8 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 // order, that an empty rerank_url installs no judge, and that a refusal keeps the caller's
 // order. All three are kept — and the case the directive asks for is added, which a
 // reversal cannot make: a document the RETRIEVAL puts last and the judge scores highest
-// opens the answer. See TestTheJudgesChoiceOpensTheAnswer in rows_pins_test.go.
+// is raised to just behind place one (it opened the answer until 2026-10-19). See
+// TestTheJudgesChoiceIsRaisedBehindPlaceOne in rows_pins_test.go.
 
 // judgeFunc adapts a function to search.Passages — the ranking SERVICE's seam, a query
 // and passages in and a score per passage out.

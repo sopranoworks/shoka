@@ -329,14 +329,19 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 // §1c — reranking
 // ---------------------------------------------------------------------------
 
-// TestTheJudgesChoiceOpensTheAnswer is §1c, and it replaces
+// TestTheJudgesChoiceIsRaisedBehindPlaceOne (was TestTheJudgesChoiceOpensTheAnswer) is §1c, and it replaces
 // TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage.
 //
 // The one it replaces was already at R, and this keeps everything it asserted — absent by
 // default, the empty rerank_url installing no judge, a refusal keeping the caller's order.
 // What it adds is the case the directive names: the judge's own pick, taken from the
-// BOTTOM of the retrieval order, opening the answer. A reversal (which is what the old pin
-// used) is satisfied by any stage that permutes; a promotion from last to first is not.
+// BOTTOM of the retrieval order, moving. A reversal (which is what the old pin used) is
+// satisfied by any stage that permutes; a raise from last to second is not.
+//
+// CHANGED 2026-10-19 (directives/2026-10-19-decision-model-to-main.md): the stage no longer
+// replaces retrieval's order, it adds a bonus for each place the judge raised a candidate,
+// and the bonus cannot carry a candidate past place one (pkg/search, byBonus). The pick
+// therefore lands SECOND and retrieval's first stays first; it used to open the answer.
 //
 // BREAK AND RESTORE (2026-08-22 §1c): with the rerank stage dropped from Q.ToCvec — the
 // fused set returned unjudged, which is what shipped before the seam had a caller —
@@ -345,8 +350,8 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 //	    Error: Not equal: expected: "d7.md" actual: "d0.md"
 //	    Messages: the judge scored the retrieval's LAST document highest, so the answer
 //	              opens with it
-func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestTheJudgesChoiceOpensTheAnswer")()
+func TestTheJudgesChoiceIsRaisedBehindPlaceOne(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgesChoiceIsRaisedBehindPlaceOne")()
 	const dims, docs = 10, 8
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -377,7 +382,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 		retrieval, "with no judge the rows are the retrieval's own order")
 
 	last := retrieval[len(retrieval)-1]
-	t.Run("the judge's pick opens the answer", func(t *testing.T) {
+	t.Run("the judge's pick is raised to just behind place one", func(t *testing.T) {
 		// A judge that scores one passage — the retrieval's LAST — above everything
 		// else, and is indifferent between the rest.
 		s.SetRerankJudge(search.Sending(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
@@ -388,8 +393,10 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 		judged, jerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
 		require.NoError(t, jerr)
 		rows := pinRows(judged)
-		require.Equal(t, last, rows[0],
-			"the judge scored the retrieval's LAST document highest, so the answer opens with it")
+		require.Equal(t, retrieval[0], rows[0],
+			"the judge adds to retrieval's order and cannot unseat the document retrieval put first")
+		require.Equal(t, last, rows[1],
+			"the judge scored the retrieval's LAST document highest, so it is raised as far as the stage allows")
 		require.ElementsMatch(t, retrieval, rows, "and nothing was dropped to make room")
 	})
 
