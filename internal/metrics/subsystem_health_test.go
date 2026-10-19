@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -47,6 +48,7 @@ func mustContain(t *testing.T, body string, lines ...string) {
 // TestVectorNoEmbedCases_AreDistinguishable is the §4.3 requirement: an operator
 // with ONLY the metrics must be able to tell the three states apart.
 func TestVectorNoEmbedCases_AreDistinguishable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorNoEmbedCases_AreDistinguishable")()
 	t.Run("nothing to embed (running, idle, no errors)", func(t *testing.T) {
 		body := scrape(t, vecSource{configured: true, embedded: 12, sweepRuns: 5})
 		mustContain(t, body,
@@ -81,6 +83,7 @@ func TestVectorNoEmbedCases_AreDistinguishable(t *testing.T) {
 // (not librarian-specific), emits the full enum for each subsystem, and is absent
 // entirely when no health source is wired.
 func TestSubsystemHealth_GeneralFamily(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSubsystemHealth_GeneralFamily")()
 	body := scrape(t, fakeSource{}, fakeSubsystemHealth{kinds: map[string]string{
 		"librarian":  "unreachable",
 		"classifier": "disabled",
@@ -101,6 +104,7 @@ func TestSubsystemHealth_GeneralFamily(t *testing.T) {
 // TestMetrics_NoSecretsInLabels: the exposition must never carry an endpoint, a
 // token, or any other secret — labels are names and enum kinds only.
 func TestMetrics_NoSecretsInLabels(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetrics_NoSecretsInLabels")()
 	body := scrape(t, vecSource{configured: true}, fakeSubsystemHealth{kinds: map[string]string{
 		"librarian": "ready",
 	}})

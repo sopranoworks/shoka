@@ -1,9 +1,23 @@
 package llm
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
+// forbids raising a gate's budget to find out which.
+//
+// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+
 import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"net"
 	"net/http"
@@ -99,7 +113,7 @@ func newRecordingProxyTo(t *testing.T, upstream string) *recordingProxy {
 				req.Header.Add(k, v)
 			}
 		}
-		resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+		resp, err := (&http.Client{Timeout: 30 * time.Second, Transport: testspan.Transport(t, "proxy", nil)}).Do(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, err.Error())
@@ -197,6 +211,7 @@ func (p *connectProxy) contacted() []string {
 func (p *connectProxy) addr() string { return p.ln.Addr().String() }
 
 func TestGemini_Live(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGemini_Live")()
 	if os.Getenv("SHOKA_LIVE_GEMINI") == "" {
 		t.Skip("SHOKA_LIVE_GEMINI unset — needs Gemini credentials, not part of the gate")
 	}
@@ -302,6 +317,7 @@ const geminiRealEntry = `{
 // "models/" prefix, and sameModel compares for equality after lowering and trimming
 // ":latest" only.
 func TestGemini_BlindLadderAgainstTheRealShape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGemini_BlindLadderAgainstTheRealShape")()
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
 			_, _ = io.WriteString(w, `{"models":[`+geminiRealEntry+`]}`)
@@ -318,7 +334,7 @@ func TestGemini_BlindLadderAgainstTheRealShape(t *testing.T) {
 	} {
 		t.Run(tc.configured, func(t *testing.T) {
 			s := newSwapServer(t, serve)
-			got := readWindowFrom(context.Background(), &http.Client{Timeout: 5 * time.Second},
+			got := readWindowFrom(context.Background(), &http.Client{Timeout: 5 * time.Second, Transport: testspan.Transport(t, "window", nil)},
 				s.srv.URL+"/v1beta/models", tc.configured)
 			t.Logf("  configured %q -> window %d", tc.configured, got)
 			if got != tc.want {

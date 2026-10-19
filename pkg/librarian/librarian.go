@@ -13,6 +13,18 @@
 // pkg/librarian imports no internal/storage, internal/config, internal/ui, and
 // no go-git (the dependency-free IgnoreMatcher keeps the archlint boundary
 // green).
+//
+// # A bare package run reaches a real backend (open.md item AM)
+//
+// TestAsk_ConfiguredBackendEndToEnd (librarian_configured_backend_test.go) and
+// TestAsk_ConfiguredBackendWireCapture (librarian_wirecapture_test.go) carry no `-run`
+// guard of their own: `go test -C pkg ./...` and `go test -C pkg ./pkg/librarian` both
+// activate them, and both dial the backend internal/librariansrc/testdata/embedder.yaml
+// names — never SHOKA_CONFIG, never a deployment's own configuration. A session working
+// under a no-contact directive must scope with `-run` or skip this package; there is no
+// package-level guard that does it for you. manifest/never.md's *Test invocation* states
+// which invocations reach a backend generally; this says it where a session actually
+// reads it before typing the command.
 package librarian
 
 import (
@@ -22,6 +34,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -99,9 +112,20 @@ type Result struct {
 	Calls     []ToolCall
 	Trace     Trace // structural facts about how the answer was produced
 
+	// Provenance is where the answer came from: the documents the loop put in front of
+	// the model, what each of them served, every path retrieval surfaced, and where each
+	// cited path stands in the answer (see provenance.go). It is built AS the loop
+	// serves, by the one thing that is there when each of those becomes true, and it is
+	// passed — no consumer assembles its own.
+	//
+	// It is not the same fact as Citations and does not overlap it: this is what the
+	// LOOP served, those are what the ANSWER claims, and the second is decided against
+	// the first.
+	Provenance *Provenance
+
 	// Citations is every path written INTO the answer text, with what checking it
 	// against the corpus established (see citations.go). It is a different thing from
-	// the documents the run read: those are in Calls and are true by construction,
+	// the documents the run read — those are Provenance's, and are true by construction —
 	// whereas these are the model's claims about what it is quoting, and 4 of 49 of
 	// them were measured to name documents that do not exist.
 	//
@@ -127,13 +151,19 @@ type Trace struct {
 	BudgetChars   int          // the admissible bound for retrieved material
 	BudgetTokens  int          // the window the bound was derived from
 	BudgetSource  BudgetSource // configured | table | probed | fallback
-	AdmittedChars int          // retrieved material actually admitted
+	AdmittedChars int          // the budget's own count: retrieved material PLUS per-tool-result scaffolding overhead — a size, not a count of retrieved material alone
 	Strategy      Strategy     // direct | tightened | reduced | refused
 
-	// SearchExhausted reports that the loop stopped because its searches stopped
-	// converging on anything, and Answer is therefore the honest statement of what
-	// was searched and not found rather than a synthesis. It is a SUCCESSFUL outcome
-	// — err is nil — and callers that need to tell the two apart branch on this.
+	// SearchExhausted reports that retrieval ran, converged with nothing admitted, and
+	// Answer is therefore Shoka's statement of what was searched rather than a
+	// synthesis. It is a SUCCESSFUL outcome — err is nil — and callers that need to
+	// tell the two apart branch on this.
+	//
+	// It used to mean "the searches stopped converging on anything", decided by a
+	// predicate over lexical coverage. That predicate was deleted on 2026-09-09
+	// (notfound.go): it read the query the model issued rather than the question the
+	// reader asked, and declined a corpus about its own subject. What sets this now is
+	// the loop having been given nothing to read.
 	SearchExhausted bool
 
 	// RetrievalConverged reports that the loop stopped because searching had stopped
@@ -141,14 +171,6 @@ type Trace struct {
 	// a successful outcome and is NOT SearchExhausted's opposite-signed twin: that one
 	// says nothing was found, this one says everything findable already had been.
 	RetrievalConverged bool
-
-	// RerankCalls / RerankDegraded make a configured-but-silent reranker
-	// distinguishable from an absent one. A degrade is invisible from the outside —
-	// the query still succeeds, with the ranking it already had — so if it is not in
-	// the trace it is nowhere.
-	RerankCalls    int  // rerank attempts made (cache hits excluded)
-	RerankDegraded int  // of those, attempts that fell back to the retrieval order
-	RerankCrossEnc bool // the judge was a cross-encoder rather than the chat model
 
 	// What the transcript held, and what it was spared. A Strategy of `refused`
 	// reporting far more documents than DistinctDocs means the budget went on
@@ -159,13 +181,45 @@ type Trace struct {
 	RedundantAdmissions int // admissions suppressed as already held
 	SuppressedChars     int // characters not re-sent (counted where the size was known)
 
-	// Coverage is the per-search lexical coverage and CoverageRun the longest run of
-	// consecutive uncovered searches — the statistic SearchExhausted is decided by.
-	// They are surfaced for the same reason as every other field here: facts the loop
-	// already logs, exposed so a caller reads them structurally instead of scraping
-	// slog, and so the run length can be re-judged against a real distribution.
-	Coverage    []SearchCoverage
-	CoverageRun int
+	// NoRetrieval reports that Searches is zero: the loop never issued a search, so
+	// whatever Answer holds was not built from anything the corpus supplied. It is the
+	// fact a caller needs to tell "this answer cited nothing because it read nothing"
+	// apart from "this answer cited nothing and that is fine" — Citations being nil
+	// is the same value in both states (open.md item EM).
+	NoRetrieval bool
+
+	// Coverage is the per-search lexical coverage, in order. It is OBSERVATION and
+	// nothing else: no field here is decided by it, and no branch in either module
+	// reads it. It is surfaced for the same reason as every other field here — a fact
+	// the loop already logs, exposed so a caller reads it structurally instead of
+	// scraping slog.
+	//
+	// CoverageUncovered went with the predicate on 2026-09-09. It counted the measured
+	// searches a deleted rule called uncovered, and a field naming a deleted concept is
+	// a second answer to a question nothing asks; see coverage.go.
+	Coverage []SearchCoverage
+
+	// Unindexed is how many of the project's documents the MEANING half of this
+	// answer's searches did not hold — the corpus this answer was synthesised over was
+	// short by this many, as of the index build that last finished.
+	//
+	// It is the fact `search_files` reports as `unindexed`
+	// (docs/contracts/mcp-v1.md, clause-search-unindexed), carried the last boundary
+	// out: a reader of THIS tool never sees the rows, so they cannot notice an absence
+	// for themselves, and until 2026-09-03 nothing told them. It is read from the
+	// corpus (IndexShortfall), never derived here.
+	//
+	// **It does not weigh on SearchExhausted, deliberately.** That is no longer a
+	// verdict about a corpus at all — it says retrieval was given nothing to read — so
+	// there is nothing for a shortfall to weaken. What a shortfall weakens is the
+	// SYNTHESIS: the meaning retrieval that chose what the model read chose from fewer
+	// documents than the project has. So it is reported beside the outcome and never
+	// folded into it, on exactly the terms `unindexed` is reported beside `degraded`
+	// rather than inside it.
+	//
+	// Zero says nothing — see IndexShortfall for why "whole" and "unmeasurable" are not
+	// distinguished here.
+	Unindexed int
 
 	ReduceDepth     int      // summarisation passes performed
 	DroppedDocs     []string // paths admitted as a marker only
@@ -205,7 +259,6 @@ type Librarian struct {
 	mu           sync.RWMutex
 	client       llm.Client
 	maxSteps     int
-	classifier   Classifier // nil when not configured
 	log          *slog.Logger
 	systemSuffix string
 
@@ -236,48 +289,22 @@ type Librarian struct {
 	// at the window reaches it wrongly. What Shoka can know blind is only that it
 	// asked and was not answered, and that asking with less worked.
 	capped int
-	// rerankOn enables the search reranker. The zero value is therefore OFF, and
-	// that is a measured decision, not caution.
-	//
-	// Reranking does what it was built to do: it moves the answering document into
-	// the three auto-read slots on 6 of 13 measured phrasings against 3 for ranking
-	// alone. But measured end to end it also REGRESSES SYNTHESIS. On the
-	// temporal-same-day gate case, with the corrective document read in every run
-	// either way, the answer was correct 3 of 3 with the reranker off and 0 of 3
-	// with it on — two of those three came back empty. Retrieval improved and the
-	// answer got worse. A librarian that finds the right document and then says
-	// nothing is worse than one that finds it and answers.
-	//
-	// It also costs 2.5-5.5x the wall time of a question (measured: 1m18s becomes
-	// 3m13s-7m27s), and it demotes: two of thirteen phrasings whose answer ranking
-	// had already placed in the top three came back outside it, on both models
-	// tested.
-	//
-	// So it ships, complete and tested, and OFF — available to an operator who
-	// wants the recall and can absorb the cost, and not imposed on one who does not.
-	// The mechanism behind the synthesis regression is not yet understood and is a
-	// follow-up; until it is, ON is not a defensible default.
-	rerankOn bool
-
-	// crossEncoder, when non-nil, is the rerank endpoint the operator configured. It
-	// is a THIRD API shape — neither chat nor embeddings — so it is its own client
-	// with its own address, and its zero value is the whole of "not configured":
-	// with none set, nothing about this librarian differs from before it existed.
-	//
-	// Setting one turns reranking ON for this librarian, because configuring a rerank
-	// endpoint is the act of asking for reranking; there is no second flag to keep in
-	// agreement with the first.
-	crossEncoder CrossEncoder
-
-	// notFoundOff disables the search-exhaustion detector. The zero value is
-	// therefore ON, which is the intended state — the detector is what stops an
-	// unanswerable question costing three attempts.
+	// notFoundOff disables the not-found outcome. The zero value is therefore ON,
+	// which is the intended state — it is what stops an unanswerable question costing
+	// three attempts.
 	//
 	// The switch exists so the FAIL-OPEN path is real rather than notional: with it
-	// set, no tracker is created, Trace.SearchExhausted is never true, the loop never
-	// stops early, and the budget retry behaves exactly as 796f107 left it. Retrying
+	// set, Trace.SearchExhausted is never true, the loop never stops on an empty
+	// retrieval, and the budget retry behaves exactly as 796f107 left it. Retrying
 	// needlessly is the old behaviour; suppressing a retry that would have worked
 	// would be a regression, so the failure direction is chosen deliberately.
+	//
+	// What it disables changed on 2026-09-09 and what it promises did not. There is no
+	// tracker to withhold any more; the off path simply does not take the converged
+	// arm where nothing was admitted, so the loop carries on searching and runs its
+	// steps out. It never routes an empty transcript into a forced final — that is the
+	// failure the arm exists to prevent, and disabling the statement must not turn it
+	// back on.
 	notFoundOff bool
 }
 
@@ -499,18 +526,6 @@ func (l *Librarian) currentWindow() windowSpec {
 	return spec
 }
 
-// WithClassifier returns the Librarian with the given classifier attached.
-// Pass nil to leave the classifier unconfigured.
-func (l *Librarian) WithClassifier(c Classifier) *Librarian {
-	l.classifier = c
-	return l
-}
-
-// Classifier returns the attached classifier, or nil if not configured.
-func (l *Librarian) Classifier() Classifier {
-	return l.classifier
-}
-
 // SetClient atomically swaps the live LLM client (e.g. after a config reload to a
 // new model/provider). In-flight Ask calls already snapshotted the previous
 // client and finish on it; the next Ask picks up the new one.
@@ -580,15 +595,6 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if corpus == nil {
 		corpus = NewFSCorpus(req.Root)
 	}
-	// Reranking is one extra model round-trip per DISTINCT search. It is the only
-	// measured intervention that reaches the auto-read set, and it is also the
-	// dominant cost of a question — see rerank.go for both numbers.
-	var rr *reranker
-	if ce := l.currentCrossEncoder(); ce != nil {
-		rr = newCrossEncoderReranker(ce, req.Question, l.logger())
-	} else if l.RerankEnabled() {
-		rr = newReranker(l.currentClient(), req.Question, l.logger())
-	}
 	// The corpus may accept a per-document cap (Layer 1). Optional: a corpus that
 	// does not implement it still works, and the bound still holds at admission.
 	budgeted, _ := corpus.(BudgetedCorpus)
@@ -603,19 +609,16 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	window := first
 	reason := ""
 	for attempt := 0; ; attempt++ {
-		// The tracker and the tool set are built PER ATTEMPT. A retry re-runs the loop
-		// from an empty transcript, so its searches start from an empty seen-set too;
-		// carrying the previous attempt's paths over would make the second attempt
-		// look consolidated purely because the first had already returned everything.
-		sx := l.newSearchExhaustion()
-		// The served-passage memo is per attempt for the same reason the tracker is:
-		// a retry starts from an empty transcript, so nothing has been served yet.
+		// The tool set is built PER ATTEMPT, over a fresh memo.
+		// The served-passage memo is per attempt: a retry starts from an empty
+		// transcript, so nothing has been served yet and its searches start from an
+		// empty seen-set too. Carrying the previous attempt's paths over would make the
+		// second attempt look consolidated purely because the first had already
+		// returned everything.
 		mem := newServedMemo()
-		tools := buildTools(guard, corpus, rr, sx, mem)
-		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx, mem, corpus, guard)
+		tools := buildTools(guard, corpus, mem)
+		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, mem, corpus, guard)
 		res.Trace.BudgetAttempts = attempt + 1
-		res.Trace.RerankCalls, res.Trace.RerankDegraded = rr.stat()
-		res.Trace.RerankCrossEnc = rr != nil && rr.ce != nil
 		if attempt > 0 {
 			res.Trace.BudgetReducedFrom = first.tokens
 			res.Trace.BudgetReduceReason = reason
@@ -646,7 +649,7 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		}
 		// THE GATE (2026-08-05). An empty answer is evidence that the budget was too
 		// large ONLY when retrieval was consolidating normally. When the searches had
-		// already stopped converging, the same empty answer is evidence that there was
+		// already converged on nothing, the same empty answer is evidence that there was
 		// nothing to find, and the budget is not implicated at all — sending less
 		// cannot make an absent fact present, and the recorded failure spent three
 		// attempts and 11m26s proving that.
@@ -661,8 +664,8 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		// backend stating something about size, which is direct evidence and needs no
 		// corroboration from the retrieval trace.
 		//
-		// Fails OPEN: with the detector disabled, SearchExhausted is never set and this
-		// branch is unreachable, leaving the retry exactly as 796f107 wrote it.
+		// Fails OPEN: with the not-found outcome disabled, SearchExhausted is never set
+		// and this branch is unreachable, leaving the retry exactly as 796f107 wrote it.
 		if reason == "empty-answer" && res.Trace.SearchExhausted {
 			l.logger().Warn("librarian: empty answer after the searches stopped converging; not retrying with less",
 				slog.Int("budget_tokens", window.tokens),
@@ -739,28 +742,19 @@ func (l *Librarian) reducedWindow(prev windowSpec) windowSpec {
 // askOnce is one full run of the tool-call loop at a given window, plus everything
 // that reads its result: the strip pass, the error oracle, the trace, and the
 // empty-answer contract. Ask calls it once per attempt.
-func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, corpus Corpus, guard *Guard) (Result, error) {
-	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, sx, mem, l.logger())
-	// The statistic is logged on EVERY question, including — especially — when it does
-	// not fire. The threshold was set from one model family on two corpora, and the
-	// separation it rests on is a margin of one search in each direction; the only way
-	// to know whether that margin holds elsewhere is to be able to read the values off
-	// a real deployment rather than to assume they transfer.
-	cov, covRun, fired := sx.stat()
-	// Logged on EVERY question, including when coverage is full. The distribution is what
-	// lets the run length be re-judged on a new corpus rather than assumed from the
-	// planted one, and a signal logged only when it looks interesting cannot be watched.
+func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, mem *servedMemo, corpus Corpus, guard *Guard) (Result, error) {
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, mem, l.NotFoundOutcomeEnabled(), l.logger())
+	// Logged on EVERY question, including when coverage is full. It decides nothing
+	// (coverage.go): it is kept and logged so the distribution can be read off a real
+	// deployment, and a signal logged only when it looks interesting cannot be watched.
+	cov := mem.coverage()
 	if len(cov) > 0 {
 		l.logger().Info("librarian: lexical coverage",
 			slog.String("question", truncate(question, 160)),
 			slog.String("per_search", formatCoverage(cov)),
-			slog.Int("searches", len(cov)),
-			slog.Int("uncovered_searches", countUncovered(cov)),
-			slog.Int("longest_uncovered_run", covRun),
-			slog.Int("fires_at", uncoveredRun),
-			slog.Bool("fired", fired))
+			slog.Int("searches", len(cov)))
 	}
-	stripped, removals := stripModelArtifactsReport(answer)
+	stripped, removals := chatleak.In(answer).Strip()
 	// Names of the strip patterns that fired, in order — reused by both the WARN
 	// below and the structured Result.Trace. Nil when nothing was stripped.
 	var patterns []string
@@ -817,13 +811,14 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	// inside a harmony artifact is never checked or marked) and before the Result is
 	// built. A fabricated citation is decidable in one lookup and must not leave here
 	// looking like a real one.
-	stripped, cites := verifyCitations(ctx, corpus, guard, stripped, readPaths(calls), l.logger())
+	stripped, cites := verifyCitations(ctx, corpus, guard, stripped, mem.provenance(), l.logger())
 
 	res := Result{
-		Answer:    stripped,
-		RawAnswer: answer,
-		Calls:     calls,
-		Citations: cites,
+		Answer:     stripped,
+		RawAnswer:  answer,
+		Calls:      calls,
+		Provenance: mem.provenance(),
+		Citations:  cites,
 		Trace: Trace{
 			Steps:           lt.Steps,
 			BudgetExhausted: lt.BudgetExhausted,
@@ -831,7 +826,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			MaxContextChars: lt.MaxContextChars,
 			SearchExhausted: lt.SearchExhausted,
 			Coverage:        cov,
-			CoverageRun:     covRun,
+			Unindexed:       lt.Unindexed,
 			StripPatterns:   patterns,
 
 			RetrievalConverged:  lt.RetrievalConverged,
@@ -839,6 +834,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			Searches:            lt.Searches,
 			RedundantAdmissions: lt.RedundantAdmissions,
 			SuppressedChars:     lt.SuppressedChars,
+			NoRetrieval:         lt.NoRetrieval,
 
 			BudgetChars:     lt.Budget.AdmissibleChars,
 			BudgetTokens:    lt.Budget.WindowTokens,
@@ -862,6 +858,18 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			slog.Int("budget_chars", lt.Budget.AdmissibleChars),
 			slog.Int("admitted_chars", lt.AdmittedChars),
 			slog.String("strategy", string(lt.Strategy)))
+	}
+	// And whenever the CORPUS was not the whole project, say so — the same rule as the
+	// budget's below, one layer earlier: an answer built from fewer documents than the
+	// project holds must not be indistinguishable from one built from all of them. This
+	// is the operator's copy; the caller's is Result.Trace.Unindexed and the tool field
+	// it feeds.
+	if lt.Unindexed > 0 {
+		l.logger().Warn("librarian: the corpus this answer was synthesised over was short",
+			slog.Int("unindexed", lt.Unindexed),
+			slog.Int("searches", lt.Searches),
+			slog.Int("distinct_docs", lt.DistinctDocs),
+			slog.Bool("search_exhausted", lt.SearchExhausted))
 	}
 	// Whenever the budget changed what the model saw, say so — an answer built from
 	// truncated or summarised material must not be indistinguishable from one built
@@ -905,59 +913,26 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	return res, err
 }
 
-// SetNotFoundDetection turns the search-exhaustion detector on or off. It is ON by
-// default. Turning it off restores the pre-2026-08-05 behaviour exactly: an
-// unanswerable question runs its steps out and the budget correction retries at
-// successively smaller windows.
+// SetNotFoundDetection turns the not-found outcome on or off. It is ON by default.
+// Turning it off restores the pre-2026-08-05 behaviour exactly: an unanswerable question
+// runs its steps out and the budget correction retries at successively smaller windows.
+//
+// The name is kept because what it promises is unchanged. What it withholds is now the
+// loop's converged-with-nothing-admitted arm rather than a coverage tracker (2026-09-09).
 func (l *Librarian) SetNotFoundDetection(on bool) {
 	l.mu.Lock()
 	l.notFoundOff = !on
 	l.mu.Unlock()
 }
 
-// NotFoundDetectionEnabled reports whether the detector will run.
+// NotFoundDetectionEnabled reports whether the not-found outcome can be produced.
 func (l *Librarian) NotFoundDetectionEnabled() bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return !l.notFoundOff
 }
 
-// newSearchExhaustion returns the per-attempt tracker, or nil when detection is off.
-// A nil tracker is inert at every call site, which is what makes the gate fail open by
-// construction rather than by a branch someone has to remember.
-func (l *Librarian) newSearchExhaustion() *searchExhaustion {
-	if !l.NotFoundDetectionEnabled() {
-		return nil
-	}
-	return newSearchExhaustion()
-}
-
-// SetRerank turns the search reranker on or off. It is OFF by default — see the
-// rerankOn field for the measurements behind that, in particular the synthesis
-// regression that is the reason it is not on.
-func (l *Librarian) SetRerank(on bool) {
-	l.mu.Lock()
-	l.rerankOn = on
-	l.mu.Unlock()
-}
-
-// SetCrossEncoder installs (or, with nil, removes) the rerank endpoint. Installing one
-// turns reranking on for this librarian; removing it restores the previous state exactly.
-func (l *Librarian) SetCrossEncoder(ce CrossEncoder) {
-	l.mu.Lock()
-	l.crossEncoder = ce
-	l.mu.Unlock()
-}
-
-func (l *Librarian) currentCrossEncoder() CrossEncoder {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.crossEncoder
-}
-
-// RerankEnabled reports whether the search reranker will run.
-func (l *Librarian) RerankEnabled() bool {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.rerankOn || l.crossEncoder != nil
-}
+// NotFoundOutcomeEnabled is the same fact under the name the loop reads it by: whether a
+// converged retrieval that admitted nothing states what was searched, or the loop carries
+// on until its steps run out.
+func (l *Librarian) NotFoundOutcomeEnabled() bool { return l.NotFoundDetectionEnabled() }

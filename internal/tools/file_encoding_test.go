@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newWriteStorage(t *testing.T) *storage.FSGitStorage {
@@ -30,6 +31,7 @@ func newWriteStorage(t *testing.T) *storage.FSGitStorage {
 // TestWriteFileHandler_Base64UTF8Markdown: a UTF-8 markdown file ingested via
 // base64 lands byte-faithful (the common case, incl. CJK).
 func TestWriteFileHandler_Base64UTF8Markdown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_Base64UTF8Markdown")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	original := "# 見出し\n\n本文の段落です。\n"
@@ -57,6 +59,7 @@ func TestWriteFileHandler_Base64UTF8Markdown(t *testing.T) {
 // closed: genuinely non-UTF-8 bytes survive intact via base64, where a plain
 // (utf8) write would have silently mangled them to U+FFFD at the JSON layer.
 func TestWriteFileHandler_Base64NonUTF8Survives(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_Base64NonUTF8Survives")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	// 0xff 0xfe 0x00 0xe9 — not valid UTF-8 (a latin-1 byte, a stray 0xff/0xfe,
@@ -86,6 +89,7 @@ func TestWriteFileHandler_Base64NonUTF8Survives(t *testing.T) {
 // outside the allowlist is rejected server-side with a typed reason, and nothing
 // is written.
 func TestWriteFileHandler_Base64DisallowedFormatRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_Base64DisallowedFormatRejected")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	enc := base64.StdEncoding.EncodeToString([]byte("whatever"))
@@ -113,6 +117,7 @@ func TestWriteFileHandler_Base64DisallowedFormatRejected(t *testing.T) {
 // TestWriteFileHandler_Base64AllowedExtensionsCaseInsensitive: the allowed set is
 // accepted, case-insensitively.
 func TestWriteFileHandler_Base64AllowedExtensionsCaseInsensitive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_Base64AllowedExtensionsCaseInsensitive")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	enc := base64.StdEncoding.EncodeToString([]byte("ok"))
@@ -133,6 +138,7 @@ func TestWriteFileHandler_Base64AllowedExtensionsCaseInsensitive(t *testing.T) {
 // TestWriteFileHandler_Base64InvalidContentRejected: malformed base64 is a typed
 // error and writes nothing.
 func TestWriteFileHandler_Base64InvalidContentRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_Base64InvalidContentRejected")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	res, out, err := h(context.Background(), nil, WriteFileInput{
@@ -156,6 +162,7 @@ func TestWriteFileHandler_Base64InvalidContentRejected(t *testing.T) {
 // TestWriteFileHandler_UnsupportedEncodingRejected: an unknown content_encoding
 // is a typed error.
 func TestWriteFileHandler_UnsupportedEncodingRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_UnsupportedEncodingRejected")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	res, out, err := h(context.Background(), nil, WriteFileInput{
@@ -179,6 +186,7 @@ func TestWriteFileHandler_UnsupportedEncodingRejected(t *testing.T) {
 // earlier "plain write unaffected" behaviour was the defect). An allowlisted .md
 // plain write still succeeds.
 func TestWriteFileHandler_PlainWriteGatedByAllowlist(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_PlainWriteGatedByAllowlist")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	for _, enc := range []string{"", "utf8"} {
@@ -214,6 +222,7 @@ func TestWriteFileHandler_PlainWriteGatedByAllowlist(t *testing.T) {
 // succeeds (writeTransformed MkdirAll's the parent) — no directory-creation
 // command needed.
 func TestWriteFileHandler_Base64CreatesParentDirs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileHandler_Base64CreatesParentDirs")()
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
 	enc := base64.StdEncoding.EncodeToString([]byte("deep\n"))

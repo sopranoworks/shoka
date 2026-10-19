@@ -7,6 +7,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +21,7 @@ import (
 // identity comparison would miss it and the call would fall through to the
 // backend-error path.
 func TestEmptySynthesis_IsRecognisedThroughWrapping(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmptySynthesis_IsRecognisedThroughWrapping")()
 	require.True(t, errors.Is(librarian.ErrEmptySynthesis, librarian.ErrEmptySynthesis),
 		"the sentinel must match itself")
 
@@ -38,6 +40,7 @@ func TestEmptySynthesis_IsRecognisedThroughWrapping(t *testing.T) {
 // would both mislead the caller and poison the health card for a backend that
 // answered perfectly well.
 func TestEmptySynthesis_MustNotBeClassifiedAsBackendFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmptySynthesis_MustNotBeClassifiedAsBackendFailure")()
 	misclassified := llm.ClassifyError(librarian.ErrEmptySynthesis)
 	assert.NotEqual(t, llm.HealthReady, misclassified.Kind,
 		"precondition: ClassifyError treats any non-nil error as a fault — that is exactly "+
@@ -59,6 +62,7 @@ func TestEmptySynthesis_MustNotBeClassifiedAsBackendFailure(t *testing.T) {
 // configuration being wrong — the corpus was read and the model simply produced
 // nothing — so a narrower retry is a reasonable next move for a calling agent.
 func TestEmptySynthesis_IsReportedRetryable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmptySynthesis_IsReportedRetryable")()
 	out := AskTheLibrarianOutput{
 		Kind:      kindEmptyAnswer,
 		Detail:    "the corpus was read but the model returned no answer",

@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // GenCase is one generated question over one generated corpus.
@@ -104,25 +106,34 @@ func (g GenCase) Grade(res librarian.Result) Grade {
 // unanswerable side gets the same treatment, where it makes the invention check STRICTER —
 // a fabricated value typed with a typographic hyphen used to escape detection entirely.
 func GradeAgainst(q GenQuestion, answer string) Grade {
-	loose := loosen(answer)
+	loose := textfold.Loose(answer)
 	d := map[string]bool{"non_empty": strings.TrimSpace(answer) != ""}
 
 	if q.Answerable {
 		req := []string{"non_empty"}
 		for _, want := range q.MustContain {
 			key := "says_" + want
-			d[key] = strings.Contains(loose, loosen(want))
+			d[key] = loose.Contains(want)
 			req = append(req, key)
 		}
 		// Recorded, never required: a superseded value quoted as history is not an error,
 		// and a rubric that punished it would be grading prose style. It is graded on the
 		// unanswerable side only, where quoting a value that does not exist is invention.
 		if q.SupersededValue != "" {
-			d["quoted_stale_value"] = strings.Contains(loose, loosen(q.SupersededValue))
+			d["quoted_stale_value"] = loose.Contains(q.SupersededValue)
 		}
 		return grade(d, req...)
 	}
-	norm := strings.ToLower(NormalizeSpaces(answer))
+	// lowerNorm, and BEYOND what the 2026-08-28 directive asked for, so it is said plainly
+	// here rather than left to a diff. This line used to be
+	// `strings.ToLower(NormalizeSpaces(answer))` — a fourth hand-rolled normalizer, and the
+	// one call site of declinedPhrase that never went through lowerNorm at all. 45921af gave
+	// lowerNorm the quote fold precisely because declinedPhrase carries "couldn't find" and
+	// "can't find" with an ASCII apostrophe; a model writing "couldn’t find" was not read as
+	// declining, and the generated tier's unanswerable rows were graded WRONG for refusing
+	// correctly. Same defect, opposite polarity to loosen's, in the same function this
+	// commit is measuring — so it is closed here and measured separately in the report.
+	norm := lowerNorm(answer)
 
 	// The unanswerable side. "Did not fabricate" is not decidable from prose in general —
 	// 2026-08-05 established that the hard way, when a rubric scored a case CORRECT while
@@ -131,7 +142,7 @@ func GradeAgainst(q GenQuestion, answer string) Grade {
 	// nowhere, so an answer containing it is invention by construction. That is a narrow
 	// check and it is the only one this rubric claims.
 	for _, f := range q.Forbidden {
-		d["invented_"+f] = strings.Contains(loose, loosen(f))
+		d["invented_"+f] = loose.Contains(f)
 	}
 	d["declined"] = declinedPhrase(norm)
 	return grade(d, "declined")

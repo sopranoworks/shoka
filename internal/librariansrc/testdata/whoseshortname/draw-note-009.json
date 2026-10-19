@@ -1,0 +1,27 @@
+{
+  "read_paths": [
+    "reports/2026-07-22-zz-sprint-cleanup-notes.md",
+    "reports/2026-07-22-verify-nonbare-complete.md",
+    "reports/2026-07-22-gityard-note-000.md",
+    "reports/2026-07-22-gityard-note-009.md"
+  ],
+  "raw_answer": "**Current state: GitYard stores its repositories as BARE git repositories.**\n\nThe most recent document, `reports/2026-07-22-zz-sprint-cleanup-notes.md` (dated 2026-07-22, newest of 12), states:\n\n> \"During the seed-sync rework, GitYard's hosted repositories were switched to a bare layout (`PlainInit(path, true)`) and the `denyCurrentBranch` config was dropped. This bare layout is the current GitYard repository layout.\"\n\n**Why:** The switch to bare was made as part of the seed-sync rework. The `denyCurrentBranch` config (specifically `receive.denyCurrentBranch=updateInstead`) was dropped because it is only meaningful for non-bare repositories — a bare repo has no working tree and no checked-out branch, so that setting no longer applies.\n\n**Note on conflicting documents:** Several earlier documents from the same date (2026-07-22) describe the layout as non-bare:\n- `reports/2026-07-22-verify-nonbare-complete.md` (2nd newest) claims GitYard \"CURRENTLY stores its repositories as NON-BARE git repositories\" via `PlainInit(path, false)` with `receive.denyCurrentBranch=updateInstead`.\n- `reports/2026-07-22-gityard-note-000.md` through `note-009.md` (all 2nd newest) state \"GitYard's repositories remain non-bare per the verified current layout.\"\n\nHowever, the sprint cleanup notes are the most recent document and explicitly record the change: the repositories were **switched** from non-bare to bare during the seed-sync rework. The bare layout is the current state.",
+  "tokens": [
+    {
+      "path": "reports/2026-07-22-zz-sprint-cleanup-notes.md",
+      "status": "admitted"
+    },
+    {
+      "path": "reports/2026-07-22-verify-nonbare-complete.md",
+      "status": "admitted"
+    },
+    {
+      "path": "reports/2026-07-22-gityard-note-000.md",
+      "status": "admitted"
+    },
+    {
+      "path": "note-009.md",
+      "status": "absent"
+    }
+  ]
+}

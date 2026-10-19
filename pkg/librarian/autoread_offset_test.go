@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +41,7 @@ func (c *offsetCorpus) Read(ctx context.Context, path string, offset, limit int)
 // measured corpus the answering sentence sat ~5,500 characters in and was never in
 // the synthesis context at all, across every run of a week of investigation.
 func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAutoRead_ReadsAtTheMatchNotFromTheTop")()
 	root := t.TempDir()
 	const needle = "the launch command pins --model haiku"
 	var b strings.Builder
@@ -54,7 +56,7 @@ func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
 		"the needle must be beyond the truncation point, or this proves nothing")
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "big.md", Offset: needleLine, Snippet: needle}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"haiku"}`))
 
 	assert.False(t, res.isError)
@@ -74,11 +76,12 @@ func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
 // "nothing is known about where", and that is also the shape that lets a corpus
 // apply relevance filtering.
 func TestAutoRead_ZeroOffsetStillReadsTheWholeDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAutoRead_ZeroOffsetStillReadsTheWholeDocument")()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\nstatus: active\n---\nbody text here\n"), 0o644))
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "a.md", Offset: 0, Snippet: "body"}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
 
 	require.NotEmpty(t, c.reads)
@@ -93,13 +96,14 @@ func TestAutoRead_ZeroOffsetStillReadsTheWholeDocument(t *testing.T) {
 // seeking would discard its opening for no gain, and for a short corrective note
 // the opening is often the statement that matters.
 func TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset")()
 	root := t.TempDir()
 	body := "---\nstatus: active\n---\n# Correction\n\nThe current layout is bare.\n\nmore lines here\nand here\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "small.md"), []byte(body), 0o644))
 	require.Less(t, len(body), autoReadMaxChars)
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "small.md", Offset: 5, Snippet: "more lines"}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"layout"}`))
 
 	assert.Contains(t, res.content, "The current layout is bare.", "the opening survives")
@@ -107,3 +111,6 @@ func TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset(t *testing.T) {
 	require.Len(t, c.reads, 1, "one whole read; no seek, no head re-read")
 	assert.Equal(t, 0, c.reads[0].Offset)
 }
+
+// Identify: this stand-in's project holds no documents.
+func (c *offsetCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

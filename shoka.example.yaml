@@ -7,6 +7,16 @@
 # Everything else is optional.
 
 server:
+  # Graceful-shutdown grace. When the stop signal arrives, each listener closes
+  # every connection that has not begun a request, then gives the requests that
+  # are ALREADY RUNNING this long to finish; whatever is still running after it
+  # is ended. It is NOT a wait for clients to disconnect. Default (unset) is 1s,
+  # which is 28x the slowest request ever measured against a live Shoka server
+  # (35.363ms, 2026-09-11). A librarian call in flight when you stop the server
+  # is cut by this grace rather than being waited out for its own
+  # librarian.request_timeout; raise this if you would rather wait for it.
+  # shutdown_grace: "1s"
+
   # Human-facing web UI + WebSocket endpoints (/, /ws/ui, /drafts/...).
   http:
     listen: ":8080"
@@ -257,6 +267,24 @@ storage:
     repair_depth: 50    # (int) bounded rebuild-walk depth in commits; default 50
     max_entries: 1000   # (int) FIFO cap on remembered deletions (oldest evicted; 0 = unbounded); default 1000
 
+  # Periodic snapshot backups (B-70). OFF by default, because it writes archives to
+  # disk: each snapshot is a lock-free archive of the project's immutable git HEAD
+  # tree, landing at <output_dir>/<namespace>/<project>/<timestamp>.tar.gz. Snapshots
+  # run on the tick, not at boot; `shoka snapshot [--scope ...]` triggers a cycle on
+  # the RUNNING server (it never opens a second storage instance on the live data
+  # dir). Defaults shown; the whole block may be omitted.
+  # backup:
+  #   enabled: false          # (bool) default false — backups are opt-in
+  #   interval: 24h           # (duration) snapshot cadence; 0 disables the scheduler
+  #                           # even when enabled; default 24h
+  #   output_dir: ""          # (string) destination root; REQUIRED when enabled
+  #   scope: "all"            # (string) "all" | "namespace:<ns>" | "project:<ns>/<proj>";
+  #                           # default "all"
+  #   retention_count: 7      # (int) keep the N newest snapshots per project; an
+  #                           # explicit 0 disables count-based pruning; default 7
+  #   retention_days: 0       # (int) also prune snapshots older than N days;
+  #                           # 0 disables age-based pruning; default 0
+
   # OAuth dead-series cleaner. The OAuth token store has no other garbage
   # collection, so fully-dead token series (both the access AND refresh token
   # expired) would otherwise accumulate forever. This periodic sweep deletes a
@@ -336,15 +364,15 @@ catalog: {}
 # There is no `api_key:` config key — including one is a hard load error.
 #
 # DECLARE enablement explicitly with `enabled`. It is independent of the
-# classifier's own `enabled` below, so all four combinations work:
-#   librarian on  + classifier on  -> ask_the_librarian with semantic search
-#   librarian on  + classifier off -> ask_the_librarian, full-text corpus only
-#   librarian off + classifier on  -> semantic search only (search_files
+# embedding's own `enabled` below, so all four combinations work:
+#   librarian on  + embedding on  -> ask_the_librarian with semantic search
+#   librarian on  + embedding off -> ask_the_librarian, full-text corpus only
+#   librarian off + embedding on  -> semantic search only (search_files
 #                                     mode:"hybrid"); ask_the_librarian is NOT
-#                                     registered. The classifier then needs its
+#                                     registered. Embedding then needs its
 #                                     own provider (or one on this block) plus an
 #                                     embedding_model — no chat `model` required.
-#   librarian off + classifier off -> neither; hybrid degrades to exact matches
+#   librarian off + embedding off -> neither; hybrid degrades to exact matches
 #
 # `enabled: true` also means DECLARED: at startup Shoka verifies the backend
 # BEFORE opening any port, and REFUSES TO START if it is unusable (a wrong model,
@@ -364,10 +392,308 @@ catalog: {}
 #   enabled: true                      # (bool) DECLARE it; see the note above
 #   provider: "anthropic"
 #   model: "claude-3-5-haiku-latest"   # a current Anthropic model id
+#   base_url: ""                       # (string) OMIT for production — the SDK's own
+#                                      # endpoint. Set it only for a proxy, or for the
+#                                      # local-ollama dev path described below.
 #   max_steps: 8                       # tool-call loop budget (model round-trips); defaults to 8
+#   temperature: 0                     # (float) sampling temperature sent on EVERY request.
+#                                      # 0 — the default — pins sampling to greedy, as
+#                                      # deterministic as the backend allows, which is what a
+#                                      # tool answering factual questions from a corpus wants.
+#                                      # Absent, Shoka would send no temperature at all and
+#                                      # inherit the backend's own default, which is not
+#                                      # neutral: ollama's gpt-oss:20b Modelfile pins
+#                                      # temperature 1.0, and the same question then answers
+#                                      # differently (occasionally emptily) each call. Raise
+#                                      # it deliberately; otherwise leave it unset.
+#   context_tokens: 0                  # (int) OVERRIDE of what Shoka BELIEVES the model's
+#                                      # context window to be. It does NOT change the
+#                                      # backend's window — nothing Shoka sends can — it
+#                                      # changes the number Shoka budgets against. Leave it
+#                                      # unset: the window is derived from the backend and
+#                                      # corrects itself from the limit a backend states when
+#                                      # a request overflows. Set it only where that cannot
+#                                      # work or is known wrong: an OpenAI-compatible server
+#                                      # that is neither ollama nor LM Studio and exposes no
+#                                      # metadata endpoint; a server that states no window on
+#                                      # its models endpoint (OpenAI and ollama both do); a
+#                                      # proxy that rewrites the window or the usage counters;
+#                                      # or a num_ctx capped BELOW everything the backend
+#                                      # reports, where your number is the truth. It is first
+#                                      # in the priority order, so it always wins.
 #   startup_probe_timeout: "90s"       # how long an UNREACHABLE declared backend is
 #                                      # retried before startup aborts; default 90s.
 #                                      # A one-shot startup wait, never a health poll.
+#   request_timeout: "90s"             # CEILING on ONE model round-trip of the
+#                                      # tool-call loop. A caller's own shorter
+#                                      # deadline still wins; this only ever cuts a
+#                                      # call short. Per REQUEST, not per question.
+#                                      # Absent/0/negative => 90s. There is no way to
+#                                      # spell "unbounded" — that was the state this
+#                                      # key was added to end.
+#                                      # The number is the CLIENT'S patience, not the
+#                                      # model's speed: an agent's disconnect never
+#                                      # reaches this server (measured 2026-08-21),
+#                                      # and Shoka sends no byte of a response until
+#                                      # it has an answer — so a Claude Code MCP tool
+#                                      # call abandons it at 60s (the first-byte
+#                                      # timer), and anything past that is an answer
+#                                      # nobody can receive. 90s is that 60s plus a
+#                                      # margin so Shoka is never the first to give
+#                                      # up. RAISE THIS if you raise your client's
+#                                      # timeout (a per-server "timeout" in
+#                                      # .mcp.json, or MCP_TOOL_TIMEOUT), or Shoka
+#                                      # will cut calls your client still wants.
+#   in_flight: 2                       # (int, optional) How many CHAT requests this
+#                                      # process has at the chat endpoint at once —
+#                                      # the consumer count of the chat role's pool
+#                                      # (pkg/librarian/llm). Within one question the
+#                                      # loop is sequential, so this bounds how many
+#                                      # agents' QUESTIONS are at the endpoint at once;
+#                                      # until 2026-09-07 nothing did. Absent/0 => the
+#                                      # argued default of 2 (a second client's question
+#                                      # beside a running call); negative is rejected.
+#                                      # A property of the ENDPOINT: state what yours
+#                                      # serves. A step that finds the bound full
+#                                      # waits, in arrival order, and that wait is NOT
+#                                      # under request_timeout — only the caller's own
+#                                      # deadline ends it, and the error then says
+#                                      # "queued", not "unreachable".
+#
+# RERANKING — the judge that gets the last word on a search ranking. OPTIONAL, and
+# ABSENT BY DEFAULT: with no rerank_provider and no rerank_url there is no reranker,
+# the ranking is its fusion's own order, and that is a supported configuration rather
+# than a degraded one. There is no on/off switch — a provider named, or an address
+# for the default one, means a reranker; neither means none. Despite living on this
+# block it applies to EVERY search: search_files in mode:"hybrid" and
+# ask_the_librarian rank the same corpus through the same judge, so it is in force
+# in both rows of the matrix above where hybrid search is available, including the
+# one with the librarian off. It stays keyed here because this is where it has
+# always been written and moving it would break every existing config for a rename.
+#
+# THE JUDGE IS WIRE-SHAPED. `rerank_provider` names **the API shape the request is
+# made in** — never the vendor the shape came from. Seven names, in two kinds.
+# docs/OPERATIONS.md, "Ranking wires", is the table to choose from and carries two
+# worked configurations for a server of your own.
+#
+#   A RANKING WIRE — crossencoder, voyage, cohere, google, systemone — takes your query and a
+#   list of passages and scores each one. It has an address, sometimes a model, and a
+#   credential that follows its address.
+#
+#   A CHAT WIRE — anthropic, openai, gemini, spelled exactly as `provider` above —
+#   ranks with the models you already have: your chat model writes the answer the
+#   question would have, and the candidates are ordered by how close each is to it,
+#   using the vectors the index already holds. No ranking request is sent and no
+#   ranking credential is read. None of those three publishes a ranking service under
+#   the key Shoka holds for it, so there is nothing else the name could mean.
+#
+# THE NAME IS THE WIRE, SO A SERVER OF YOUR OWN NEEDS NO WORD OF ITS OWN. With
+# rerank_url given, the address is not a vendor's endpoint — it is yours, served with
+# your key and your model — so the name carries the shape and nothing else. Your own
+# /v1/rerank server is `crossencoder` plus your address; your own chat server writing
+# the hypothetical answer is `openai` (or whichever chat shape it speaks) plus your
+# address. A SHAPE NONE OF THE SEVEN SPEAK CANNOT BE EXPRESSED: there is no name to
+# give and no key to describe it with.
+#
+#   rerank_provider: "systemone"
+#                                      # (string) Which wire this judge speaks. The
+#                                      # decision model, `systemone`, is the default.
+#                                      # RANKING WIRES:
+#                                      #   systemone     a decision model's /v1/systemone
+#                                      #                 shape: the query is the state, the
+#                                      #                 candidates are one choice's options.
+#                                      #                 One request, no re-read; rerank_in_flight 1.
+#                                      #   crossencoder  the plain /v1/rerank shape
+#                                      #                 (llama.cpp --reranking, TEI,
+#                                      #                 vLLM). One pair per request
+#                                      #                 plus a verification re-read.
+#                                      #   voyage        {query,documents,model} ->
+#                                      #                 data:[{index,relevance_score}].
+#                                      #                 Voyage AI's own address is the
+#                                      #                 documented one; what Anthropic's
+#                                      #                 docs point to.
+#                                      #   cohere        the same body -> results:[...].
+#                                      #   google        Google Cloud's Ranking API,
+#                                      #                 under rerank_project. NOT the
+#                                      #                 Gemini API key, and NOT the name
+#                                      #                 `gemini` below — two different
+#                                      #                 words on purpose, so neither can
+#                                      #                 quietly become the other.
+#                                      # CHAT WIRES — no ranking request, no ranking
+#                                      # credential, needs embedding.enabled: true
+#                                      # (that is where the vectors come from):
+#                                      #   anthropic |   that shape's chat model writes
+#                                      #   openai    |   the hypothetical answer. Name the
+#                                      #   gemini    |   same wire as `provider` above and
+#                                      #                 rerank_model alone gives you a
+#                                      #                 smaller, cheaper writer of the
+#                                      #                 same vendor; name a different one
+#                                      #                 and state rerank_model.
+#                                      # ABSENT => systemone, not the chat `provider`
+#                                      # above (until 2026-10-19 it was crossencoder: a
+#                                      # deployment running a /v1/rerank server now writes
+#                                      # `rerank_provider: "crossencoder"`). Nothing is ever
+#                                      # inferred: a deployment with a chat model and an
+#                                      # embedder does not thereby acquire a judge.
+#                                      # A ranking name outside the four is NOT refused at
+#                                      # load: the file is valid and the judge is a
+#                                      # recorded failure, because the refusal belongs to
+#                                      # the layer that cannot serve the shape.
+#   rerank_url: "http://127.0.0.1:8090/v1/systemone"
+#                                      # (string) Where the request goes.
+#                                      # REQUIRED for a ranking wire: YOU say where the
+#                                      # ranking goes. Set alone, with no rerank_provider,
+#                                      # it IS the systemone wire — a THIRD API shape
+#                                      # that `base_url` above cannot serve, so it needs
+#                                      # its own address even on the same host.
+#                                      # OPTIONAL for a chat wire: absent means that
+#                                      # vendor's own documented endpoint, or the
+#                                      # `base_url` above when it is the wire you already
+#                                      # chat with.
+#                                      # GIVEN, IT IS NOT A VENDOR'S ENDPOINT. It is
+#                                      # yours, and what is used is that address, the
+#                                      # stated model and your own key — nothing about the
+#                                      # vendor is in play. That is what makes all seven
+#                                      # wires self-hostable with no second key.
+#                                      # IT ALSO DECIDES A RANKING WIRE'S CREDENTIAL: an
+#                                      # address you gave carries SHOKA_RERANK_API_KEY
+#                                      # (optional — unset means no Authorization header
+#                                      # at all, because a service you run may need none);
+#                                      # a vendor's own documented endpoint carries that
+#                                      # vendor's key and requires it. Nothing infers
+#                                      # anything from the address itself: no localhost
+#                                      # check, no hostname match, no scheme test.
+#                                      # A judge that does not answer degrades to the
+#                                      # unreranked order rather than failing the query,
+#                                      # and the server logs that it did.
+#   rerank_model: "d1-3b"
+#                                      # (string) The model asked for — the ranking
+#                                      # service's, or for a chat wire the model that
+#                                      # WRITES the hypothetical answer.
+#                                      # REQUIRED in exactly three places:
+#                                      #   - a chat wire that DIFFERS from `provider`
+#                                      #     above (a matching one falls back to `model`
+#                                      #     above, which is the case to know: name a
+#                                      #     smaller, cheaper model of the same vendor
+#                                      #     here and nothing else changes);
+#                                      #   - voyage and cohere, whose services take a
+#                                      #     model in every request and publish none.
+#                                      # MAY BE OMITTED for systemone (the endpoint decides),
+#                                      # for crossencoder (a single-model
+#                                      # server ranks with what it loaded and may reject a
+#                                      # model it was not built for) and for google (the
+#                                      # Ranking API applies its own current default).
+#                                      # SHOKA NEVER CHOOSES A MODEL: an absent key means
+#                                      # the `model` field is left OUT of the request and
+#                                      # the service decides. At an address the vendor
+#                                      # does not own, this is just a string your server
+#                                      # understands — nothing checks it against any
+#                                      # vendor's catalogue.
+#   rerank_project: ""
+#                                      # (string, the google wire only) The Google Cloud
+#                                      # project the Ranking API is called under and
+#                                      # billed to. Required by rerank_provider: google
+#                                      # WHATEVER THE ADDRESS, because it is sent as
+#                                      # X-Goog-User-Project and is part of that wire.
+#                                      # Refused for every other. Not a secret, but it
+#                                      # reaches no log or error.
+#
+# HOW THE JUDGE'S VERDICT IS USED. It ADDS to retrieval's order and never replaces it:
+# a candidate the judge places higher than retrieval did gains a bonus of one mean
+# step per place raised, and a candidate the judge places lower loses nothing. The
+# factor is one because that is the largest for which the candidate retrieval put
+# first cannot be passed by a raised one, for any number of candidates (the proof is
+# in pkg/search/rerank.go, byBonus). A judge that refuses or fails leaves retrieval's
+# order as it was.
+#
+# A SERVER OF YOUR OWN — the name is the wire it speaks, not the vendor it came from:
+#
+#   # a decision-model server you run (the default wire):
+#   rerank_provider: "systemone"
+#   rerank_url: "http://decision-box.internal:11434/v1/systemone"
+#   rerank_model: "d1-3b"             # optional: omitted, the endpoint decides
+#
+#   # a ranking server you run (llama.cpp --reranking, TEI, vLLM):
+#   rerank_provider: "crossencoder"
+#   rerank_url: "http://rank-box.internal:8080/v1/rerank"
+#   # rerank_model omitted: a single-model server ranks with what it loaded.
+#   # SHOKA_RERANK_API_KEY only if your server wants one.
+#
+#   # a chat server you run, writing the hypothetical answer, beside a hosted answerer:
+#   provider: anthropic
+#   model: claude-sonnet-4-6
+#   rerank_provider: "openai"          # the chat shape YOUR server speaks
+#   rerank_url: "http://127.0.0.1:11434/v1"
+#   rerank_model: "a-small-local-model"
+#   embedding: {enabled: true, embedding_model: "text-embedding-3-small"}
+#
+# REMOVED, and rejected at load if a config carries them (they existed on one unmerged
+# branch and never shipped, so there is no *Removed keys* entry for either):
+#   rerank_wire           — the name IS the wire; write the wire in rerank_provider.
+#   rerank_chat_provider  — it named the chat wire a `self` writer spoke; write that
+#                           wire in rerank_provider.
+#   rerank_provider: self — write the chat wire your writer speaks (`openai` for a
+#                           server speaking the OpenAI chat shape) with rerank_url.
+#
+#   rerank_input_tokens: 0
+#                                      # (int, optional) The largest PASSAGE sent to
+#                                      # the judge in one request, in TOKENS,
+#                                      # whichever provider. A longer one is cut at a
+#                                      # rune boundary before it is sent.
+#                                      # Tokens, and no ratio: a token spans at
+#                                      # least one byte, so a passage of at most N
+#                                      # bytes is at most N tokens. Shoka cuts at N
+#                                      # bytes, which satisfies N tokens exactly.
+#                                      # ABSENT (the normal case, and what every
+#                                      # deployment does today) => passages go
+#                                      # WHOLE. The hosted providers truncate a long
+#                                      # document themselves at their documented
+#                                      # limit; a self-hosted server may REFUSE, and
+#                                      # a refusal costs the WHOLE ranking, because
+#                                      # any error from the judge means "keep the
+#                                      # order you had" — so set it for such a server.
+#                                      # What a passage IS: a chunk's own text, so
+#                                      # until this key existed the reranker's
+#                                      # request size was set by the EMBEDDING
+#                                      # endpoint's derived bound — a different
+#                                      # model's limit, by accident.
+#                                      # WHAT TO SET IT TO IS NOT WRITTEN HERE: the
+#                                      # number belongs to the judge you run.
+#                                      # Negative is rejected at load; nothing stored
+#                                      # depends on it, so no index is rebuilt. No
+#                                      # effect without a judge.
+#   rerank_in_flight: 1
+#                                      # (int, optional) How many RANKINGS this
+#                                      # process has at the judge at once. A ranking
+#                                      # is ONE job — for crossencoder every pair of
+#                                      # one search and its verification re-read,
+#                                      # issued by one worker as one uninterrupted
+#                                      # run; for a hosted provider one request
+#                                      # carrying the list.
+#                                      # Absent/0 => the PROVIDER's argued default:
+#                                      # 1 for crossencoder (on the server family
+#                                      # measured, two rankings in flight share one
+#                                      # decode and each score then depends on the
+#                                      # other's presence); 2 for a hosted service (a
+#                                      # second caller's search beside a running one).
+#                                      # Raise it for crossencoder ONLY for a server
+#                                      # you know isolates its slots; if you are
+#                                      # wrong, the verification re-read refuses the
+#                                      # ranking and the search keeps its order — the
+#                                      # cost is a search's ranking, never its
+#                                      # results. Negative is rejected. No effect
+#                                      # without a judge.
+#
+# What is the crossencoder provider's alone, and not the role's: the /v1/rerank
+# wire, one pair per request, the verification re-read, and the default of one. A
+# hosted service scores the list in one call and inherits none of them. Common to
+# all four: the pool, the passage bound, request_timeout as the ceiling on each
+# request, typed statuses, and NO retry — one attempt per request.
+#
+# There was also a `rerank:` bool here until 2026-08-22. It is REMOVED, and because
+# decoding is strict a config file that still carries it FAILS TO START. See
+# docs/OPERATIONS.md, "Removed keys", for what to do — it depends on whether a
+# rerank_url was beside it.
 #
 # OpenAI instead:
 # librarian:
@@ -400,7 +726,7 @@ catalog: {}
 # Per-project vector indices live at <base_dir>/<namespace>/<project>.vector.db
 # (a disposable derivative — deleted and rebuilt on model change).
 #
-# A declared classifier is probed at startup exactly like the librarian (one tiny
+# A declared embedding block is probed at startup exactly like the librarian (one tiny
 # embedding call) and refuses to start if the embedder is unusable.
 #
 # Example with LM Studio (local embedding server):
@@ -408,18 +734,20 @@ catalog: {}
 #   enabled: true
 #   provider: "openai"
 #   model: "gpt-4o"
-#   classifier:
+#   embedding:
 #     enabled: true
 #     embedding_model: "text-embedding-nomic-embed-text-v1.5"
 #     embedding_base_url: "http://localhost:1234/v1"   # LM Studio / local server
+#     in_flight: 2      # embedding requests at the endpoint at once; the endpoint's
+#                       # capacity is yours to state — absent means the argued default of 2
 #
-# Semantic search WITHOUT the chat tool (librarian off, classifier on): no chat
-# `model` is needed, only a provider the classifier can resolve + an
+# Semantic search WITHOUT the chat tool (librarian off, embedding on): no chat
+# `model` is needed, only a provider embedding can resolve + an
 # embedding_model. search_files mode:"hybrid" works; ask_the_librarian is absent.
 # librarian:
 #   enabled: false
-#   provider: "openai"                                 # inherited by the classifier
-#   classifier:
+#   provider: "openai"                                 # inherited by embedding
+#   embedding:
 #     enabled: true
 #     embedding_model: "text-embedding-3-small"
 #
@@ -427,16 +755,83 @@ catalog: {}
 # librarian:
 #   provider: "openai"
 #   model: "gpt-4o"
-#   classifier:
+#   embedding:
 #     enabled: true
 #     embedding_model: "text-embedding-3-small"        # OpenAI embedding model
 #     # embedding_base_url omitted = use OpenAI's default endpoint
 #
-# Classifier config reference:
+# Embedding config reference (old spelling `classifier:` still accepted, silently — open.md item BT):
 #   enabled: false              # (bool) set to true to enable; default false
 #   provider: ""                # (string, optional) "openai" or "gemini"; defaults to parent librarian.provider
 #   embedding_model: ""         # (string, REQUIRED when enabled) embedding model id
 #   embedding_base_url: ""      # (string, optional) custom endpoint; defaults to parent librarian.base_url
+#   in_flight: 2                # (int, optional) embedding requests at this endpoint at once —
+#                               # the embedding role's pool, one per process, shared by every
+#                               # embedder built (a reload does not double it);
+#                               # absent/0 = the argued default of 2, negative is rejected
+#
+# --- The chunk-index keys. All optional; ALL OF THEM ARE ORDINARILY LEFT UNSET. ---
+#
+#   embedding_input_tokens: 0   # (int, optional) OVERRIDE of the largest text sent to the
+#                               # EMBEDDING endpoint in one request, in TOKENS: the REQUEST
+#                               # WIDTH, not a chunk bound — a chunk is a section, or a
+#                               # paragraph, whatever its length, and one wider than a
+#                               # request is embedded as several indexes of its text, each
+#                               # cut at a sentence. No bytes-per-token ratio and no safety
+#                               # margin: a token spans at least one byte, so N tokens is
+#                               # satisfied by chunking at N BYTES, exactly. That ceiling is
+#                               # what every rung of the derivation below uses too.
+#                               # Absent (the normal case) Shoka ASKS the endpoint: its own
+#                               # metadata, then a published-name table for a managed API,
+#                               # then a probe at the size it would otherwise chunk at, then
+#                               # a conservative fallback. The rung that answered is logged
+#                               # once per configuration ("vector index: the embedder's input
+#                               # bound", source=config|api|table|refusal|accepted|fallback).
+#                               # Set it ONLY for the two shapes the endpoint cannot be asked
+#                               # about: a refusal that states a physical BATCH SIZE rather
+#                               # than a context (nothing may be derived from that number, so
+#                               # the document simply does not index), and an endpoint that
+#                               # TRUNCATES silently and answers 200 (it states no limit and
+#                               # refuses nothing, so the index builds out of prefixes).
+#                               # You know you need it from `unindexed` on a hybrid
+#                               # search_files answer, or from the "vector embed failed" /
+#                               # "vector sweep embed failed" WARN naming the file and quoting
+#                               # the endpoint. WHAT TO SET IT TO IS NOT WRITTEN HERE: the
+#                               # number belongs to the backend you run, and no value written
+#                               # in this file could be right for another one.
+#                               # It is a BUILD CONDITION: changing it discards and rebuilds
+#                               # every project's vector index. Negative is rejected at load.
+#                               # (It REPLACES max_input_tokens, removed 2026-09-05. Same
+#                               # unit, different derivation: that key was multiplied by an
+#                               # assumed 3.0 bytes per token and a 0.9 margin, so 2048
+#                               # chunked at 5529 bytes where 2048 now chunks at 2048. A
+#                               # config still carrying the old key is rejected; see
+#                               # docs/OPERATIONS.md, "Removed keys".)
+#                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
+#                               # (min_similarity was REMOVED 2026-09-04: the product holds
+#                               # no cosine floor; the caller picks a coarse band —
+#                               # ask_the_librarian's `band`. A config still carrying the key is
+#                               # rejected. See docs/OPERATIONS.md, "Removed keys".)
+#   endpoint_kind: ""           # (string, optional) "official" | "local" | "unknown".
+#                               # ASSERTS what kind of endpoint this is instead of letting
+#                               # Shoka classify it by host and by whether an ollama-style
+#                               # /api/tags digest can be read. "official" = a managed API
+#                               # where the published model name is a stable identifier;
+#                               # "local" = the weights digest is readable; "unknown" = a
+#                               # same-name weight change cannot be detected (Shoka WARNs
+#                               # once). It decides the identity recorded in the index and
+#                               # whether the published-name rung of the input-bound ladder is
+#                               # eligible. Yours to set — only you can know an unrecognised
+#                               # host is a managed API — and a BUILD CONDITION: a change
+#                               # discards and rebuilds every project's index.
+#   model_identity: ""          # (string, optional) REPLACES the whole derived identity
+#                               # string the index records for its vectors. Set it where
+#                               # Shoka has warned that identity cannot be guaranteed for the
+#                               # endpoint and you need a weight change noticed: change the
+#                               # string and every index rebuilds against the new weights.
+#                               # That is what it is for; the code cannot know that the bytes
+#                               # behind a name changed. A BUILD CONDITION, like the two
+#                               # above.
 #
 # Vector indices are stored automatically as per-project siblings:
 #   <base_dir>/<namespace>/<project>.vector.db

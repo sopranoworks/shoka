@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Where does the complementary document actually land? (2026-08-12 directive "rank check")
 //
 // Retrieval only. This harness generates a corpus, indexes it, searches it once per factorial
@@ -26,6 +40,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The pass condition, fixed here before any corpus was built (directive §2):
@@ -36,6 +51,11 @@ import (
 // "Substantial majority" is three quarters. It is written down as a constant rather than
 // applied by eye at the end, because a threshold chosen after seeing the distribution is not a
 // threshold.
+//
+// STATED 2026-09-11 (open.md item BV): this certifies that a CORPUS is hard enough to study
+// diversification on — not a quality score comparing two ranking pipelines. It prefers the
+// arm that ranks the answering document LOWER, so a higher pass count between two indexes is
+// not a claim that one ranks better.
 const rankPassFraction = 0.75
 
 // rankAttempt is one corpus to try. Each names what it changes and why, so the report can say
@@ -172,22 +192,23 @@ func rankFmtInts(v []int) string {
 }
 
 func TestRankCheck(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankCheck")()
 	if os.Getenv("SHOKA_RANKCHECK") == "" {
 		t.Skip("SHOKA_RANKCHECK unset — retrieval check, not part of the gate")
 	}
 	outDir := slotEnv("SHOKA_RANKCHECK_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "rank-check"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
 	// No Model, no Rerank, no RerankURL: this run has no use for either and naming them
 	// would suggest it might.
 	cfg.Model = ""
-	cfg.Rerank = false
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	cfg.RerankURL = ""
+	diagKey(t)
 
 	seed := uint64(0x2A11C4)
 	t.Logf("rank check: seat cut %d, candidate set %d, pass at %.0f%% of questions below the cut and still in the set",

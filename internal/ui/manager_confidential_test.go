@@ -9,6 +9,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -19,6 +20,7 @@ import (
 // returned ONCE on issue and never by LIST. RED proof: have LIST include the secret/hash → it
 // appears in the LIST payload → this test fails.
 func TestWSUI_ConfidentialCRUD(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_ConfidentialCRUD")()
 	conn := newOAuthManager(t, "", realOAuthStore(t))
 
 	// ISSUE — the raw secret is returned exactly once here.
@@ -75,6 +77,7 @@ func TestWSUI_ConfidentialCRUD(t *testing.T) {
 
 // TestWSUI_ConfidentialRevokeCascade: revoking a confidential client cuts the tokens it issued.
 func TestWSUI_ConfidentialRevokeCascade(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_ConfidentialRevokeCascade")()
 	store := realOAuthStore(t)
 	conn := newOAuthManager(t, "", store)
 
@@ -101,6 +104,7 @@ func TestWSUI_ConfidentialRevokeCascade(t *testing.T) {
 // TestWSUI_ConfidentialOpsAdminGated: a non-admin scope is refused the CLIENT_* ops by the
 // dispatch authz gate (issuance/list/revoke are admin-only).
 func TestWSUI_ConfidentialOpsAdminGated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_ConfidentialOpsAdminGated")()
 	conn := newOAuthManager(t, "namespace:foo:r", realOAuthStore(t))
 	for _, mt := range []MessageType{uiws.MsgClientList, uiws.MsgClientIssue, uiws.MsgClientRevoke} {
 		resp := roundTrip(t, conn, mt, `{}`)

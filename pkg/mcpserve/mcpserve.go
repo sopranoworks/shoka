@@ -69,6 +69,23 @@ type Options struct {
 // SessionTimeout operates on, and what makes a stale Mcp-Session-Id fail with a 404
 // the client can recover from. Statelessness is a separate decision with its own
 // costs — notably that it retires per-session state entirely — and is not made here.
+//
+// # What a caller going away does, and does not, do
+//
+// Measured 2026-08-21 (disconnect_test.go): in this mode a client hanging up, or
+// abandoning the connection without hanging up, does NOT close the tool handler's
+// context. Nor does the idle reap — SessionTimeout fires session.Close(), and Close
+// WAITS for an active request rather than cutting it. The only signal that reaches
+// a running handler is MCP's own notifications/cancelled, which the SDK's canceller
+// preempter turns into a context cancellation in about a millisecond.
+//
+// The SDK does offer StreamableHTTPOptions.PropagateRequestCancellation, which ties
+// the handler's context to the HTTP request's. It is NOT available here: the option
+// is honoured only on the stateless path (go-sdk mcp/streamable.go, serveStateless
+// sets shouldPropagateCancellation; serveStatefulPOST never does), so taking it
+// would mean giving up sessions. Any bound on work whose caller has gone therefore
+// has to come from the work itself — see internal/config's
+// LLMConfig.RequestTimeout, which exists for exactly this reason.
 func NewHandler(server *mcp.Server, opts Options) http.Handler {
 	logger := opts.Logger
 	if logger == nil {

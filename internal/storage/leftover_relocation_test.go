@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/notify"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // makeLeftover creates a repo-less <ns>/<name>/ directory (a nested file inside, no
@@ -48,6 +49,7 @@ func quarantineEventFor(center *notify.Center, ns, name string) *notify.Event {
 // the leftover list (with its sibling .db) WITHOUT perturbing the primary project
 // result (§3.1: surface, don't drop).
 func TestDiscoverProjects_SurfacesRepolessLeftover(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiscoverProjects_SurfacesRepolessLeftover")()
 	s := newStorageWithCenter(t, notify.NewCenter(16)) // creates real git project ns/proj
 	lf := makeLeftover(t, s, "ns", "stray", true)
 
@@ -75,6 +77,7 @@ func TestDiscoverProjects_SurfacesRepolessLeftover(t *testing.T) {
 // TestDiscoverProjects_LeftoverWithoutDB: a leftover dir with no sibling .db is
 // surfaced with an empty dbPath (the missing-.db case begins at discovery).
 func TestDiscoverProjects_LeftoverWithoutDB(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiscoverProjects_LeftoverWithoutDB")()
 	s := newStorageWithCenter(t, notify.NewCenter(16))
 	makeLeftover(t, s, "ns", "stray", false)
 
@@ -91,6 +94,7 @@ func TestDiscoverProjects_LeftoverWithoutDB(t *testing.T) {
 // are relocated into one lost+found <ts> dir via depositTree, the sources are gone,
 // content is intact, and a lostfound.quarantined NOTIFY is emitted (§3.2).
 func TestRelocateLeftovers_MovesTreeAndDBToLostFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRelocateLeftovers_MovesTreeAndDBToLostFound")()
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
 	lf := makeLeftover(t, s, "ns", "stray", true)
@@ -132,6 +136,7 @@ func TestRelocateLeftovers_MovesTreeAndDBToLostFound(t *testing.T) {
 // directory alone, without error, and still emits the NOTIFY (§3.2 graceful missing
 // .db).
 func TestRelocateLeftovers_DirOnlyGraceful(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRelocateLeftovers_DirOnlyGraceful")()
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
 	lf := makeLeftover(t, s, "ns", "stray", false) // dbPath == ""
@@ -154,6 +159,7 @@ func TestRelocateLeftovers_DirOnlyGraceful(t *testing.T) {
 // (relocated on a prior boot, or a crash-interrupted move) is skipped silently — no
 // error, no NOTIFY, nothing created (§6 idempotency).
 func TestRelocateLeftovers_IdempotentWhenTreeGone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRelocateLeftovers_IdempotentWhenTreeGone")()
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
 
@@ -183,6 +189,7 @@ func TestRelocateLeftovers_IdempotentWhenTreeGone(t *testing.T) {
 // waits (bounded poll) for the quarantine NOTIFY rather than asserting a strict
 // gate-returns-before-move ordering (documented, not raced — §5.2 / baseline §5.2).
 func TestStartupInit_RelocatesLeftover(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartupInit_RelocatesLeftover")()
 	center := notify.NewCenter(64)
 	s := newStorageWithCenter(t, center) // real git project ns/proj
 	lf := makeLeftover(t, s, "ns", "stray", true)

@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // The index repair worker (the 2026-06-04 I1 directive): the fourth periodic
@@ -42,6 +43,10 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 	go func() {
 		defer s.idxSweepWG.Done()
 		s.reconcileAllIndexes()
+		// CONFIGURED: `storage.index.interval`. The sweep is a safety net under a
+		// path that already maintains the index synchronously, so how often the net is
+		// checked is a deployment's call. A non-positive value disables it above; there
+		// is no number in code to derive.
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -69,7 +74,7 @@ func (s *FSGitStorage) reconcileAllIndexes() {
 	// fix_links kick drain is a separate select case and does not call this, so
 	// kicks never inflate the sweep-run count.
 	s.idxSweepRuns.Add(1)
-	s.WaitForWAL(2 * time.Minute)
+	s.WaitForWAL(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not swept here
 	for _, p := range projects {
 		s.reconcileIndex(p.namespace, p.name)
@@ -95,7 +100,7 @@ func (s *FSGitStorage) reconcileIndex(namespace, projectName string) {
 	// the store is missing or corrupt and must be recreated.
 	if ix := s.indexForRead(namespace, projectName); ix != nil {
 		marker, merr := ix.LastIndexedCommit()
-		if merr == nil && marker == head {
+		if merr == nil && marker == head && !lexStatisticsMissing(ix) {
 			return // up to date — the cheap no-op fast check
 		}
 		// A usable handle whose marker lags HEAD: a stale rebuild.
@@ -107,7 +112,7 @@ func (s *FSGitStorage) reconcileIndex(namespace, projectName string) {
 	// indexForRead returns nil for both missing and corrupt, so these collapse to
 	// the single "recreated" reason — the index code cannot tell them apart today.
 	s.removeIndexFile(namespace, projectName)
-	ix, cerr := index.Create(s.indexPath(namespace, projectName), namespace, projectName)
+	ix, cerr := index.Create(s.indexPath(namespace, projectName), namespace, projectName, recency.KeyLen)
 	if cerr != nil {
 		s.log().Error("index reconcile: create failed",
 			"project", projectKey(namespace, projectName), "error", cerr)
@@ -115,6 +120,36 @@ func (s *FSGitStorage) reconcileIndex(namespace, projectName string) {
 	}
 	s.registerIndex(namespace, projectName, ix)
 	s.rebuildIndexInto(namespace, projectName, projectPath, head, ix, rebuildRecreated)
+}
+
+// lexStatisticsMissing reports an index that holds file records but no BM25 statistics —
+// the state every index written before they existed is in, and the state a project is in
+// if the statistics were somehow lost while the marker stayed at HEAD.
+//
+// It is the second staleness signal, beside marker-vs-HEAD, and it exists so that adding
+// the statistics did not have to bump CurrentSchemaVersion. A bump would have discarded
+// every project's bigram and outbound-link records as well, to re-derive data that was
+// never wrong; this asks the question that is actually being asked. A search covers the
+// window before the sweep runs by answering from the corpus walk (lexicalStatsFor), so
+// the cost of being in this state is latency, not results.
+//
+// Two O(1)-ish reads, on the sweep's own goroutine, never on a query's path. It errs
+// toward rebuilding: an unreadable count or corpus is reported as missing, and a rebuild
+// of an index that did not need one is wasted work, not a wrong answer.
+func lexStatisticsMissing(ix *index.Index) bool {
+	corp, cerr := ix.LexCorpus()
+	if cerr != nil {
+		return true
+	}
+	if corp.N > 0 {
+		return false
+	}
+	n, nerr := ix.Count()
+	if nerr != nil {
+		return true
+	}
+	// An empty project has no records and no statistics, and needs no rebuild to say so.
+	return n > 0
 }
 
 // indexRebuildReason labels a repair-sweep rebuild for the
@@ -133,13 +168,15 @@ const (
 // (the shared derivativeWalkSkip* predicates) and SearchFiles, so the rebuilt index
 // reflects exactly the set the fast path's fallback would scan.
 func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, head string, ix *index.Index, reason indexRebuildReason) {
-	records, werr := workingTreeIndexRecords(projectPath)
+	records, lex, werr := workingTreeIndexRecords(projectPath, func(rel string) recency.Order {
+		return s.orderOf(namespace, projectName, rel)
+	})
 	if werr != nil {
 		s.log().Error("index reconcile: walk working tree failed",
 			"project", projectKey(namespace, projectName), "error", werr)
 		return
 	}
-	if rerr := ix.ReplaceAll(records, head); rerr != nil {
+	if rerr := ix.ReplaceAll(records, lex, head); rerr != nil {
 		s.log().Error("index reconcile: rebuild failed",
 			"project", projectKey(namespace, projectName), "error", rerr)
 		return
@@ -160,8 +197,9 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 // the index corpus is identical to the fallback's scan corpus by construction.
 // Unlike drift's workingTreeContentHashes (which keeps only the hash), this keeps
 // the bytes long enough to derive bigrams, then drops them.
-func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, error) {
+func workingTreeIndexRecords(projectPath string, orderOf func(rel string) recency.Order) (map[string]index.IndexRecord, map[string]index.LexDoc, error) {
 	records := map[string]index.IndexRecord{}
+	lex := map[string]index.LexDoc{}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -184,17 +222,24 @@ func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, 
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
+		// The BM25 statistics come off the same read, by the same derivation the write
+		// path uses, and the ordering key comes from the same record through the same
+		// module. This is the repair for every way they can go stale: a failed
+		// incremental update, a write that bypassed indexPut, a schema bump — and it
+		// is what a schema-5 rebuild of a schema-4 store runs.
+		doc := lexicalDoc(relSlash, data, orderOf(relSlash))
 		records[relSlash] = index.IndexRecord{
 			Etag:          sha256Hex(data),
 			Bigrams:       index.Bigrams(string(data)),
 			OutboundLinks: derivedOutboundLinks(relSlash, data),
 		}
+		lex[relSlash] = doc
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("index: walk working tree: %w", err)
+		return nil, nil, fmt.Errorf("index: walk working tree: %w", err)
 	}
-	return records, nil
+	return records, lex, nil
 }
 
 // headCommit returns the project's HEAD commit hash and whether the repo could be

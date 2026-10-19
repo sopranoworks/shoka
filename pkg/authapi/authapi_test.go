@@ -11,6 +11,7 @@ import (
 
 	"github.com/pquerna/otp/totp"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -58,6 +59,7 @@ func sessionCookie(rec *httptest.ResponseRecorder) *http.Cookie {
 }
 
 func TestStatus_FirstRunThenAuthenticated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStatus_FirstRunThenAuthenticated")()
 	h, _ := newTestHandler(t, true)
 
 	// Empty store: not users_exist, first_run_allowed.
@@ -94,6 +96,7 @@ func TestStatus_FirstRunThenAuthenticated(t *testing.T) {
 }
 
 func TestRegister_RefusedWhenUsersExist(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegister_RefusedWhenUsersExist")()
 	h, _ := newTestHandler(t, true)
 	rec := postJSON(t, h, "/auth/register", registerRequest{Email: "a@x.com", Password: "passw0rd!"})
 	if rec.Code != http.StatusOK {
@@ -106,6 +109,7 @@ func TestRegister_RefusedWhenUsersExist(t *testing.T) {
 }
 
 func TestRegister_RefusedWhenFirstRunDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegister_RefusedWhenFirstRunDisabled")()
 	h, _ := newTestHandler(t, false)
 	rec := postJSON(t, h, "/auth/register", registerRequest{Email: "a@x.com", Password: "passw0rd!"})
 	if rec.Code != http.StatusForbidden {
@@ -114,6 +118,7 @@ func TestRegister_RefusedWhenFirstRunDisabled(t *testing.T) {
 }
 
 func TestLogin_PasswordAndTOTP(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLogin_PasswordAndTOTP")()
 	h, us := newTestHandler(t, true)
 
 	// Enrol an admin WITH TOTP via the register flow (proving the code).
@@ -160,6 +165,7 @@ func TestLogin_PasswordAndTOTP(t *testing.T) {
 // correct password (403, no session); re-enabling restores login. The gate is what gives
 // the Disabled flag teeth on the password path (B-28).
 func TestLogin_DisabledUserRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLogin_DisabledUserRefused")()
 	h, us := newTestHandler(t, true)
 	rec := postJSON(t, h, "/auth/register", registerRequest{
 		Email: "op@example.com", DisplayName: "Op", Password: "hunter2hunter2",
@@ -192,6 +198,7 @@ func TestLogin_DisabledUserRefused(t *testing.T) {
 }
 
 func TestLogout_DeletesSession(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLogout_DeletesSession")()
 	h, _ := newTestHandler(t, true)
 	rec := postJSON(t, h, "/auth/register", registerRequest{Email: "a@x.com", Password: "passw0rd!"})
 	ck := sessionCookie(rec)
@@ -215,6 +222,7 @@ func TestLogout_DeletesSession(t *testing.T) {
 // TestMiddleware_AttachesPrincipalFromSession proves a valid session cookie yields
 // an auth.Principal on the context carrying the user's email and scope.
 func TestMiddleware_AttachesPrincipalFromSession(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_AttachesPrincipalFromSession")()
 	h, us := newTestHandler(t, true)
 	ph, _ := userstore.HashPassword("pw")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "op@example.com", DisplayName: "Op", PasswordHash: ph})
@@ -240,6 +248,7 @@ func TestMiddleware_AttachesPrincipalFromSession(t *testing.T) {
 }
 
 func TestMiddleware_SlidesSession(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_SlidesSession")()
 	h, us := newTestHandler(t, true)
 	ph, _ := userstore.HashPassword("pw")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "op@example.com", DisplayName: "Op", PasswordHash: ph})
@@ -275,6 +284,7 @@ func TestMiddleware_SlidesSession(t *testing.T) {
 // credential) with NO session cookie yields NO principal — the Web path never
 // consults the MCP token surface (B-50).
 func TestMiddleware_IgnoresOAuthBearer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_IgnoresOAuthBearer")()
 	h, _ := newTestHandler(t, true)
 	attached := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -292,6 +302,7 @@ func TestMiddleware_IgnoresOAuthBearer(t *testing.T) {
 // gate passes through (no-lockout); once a user exists an un-authenticated request
 // is 401 and a valid session passes.
 func TestRequireSession_NoLockoutThenGated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRequireSession_NoLockoutThenGated")()
 	h, us := newTestHandler(t, true)
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	gated := h.Middleware(h.RequireSession(ok))

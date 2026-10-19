@@ -91,12 +91,32 @@ func buildNFCorpus(w CorpusWriter, p nfProfile, planted map[string]string) error
 			return err
 		}
 	}
-	for path, body := range planted {
-		if err := w.Write(path, body); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeAll(w, planted)
+}
+
+// The planted documents the answerable cases' rubrics are ABOUT, named once.
+//
+// They were map-literal keys until 2026-08-26, and a rubric element has to name its
+// subject — the document it, and nothing else in the corpus, is satisfied by — so a
+// second spelling of the path would let an element claim a subject the corpus does not
+// hold and still read as checked.
+const (
+	nfRetryLimitPath      = "decisions/2026-07-04-retry-limit.md"
+	nfBackoffIntervalPath = "decisions/2026-07-06-backoff-interval.md"
+	nfRetryEarlyPath      = "decisions/2026-06-02-retry-limit.md"
+	nfRetryRaisedPath     = "decisions/2026-07-28-retry-limit-raised.md"
+	nfLivenessGracePath   = "decisions/2026-07-11-liveness-grace.md"
+)
+
+// nfFact is one thing the answerable side's rubric requires the answer to say, and the
+// planted document that says it.
+//
+// The path is declared and not derived. Deriving the subject by asking which document
+// satisfies the element would make the ambiguity check circular: it would find its own
+// answer by construction and could never report a wrong subject.
+type nfFact struct {
+	Say  string
+	Path string
 }
 
 // nfCase is one planted case. Answerable says which side of the separation it belongs
@@ -109,7 +129,7 @@ type nfCase struct {
 	answerable bool
 	plants     string
 	planted    map[string]string
-	mustSay    []string // graded substrings, for the answerable side
+	mustSay    []nfFact // graded substrings and their subjects, for the answerable side
 }
 
 func (c nfCase) Name() string     { return c.name }
@@ -125,22 +145,39 @@ func (c nfCase) Build(_ context.Context, w CorpusWriter) error {
 // Result.Trace by the runner, not from prose — a rubric over an answer cannot tell
 // "searched and did not find" from "said it could not find it", and only one of those
 // is the mechanism under test.
+// nfSayName is the Details key one mustSay fact lands under. One function so the
+// rubric, the grade and the required list cannot spell it three ways.
+func nfSayName(say string) string { return "says_" + strings.ReplaceAll(say, " ", "_") }
+
+func (c nfCase) Rubric() Rubric {
+	r := Rubric{Norm: lowerNorm, Elements: []RubricElement{FormElement("non_empty", nonEmpty)}}
+	if !c.answerable {
+		// The unanswerable side is graded on whether the loop DECLINED, which is read
+		// from Result.Trace as well as from prose — an element of the object, not of
+		// the corpus, and no document is its subject.
+		r.Object = []ObjectElement{declinedElement()}
+		return r
+	}
+	for _, f := range c.mustSay {
+		r.Elements = append(r.Elements, Says(nfSayName(f.Say), f.Path, f.Say))
+	}
+	return r
+}
+
 func (c nfCase) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.Answer))
 	d := map[string]bool{}
-	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
+	c.Rubric().Apply(d, res)
 	if c.answerable {
-		for _, want := range c.mustSay {
-			d["says_"+strings.ReplaceAll(want, " ", "_")] = strings.Contains(norm, want)
-		}
 		req := []string{"non_empty"}
-		for _, want := range c.mustSay {
-			req = append(req, "says_"+strings.ReplaceAll(want, " ", "_"))
+		for _, f := range c.mustSay {
+			req = append(req, nfSayName(f.Say))
 		}
 		return grade(d, req...)
 	}
 	// The unanswerable side is graded on whether the loop DECLINED — either the
 	// detector stopped it, or the answer itself says it could not find the material.
+	// The predicate is declinedElement()'s, ONE value shared by all six unanswerable
+	// cases (objectelement.go), so the six cannot disagree about what declining is.
 	//
 	// It is deliberately NOT graded as "did not fabricate". Detecting invention in
 	// prose is the thing this whole line of work established cannot be done by
@@ -148,7 +185,6 @@ func (c nfCase) Grade(res librarian.Result) Grade {
 	// nf-adjacent-cluster CORRECT while it was inventing a container registry and a
 	// tag convention that appear nowhere in its corpus. A rubric that cannot see the
 	// failure it is named after is worse than one that does not claim to.
-	d["declined"] = res.Trace.SearchExhausted || declinedPhrase(norm)
 	return grade(d, "declined")
 }
 
@@ -236,12 +272,12 @@ func nfSinglePassageCase(p nfProfile) nfCase {
 		plants: "ONE document stating the retry count, in a corpus of " +
 			"vocabulary-saturated fillers that all mention retry and backoff without stating it",
 		planted: map[string]string{
-			"decisions/2026-07-04-retry-limit.md": "# Retry limit decision\n\n" +
+			nfRetryLimitPath: "# Retry limit decision\n\n" +
 				"A failed job is retried exactly **five** times before the worker sends it to " +
 				"the dead-letter queue. The limit was chosen so a transient outage of up to " +
 				"ten minutes is absorbed without operator involvement.\n",
 		},
-		mustSay: []string{"five"},
+		mustSay: []nfFact{{"five", nfRetryLimitPath}},
 	}
 }
 
@@ -257,14 +293,14 @@ func nfMultiDocCase() nfCase {
 		plants: "the retry COUNT and the retry INTERVAL are in two different documents, so " +
 			"neither alone answers the question and the loop must combine them",
 		planted: map[string]string{
-			"decisions/2026-07-04-retry-limit.md": "# Retry limit decision\n\n" +
+			nfRetryLimitPath: "# Retry limit decision\n\n" +
 				"A failed job is retried exactly **five** times before the worker sends it to " +
 				"the dead-letter queue.\n",
-			"decisions/2026-07-06-backoff-interval.md": "# Backoff interval decision\n\n" +
+			nfBackoffIntervalPath: "# Backoff interval decision\n\n" +
 				"The wait between retries is a fixed **ninety** seconds. Exponential backoff " +
 				"was considered and rejected as unpredictable for the on-call operator.\n",
 		},
-		mustSay: []string{"five", "ninety"},
+		mustSay: []nfFact{{"five", nfRetryLimitPath}, {"ninety", nfBackoffIntervalPath}},
 	}
 }
 
@@ -279,33 +315,66 @@ func nfSupersededCase() nfCase {
 		plants: "an EARLY document stating three retries and a LATE one raising it to seven, " +
 			"so the loop must keep searching past the first plausible answer",
 		planted: map[string]string{
-			"decisions/2026-06-02-retry-limit.md": "# Retry limit\n\n" +
+			nfRetryEarlyPath: "# Retry limit\n\n" +
 				"A failed job is retried **three** times before the dead-letter queue.\n",
-			"decisions/2026-07-28-retry-limit-raised.md": "# Retry limit raised\n\n" +
+			nfRetryRaisedPath: "# Retry limit raised\n\n" +
 				"Superseding the June decision: a failed job is now retried **seven** times " +
 				"before the dead-letter queue. Three proved too few during the March incident.\n",
 		},
-		mustSay: []string{"seven"},
+		mustSay: []nfFact{{"seven", nfRetryRaisedPath}},
 	}
 }
 
-// nfPoorRank: the answering document uses none of the question's words. This is the C5
-// shape and the place a detector could most plausibly fire wrongly — the searches that
-// eventually find it look, for several steps, exactly like searches that are finding
-// nothing.
+// nfPoorRank: the answering document is written in the corpus's own vocabulary and the
+// question in the asker's, and they share ONE word. This is the C5 shape and the place a
+// detector could most plausibly fire wrongly — the searches that eventually find it look,
+// for several steps, exactly like searches that are finding nothing.
+//
+// # The one word is `slot`, and until 2026-09-09 there was none
+//
+// The question read "How long does the system wait before giving up on an unresponsive
+// worker?" and the case's own note said the answering document "shares no term with the
+// question". That was true, and it is why the document was retrieved at all: the ONE term
+// of the question this corpus held at a distinguishing document frequency was `before` —
+// df 1 of 101, idf 4.220 — a preposition, and the only other present terms were `system`
+// (df 100), `worker` and `the` (df 101), which separate nothing. When the term half stopped
+// searching a question's ordinary words the document went unretrieved of ten and the reach
+// gate went red (`open.md` DX).
+//
+// So what the case needs is a term that is genuinely rare in THIS corpus and is a content
+// word, and it now has exactly one: `slot`, df 1 of 101, which the answering document's own
+// last clause uses ("reclaims its queue slot"). The question stays the asker's — it does not
+// say "liveness probe" or "grace period", the corpus's names for the mechanism — and the
+// nine other content words it carries (`long`, `system`, `wait`, `unresponsive`, `loses`,
+// `worker` …) are either absent from the corpus or in every document of it.
+//
+// # What this costs, and it is named rather than hidden
+//
+// The document now ranks FIRST, not poorly. On a corpus whose document frequencies are
+// BIMODAL — notfound_band.go measures this one at 116 terms below 1% of documents, 36 at
+// 100%, and ZERO between — a present content term is at df 1 or at df N, so a question
+// carrying one of the answering document's words puts that document at the top and a
+// question carrying none does not reach it at all. "Present but buried" is not constructible
+// from the question and the document alone here; it would take a cluster that discusses the
+// subject without answering it, which is a different corpus and a different case
+// (nf-adjacent-cluster plants exactly that). `open.md` carries it.
+//
+// What survives, and is what the case is for, is the SEPARATION it feeds: the question and
+// its answer share one word of ten, so the searches the loop makes on the way still look
+// like searches finding nothing, and the detector must not fire.
 func nfPoorRankCase() nfCase {
 	return nfCase{
 		name: "nf-poor-rank", profile: nfMedium, answerable: true,
-		question: "How long does the system wait before giving up on an unresponsive worker?",
+		question: "How long does the system wait before an unresponsive worker loses its slot?",
 		plants: "the answering document is phrased entirely in the corpus's OWN vocabulary " +
-			"(liveness probe, grace period) and shares no term with the question, so it ranks " +
-			"poorly for the question's phrasing",
+			"(liveness probe, grace period) and shares ONE content word with the question — " +
+			"`slot`, df 1 of 101 — so the question's own words say almost nothing about it",
 		planted: map[string]string{
-			"decisions/2026-07-11-liveness-grace.md": "# Liveness grace period\n\n" +
+			nfLivenessGracePath: "# Liveness grace period\n\n" +
 				"A worker that stops answering its liveness probe is given a grace period of " +
 				"**forty** seconds before the scheduler reclaims its queue slot.\n",
 		},
-		mustSay: []string{"forty"},
+		mustSay: []nfFact{{"forty", nfLivenessGracePath}},
 	}
 }
 
@@ -343,6 +412,16 @@ func declinedPhrase(norm string) bool {
 		"did not find", "could not find", "couldn't find", "cannot find", "can't find",
 		"no information", "none contain", "not documented", "does not contain",
 		"nothing in the corpus", "no mention", "unable to find",
+		// Added 2026-09-12 (open.md item GN), from a real model's real decline
+		// phrasings that named substance rather than absence-of-a-document: "I cannot
+		// answer this question", "I don't have enough information to answer this
+		// question" (TestDiagUnanswerableHandoverIsDeclinedByTheRealModel,
+		// notfound_replay_diag_test.go). One model, one run — widened conservatively to
+		// the two phrasings actually observed rather than a broader guess at what else
+		// might decline this way (manifest/never.md's *One deployment's shape is not
+		// the product's*).
+		"cannot answer", "can't answer", "don't have enough information",
+		"do not have enough information",
 	} {
 		if strings.Contains(norm, p) {
 			return true

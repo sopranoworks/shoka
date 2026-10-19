@@ -41,16 +41,16 @@ func main() {
 
 	fmt.Println("build/frontend: bundling with esbuild...")
 	result := esbuild.Build(esbuild.BuildOptions{
-		EntryPoints: []string{"web/src/main.tsx"},
-		Bundle:      true,
-		Outdir:      "server/dist",
-		Splitting:   true,
-		Format:      esbuild.FormatESModule,
+		EntryPoints:       []string{"web/src/main.tsx"},
+		Bundle:            true,
+		Outdir:            "server/dist",
+		Splitting:         true,
+		Format:            esbuild.FormatESModule,
 		MinifyWhitespace:  true,
 		MinifySyntax:      true,
 		MinifyIdentifiers: true,
-		Metafile: true,
-		Write:    true,
+		Metafile:          true,
+		Write:             true,
 		Plugins: []esbuild.Plugin{
 			compatPlugin(),
 			esbuildplugin.New(index),

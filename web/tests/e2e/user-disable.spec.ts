@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { startPerSpecServer, type PerSpecServer } from './harness'
+import { signOut, startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 user enable/disable + access revocation, in a real browser through the super-user
 // UI path. Its own server (passkeys on via rp_id=localhost, first-run on, empty store),
@@ -98,7 +98,7 @@ test('enable/disable: toggle a user disabled and back, through the UI; self omit
   const code = await createInviteCode(page, 'u2@example.com')
 
   // Redeem the invite (password-only) to create the second user.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -109,7 +109,7 @@ test('enable/disable: toggle a user disabled and back, through the UI; self omit
   await expect(page.getByRole('heading', { name: 'Set up your account' })).toBeHidden({ timeout: 15000 })
 
   // Back to the admin; open user management via the gear.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await loginAdmin(page)
   await openUserMgmt(page)
 
@@ -146,7 +146,7 @@ test('login gate: a disabled user with a passkey cannot complete passkey login',
 
   // Redeem WITH a passkey: accept the "set up a passkey?" confirm so a credential is
   // enrolled in the virtual authenticator.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -159,7 +159,7 @@ test('login gate: a disabled user with a passkey cannot complete passkey login',
   acceptPasskey = false
 
   // Admin disables the passkey user.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await loginAdmin(page)
   await openUserMgmt(page)
   const row = page.getByRole('row', { name: /pk@example.com/ })
@@ -167,7 +167,7 @@ test('login gate: a disabled user with a passkey cannot complete passkey login',
   await expect(row.getByTestId('user-state')).toHaveText('Disabled')
 
   // The disabled user attempts passkey login → refused at the WebAuthn finish gate.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeVisible()
   await page.locator('#lg-email').fill('pk@example.com')

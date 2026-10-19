@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/pquerna/otp/totp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -31,6 +32,7 @@ func openTestStore(t *testing.T) *Store {
 }
 
 func TestPassword_HashVerifyRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPassword_HashVerifyRoundTrip")()
 	h, err := HashPassword("correct horse battery staple")
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
@@ -52,6 +54,7 @@ func TestPassword_HashVerifyRoundTrip(t *testing.T) {
 }
 
 func TestCreateFirstAdmin_GetUser(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateFirstAdmin_GetUser")()
 	s := openTestStore(t)
 	empty, err := s.IsEmpty()
 	if err != nil || !empty {
@@ -85,6 +88,7 @@ func TestCreateFirstAdmin_GetUser(t *testing.T) {
 }
 
 func TestCreateFirstAdmin_ConcurrentOnlyOneWins(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateFirstAdmin_ConcurrentOnlyOneWins")()
 	s := openTestStore(t)
 	ph, _ := HashPassword("pw")
 	const n = 16
@@ -144,6 +148,7 @@ func countUsers(t *testing.T, s *Store) int {
 }
 
 func TestCreateUser_DuplicateRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateUser_DuplicateRefused")()
 	s := openTestStore(t)
 	ph, _ := HashPassword("pw")
 	if err := s.CreateFirstAdmin(&UserRecord{Email: "a@x.com", PasswordHash: ph}); err != nil {
@@ -158,6 +163,7 @@ func TestCreateUser_DuplicateRefused(t *testing.T) {
 }
 
 func TestTOTP_SealOpenAndVerifyWithinSkew(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTOTP_SealOpenAndVerifyWithinSkew")()
 	s := openTestStore(t)
 	key, err := GenerateTOTP("Shoka", "op@example.com")
 	if err != nil {
@@ -202,6 +208,7 @@ func TestTOTP_SealOpenAndVerifyWithinSkew(t *testing.T) {
 }
 
 func TestWebAuthnCredential_RoundTrips(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebAuthnCredential_RoundTrips")()
 	s := openTestStore(t)
 	ph, _ := HashPassword("pw")
 	cred := webauthn.Credential{
@@ -230,6 +237,7 @@ func TestWebAuthnCredential_RoundTrips(t *testing.T) {
 }
 
 func TestUserRecord_OldRecordDecodesZeroValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestUserRecord_OldRecordDecodesZeroValue")()
 	// A record written before the Credentials/TOTP fields existed (only the early
 	// fields) must decode with zero values — the migration-free property.
 	old := `{"email":"a@x.com","display_name":"A","password_hash":"$argon2id$x","scope":"*:admin"}`
@@ -249,6 +257,7 @@ func TestUserRecord_OldRecordDecodesZeroValue(t *testing.T) {
 }
 
 func TestSessions_MintResolveLogoutExpire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSessions_MintResolveLogoutExpire")()
 	s := openTestStore(t)
 	now := time.Now()
 	sess, err := s.CreateSession("a@x.com", now, time.Hour)
@@ -277,6 +286,7 @@ func TestSessions_MintResolveLogoutExpire(t *testing.T) {
 }
 
 func TestTouchSession_SlidesExpiry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTouchSession_SlidesExpiry")()
 	s := openTestStore(t)
 	now := time.Now()
 	sess, _ := s.CreateSession("a@x.com", now, time.Hour)
@@ -311,6 +321,7 @@ func TestTouchSession_SlidesExpiry(t *testing.T) {
 }
 
 func TestDeleteExpiredSessions(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteExpiredSessions")()
 	s := openTestStore(t)
 	now := time.Now()
 	live, _ := s.CreateSession("a@x.com", now, time.Hour)

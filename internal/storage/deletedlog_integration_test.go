@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sopranoworks/shoka/internal/storage/opmeta"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // newDeletedLogStorage builds storage (deleted-log default-on) with ns/proj and
@@ -35,7 +36,7 @@ func newDeletedLogStorage(t *testing.T, opt DeletedLogOptions) *FSGitStorage {
 
 func drainWAL(t *testing.T, s *FSGitStorage) {
 	t.Helper()
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain in time")
 	}
 }
@@ -74,6 +75,7 @@ func headMessage(t *testing.T, s *FSGitStorage) string {
 // --- Mandatory test #1: write-at-commit + live net-state + Shoka-Op trailer ---
 
 func TestDeletedLog_WriteAtCommit_LiveNetState(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_WriteAtCommit_LiveNetState")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 
 	// Create then delete a.md.
@@ -137,6 +139,7 @@ func hasOpTrailer(message, op, path, from string) bool {
 // assertion proves the commit did not land. RED proof: delete the synchronous-drop block in
 // ReviveFile and a.md lingers in the set here (with no commit to drop it).
 func TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 
 	mustWrite(t, s, "a.md", "alpha")
@@ -174,6 +177,7 @@ func TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime(t *testing.T) {
 // --- Mandatory test #2: cheap list + FIFO cap ---
 
 func TestDeletedLog_List_FIFOCap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_List_FIFOCap")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{MaxEntries: 2})
 	for _, p := range []string{"a.md", "b.md", "c.md"} {
 		mustWrite(t, s, p, "x")
@@ -201,6 +205,7 @@ func TestDeletedLog_List_FIFOCap(t *testing.T) {
 // raw-diff fallback for a metadata-less (external) commit, and bounded depth. ---
 
 func TestDeletedLog_Repair_NetStateAgrees(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Repair_NetStateAgrees")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 
 	// A sequence that exercises every net-state edge.
@@ -255,6 +260,7 @@ func TestDeletedLog_Repair_NetStateAgrees(t *testing.T) {
 // TestDeletedLog_Repair_RawDiffFallback: a metadata-less external commit (no
 // Shoka-Op trailer) is classified by the raw diff alone — a removal is a deletion.
 func TestDeletedLog_Repair_RawDiffFallback(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Repair_RawDiffFallback")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "ext.md", "content")
 	drainWAL(t, s)
@@ -277,6 +283,7 @@ func TestDeletedLog_Repair_RawDiffFallback(t *testing.T) {
 // TestDeletedLog_Repair_Bounded: the rebuild walk never exceeds repair_depth, so a
 // deletion older than the window is not recovered (accepted divergence).
 func TestDeletedLog_Repair_Bounded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Repair_Bounded")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{RepairDepth: 2})
 	// Oldest: delete old.md.
 	mustWrite(t, s, "old.md", "x")
@@ -300,6 +307,7 @@ func TestDeletedLog_Repair_Bounded(t *testing.T) {
 // --- Mandatory test #4: authenticity (the meaning gate) ---
 
 func TestDeletedLog_Authenticity_ContradictedClaimRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Authenticity_ContradictedClaimRejected")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "a.md", "x")
 	drainWAL(t, s)
@@ -321,6 +329,7 @@ func TestDeletedLog_Authenticity_ContradictedClaimRejected(t *testing.T) {
 }
 
 func TestDeletedLog_Authenticity_MatchingMoveHonoured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Authenticity_MatchingMoveHonoured")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "a.md", "payload")
 	drainWAL(t, s)
@@ -353,6 +362,7 @@ func TestDeletedLog_Authenticity_MatchingMoveHonoured(t *testing.T) {
 // --- Mandatory test #5: revival O(1) + divergence + name-specified last resort ---
 
 func TestDeletedLog_Revive_ForwardOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Revive_ForwardOnly")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "doc.md", "original")
 	drainWAL(t, s)
@@ -390,6 +400,7 @@ func TestDeletedLog_Revive_ForwardOnly(t *testing.T) {
 }
 
 func TestDeletedLog_Revive_DivergenceError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Revive_DivergenceError")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "doc.md", "x")
 	drainWAL(t, s)
@@ -403,6 +414,7 @@ func TestDeletedLog_Revive_DivergenceError(t *testing.T) {
 }
 
 func TestDeletedLog_Revive_NameSpecifiedLastResort(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_Revive_NameSpecifiedLastResort")()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "gone.md", "lastcontent")
 	drainWAL(t, s)

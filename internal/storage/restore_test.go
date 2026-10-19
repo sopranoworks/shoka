@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +16,7 @@ func writeCommitted(t *testing.T, s *FSGitStorage, path, content string) string 
 	t.Helper()
 	_, err := s.Write(context.Background(), "", "ns", "proj", path, content, nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL must drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL must drain")
 	hist, err := s.GetHistory("ns", "proj", path, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, hist)
@@ -27,6 +27,7 @@ func writeCommitted(t *testing.T, s *FSGitStorage, path, content string) string 
 // version makes a NEW commit; history shows original + intervening + restore, with
 // nothing rewritten (§4.1).
 func TestRestoreFileToVersion_LiveEarlierVersion(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_LiveEarlierVersion")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 
@@ -42,7 +43,7 @@ func TestRestoreFileToVersion_LiveEarlierVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, changed, "restoring to a different version must write")
 	assert.NotEmpty(t, etag)
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	cur, _, err := s.ReadFileWithETag("ns", "proj", "a.md")
 	require.NoError(t, err)
@@ -63,6 +64,7 @@ func TestRestoreFileToVersion_LiveEarlierVersion(t *testing.T) {
 // TestRestoreFileToVersion_NoOp: restoring to the version that already matches HEAD's
 // content performs no write and makes no new commit (§4.2).
 func TestRestoreFileToVersion_NoOp(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_NoOp")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 
@@ -76,7 +78,7 @@ func TestRestoreFileToVersion_NoOp(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, changed, "restoring to the already-current version must be a no-op")
 	assert.NotEmpty(t, etag, "no-op still returns the current etag")
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	histAfter, _ := s.GetHistory("ns", "proj", "a.md", 0)
 	assert.Len(t, histAfter, nBefore, "the no-op must create NO new commit")
@@ -86,19 +88,20 @@ func TestRestoreFileToVersion_NoOp(t *testing.T) {
 // (un-deleted) forward-only when a version is specified — where the two tools' cases
 // meet (§3.3 / §4.3).
 func TestRestoreFileToVersion_UndeletesDeletedFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_UndeletesDeletedFile")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 
 	v1 := writeCommitted(t, s, "gone.md", "the content before deletion")
 	require.NoError(t, s.Delete(ctx, "", "ns", "proj", "gone.md", nil))
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	_, _, rerr := s.ReadFileWithETag("ns", "proj", "gone.md")
 	require.Error(t, rerr, "precondition: file is deleted")
 
 	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "gone.md", v1, nil)
 	require.NoError(t, err)
 	assert.True(t, changed, "restoring a deleted file must write (un-delete)")
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	cur, _, err := s.ReadFileWithETag("ns", "proj", "gone.md")
 	require.NoError(t, err, "file must be readable again after restore")
@@ -108,6 +111,7 @@ func TestRestoreFileToVersion_UndeletesDeletedFile(t *testing.T) {
 // TestRestoreFileToVersion_EdgeErrors: distinguishable errors for a missing commit
 // and a path that did not exist at the commit (§3.3 / §4.4).
 func TestRestoreFileToVersion_EdgeErrors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_EdgeErrors")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 
@@ -131,6 +135,7 @@ func TestRestoreFileToVersion_EdgeErrors(t *testing.T) {
 // TestRestoreFileToVersion_RoundTrip: A → B → A accumulates history cleanly and the
 // content is correct at each step (§4.5).
 func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_RoundTrip")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 
@@ -141,7 +146,7 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vA, nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	cur, _, _ := s.ReadFileWithETag("ns", "proj", "rt.md")
 	assert.Equal(t, "state A", cur)
 
@@ -149,7 +154,7 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	_, changed, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vB, nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	cur, _, _ = s.ReadFileWithETag("ns", "proj", "rt.md")
 	assert.Equal(t, "state B", cur)
 
@@ -157,7 +162,7 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	_, changed, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vA, nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	require.True(t, s.WaitForWAL(10*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	cur, _, _ = s.ReadFileWithETag("ns", "proj", "rt.md")
 	assert.Equal(t, "state A", cur)
 

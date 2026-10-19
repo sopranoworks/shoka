@@ -1,5 +1,13 @@
 package main
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED. The ten-second `context.WithTimeout` bounds a real MCP connect-and-call to a
+// loopback Shoka server started by this test. The slowest HTTP round trip ever measured
+// against a live Shoka server on this machine is 35.363ms (2026-09-11, 51 trips); ten seconds
+// is 283 times it. It is a HANG bound on a server that stopped answering, not a budget, and
+// it has never fired in a recorded run.
+
 import (
 	"context"
 	"encoding/json"
@@ -16,12 +24,13 @@ import (
 	"github.com/sopranoworks/shoka/internal/clientconfig"
 	"github.com/sopranoworks/shoka/internal/drafts"
 	"github.com/sopranoworks/shoka/internal/identity"
-	"github.com/sopranoworks/shoka/pkg/mcpclient"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/internal/ui"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -37,6 +46,7 @@ import (
 //     successfully; and
 //  4. a bad token is rejected by the same enforcement.
 func TestEndToEndCredentialPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEndToEndCredentialPath")()
 	dir := t.TempDir()
 	// Point os.UserConfigDir (used by clientconfig) at a temp tree.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -164,6 +174,7 @@ func TestEndToEndCredentialPath(t *testing.T) {
 //	(d) a relative dest uses the config default namespace/project;
 //	(e) an absolute /namespace/project/path dest is split and honoured.
 func TestEndToEndFileAdd(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEndToEndFileAdd")()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())

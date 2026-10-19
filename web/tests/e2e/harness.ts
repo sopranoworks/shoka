@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync, openSync, readFileSync, existsSync 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Page } from '@playwright/test'
 import {
   HTTP_PORT_ENV,
   MCP_PORT_ENV,
@@ -337,4 +338,22 @@ export async function startPerSpecServer(label: string): Promise<PerSpecServer> 
     await stop() // don't leak the child on a failed start
     throw wrapped
   }
+}
+
+/**
+ * Sign the browser out for real, then clear its cookies.
+ *
+ * `page.context().clearCookies()` on its own is a race, and it lost on 2026-08-30 under
+ * load, twice, in `my-account.spec.ts` "visibility": the server extends the session on
+ * EVERY authenticated response (`pkg/authapi/authapi.go`, `slideSession`, a sliding
+ * window) by re-sending the session cookie, so a response to a request the previous page
+ * had in flight — three Settings-page asset requests started 17 ms before the clear and
+ * answered 4–60 ms after it, in the archived trace — plants the cookie again after the
+ * clear, and the next navigation arrives signed in. Deleting the session server-side
+ * first makes any late cookie a cookie for a session that no longer exists, which the
+ * server treats as no session at all; the clear then only tidies the jar.
+ */
+export async function signOut(page: Page, base: string): Promise<void> {
+  await page.request.post(`${base}/auth/logout`)
+  await page.context().clearCookies()
 }

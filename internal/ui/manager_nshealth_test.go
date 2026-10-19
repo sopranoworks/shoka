@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -39,6 +40,7 @@ func nsHealthNames(t *testing.T, payload json.RawMessage) []string {
 // only their namespace; a super-user sees all; a non-admin is denied. NAMESPACE_RECOVER's
 // whole-namespace actions are super-user only (the handler tightens beyond admin-on-ns).
 func TestWSUI_NamespaceHealth_Authz(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_NamespaceHealth_Authz")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "p"); err != nil {
 		t.Fatal(err)
@@ -87,6 +89,7 @@ func TestWSUI_NamespaceHealth_Authz(t *testing.T) {
 }
 
 func TestWSUI_NamespaceRecover_Authz(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_NamespaceRecover_Authz")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "p"); err != nil {
 		t.Fatal(err)

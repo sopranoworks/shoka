@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // scriptedClient is a fake llm.Client that replays a fixed list of assistant
@@ -41,6 +42,7 @@ func toolUse(id, name string, args any) llm.Block {
 // TestLoop_HappyPath: the model lists, reads an in-root file, then answers. The
 // loop must dispatch both tools, feed results back, and return the final text.
 func TestLoop_HappyPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_HappyPath")()
 	root, ignore, _ := fixtureCorpus(t)
 	client := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("t1", "list", listArgs{})}},
@@ -85,6 +87,7 @@ func TestLoop_HappyPath(t *testing.T) {
 // hit's passage via a ranged read, then answers — the search->read->answer
 // shape proven on the fixture, model-independent.
 func TestLoop_SearchThenRangedRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_SearchThenRangedRead")()
 	root := t.TempDir()
 	var b strings.Builder
 	for i := 0; i < 200; i++ {
@@ -152,6 +155,7 @@ func writeFileErr(path, content string) error {
 // guard refuses every attempt, the secret never reaches the conversation, and
 // the loop still returns a non-empty answer.
 func TestLoop_EscapeRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_EscapeRefused")()
 	root, ignore, secret := fixtureCorpus(t)
 	client := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("t1", "read", readArgs{Path: "../secret.txt"})}},
@@ -195,6 +199,7 @@ func debugLogger(buf *bytes.Buffer) *slog.Logger {
 // TestLoop_DebugLogging: the loop emits debug lines for every phase of the
 // tool-call lifecycle — LLM response, tool dispatch, and loop completion.
 func TestLoop_DebugLogging(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_DebugLogging")()
 	root, ignore, _ := fixtureCorpus(t)
 	client := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("t1", "list", listArgs{})}},
@@ -228,6 +233,7 @@ func TestLoop_DebugLogging(t *testing.T) {
 // the step budget runs out, the loop makes a force-final-answer call (no tools)
 // to extract an answer from the conversation.
 func TestLoop_StepBudgetExhausted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_StepBudgetExhausted")()
 	root, ignore, _ := fixtureCorpus(t)
 	client := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("t1", "list", listArgs{})}},
@@ -263,6 +269,7 @@ func TestLoop_StepBudgetExhausted(t *testing.T) {
 // returned verbatim at exhaustion — this is exactly the reported "I'm ready to
 // help! What would you like to know about the corpus?" non-answer.
 func TestLoop_ExhaustionForcesSynthesisOverStaleText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_ExhaustionForcesSynthesisOverStaleText")()
 	root, ignore, _ := fixtureCorpus(t)
 	const greeting = "I'm ready to help! What would you like to know about the corpus?"
 	const synthesis = "GitCote's architecture connects PR flow to Rohrpost messaging and git transport (design/2027-07-18-PR-Flow.md)."
@@ -294,6 +301,7 @@ func TestLoop_ExhaustionForcesSynthesisOverStaleText(t *testing.T) {
 // TestLoop_ForceFinalAnswer: when the model answers with empty text (no tool
 // calls, no text), the loop makes a no-tools synthesis call to force an answer.
 func TestLoop_ForceFinalAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_ForceFinalAnswer")()
 	root, ignore, _ := fixtureCorpus(t)
 	client := &scriptedClient{replies: []llm.Message{
 		// Step 0: model returns empty content (no text, no tool calls).
@@ -333,6 +341,7 @@ func TestLoop_ForceFinalAnswer(t *testing.T) {
 // TestLoop_UnknownBlockType: unknown block types in the LLM response are logged
 // at debug level and do not cause the loop to panic or produce incorrect results.
 func TestLoop_UnknownBlockType(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_UnknownBlockType")()
 	root, ignore, _ := fixtureCorpus(t)
 	client := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{
@@ -361,6 +370,7 @@ func TestLoop_UnknownBlockType(t *testing.T) {
 // TestLoop_AutoReadTrackedInTrace: when search auto-reads files, the auto-read
 // paths appear as synthetic "read" ToolCalls so source extraction works.
 func TestLoop_AutoReadTrackedInTrace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoop_AutoReadTrackedInTrace")()
 	root := t.TempDir()
 	writeFileErr(filepath.Join(root, "info.md"), "# Info\nThe answer is here.\n")
 
@@ -375,14 +385,11 @@ func TestLoop_AutoReadTrackedInTrace(t *testing.T) {
 		t.Fatalf("Ask: %v", err)
 	}
 
-	readPaths := map[string]bool{}
-	for _, c := range res.Calls {
-		if c.Tool == "read" && !c.Refused {
-			readPaths[c.Path] = true
-		}
-	}
-	if !readPaths["info.md"] {
-		t.Errorf("auto-read of info.md not in trace; calls = %+v", res.Calls)
+	// "Which documents were put in front of the model" is the provenance object's
+	// question, and it is asked of the object (2026-08-26) rather than re-derived from
+	// the call trace here.
+	if !res.Provenance.Holds("info.md") {
+		t.Errorf("auto-read of info.md not in the provenance; documents = %+v", res.Provenance.Paths())
 	}
 
 	// The search result fed to the model includes the file content.
@@ -402,6 +409,7 @@ func TestLoop_AutoReadTrackedInTrace(t *testing.T) {
 }
 
 func TestAsk_StripControlTokens(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_StripControlTokens")()
 	root, ignore, _ := fixtureCorpus(t)
 	raw := "The answer is Go 1.26.2.\nSource: docs/stack.md【commentary to=functions.search <|constrain|>json<|message|>{\"query\":\"backend\"}"
 	client := &scriptedClient{replies: []llm.Message{
@@ -446,6 +454,7 @@ func TestAsk_StripControlTokens(t *testing.T) {
 }
 
 func TestAsk_NoStripWhenClean(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_NoStripWhenClean")()
 	root, ignore, _ := fixtureCorpus(t)
 	clean := "The answer is Go 1.26.2."
 	client := &scriptedClient{replies: []llm.Message{

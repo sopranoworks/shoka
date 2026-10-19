@@ -3,6 +3,7 @@ package config
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,7 @@ import (
 // RED proof: remove the struct fields (Option B) and this load fails with an unknown-field error
 // — which is exactly the stranding hazard Option A avoids, so the test encodes the choice.
 func TestOAuth_DeprecatedMigrationKeysStillParse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuth_DeprecatedMigrationKeysStillParse")()
 	withKeys := `server:
   http:
     listen: ":8080"

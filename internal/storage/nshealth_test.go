@@ -2,10 +2,10 @@ package storage
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // findProjectHealth returns the ProjectHealth for proj in nh, or a zero value.
@@ -39,6 +39,7 @@ func hasOrphan(nh NamespaceHealth, name string) bool {
 // #1 (core) — a MISSING managed project is detected by the health check and is NOT
 // auto-dropped; DropMissingProject removes the registry record only when called.
 func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHealth_MissingDetectedNotAutoDropped")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "gone"); err != nil {
 		t.Fatal(err)
@@ -79,6 +80,7 @@ func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 // RecoverCorruptedProject delegates to the existing ResyncToHead (non-destructive: it does
 // not paper over genuine drift, and clears the project once it is clean again).
 func TestHealth_CorruptedAggregatedAndRecovered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHealth_CorruptedAggregatedAndRecovered")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	if err := s.CreateProject("ns", "p"); err != nil {
@@ -87,7 +89,7 @@ func TestHealth_CorruptedAggregatedAndRecovered(t *testing.T) {
 	if _, err := s.Write(ctx, "", "ns", "p", "a.md", "v1", nil); err != nil {
 		t.Fatal(err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
 	filePath := filepath.Join(s.baseDir, "ns", "p", "a.md")
@@ -122,6 +124,7 @@ func TestHealth_CorruptedAggregatedAndRecovered(t *testing.T) {
 // #3 — an ORPHANED sibling (stray catalog/index .db, no project dir) is detected and
 // CleanOrphanedSibling removes only the stray.
 func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHealth_OrphanedDetectedAndCleaned")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	if err := s.CreateProject("ns", "stray"); err != nil {
@@ -130,7 +133,7 @@ func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
 	if _, err := s.Write(ctx, "", "ns", "stray", "a.md", "x", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 	// Deregister + remove the project DIR only, leaving the sibling .db files stranded.
 	_ = s.nsReg.RemoveProject("ns", "stray")
 	s.evictProjectHandles("ns", "stray")
@@ -168,6 +171,7 @@ func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
 // untracked dir is flagged adoptable, an empty one is not; AdoptForeign registers a valid
 // one only on explicit call.
 func TestHealth_ForeignIgnorableButAdoptable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHealth_ForeignIgnorableButAdoptable")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "managed"); err != nil {
 		t.Fatal(err)
@@ -211,6 +215,7 @@ func TestHealth_ForeignIgnorableButAdoptable(t *testing.T) {
 // #5 — the health check is read-only: it mutates neither the registry nor the on-disk
 // layout (for a healthy managed set).
 func TestHealth_ReadOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHealth_ReadOnly")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	if err := s.CreateProject("ns", "p"); err != nil {
@@ -219,7 +224,7 @@ func TestHealth_ReadOnly(t *testing.T) {
 	if _, err := s.Write(ctx, "", "ns", "p", "a.md", "x", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 
 	regBefore, _ := s.nsReg.List()
 	recBefore, _, _ := s.nsReg.Get("ns")

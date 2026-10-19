@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +38,7 @@ func wireMessages() []Message {
 }
 
 func TestWire_OpenAICarriesClientIDs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWire_OpenAICarriesClientIDs")()
 	b, err := json.Marshal(toOpenAIMessages("sys", wireMessages()))
 	require.NoError(t, err)
 	s := string(b)
@@ -47,6 +49,7 @@ func TestWire_OpenAICarriesClientIDs(t *testing.T) {
 }
 
 func TestWire_AnthropicCarriesClientIDs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWire_AnthropicCarriesClientIDs")()
 	b, err := json.Marshal(toSDKMessages(wireMessages()))
 	require.NoError(t, err)
 	s := string(b)
@@ -60,6 +63,7 @@ func TestWire_AnthropicCarriesClientIDs(t *testing.T) {
 // present. A deterministic id must keep that resolution correct — and in particular must not
 // cross the two calls over.
 func TestWire_GeminiPairsByNameAndKeepsIDs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWire_GeminiPairsByNameAndKeepsIDs")()
 	contents := toGeminiContents(wireMessages())
 	var calls, responses []string
 	for _, c := range contents {

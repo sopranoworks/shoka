@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,20 +49,39 @@ func batchTestVector(text string, dims int) []float64 {
 type batchingEmbedder struct {
 	dims int
 
-	mu        sync.Mutex
-	sizes     []int
-	singles   int
-	failBatch error
+	mu         sync.Mutex
+	sizes      []int
+	singles    int
+	failBatch  error
+	failSingle error
 }
 
-func (b *batchingEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (b *batchingEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	b.mu.Lock()
 	b.singles++
+	fail := b.failSingle
 	b.mu.Unlock()
-	return &llm.EmbeddingVector{Model: "batch-test", Dimensions: b.dims, Values: batchTestVector(text, b.dims)}, nil
+	if fail != nil {
+		return nil, fail
+	}
+	return vector.New(batchTestVector(text, b.dims))
 }
 
-func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*vector.EvaluationVector, error) {
+	// item AD's once-per-config probe (probeConfigOnce) is handed to EmbedBatch, exactly as
+	// a file's own windows are — but it is not a file, and this fixture's sizes/singles are
+	// a claim about DOCUMENT traffic, so the probe is answered without joining either count.
+	if len(texts) > 0 && isTruncationProbeText(texts[0]) {
+		vecs := make([]*vector.EvaluationVector, len(texts))
+		for i, t := range texts {
+			v, err := vector.New(batchTestVector(t, b.dims))
+			if err != nil {
+				return nil, err
+			}
+			vecs[i] = v
+		}
+		return vecs, nil
+	}
 	b.mu.Lock()
 	b.sizes = append(b.sizes, len(texts))
 	fail := b.failBatch
@@ -68,9 +89,13 @@ func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*llm
 	if fail != nil {
 		return nil, fail
 	}
-	out := make([]*llm.EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	for i, t := range texts {
-		out[i] = &llm.EmbeddingVector{Model: "batch-test", Dimensions: b.dims, Values: batchTestVector(t, b.dims)}
+		ev, err := vector.New(batchTestVector(t, b.dims))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = ev
 	}
 	return out, nil
 }
@@ -90,11 +115,11 @@ type singleOnlyEmbedder struct {
 	calls int
 }
 
-func (o *singleOnlyEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (o *singleOnlyEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	o.mu.Lock()
 	o.calls++
 	o.mu.Unlock()
-	return &llm.EmbeddingVector{Model: "batch-test", Dimensions: o.dims, Values: batchTestVector(text, o.dims)}, nil
+	return vector.New(batchTestVector(text, o.dims))
 }
 
 func (o *singleOnlyEmbedder) callCount() int {
@@ -149,7 +174,7 @@ func snapshotIndex(t *testing.T, s *FSGitStorage, paths []string) map[string][]s
 		require.NotEmpty(t, chunks, "no chunks stored for %s", p)
 		rows := make([]string, 0, len(chunks))
 		for _, c := range chunks {
-			rows = append(rows, fmt.Sprintf("%d:%d-%d:%v", c.Ordinal, c.StartLine, c.EndLine, c.Vector))
+			rows = append(rows, fmt.Sprintf("%d:%d-%d:%v:%v", c.Part().Ordinal(), c.Span().StartLine, c.Span().EndLine, c.Vector().Values(), c.Vector().Norm()))
 		}
 		out[p] = rows
 	}
@@ -159,11 +184,14 @@ func snapshotIndex(t *testing.T, s *FSGitStorage, paths []string) map[string][]s
 // THE PROPERTY: same spans, same vectors, same search results — and the batched run really
 // did batch.
 func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath")()
 	const dims = 8
 	docs := map[string]string{
 		"a.md": sectionedDoc("alpha", 20), // 21 chunks: crosses the batch bound twice
 		"b.md": sectionedDoc("beta", 3),   // 4 chunks: one short batch
-		"c.md": "# gamma\n\nA single-chunk document with no headings at all.\n",
+		// One section, which is divided at its paragraphs (2026-09-06): the heading and the
+		// body, two chunks. Until then it was the one chunk its comment named.
+		"c.md": "# gamma\n\nA document of one section, divided at its two paragraphs.\n",
 	}
 	paths := []string{"a.md", "b.md", "c.md"}
 
@@ -178,8 +206,8 @@ func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
 	// And the batching really happened — otherwise the equality above is trivial.
 	sizes, singles := batchEmb.stat()
 	assert.Zero(t, singles, "a batching embedder must never be driven one text at a time")
-	assert.ElementsMatch(t, []int{16, 5, 4, 1}, sizes,
-		"29 chunks over three files in four requests: 21 split 16+5, then 4, then 1")
+	assert.ElementsMatch(t, []int{16, 5, 4, 2}, sizes,
+		"30 chunks over three files in four requests: 21 split 16+5, then 4, then 2")
 	assert.Greater(t, singleEmb.callCount(), len(sizes),
 		"the fallback path really did send one request per chunk")
 
@@ -196,6 +224,7 @@ func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
 // The bound is a bound: a file with many chunks is split into requests of at most
 // vectorEmbedBatch, never one enormous payload.
 func TestEmbedBatch_GroupsAtTheBound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_GroupsAtTheBound")()
 	const dims = 4
 	e := &batchingEmbedder{dims: dims}
 	buildIndexed(t, e, dims, map[string]string{"big.md": sectionedDoc("delta", 39)}) // 40 chunks
@@ -207,11 +236,165 @@ func TestEmbedBatch_GroupsAtTheBound(t *testing.T) {
 	}
 }
 
-// A failing batch fails the file, and stores nothing for it — the same outcome a failing
-// single-chunk embed has always had.
-func TestEmbedBatch_AFailedBatchStoresNothing(t *testing.T) {
+// A batch that fails is RETRIED one request per text, and stores nothing only when that
+// fails too (RESTATED 2026-09-04 — narrow-and-retry, open.md BK).
+//
+// This used to read "a failing batch fails the file, and stores nothing for it". That was
+// the behaviour and it was one of the ways a document went missing: the batch surface is
+// where a payload is largest, and a backend that refuses a batch it would have taken one at
+// a time had the whole file dropped. The narrowing retries per request now
+// (embedTextsAttributed), so what the two halves below pin is that a batch-only failure is
+// recovered and a failure on both surfaces still stores nothing.
+func TestEmbedBatch_AFailedBatchIsRetriedOneAtATime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_AFailedBatchIsRetriedOneAtATime")()
 	const dims = 4
 	e := &batchingEmbedder{dims: dims, failBatch: errors.New("backend said no")}
+
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "batch-test", Dimensions: dims})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	waitForSweep(t, s, 1)
+
+	_, err := s.Write(context.Background(), "sess", "ns", "proj", "x.md", sectionedDoc("eps", 3), nil)
+	require.NoError(t, err)
+	waitVecProgress(t, s, func(_, _, emb, _, _, _ int64) bool { return emb >= 1 },
+		"timeout waiting for the file to be stored by the per-request retry")
+
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+	chunks, ferr := st.FileChunks("x.md")
+	require.NoError(t, ferr)
+	assert.NotEmpty(t, chunks, "the batch failed and the per-request retry was never made")
+	_, _, _, failed, _, _ := s.VectorCounters()
+	assert.Zero(t, failed, "the file was called a failure although one request per text worked")
+	_, singles := e.stat()
+	t.Logf("the batch surface refused; %d single requests carried the file instead", singles)
+}
+
+// oversizedBatchEmbedder refuses a WHOLE batch when any one input in it exceeds maxOK
+// bytes (one error for the whole call, as a real backend's batch endpoint does), and
+// refuses a single Embed the same way. It is open.md item EX's stand-in: on this branch
+// the file recovers via embedNarrowed's per-request retry at a narrower width, which is
+// the property this test pins.
+type oversizedBatchEmbedder struct {
+	dims  int
+	maxOK int
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (o *oversizedBatchEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
+	o.mu.Lock()
+	o.calls++
+	o.mu.Unlock()
+	if len(text) > o.maxOK {
+		return nil, errors.New("input too large")
+	}
+	return vector.New(batchTestVector(text, o.dims))
+}
+
+func (o *oversizedBatchEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*vector.EvaluationVector, error) {
+	o.mu.Lock()
+	o.calls++
+	o.mu.Unlock()
+	for _, t := range texts {
+		if len(t) > o.maxOK {
+			return nil, errors.New("input too large")
+		}
+	}
+	out := make([]*vector.EvaluationVector, len(texts))
+	for i, t := range texts {
+		ev, err := vector.New(batchTestVector(t, o.dims))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = ev
+	}
+	return out, nil
+}
+
+func (o *oversizedBatchEmbedder) callCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.calls
+}
+
+// TestVector_OneOversizedInputInABatchStillEmbedsTheWholeFile is open.md item EX's pin.
+// A batch containing one input over the endpoint's limit is refused whole — including the
+// windows that would otherwise have embedded fine beside it. On this branch (unlike
+// `main`, which has no narrowing at all) the refusal triggers embedNarrowed, which retries
+// the file's chunks as narrower windows, one request per window, until every window is
+// under the limit or the attempts run out. The file must come out fully embedded, at a
+// bounded number of requests to the endpoint — not dropped, and not retried forever.
+func TestVector_OneOversizedInputInABatchStillEmbedsTheWholeFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_OneOversizedInputInABatchStillEmbedsTheWholeFile")()
+	const dims = 4
+	const maxOK = 200           // the stand-in's own per-request limit
+	const configuredWidth = 300 // > maxOK, so the file's ordinary chunking overflows it
+
+	e := &oversizedBatchEmbedder{dims: dims, maxOK: maxOK}
+
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	s.SetVectorConfig(&VectorIndexConfig{
+		Embedder:       e,
+		Model:          "oversize-test",
+		Dimensions:     dims,
+		MaxInputTokens: configuredWidth, // rung 1: exact bound, no network asked
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	waitForSweep(t, s, 1)
+
+	// One short section (well under maxOK) and one long one (over configuredWidth, so it
+	// is windowed at the request width — and every window of it is still over maxOK,
+	// which is what makes the whole batch refuse).
+	long := strings.Repeat("a persistent paragraph about the subject, unbroken. ", 12) // ~624 bytes
+	doc := "# doc\n\nA short opening.\n\n## Long section\n\n" + long + "\n"
+
+	_, err := s.Write(context.Background(), "sess", "ns", "proj", "x.md", doc, nil)
+	require.NoError(t, err)
+	waitVecProgress(t, s, func(_, _, emb, fail, _, _ int64) bool { return emb+fail >= 1 },
+		"timeout waiting for the file to resolve")
+
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	assert.EqualValues(t, 1, embedded, "the file must be embedded, not dropped")
+	assert.Zero(t, failed, "narrowing must recover it: this is not a failure")
+
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+	chunks, ferr := st.FileChunks("x.md")
+	require.NoError(t, ferr)
+	assert.NotEmpty(t, chunks, "every chunk of the file must carry at least one stored vector")
+	for _, c := range chunks {
+		assert.NotNil(t, c.Vector(), "chunk %d carries no vector", c.Part().Ordinal())
+	}
+
+	// Bounded, not unbounded: at most one batch attempt plus vectorNarrowAttempts
+	// single-request passes, each at most len(windows at that width) requests. The
+	// document is small, so a generous fixed ceiling suffices without recomputing the
+	// exact window count at each width.
+	const generousCeiling = 1 + vectorNarrowAttempts*20
+	assert.LessOrEqual(t, e.callCount(), generousCeiling,
+		"the stand-in saw %d calls; narrowing must terminate, not loop", e.callCount())
+	t.Logf("stand-in saw %d calls to recover one oversized-batch refusal", e.callCount())
+}
+
+// TestEmbedBatch_AFailureOnBothSurfacesStoresNothing is the other half: when narrowing and
+// retrying cannot get past it either, the file fails and leaves no chunks behind — the
+// outcome a failing embed has always had.
+func TestEmbedBatch_AFailureOnBothSurfacesStoresNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_AFailureOnBothSurfacesStoresNothing")()
+	const dims = 4
+	e := &batchingEmbedder{dims: dims,
+		failBatch:  errors.New("backend said no"),
+		failSingle: errors.New("backend said no"),
+	}
 
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -229,6 +412,6 @@ func TestEmbedBatch_AFailedBatchStoresNothing(t *testing.T) {
 	if st := s.vectorForRead("ns", "proj"); st != nil {
 		chunks, ferr := st.FileChunks("x.md")
 		require.NoError(t, ferr)
-		assert.Empty(t, chunks, "a file whose batch failed must leave no chunks behind")
+		assert.Empty(t, chunks, "a file whose every request failed must leave no chunks behind")
 	}
 }

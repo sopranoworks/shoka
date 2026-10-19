@@ -17,70 +17,71 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // Store is the minimal slice of the storage layer the adapter needs.
 // *storage.FSGitStorage satisfies it.
 type Store interface {
-	SearchFiles(namespace, projectName, query, searchIn string) ([]storage.SearchMatch, error)
+	SearchFiles(namespace, projectName, query, searchIn, from, to string) (storage.Answer, error)
+	// SearchFilesForAnswer is the ranking's door for a caller whose `limit` bounds the
+	// whole answer. It is here, on the minimal store, because it is what a search of
+	// this corpus IS — with a vector index or without one, the door degrades to the
+	// term derivation internally rather than making the adapter choose a second route.
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
+	// DocumentsEndingWith is the project's documents whose path ends with the fragment,
+	// answered from the store's own catalog: only the matches leave the store.
+	DocumentsEndingWith(namespace, projectName, fragment string) ([]string, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
 	// signal for the bounded recency-slot selection (redesign §2). Prefix-less docs
 	// rely on it; the librarian prefers a YYYY-MM-DD filename prefix when present.
 	LastCommitTimes(namespace, projectName string, paths []string) (map[string]time.Time, error)
 }
 
-// VectorSearcher performs vector similarity search for a project.
-// *storage.FSGitStorage satisfies it via VectorSearch.
-type VectorSearcher interface {
-	VectorSearch(ctx context.Context, namespace, projectName, query string, limit int) ([]storage.VectorSearchResult, error)
-}
-
-// HybridSearcher is the optional capability that runs BOTH halves of a search and
-// returns them already ranked on one scale — lexical hits carrying a real cosine
-// alongside the semantic ones. *storage.FSGitStorage satisfies it via
-// SearchFilesHybrid, so this is the production path.
+// HybridSearcher is what ANSWERS a semantic search: one call that raises the question,
+// runs every derivation it has and hands back the answer, already one ranked set.
+// *storage.FSGitStorage satisfies it via SearchFilesForAnswer, and it is the only thing
+// this adapter ever attaches. SearchFilesForAnswer rather than SearchFilesHybrid because
+// the two callers' `limit` bounds different things: the tool's reader can scroll past a
+// substring match the number does not cover, and this one is a context window. Saying so
+// in the QUESTION is what lets the answer's cut — and the guarantee that the newest
+// document survives it — stay in one place.
 //
-// A searcher that offers only VectorSearch (the test fakes, which inject synthetic
-// semantic results) still works: Search falls back to running the two halves
-// itself. Both paths finish through the same fusion, so they cannot disagree about
-// ordering — only about how many lexical hits carry a score, which is a limit of
-// what an injected fake can supply. The production path fuses each half's MMR
-// selection and the fallback fuses the score-derived rankings; at the shipped MMR
-// defaults those are the same ranking (storage.OrderHybrid, orderHybridMMR).
+// # There is no half-searcher any more
+//
+// There was: a VectorSearcher offering the cosine scan alone, for which this adapter
+// ran the lexical half itself, merged the two by path, ranked the merged set with
+// storage.OrderHybrid and truncated. That was a SECOND assembly of the answer — the
+// thing search.C.MakeResult exists to be — and it did not even fuse the same rankings:
+// the path fuses each half's own retrieval output, while the merged-set ordering
+// derived two rankings from the result rows' score COLUMNS, which grants an exact
+// match a position on the cosine axis it was never retrieved on (an exact hit is
+// scored with no similarity floor, and that number is nobody's rank).
+//
+// Nothing in production ever took that route — *storage.FSGitStorage has always
+// satisfied this interface — so what the fallback served was test fakes injecting
+// synthetic semantic results, and what it cost was a second ordering implementation
+// that had to be kept in step with the path's by hand. Requiring THIS interface is
+// what makes "the adapter assembles nothing" a compile-time fact rather than a rule.
 type HybridSearcher interface {
-	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (storage.HybridSearchResult, error)
-}
-
-// QuestionAnchorer is the optional capability behind the reranker's question-anchored
-// judged window (2026-08-10): given an embedding of the QUESTION, name the start line of
-// a file's most question-relevant stored chunk. *storage.FSGitStorage satisfies it via
-// BestChunkFor over the chunk vectors the index already holds, so the lookup costs no
-// embedding call. Absence of the capability, of the index, or of the file's chunks all
-// mean "no anchor", and the hit keeps only the anchors it already had.
-type QuestionAnchorer interface {
-	BestChunkFor(namespace, projectName, path string, vec []float64) (int, bool)
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
 type Corpus struct {
 	store     Store
-	vec       VectorSearcher // nil when classifier not configured
-	embedder  ChunkEmbedder  // nil when chunk filtering not available
-	query     string         // question for chunk similarity filtering
-	readCap   int            // Layer 1 per-document char cap; 0 = uncapped
+	vec       HybridSearcher // nil when semantic search is not configured
 	namespace string
 	project   string
 	logger    *slog.Logger
-
-	// questionVec caches the question's embedding for QuestionAnchorer lookups: one
-	// Corpus serves one Ask, so the question is embedded at most once per Ask however
-	// many searches the loop issues. questionVecTried distinguishes "not yet embedded"
-	// from "embedding failed" so a broken embedder is not retried on every search.
-	questionMu       sync.Mutex
-	questionVec      []float64
-	questionVecTried bool
+	// band is how far from the question a document may sit and still be gathered by
+	// the meaning half — the CALLER's choice, taken at the MCP door and carried here
+	// (2026-09-04, open.md BB). The zero value is search.BandNormal, which is what a
+	// request that names no band asks at, so a Corpus nobody set a band on searches as
+	// every search of this corpus always has.
+	band search.Band
 
 	// lastCoverage is the lexical coverage of the most recent Search, for
 	// librarian.LexicalCoverage. Guarded because Search may be called from the tool
@@ -88,6 +89,24 @@ type Corpus struct {
 	// this on the corpus at all is acceptable only while one corpus serves one Ask.
 	covMu        sync.Mutex
 	lastCoverage librarian.SearchCoverage
+	// lastTruncated is whether the most recent search stopped at the answer's ceiling
+	// rather than at the end of what matched. Same lock, same lifetime, same reason.
+	lastTruncated bool
+	// lastSpread is the most recent search answer's own figure — the standard
+	// deviation of the resemblance values its rows carried (search.R.Spread).
+	// Same lock, same lifetime, same reason; nil is the answer's own absence.
+	lastSpread *float64
+	// lastUnindexed is how many of this project's documents the most recent answer's
+	// MEANING half did not hold (storage.HybridSearchResult.Unindexed). Same lock, same
+	// lifetime, same reason.
+	lastUnindexed int
+	// lastDegraded, lastNotice and lastCause are the most recent answer's own degrade
+	// facts (storage.HybridSearchResult.Degraded/Notice/Cause), carried the same way
+	// as the four above rather than re-derived — item CK. lastCause is nil whenever
+	// lastDegraded is false.
+	lastDegraded bool
+	lastNotice   string
+	lastCause    error
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -97,6 +116,97 @@ func (c *Corpus) CoverageOfLastSearch() librarian.SearchCoverage {
 	c.covMu.Lock()
 	defer c.covMu.Unlock()
 	return c.lastCoverage
+}
+
+// TruncatedLastSearch reports whether the last search this corpus ran STOPPED rather
+// than ENDED: the substring walk had more matching documents than the answer had room
+// for (storage.ExactSearchResult.Truncated, HybridSearchResult.Truncated).
+//
+// It is recorded here rather than added to librarian.SearchCoverage because that type is
+// in the published pkg/librarian module and this is an internal fact about one adapter's
+// last call. Nothing in the loop acts on it yet — what this change requires is that the
+// fact is not lost at the boundary, which is what recording and exposing it is.
+func (c *Corpus) TruncatedLastSearch() bool {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastTruncated
+}
+
+// noteTruncated records whether one search stopped short.
+func (c *Corpus) noteTruncated(cut bool) {
+	c.covMu.Lock()
+	c.lastTruncated = cut
+	c.covMu.Unlock()
+}
+
+// SpreadOfLastSearch is the last answer's spread — the standard deviation of the
+// resemblance values its rows carried — exactly as the answer reported it, nil
+// when the answer carried none (docs/contracts/mcp-v1.md#clause-search-spread).
+//
+// Observing-only, like TruncatedLastSearch and for the same reason: it is an
+// answer-level fact, so it cannot ride librarian.Hit, and it is an internal fact
+// about one adapter's last call, so it does not join the published module's
+// types. Nothing in the loop acts on it; recording and exposing it is what keeps
+// the fact from being lost at this boundary.
+func (c *Corpus) SpreadOfLastSearch() *float64 {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastSpread
+}
+
+// noteSpread records one search answer's spread, absence included.
+func (c *Corpus) noteSpread(sd *float64) {
+	c.covMu.Lock()
+	c.lastSpread = sd
+	c.covMu.Unlock()
+}
+
+// UnindexedOfLastSearch implements librarian.IndexShortfall: how many of this project's
+// documents the last search's MEANING half did not hold, as the answer reported it
+// (storage.HybridSearchResult.Unindexed) and as `search_files` reports it on the wire.
+//
+// Unlike TruncatedLastSearch and SpreadOfLastSearch, this one is READ. The librarian
+// carries it to Result.Trace.Unindexed and the tool puts it on its own answer, because a
+// reader of the librarian never sees the rows: they are handed prose, so an absence they
+// could have noticed in a row set is one nothing but this can tell them about. What reads
+// it and what it is forbidden to weigh is at librarian.Trace.Unindexed.
+//
+// Zero is "nothing to say" — the index holds every document, or no pass has concluded —
+// and it is deliberately not distinguished here, for the reason
+// docs/contracts/mcp-v1.md#clause-search-unindexed gives on the wire.
+func (c *Corpus) UnindexedOfLastSearch() int {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastUnindexed
+}
+
+// noteUnindexed records one search answer's shortfall.
+func (c *Corpus) noteUnindexed(n int) {
+	c.covMu.Lock()
+	c.lastUnindexed = n
+	c.covMu.Unlock()
+}
+
+// DegradedLastSearch is the most recent answer's own degrade facts, exactly as
+// storage.HybridSearchResult reported them (item CK): whether the meaning half ran, the
+// reader-facing notice, and the derivation's own cause behind it (nil unless degraded).
+//
+// Observing-only, like TruncatedLastSearch and SpreadOfLastSearch: an internal fact about
+// one adapter's last call, kept so it is not lost at this boundary rather than because the
+// loop acts on it. A caller that wants it as a product decision (a reach probe printing it,
+// a trial record keeping it) reads it here rather than parsing a log line, which is what
+// libbench's own corpus logger being discarded used to cost (item CM).
+func (c *Corpus) DegradedLastSearch() (degraded bool, notice string, cause error) {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastDegraded, c.lastNotice, c.lastCause
+}
+
+// noteDegraded records one search answer's degrade facts.
+func (c *Corpus) noteDegraded(degraded bool, notice string, cause error) {
+	c.covMu.Lock()
+	c.lastDegraded, c.lastNotice, c.lastCause = degraded, notice, cause
+	c.covMu.Unlock()
 }
 
 // noteCoverage records one search's coverage. UNKNOWN is the default and the important
@@ -125,11 +235,29 @@ func (c *Corpus) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
 // reports, and what a degraded lexical half reports, so neither can masquerade as "none of
 // the query's words are in this corpus" — which is the firing condition.
 //
+// # It used to discard a measurement it had (2026-08-28)
+//
+// The guard read `if degraded || !tc.Known`, and `degraded` is HybridSearchResult.Degraded
+// — which means the SEMANTIC derivation did not run, not that the term coverage is
+// unmeasured. On the degrade route the door runs `search.Q.ToClex`, a whole derivation,
+// and that derivation is the one that measures coverage (search/derive.go, corpus.Terms);
+// so `Terms` came back fully measured, with Known true, and this threw it away.
+//
+// The cost was that the not-found detector was structurally INERT wherever the vector half
+// was absent or unavailable — an embedder-less deployment, an unreadable index, and the
+// named degrade-route gate — because every search reported "not measurable" and an
+// unmeasurable search never counts as uncovered. Two independent conditions were being
+// spelled with one flag, and only one of them is this function's business.
+//
+// `tc.Known` is the whole safety property and it already answers the question precisely:
+// it is set by the term source that computed the split, and by nothing else. A corpus with
+// no lexical half never reaches it.
+//
 // The term lists are bounded before they reach a trace: naming which words were absent is
 // what makes a refusal reconstructable, but a pathological query must not put an unbounded
 // list in a log line.
-func coverageOf(tc storage.TermCoverage, degraded bool) librarian.SearchCoverage {
-	if degraded || !tc.Known {
+func coverageOf(tc storage.TermCoverage) librarian.SearchCoverage {
+	if !tc.Known {
 		return librarian.SearchCoverage{}
 	}
 	return librarian.SearchCoverage{
@@ -156,28 +284,25 @@ func NewCorpus(store Store, namespace, project string) *Corpus {
 	return &Corpus{store: store, namespace: namespace, project: project}
 }
 
-// SetReadBudget implements librarian.BudgetedCorpus: it tells the corpus how many
-// characters one document may occupy, so the chunk filter selects within that cap
-// (Layer 1) rather than returning everything above the similarity threshold and
-// leaving the admission point to truncate arbitrarily.
+// WithBand fixes the band every search of this corpus asks at: the caller's word, parsed
+// at the door that took it (internal/tools.AskTheLibrarianHandler), so nothing here can
+// turn a typo into a search. It is on the corpus rather than in Search's arguments
+// because it is a property of the ASK — one question, one band, however many searches
+// the loop issues to answer it — and because librarian.Corpus is the published module's
+// interface and this is not its business.
 //
-// It is advisory. The guarantee is enforced at admission in pkg/librarian's loop;
-// this only improves WHICH material survives when the cap binds.
-func (c *Corpus) SetReadBudget(maxChars int) { c.readCap = maxChars }
-
-// WithVectorSearch attaches a vector searcher for hybrid search. When set,
-// Search runs fulltext and vector in parallel, merging results.
-func (c *Corpus) WithVectorSearch(v VectorSearcher) *Corpus {
-	c.vec = v
+// The zero value searches at normal; see storage.SearchFilesForAnswer for why that is
+// the default and not merely the leftover.
+func (c *Corpus) WithBand(b search.Band) *Corpus {
+	c.band = b
 	return c
 }
 
-// WithChunkFilter attaches a chunk embedder and query for post-read
-// similarity filtering. When set, full-file reads split into chunks, embed
-// each against the query, and pass only relevant chunks to the LLM.
-func (c *Corpus) WithChunkFilter(embedder ChunkEmbedder, query string) *Corpus {
-	c.embedder = embedder
-	c.query = query
+// WithVectorSearch attaches the searcher that answers a semantic search. When it is
+// set, Search asks it for an answer; when it is not, Search is the substring walk
+// alone. Nothing between those two exists — see HybridSearcher.
+func (c *Corpus) WithVectorSearch(v HybridSearcher) *Corpus {
+	c.vec = v
 	return c
 }
 
@@ -194,30 +319,40 @@ func (c *Corpus) log() *slog.Logger {
 	return c.logger
 }
 
-var _ librarian.Corpus = (*Corpus)(nil)
+var (
+	_ librarian.Corpus         = (*Corpus)(nil)
+	_ librarian.ReadingCorpus  = (*Corpus)(nil)
+	_ librarian.IndexShortfall = (*Corpus)(nil)
+)
 
 // Search returns the project's best matches for a query, ranked across BOTH the
 // lexical and the semantic half on one scale.
 //
-// It used to CONCATENATE the halves — every lexical hit first, in directory walk
-// order, then whatever semantic hits were left, then a truncation to limit. That
-// discarded documents the system had already found: for the query "Handler" over
-// the diagnosis corpus, 71 lexical matches filled the list and all five semantic
-// hits were dropped, including the answering document at semantic rank 4 (0.6141);
-// the same document was in the lexical set too, at position 39 of 71, cut because
-// reports/ sorts after design/ (2026-08-04 recall diagnosis, C1-C4).
+// # It reads an answer; it does not make one
 //
-// Now: the lexical half is not truncated before ranking, the semantic bound is
-// applied to the merged list rather than to the semantic half alone, and ordering
-// is storage.OrderHybrid — the same function search_files uses, so the two tools
-// cannot rank the same corpus differently. The auto-read set, which is the first
-// three entries, therefore becomes the top three by score.
+// There are two routes and they differ in WHO IS ASKED, never in what this function
+// then does with what comes back. With a searcher attached, the path is asked for an
+// answer (hybridSearch); with none, the substring walk is asked for its matches
+// (fulltextSearch). Either way this function joins nothing, orders nothing and
+// re-scores nothing: the rows arrive in the order the answer put them in, and what
+// happens here afterwards is the librarian's own two facts — the modified times its
+// recency slot needs, and the bound its context window needs.
+//
+// It used to have a third route, and that route ASSEMBLED. It ran the lexical half
+// and the cosine scan in parallel, built a result row per hit, joined the two by
+// path through a score map and a seen map, ordered the merged set with
+// storage.OrderHybrid and truncated. Every one of those steps had a counterpart
+// inside the path, and keeping two of them in step is what the 2026-08-04 recall
+// diagnosis was about: concatenating lexical-then-semantic and truncating discarded
+// the answering document at semantic rank 4 (C2/C4), and for the query "Handler" over
+// the diagnosis corpus 71 lexical matches filled the list while all five semantic hits
+// were dropped. The route is gone rather than repaired — see HybridSearcher — and with
+// it the last caller of an exported ordering function outside the search package.
 //
 // This does NOT fix recall in general. The ranking underneath is flat for the
 // phrasings a model tends to produce (0.0246 between rank 1 and rank 12 on the
 // measured question), and no ordering change reaches that — see the diagnosis's C5.
 //
-// Vector/semantic failure is non-fatal: the lexical half is returned alone.
 // defaultSearchLimit is how many results a search returns when the caller names no
 // limit. It is a named constant because the not-found detector's observation window has
 // to be the same number — a limit-less search must be observed over the same window
@@ -227,7 +362,6 @@ var _ librarian.Corpus = (*Corpus)(nil)
 const defaultSearchLimit = 20
 
 func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
-	log := c.log()
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
@@ -236,211 +370,117 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	// PREVIOUS search's coverage — a stale positive is worse than no signal, and this
 	// is the one place it could happen.
 	c.noteCoverage(librarian.SearchCoverage{})
+	c.noteTruncated(false)
+	c.noteSpread(nil)
+	c.noteUnindexed(0)
 
-	if c.vec == nil {
-		log.Debug("corpus search", slog.String("methods", "fulltext"))
-		ftStart := time.Now()
-		hits, err := c.fulltextSearch(query)
-		if err != nil {
-			return nil, err
-		}
-		c.populateModified(hits)
-		hits = recencyPreservingTruncate(hits, limit)
-		log.Debug("corpus search",
-			slog.Int("fulltext_hits", len(hits)),
-			slog.Int64("fulltext_ms", time.Since(ftStart).Milliseconds()))
-		return hits, nil
+	// ONE route. The searcher a test injected if there is one, and otherwise the store's
+	// own door — which is the same function, and which degrades to the term derivation
+	// when nothing is embedded rather than handing the adapter a second kind of answer
+	// to bound for itself.
+	//
+	// There used to be a second route here, and what it cost is what this change is
+	// about: it returned the substring walk's own order, unranked and unbounded, and the
+	// adapter then cut it to `limit` — a consumer deciding which documents an answer
+	// offers, and the only thing keeping the newest document alive through that cut was
+	// a rule the consumer applied by hand. The bound is part of the question now
+	// (search.Q.BoundingTheAnswer), so the cut and the guarantee are where the ranking is.
+	var hs HybridSearcher = c.vec
+	if hs == nil {
+		hs = c.store
 	}
-
-	if hs, ok := c.vec.(HybridSearcher); ok {
-		return c.hybridSearch(ctx, hs, query, limit)
-	}
-
-	log.Debug("corpus search", slog.String("methods", "fulltext+vector"))
-
-	// Run fulltext and vector search in parallel.
-	type ftResult struct {
-		hits []librarian.Hit
-		err  error
-		ms   int64
-	}
-	type vecResult struct {
-		results []storage.VectorSearchResult
-		err     error
-		ms      int64
-	}
-
-	var wg sync.WaitGroup
-	var ft ftResult
-	var vr vecResult
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		start := time.Now()
-		ft.hits, ft.err = c.fulltextSearch(query)
-		ft.ms = time.Since(start).Milliseconds()
-	}()
-	go func() {
-		defer wg.Done()
-		start := time.Now()
-		// C1: ask for limit, not a fixed 5. The bound belongs on the MERGED list —
-		// capping the semantic half first is what put a rank-4 hit outside the
-		// result set before anything had been compared.
-		vr.results, vr.err = c.vec.VectorSearch(ctx, c.namespace, c.project, query, limit)
-		vr.ms = time.Since(start).Milliseconds()
-	}()
-	wg.Wait()
-
-	// Fulltext error is fatal (same as before).
-	if ft.err != nil {
-		log.Debug("corpus search: fulltext failed", slog.String("error", ft.err.Error()))
-		return nil, ft.err
-	}
-
-	// Vector error is non-fatal — just use fulltext results.
-	if vr.err != nil {
-		log.Debug("corpus search: vector failed, falling back to fulltext",
-			slog.String("error", vr.err.Error()),
-			slog.Int("fulltext_hits", len(ft.hits)),
-			slog.Int64("fulltext_ms", ft.ms))
-		c.populateModified(ft.hits)
-		return recencyPreservingTruncate(ft.hits, limit), nil
-	}
-
-	// Rank both halves on one scale. A lexical hit that the semantic scan ALSO
-	// returned carries that score; one it did not carries none, and OrderHybrid
-	// places unscored hits after scored ones rather than dropping them. (The
-	// production path scores every lexical hit — see hybridSearch — but an injected
-	// VectorSearcher can only supply what it returned.)
-	score := make(map[string]float64, len(vr.results))
-	for _, r := range vr.results {
-		score[r.Path] = r.Similarity
-	}
-	seen := make(map[string]bool, len(ft.hits))
-	matches := make([]storage.SearchMatch, 0, len(ft.hits)+len(vr.results))
-	for _, h := range ft.hits {
-		seen[h.Path] = true
-		m := storage.SearchMatch{Path: h.Path, Snippet: h.Snippet, Offset: h.Offset, Match: "exact"}
-		if s, ok := score[h.Path]; ok {
-			sim := s
-			m.Similarity = &sim
-			m.Match = "both"
-		}
-		matches = append(matches, m)
-	}
-	for _, r := range vr.results {
-		if seen[r.Path] {
-			continue
-		}
-		seen[r.Path] = true
-		h := c.vectorHit(r) // R1: the matched chunk's line and an excerpt of its span
-		sim := r.Similarity
-		matches = append(matches, storage.SearchMatch{
-			Path: h.Path, Snippet: h.Snippet, Offset: h.Offset,
-			Match: "semantic", Similarity: &sim,
-		})
-	}
-
-	merged := hitsFromMatches(storage.OrderHybrid(matches))
-	c.populateModified(merged)
-	merged = recencyPreservingTruncate(merged, limit)
-
-	log.Debug("corpus search",
-		slog.Int("fulltext_hits", len(ft.hits)),
-		slog.Int64("fulltext_ms", ft.ms),
-		slog.Int("vector_hits", len(vr.results)),
-		slog.Int64("vector_ms", vr.ms),
-		slog.Int("merged", len(merged)))
-
-	return merged, nil
+	hits, _, err := c.hybridSearch(ctx, hs, query, limit, 0, nil)
+	return hits, err
 }
 
-// hybridSearch is the production path: one call that runs both halves, scores
-// EVERY lexical hit with a real cosine (no floor, so a low-similarity exact match
-// stays visible and distinguishable rather than being assumed relevant), runs MMR
-// inside each half, and returns them already fused — the same ordering search_files
-// gets, from the same function, so the two tools cannot rank a corpus differently.
+// SearchReading is librarian.ReadingCorpus: the same search, plus the caller saying how
+// many of the answer's rows it will READ and which documents it has already put in front
+// of its reader — and the answer saying which rows those places go to.
+//
+// It is one more thing the QUESTION carries and one more thing the ANSWER says, and it is
+// neither a second route nor a second ranking: `places` and `alreadyRead` reach
+// search.Q.Reading through the same door, and what comes back is search.R.Reading rendered
+// as the paths it names. The librarian used to make this choice itself, from the rows,
+// without the two facts it needed — see librarian.ReadingCorpus.
+func (c *Corpus) SearchReading(ctx context.Context, query string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	c.noteCoverage(librarian.SearchCoverage{})
+	c.noteTruncated(false)
+	c.noteSpread(nil)
+	c.noteUnindexed(0)
+	var hs HybridSearcher = c.vec
+	if hs == nil {
+		hs = c.store
+	}
+	return c.hybridSearch(ctx, hs, query, limit, places, alreadyRead)
+}
+
+// hybridSearch is what a search IS here — the only route, since the second one went:
+// one call that runs every
+// derivation, scores EVERY lexical hit with a real cosine (no floor, so a
+// low-similarity exact match stays visible and distinguishable rather than being
+// assumed relevant), and hands back one ranked answer — each half de-duplicated on its
+// own scale, the two fused, and a judge given the last word where one is installed.
+// The librarian and the search_files tool get that ordering from the same function, so
+// the two tools cannot rank a corpus differently.
+//
+// It was called "the production path" while there was another one to be it instead of;
+// there is not. The other one was this adapter's own: with no searcher attached it ran the
+// substring walk directly, unranked and unbounded, and then cut the result to `limit`
+// itself. That route is gone. A store with nothing embedded reaches the same door and the
+// door degrades to the term derivation inside itself, which is a whole derivation rather
+// than a second kind of answer for this function to bound by hand.
 //
 // The librarian differs from the search_files tool surface in one way, and it is
-// deliberate: the tool never drops a lexical hit, whereas the librarian must fit a
-// context window, so the ranked list is bounded at limit. What is dropped is
-// therefore the lowest-scoring tail rather than an arbitrary walk-order tail.
-func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query string, limit int) ([]librarian.Hit, error) {
+// deliberate: the tool never drops a substring match, whereas the librarian must fit a
+// context window, so its `limit` bounds every row. That difference is in the QUESTION now
+// (SearchFilesForAnswer → search.Q.BoundingTheAnswer) rather than in a cut applied here
+// afterwards, which is what lets the answer's own guarantee — the newest document keeps
+// the last place — hold for both callers from one rule.
+func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
 	log := c.log()
 	log.Debug("corpus search", slog.String("methods", "hybrid"))
 	start := time.Now()
-	res, err := hs.SearchFilesHybrid(ctx, c.namespace, c.project, query, "content", limit)
+	// The librarian asks of the whole corpus: it is answering a question, not showing a
+	// reader a window they chose, so there are no dates to narrow to.
+	res, err := hs.SearchFilesForAnswer(ctx, c.namespace, c.project, query, "content", limit, "", "", c.band, places, alreadyRead)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
+	c.noteCoverage(coverageOf(res.Terms))
+	c.noteTruncated(res.Truncated)
+	// The answer's own figure, carried as the answer reported it — absence
+	// included. Carried, not read: librarian.Hit.Resembles' standing, at the
+	// answer level.
+	c.noteSpread(res.Spread)
+	// What the last concluded sweep left out of this project's chunk index, as the
+	// answer reported it. Read and carried — never counted here — and it is the one of
+	// these three the loop acts on (UnindexedOfLastSearch says why).
+	c.noteUnindexed(res.Unindexed)
+	c.noteDegraded(res.Degraded, res.Notice, res.Cause)
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
-	c.populateQuestionAnchors(ctx, hits)
-	hits = recencyPreservingTruncate(hits, limit)
+	// NOT cut here. The answer arrived bounded — the question carried the bound — so
+	// there is nothing left for this function to remove, and removing anything would be
+	// a consumer deciding what an answer offers.
 	log.Debug("corpus search",
 		slog.Int("hybrid_matches", len(res.Matches)),
 		slog.Int("merged", len(hits)),
 		slog.Bool("degraded", res.Degraded),
+		slog.Bool("truncated", res.Truncated),
+		slog.Int("unindexed", res.Unindexed),
 		slog.Int64("hybrid_ms", time.Since(start).Milliseconds()))
-	return hits, nil
-}
-
-// populateQuestionAnchors sets each hit's QuestionOffset to the start line of its most
-// question-relevant stored chunk, when that is a place no existing anchor names. It
-// needs three things at once — the chunk-filter question, an embedder for it, and a
-// vector searcher that can look chunks up — and quietly does nothing when any is
-// absent, which is the honest fallback §1.3 of the 2026-08-10 directive requires: a
-// hit with no question anchor keeps the anchors it already had, never a fabricated one.
-func (c *Corpus) populateQuestionAnchors(ctx context.Context, hits []librarian.Hit) {
-	anchorer, ok := c.vec.(QuestionAnchorer)
-	if !ok || c.embedder == nil || c.query == "" {
-		return
-	}
-	vec := c.questionVector(ctx)
-	if len(vec) == 0 {
-		return
-	}
-	for i := range hits {
-		if start, found := anchorer.BestChunkFor(c.namespace, c.project, hits[i].Path, vec); found {
-			s := start
-			hits[i].QuestionOffset = &s
+	// What the ANSWER said to read, as the paths it named. Nothing is chosen here: the
+	// positions are the answer's own, over its own rows, and this reads them off.
+	read := make([]string, 0, len(res.Reading))
+	for _, i := range res.Reading {
+		if i >= 0 && i < len(res.Matches) {
+			read = append(read, res.Matches[i].Path)
 		}
 	}
-}
-
-// questionVector embeds the Ask's question once and caches it for every later search
-// of the same Corpus. A failure is cached too — the loop issues several searches, and
-// re-embedding against a backend that just failed would add latency to every one of
-// them for the same nil.
-func (c *Corpus) questionVector(ctx context.Context) []float64 {
-	c.questionMu.Lock()
-	defer c.questionMu.Unlock()
-	if c.questionVecTried {
-		return c.questionVec
-	}
-	c.questionVecTried = true
-	vec, err := c.embedder.EmbedText(ctx, c.query)
-	if err != nil {
-		c.log().Debug("question anchor: embedding failed; hits keep their existing anchors",
-			slog.String("error", err.Error()))
-		return nil
-	}
-	c.questionVec = vec
-	return vec
-}
-
-// QuestionAnchorState reports whether the question embedding behind the judged window's
-// question anchor was attempted and whether it succeeded. It exists for the measuring
-// instrument: the anchor's failure is deliberately silent in the product (an enrichment
-// must not fail a search), which means a run whose judge saw anchor-less passages is
-// otherwise indistinguishable from one whose judge saw anchored ones — and 2026-08-10's
-// investigation needed exactly that distinction to rule a mechanism in or out.
-func (c *Corpus) QuestionAnchorState() (tried, ok bool) {
-	c.questionMu.Lock()
-	defer c.questionMu.Unlock()
-	return c.questionVecTried, len(c.questionVec) > 0
+	return hits, read, nil
 }
 
 // hitsFromMatches maps ranked storage matches to librarian hits, preserving R1's
@@ -449,6 +489,31 @@ func (c *Corpus) QuestionAnchorState() (tried, ok bool) {
 // tool renders one hit per line under "Other results", so an embedded newline
 // would read as two results. A span that could not be read keeps the honest zero
 // and the old label rather than an invented position.
+//
+// # Why the conversion exists at all (asked, 2026-08-26)
+//
+// The row side does not convert: storage.SearchMatch is an ALIAS of search.Match, so the
+// MCP payload and the WebSocket frame carry the path's own type. This is the one place a
+// row is rebuilt field by field, and the question is whether it has to be.
+//
+// It does, and the reason is structural rather than a matter of taste. `pkg/` is its own Go
+// module (`github.com/sopranoworks/shoka/pkg`) and it does not require the root module;
+// `pkg/search` lives in the root module and is `internal/` besides. So
+// librarian.Hit cannot be an alias of search.Match without inverting the module dependency
+// — the librarian would have to depend on the product it is injected into.
+//
+// What Hit holds that Match cannot, field by field:
+//
+//	Modified    the document's git commit time, filled by populateModified from the STORE
+//	            below. A search row has no such field and should not: recency is the
+//	            product's record, not the answer's.
+//	Resembles   HitResemblance, a pkg-side type; the same fact, in the module that can name it.
+//
+// And what it holds that Match also holds — Path, Snippet, Offset, Lexical, Similarity,
+// ChunkOffset, WindowOffset, and now Match — is carried across one for one, which is what makes the
+// conversion a translation and not a filter. The rule for this boundary is therefore not
+// "carry what the consumer wants" but "carry everything, and say why anything does not
+// cross"; before this commit the row's own provenance did not cross and nothing said so.
 func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 	hits := make([]librarian.Hit, 0, len(ms))
 	for _, m := range ms {
@@ -459,12 +524,28 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 		h := librarian.Hit{
 			Path: m.Path, Snippet: m.Snippet, Offset: m.Offset,
 			Lexical: m.Lexical, Similarity: m.Similarity,
+			// Which retrieval found it. The row calls this its provenance and it was
+			// read here and thrown away until 2026-08-26 — the adapter used it to
+			// reshape a snippet and did not carry it, so the one fact the path names
+			// "provenance" was the one fact that stopped at this boundary.
+			Match: m.Match,
 			// The best chunk's line, which for an exact hit is a different place from
 			// the substring's line. Carried for the reranker's second window; nothing
 			// reads it for display.
 			ChunkOffset: m.ChunkOffset,
+			// And where within that chunk the passage that scored it begins. Carried
+			// on the same terms; nothing past this boundary reads it yet.
+			WindowOffset: m.WindowOffset,
 		}
-		if m.Match == "semantic" {
+		// How alike this row is to an earlier row of the same answer. Carried, not
+		// read: the adapter's job is that the fact is not lost at this boundary
+		// (librarian.Hit.Resembles says who may ever act on it, and it is not here).
+		if m.Resembles != nil {
+			h.Resembles = &librarian.HitResemblance{Path: m.Resembles.Path, Similarity: m.Resembles.Similarity}
+		}
+		if m.Match == "semantic" || m.Match == "lexical_semantic" {
+			// Both labels share the same snippet source: the candidate's raw chunk
+			// text, never a phrase walk's — so both need the same collapse.
 			h.Snippet = strings.Join(strings.Fields(m.Snippet), " ")
 			if h.Snippet == "" {
 				h.Snippet = "(semantic match)"
@@ -474,83 +555,6 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 		hits = append(hits, h)
 	}
 	return hits
-}
-
-// vectorSnippetMaxChars bounds the excerpt carried for a semantic hit. It matches
-// the bound hybrid search already applies to the same span, so the two callers that
-// fill VectorSearchResult.Snippet from a span agree on how much they show.
-const vectorSnippetMaxChars = 300
-
-// vectorHit builds the librarian hit for a vector-only search result, carrying the
-// matched chunk's POSITION through instead of discarding it.
-//
-// The vector index scores per chunk and reports the winning chunk's line span, but
-// this adapter used to build every semantic hit as {Offset: 0, Snippet: "(semantic
-// match)"}. That made three pieces of model-facing text false: the search tool's
-// description, the read tool's description, and the system prompt all tell the model
-// to pass a hit's offset to read in order to reach the matching passage of a large
-// file. With offset pinned to 0 the model was steered to the top of the document —
-// for an 82KB design log, its title page — and never received the material that
-// answered the question (2026-08-01 diagnosis §2.3/§3.2).
-//
-// Units line up with no conversion, and that is checked by test rather than assumed:
-// chunking.Chunk.StartLine is 0-based inclusive, storage.SearchMatch.Offset (the
-// fulltext path) is documented as the 0-based line of the match, and SliceLines —
-// which is what the read tool ultimately calls — skips exactly that many leading
-// lines. So both hit paths give Offset one meaning: the 0-based line to read from.
-//
-// A result with no usable span keeps the honest zero and the old label. Never
-// produce a number the source did not supply: an offset one line off the answer on
-// every hit would be worse than a zero the model can recognise as no information.
-func (c *Corpus) vectorHit(r storage.VectorSearchResult) librarian.Hit {
-	h := librarian.Hit{Path: r.Path, Snippet: "(semantic match)"}
-	if r.StartLine < 0 || r.EndLine <= r.StartLine {
-		return h
-	}
-	h.Offset = r.StartLine
-	if s := c.spanSnippet(r.Path, r.StartLine, r.EndLine); s != "" {
-		h.Snippet = s
-	}
-	return h
-}
-
-// spanSnippet returns a one-line excerpt of a document's [startLine, endLine) span,
-// or "" when the span cannot be read.
-//
-// It slices with SliceLines — the very function the read tool uses — so the snippet
-// is literally the head of what read(path, offset, limit) returns for the offset
-// alongside it. Whitespace is collapsed because the caller renders one hit per line
-// in the "Other results" list, where an embedded newline would split a single hit
-// across two lines and read as two.
-func (c *Corpus) spanSnippet(path string, startLine, endLine int) string {
-	content, err := c.store.ReadFile(c.namespace, c.project, path)
-	if err != nil {
-		return ""
-	}
-	text := strings.Join(strings.Fields(librarian.SliceLines(content, startLine, endLine-startLine)), " ")
-	if text == "" {
-		return ""
-	}
-	if trimmed, dropped := librarian.TruncateToChars(text, vectorSnippetMaxChars); dropped > 0 {
-		return trimmed + "…"
-	}
-	return text
-}
-
-// fulltextSearch returns ALL substring matches, unranked and untruncated (the walk
-// already visited every file). Bounding is the caller's job and happens only after
-// both halves have been ranked together — truncating here, in directory walk
-// order, is C4 of the recall diagnosis.
-func (c *Corpus) fulltextSearch(query string) ([]librarian.Hit, error) {
-	matches, err := c.store.SearchFiles(c.namespace, c.project, query, "content")
-	if err != nil {
-		return nil, err
-	}
-	all := make([]librarian.Hit, 0, len(matches))
-	for _, m := range matches {
-		all = append(all, librarian.Hit{Path: m.Path, Snippet: m.Snippet, Offset: m.Offset})
-	}
-	return all, nil
 }
 
 // populateModified fills each hit's Modified from the store's last-commit times
@@ -576,40 +580,27 @@ func (c *Corpus) populateModified(hits []librarian.Hit) {
 	}
 }
 
-// recencyPreservingTruncate is librarian.TruncatePreservingRecency under the name
-// this package has always used. The rule lives in pkg/librarian because the search
-// tool must apply the SAME cut after reranking; one implementation, two cut points.
-func recencyPreservingTruncate(all []librarian.Hit, limit int) []librarian.Hit {
-	return librarian.TruncatePreservingRecency(all, limit)
-}
-
 // Read returns only the [offset, offset+limit) line span of the file. The whole
 // file is loaded by storage (as any read does), but ONLY the bounded span is
 // returned, so a huge file never enters the librarian's context — the B-73
 // guarantee (design report §1.3). limit <= 0 means to end.
-//
-// When a ChunkEmbedder is configured and this is a full-file read (offset <= 0,
-// limit <= 0), the content is split into chunks, each embedded against the
-// query, and only chunks above the similarity threshold are returned. Ranged
-// reads skip chunk filtering — the LLM already targeted a specific section.
-func (c *Corpus) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {
+func (c *Corpus) Read(_ context.Context, path string, offset, limit int) ([]byte, error) {
 	content, err := c.store.ReadFile(c.namespace, c.project, path)
 	if err != nil {
 		return nil, err
 	}
-
-	if c.embedder != nil && c.query != "" && offset <= 0 && limit <= 0 {
-		filtered, ferr := chunkFilter(ctx, c.embedder, c.query, content, c.readCap, c.log())
-		if ferr != nil {
-			c.log().Debug("chunk filter failed, using full content",
-				slog.String("path", path),
-				slog.String("error", ferr.Error()))
-		} else {
-			return []byte(filtered), nil
-		}
-	}
-
 	return []byte(librarian.SliceLines(content, offset, limit)), nil
+}
+
+// Identify is librarian.Corpus's question: the store finds the documents the fragment ends,
+// from its catalog, and the hints choose among them with the one rule every implementer
+// shares (librarian.Hints.Narrow).
+func (c *Corpus) Identify(_ context.Context, fragment string, hints librarian.Hints) ([]string, error) {
+	m, err := c.store.DocumentsEndingWith(c.namespace, c.project, fragment)
+	if err != nil {
+		return nil, err
+	}
+	return hints.Narrow(m), nil
 }
 
 // List maps Shoka's catalog listing (leaf names; directories carry a trailing

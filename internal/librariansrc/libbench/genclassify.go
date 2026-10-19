@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // FailureClass is why one row failed. An empty class means the row did not fail.
@@ -198,31 +200,21 @@ func pathRead(read []string, want string) bool {
 // A value like "siala-8978" is an opaque identifier: it cannot be paraphrased, so stating
 // it IS the only way to answer. That is why leniency here is about TRANSCRIPTION and not
 // about meaning.
+//
+// # It no longer loosens both sides itself
+//
+// It was `strings.Contains(loosen(answer), loosen(value))`, and `loosen` was this package's
+// own normalizer: the list of runes it folded lived here from 2026-08-09, moved to score.go
+// in one commit and to textfold in the next, and each move left the COMPOSITION behind —
+// fold, then drop, then compare, spelled out at the call site, where the next call site
+// spelled it slightly differently. Three did.
+//
+// textfold.Loose folds the needle with the normalizer that produced the haystack, so there
+// is no second call to get wrong and no unfolded side to pass. The empty-value guard moved
+// in with it: strings.Contains says every string contains "", which as a grading answer
+// means "the answer stated a value that does not exist".
 func valueStated(answer, value string) bool {
-	if value == "" {
-		return false
-	}
-	return strings.Contains(loosen(answer), loosen(value))
-}
-
-// loosen reduces prose to the form a transcription comparison should happen in: lower case,
-// ASCII hyphens, and no spaces or markdown at all. Removing every space is what makes
-// "siala- 8978" and "siala -8978" compare equal to "siala-8978"; it cannot create a false
-// match against a corpus of invented tokens, because the value carries a numeric tail that
-// no vocabulary word has.
-func loosen(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		switch r {
-		case '‐', '‑', '‒', '–', '—', '−':
-			b.WriteRune('-')
-		case ' ', '\t', '\n', '\r', '*', '_', '`', '"', '\'', '“', '”':
-			// dropped
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return textfold.Loose(answer).Contains(value)
 }
 
 // Report renders the classification as sorted lines.

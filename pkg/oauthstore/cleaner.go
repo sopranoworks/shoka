@@ -55,6 +55,12 @@ func (s *Store) StartCleaner(ctx context.Context, cfg CleanerConfig) {
 	// by the time StartCleaner returns (and so restarts always sweep).
 	sweep()
 	go func() {
+		// CONFIGURED: `storage.oauth_cleaner.interval`, resolved to 1h by internal/config's
+		// applyDefaults. It is the RESOLUTION of dead-series removal, not a bound: a series
+		// whose refresh token has expired is already unusable, and the sweep only reclaims
+		// the row. The boot sweep above means a restart never waits for a tick, so the
+		// interval decides nothing but how long a dead row lingers in a store nobody reads
+		// it from.
 		t := time.NewTicker(cfg.Interval)
 		defer t.Stop()
 		for {

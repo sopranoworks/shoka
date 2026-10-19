@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Four synthesis models, one question (2026-08-05).
 //
 // Everything built over the past week was tuned with gpt-oss:20b as the synthesis
@@ -55,6 +69,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // cmpRedact are the headers whose VALUES must never reach disk.
@@ -100,7 +116,7 @@ func newCmpProxy(t *testing.T, upstream, outDir string, pace time.Duration) *cmp
 				req.Header.Add(k, v)
 			}
 		}
-		resp, err := (&http.Client{Timeout: 30 * time.Minute}).Do(req)
+		resp, err := (&http.Client{Timeout: 30 * time.Minute, Transport: testspan.Transport(t, "proxy", nil)}).Do(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, err.Error())
@@ -237,14 +253,15 @@ func canonicalArgs(raw json.RawMessage) string {
 }
 
 func TestModelComparison(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestModelComparison")()
 	base := os.Getenv("SHOKA_CMP_CORPUS")
 	outRoot := os.Getenv("SHOKA_CMP_OUT")
 	if base == "" || outRoot == "" {
 		t.Skip("SHOKA_CMP_CORPUS / SHOKA_CMP_OUT unset — diagnostic harness, not part of the gate")
 	}
 	provider := denv("SHOKA_CMP_PROVIDER", "openai")
-	model := denv("SHOKA_CMP_MODEL", "gpt-oss:20b")
-	upstream := denv("SHOKA_CMP_UPSTREAM", "http://localhost:11434")
+	model := denv("SHOKA_CMP_MODEL", diagModel())
+	upstream := denv("SHOKA_CMP_UPSTREAM", diagOrigin())
 	style := denv("SHOKA_CMP_STYLE", "/v1") // appended to the proxy URL to form base_url
 	if style == "none" {
 		// denv treats an empty value as unset, so an explicit sentinel is needed for
@@ -267,10 +284,10 @@ func TestModelComparison(t *testing.T) {
 	}
 	require.NoError(t, os.MkdirAll(outRoot, 0o755))
 
-	// The EMBEDDER is held constant across every model: nomic-embed-text on the local
-	// ollama, addressed directly rather than through the proxy, so retrieval is
+	// The EMBEDDER is held constant across every model: the deployment's configured
+	// embedder, addressed directly rather than through the proxy, so retrieval is
 	// byte-identical whatever the synthesis model is.
-	const embedBase = "http://localhost:11434/v1"
+	embedBase := diagBase()
 	t.Setenv("OPENAI_API_KEY", denv("SHOKA_CMP_OPENAI_KEY", os.Getenv("OPENAI_API_KEY")))
 
 	// The warm-up gets its OWN deadline. It used to share the run context, so a long
@@ -283,9 +300,9 @@ func TestModelComparison(t *testing.T) {
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)
 	defer s.Close()
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: embedBase, Model: "nomic-embed-text"})
+	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: embedBase, Model: diagEmbed()})
 	require.NoError(t, err)
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: "nomic-embed-text",
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: diagEmbed(),
 		Provider: "openai", BaseURL: embedBase})
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
@@ -339,9 +356,9 @@ func TestModelComparison(t *testing.T) {
 	// run, and fail naming what was configured: a two-arm comparison whose "on" arm was
 	// silently degraded to "off" would report that reranking changes nothing, which is a
 	// conclusion this directive could otherwise reach by accident.
-	var rerankCE librarian.CrossEncoder
+	var rerankCE llm.Ranker
 	if u := os.Getenv("SHOKA_CMP_RERANK_URL"); u != "" {
-		rerankCE = librarian.NewHTTPCrossEncoder(u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
+		rerankCE = crossEncoderService(t, u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
 		probe, perr := rerankCE.Rerank(ctx, "probe", []string{"alpha", "beta"})
 		require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer — refusing to run "+
 			"a reranked arm that is silently unreranked", u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
@@ -381,10 +398,11 @@ func TestModelComparison(t *testing.T) {
 		}
 		lib := librarian.New(c, maxSteps).
 			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		// The rerank ARM. Absent, this is byte-for-byte the harness that produced every
-		// previous measurement; present, the only thing that differs between the two arms
-		// is which documents the search tool puts in front of the model.
-		lib.SetCrossEncoder(rerankCE)
+		// The rerank ARM, on the STORE: re-ranking is a stage of the search derivation
+		// now, so the arm is installed where the derivation reaches it. Absent, this is
+		// byte-for-byte the harness that produced every previous measurement; present,
+		// the only thing that differs between the two arms is the ranking's own order.
+		s.SetRerankJudge(search.Sending(rerankCE))
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		lib.DeriveWindow(ctx)
 
@@ -394,7 +412,6 @@ func TestModelComparison(t *testing.T) {
 		// evidence needed to say which mechanisms fire.
 		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s).
 			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		corpus.WithChunkFilter(detEmbed{embedder}, question)
 
 		start := time.Now()
 		res, askErr := lib.Ask(ctx, librarian.Request{
@@ -419,7 +436,7 @@ func TestModelComparison(t *testing.T) {
 			len(res.Answer), askErr, took.Round(time.Millisecond),
 			paced.Round(time.Millisecond), (took - paced).Round(time.Millisecond),
 			seam.requests, len(seam.modelFP), seam.passage,
-			res.Trace.RerankCrossEnc, res.Trace.RerankCalls, res.Trace.RerankDegraded)
+			rerankCE != nil, 0, 0)
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "summary.txt"), []byte(summary), 0o644))
 		// The neutral fingerprint inputs, written as the seam saw them. grade.py hashes
 		// these files; it no longer parses any provider's wire format.

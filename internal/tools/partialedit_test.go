@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newPartialEditStorage(t *testing.T) *storage.FSGitStorage {
@@ -29,6 +30,7 @@ func newPartialEditStorage(t *testing.T) *storage.FSGitStorage {
 // --- append_to_file ---
 
 func TestAppendToFileHandler_EndSuccess(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFileHandler_EndSuccess")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "j.md", "a\n", nil); err != nil {
 		t.Fatal(err)
@@ -56,6 +58,7 @@ func TestAppendToFileHandler_EndSuccess(t *testing.T) {
 // path that does not exist is an error result and creates no file — creation is
 // write_file's job (where the allowlist is enforced). (2026-06-22 no-create fix.)
 func TestAppendToFileHandler_AbsentPathIsErrorAndCreatesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFileHandler_AbsentPathIsErrorAndCreatesNothing")()
 	s := newPartialEditStorage(t)
 	h := AppendToFileHandler(s)
 	res, _, err := h(context.Background(), nil, AppendToFileInput{
@@ -73,6 +76,7 @@ func TestAppendToFileHandler_AbsentPathIsErrorAndCreatesNothing(t *testing.T) {
 }
 
 func TestAppendToFileHandler_AmbiguousAnchorIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFileHandler_AmbiguousAnchorIsError")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "j.md", "x\nx\n", nil); err != nil {
 		t.Fatal(err)
@@ -90,6 +94,7 @@ func TestAppendToFileHandler_AmbiguousAnchorIsError(t *testing.T) {
 }
 
 func TestAppendToFileHandler_MissingAnchorForBeforeIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFileHandler_MissingAnchorForBeforeIsError")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "j.md", "abc", nil); err != nil {
 		t.Fatal(err)
@@ -107,6 +112,7 @@ func TestAppendToFileHandler_MissingAnchorForBeforeIsError(t *testing.T) {
 }
 
 func TestAppendToFileHandler_Validation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFileHandler_Validation")()
 	s := newPartialEditStorage(t)
 	h := AppendToFileHandler(s)
 	res, _, err := h(context.Background(), nil, AppendToFileInput{Namespace: "ns", ProjectName: "proj"})
@@ -121,6 +127,7 @@ func TestAppendToFileHandler_Validation(t *testing.T) {
 // --- patch_file ---
 
 func TestPatchFileHandler_Success(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFileHandler_Success")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "b.md", "**status:** draft\n", nil); err != nil {
 		t.Fatal(err)
@@ -146,6 +153,7 @@ func TestPatchFileHandler_Success(t *testing.T) {
 }
 
 func TestPatchFileHandler_NotFoundIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFileHandler_NotFoundIsError")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "b.md", "hello\n", nil); err != nil {
 		t.Fatal(err)
@@ -163,6 +171,7 @@ func TestPatchFileHandler_NotFoundIsError(t *testing.T) {
 }
 
 func TestPatchFileHandler_AmbiguousIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFileHandler_AmbiguousIsError")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "b.md", "a a a\n", nil); err != nil {
 		t.Fatal(err)
@@ -180,6 +189,7 @@ func TestPatchFileHandler_AmbiguousIsError(t *testing.T) {
 }
 
 func TestPatchFileHandler_EmptyOldStringIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFileHandler_EmptyOldStringIsError")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "b.md", "hi\n", nil); err != nil {
 		t.Fatal(err)
@@ -197,6 +207,7 @@ func TestPatchFileHandler_EmptyOldStringIsError(t *testing.T) {
 }
 
 func TestPatchFileHandler_StaleIfMatchIsConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFileHandler_StaleIfMatchIsConflict")()
 	s := newPartialEditStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "b.md", "one TWO three", nil); err != nil {
 		t.Fatal(err)

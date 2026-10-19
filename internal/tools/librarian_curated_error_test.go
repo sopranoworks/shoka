@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,6 +16,7 @@ import (
 // invites a retry; a wrong model / bad key / bad request must NOT be retried
 // (the agent should fall back to search_files or abort instead of spinning).
 func TestRetryableKind(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRetryableKind")()
 	assert.True(t, retryableKind(llm.HealthUnreachable), "unreachable is transient")
 	for _, k := range []llm.HealthKind{llm.HealthModelNotFound, llm.HealthAuthFailed, llm.HealthMisconfigured} {
 		assert.False(t, retryableKind(k), "%s must not be reported retryable", k)
@@ -28,6 +30,7 @@ func TestRetryableKind(t *testing.T) {
 // label a failure. The SDK-typed (HTTP status) cases are covered by
 // pkg/librarian/llm's own TestClassifyError_* tests, where the SDK is allowed.
 func TestClassifyError_DerivesFromWrappedError_NoSDK(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError_DerivesFromWrappedError_NoSDK")()
 	dial := fmt.Errorf("llm round-trip (step 1): %w",
 		errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))
 	res := llm.ClassifyError(dial)
@@ -43,6 +46,7 @@ func TestClassifyError_DerivesFromWrappedError_NoSDK(t *testing.T) {
 // refresh is fed the DERIVED classification (so the card stops showing a stale
 // "Ready" once calls fail), and that reporting originates no probe of its own.
 func TestCallHealthReporter_ReceivesClassification(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCallHealthReporter_ReceivesClassification")()
 	rep := &countingReporter{}
 	err := fmt.Errorf("llm round-trip (step 1): %w", errors.New("connection refused"))
 	rep.ReportCallHealth(llm.ClassifyError(err))
@@ -64,6 +68,7 @@ func (c *countingReporter) ReportCallHealth(res llm.HealthResult) {
 // TestCheckEmbedHealth_Misconfigured covers the designed embedder probe's
 // no-round-trip cases: an incomplete config is classified without any call.
 func TestCheckEmbedHealth_Misconfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckEmbedHealth_Misconfigured")()
 	res := llm.CheckEmbedHealth(context.Background(), llm.LLMConfig{Provider: "openai"})
 	assert.Equal(t, llm.HealthMisconfigured, res.Kind, "a missing embedding model is misconfigured")
 	assert.NotEmpty(t, res.Detail)

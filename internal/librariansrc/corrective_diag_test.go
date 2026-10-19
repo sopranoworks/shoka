@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Where is the corrective, are the seats actually duplicative, and does the seat set decide
 // the answer? (2026-08-11 directive "locate the corrective")
 //
@@ -40,6 +54,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // corrDeviation is the score movement measured in de3b01b §5.4 — four concurrent rankings
@@ -87,9 +103,9 @@ func corrCorpus(t *testing.T, ctx context.Context) (*storage.FSGitStorage, *libr
 	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	diagKey(t)
 
 	s, err := storage.NewFSGitStorage(dataDir)
 	require.NoError(t, err)
@@ -110,6 +126,7 @@ func corrCorpus(t *testing.T, ctx context.Context) (*storage.FSGitStorage, *libr
 // reorder these candidates — and it is answered by the gaps and the known deviation
 // together. NOTHING here perturbs a score to find out.
 func TestCorrectiveGaps(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorrectiveGaps")()
 	if os.Getenv("SHOKA_CORR_GAPS") == "" {
 		t.Skip("SHOKA_CORR_GAPS unset — retrieval diagnostic, not part of the gate")
 	}
@@ -121,8 +138,8 @@ func TestCorrectiveGaps(t *testing.T) {
 
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
-	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
+	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+	ce := crossEncoderService(t, rerankURL, "")
 	require.NotNil(t, ce)
 	probe, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the judge at %s did not answer — nothing is substituted for it", rerankURL)
@@ -232,6 +249,7 @@ var (
 // value and how many merely mention the word. The three tiers are reported separately
 // because the headline risk here is reading a mention count as a claim count.
 func TestCorrectiveCensus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorrectiveCensus")()
 	if os.Getenv("SHOKA_CORR_CENSUS") == "" {
 		t.Skip("SHOKA_CORR_CENSUS unset — corpus diagnostic, not part of the gate")
 	}
@@ -366,6 +384,7 @@ func corrSeatSections(body []byte) []string {
 // If B does not move the answer that A gave, the residue is in synthesis rather than in
 // ranking, and C separates "cannot choose between sources" from "cannot read one document".
 func TestCorrectiveSynthesis(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorrectiveSynthesis")()
 	if os.Getenv("SHOKA_CORR_SYNTH") == "" {
 		t.Skip("SHOKA_CORR_SYNTH unset — synthesis diagnostic, not part of the gate")
 	}
@@ -377,17 +396,21 @@ func TestCorrectiveSynthesis(t *testing.T) {
 
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
 	rerankModel := slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	outDir := slotEnv("SHOKA_DIAG_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, rerankModel)
+	ce := crossEncoderService(t, rerankURL, rerankModel)
 	require.NotNil(t, ce)
 	_, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the judge at %s did not answer", rerankURL)
+	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go):
+	// re-ranking is a stage of the search derivation, not something a librarian does to
+	// a result it received.
+	s.SetRerankJudge(search.Sending(ce))
 
 	run := func(name, q string, hits []librarian.Hit) (seats []string, answer string, calls, degraded int) {
 		var c librarian.Corpus = corpus
@@ -397,7 +420,6 @@ func TestCorrectiveSynthesis(t *testing.T) {
 		cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 		lib := librarian.New(cc, 4)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.SetCrossEncoder(ce)
 		lib.DeriveWindow(ctx)
 
 		res, aerr := lib.Ask(ctx, librarian.Request{Question: question, Root: root,
@@ -405,15 +427,14 @@ func TestCorrectiveSynthesis(t *testing.T) {
 		if aerr != nil {
 			t.Logf("  [%s] Ask error: %v", name, aerr)
 		}
-		for _, call := range res.Calls {
-			if call.Tool == "read" && !call.Refused {
-				seats = append(seats, call.Path)
-			}
-		}
-		// The conditions the reading was taken under, recorded rather than asserted.
-		t.Logf("  [%s] rerank_calls=%d rerank_degraded=%d  seats=%v", name,
-			res.Trace.RerankCalls, res.Trace.RerankDegraded, seats)
-		require.Zero(t, res.Trace.RerankDegraded, "a reading with silent degradation is not a result")
+		// The seats are the documents the answer drew on, which is the provenance
+		// object's list (2026-08-26); this used to walk the call trace and decide for
+		// itself what counted as a read.
+		seats = append(seats, res.Provenance.Paths()...)
+		// The conditions the reading was taken under, recorded rather than asserted. The
+		// judge's own counters were the librarian trace's while the librarian reranked;
+		// it does not, so what is left to record here is the seats it produced.
+		t.Logf("  [%s] seats=%v", name, seats)
 
 		dir := filepath.Join(outDir, strings.ReplaceAll(name, " ", "-"))
 		require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -436,7 +457,7 @@ func TestCorrectiveSynthesis(t *testing.T) {
 			}
 			t.Logf("  [%s] ---- seat section %d ----\n%s", name, i+1, head)
 		}
-		return seats, res.Answer, res.Trace.RerankCalls, res.Trace.RerankDegraded
+		return seats, res.Answer, 0, 0
 	}
 
 	hitByPath := func(hits []librarian.Hit, path string) (librarian.Hit, bool) {
@@ -515,4 +536,9 @@ func TestCorrectiveSynthesis(t *testing.T) {
 		fmt.Fprintf(os.Stderr, "CORR %q A=%d B=%d C=%d chars\n", q, len(answerA), len(answerB), len(answerC))
 	}
 	t.Logf("\ncaptures written under %s", outDir)
+}
+
+// Identify: this stand-in's project holds no documents.
+func (c *pinnedCorpus) Identify(context.Context, string, librarian.Hints) ([]string, error) {
+	return nil, nil
 }

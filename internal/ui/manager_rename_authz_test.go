@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -11,6 +12,7 @@ import (
 // NOT super-user — looser than MOVE_PROJECT because the project stays in its namespace): an
 // admin on the namespace renames; an admin on a DIFFERENT namespace is refused.
 func TestWSUI_RenameProject_Authz(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_RenameProject_Authz")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "p"); err != nil {
 		t.Fatalf("seed foo/p: %v", err)
@@ -50,6 +52,7 @@ func TestWSUI_RenameProject_Authz(t *testing.T) {
 // (wsSuperUserOps): a namespace-admin is refused; a super-user passes and the namespace
 // (with its projects) relabels.
 func TestWSUI_RenameNamespace_Authz(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_RenameNamespace_Authz")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("src", "x"); err != nil { // registers the managed namespace
 		t.Fatalf("seed src/x: %v", err)

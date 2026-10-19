@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 )
 
@@ -12,6 +13,7 @@ import (
 // committed git state by draining the WAL.
 
 func TestAppendToFile_EndAppendsAndReturnsNewETag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFile_EndAppendsAndReturnsNewETag")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	base, err := s.Write(ctx, "sess", "ns", "proj", "journal.md", "entry-1\n", nil)
@@ -44,6 +46,7 @@ func TestAppendToFile_EndAppendsAndReturnsNewETag(t *testing.T) {
 // ErrFileNotFound and writes nothing, for every position — so it cannot be a second
 // creation path bypassing write_file's allowlist (2026-06-22 fix).
 func TestAppendToFile_AbsentPathErrorsAndCreatesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFile_AbsentPathErrorsAndCreatesNothing")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "sess", "ns", "proj", "seed.md", "x\n", nil); err != nil {
@@ -63,6 +66,7 @@ func TestAppendToFile_AbsentPathErrorsAndCreatesNothing(t *testing.T) {
 }
 
 func TestAppendToFile_BeforeAnchorInsertsUnderLock(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFile_BeforeAnchorInsertsUnderLock")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "sess", "ns", "proj", "backlog.md",
@@ -81,6 +85,7 @@ func TestAppendToFile_BeforeAnchorInsertsUnderLock(t *testing.T) {
 }
 
 func TestAppendToFile_AmbiguousAnchorErrorsAndDoesNotWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFile_AmbiguousAnchorErrorsAndDoesNotWrite")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	orig := "x\nx\n"
@@ -99,6 +104,7 @@ func TestAppendToFile_AmbiguousAnchorErrorsAndDoesNotWrite(t *testing.T) {
 }
 
 func TestPatchFile_UniqueReplaceCommits(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFile_UniqueReplaceCommits")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "sess", "ns", "proj", "b.md", "**status:** draft\nbody\n", nil); err != nil {
@@ -123,6 +129,7 @@ func TestPatchFile_UniqueReplaceCommits(t *testing.T) {
 }
 
 func TestPatchFile_NotFoundErrorsAndDoesNotWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFile_NotFoundErrorsAndDoesNotWrite")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	orig := "hello world\n"
@@ -140,6 +147,7 @@ func TestPatchFile_NotFoundErrorsAndDoesNotWrite(t *testing.T) {
 }
 
 func TestPatchFile_IfMatchMismatchIsConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatchFile_IfMatchMismatchIsConflict")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "sess", "ns", "proj", "d.md", "one TWO three", nil); err != nil {
@@ -154,6 +162,7 @@ func TestPatchFile_IfMatchMismatchIsConflict(t *testing.T) {
 }
 
 func TestAppendToFile_IfMatchMatchSucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAppendToFile_IfMatchMatchSucceeds")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	etag, _ := s.Write(ctx, "sess", "ns", "proj", "e.md", "a\n", nil)

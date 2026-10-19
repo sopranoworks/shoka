@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"google.golang.org/genai"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // geminiClient adapts the official google.golang.org/genai SDK to the neutral
@@ -67,8 +69,12 @@ func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 		return Message{}, err
 	}
 
+	maxTokens := g.maxTokens
+	if params.MaxTokens > 0 {
+		maxTokens = int32(params.MaxTokens)
+	}
 	temp := float32(g.cfg.Temperature)
-	cfg := &genai.GenerateContentConfig{MaxOutputTokens: g.maxTokens, Temperature: &temp}
+	cfg := &genai.GenerateContentConfig{MaxOutputTokens: maxTokens, Temperature: &temp}
 	if params.System != "" {
 		cfg.SystemInstruction = &genai.Content{Parts: []*genai.Part{{Text: params.System}}}
 	}
@@ -306,7 +312,11 @@ func (g *geminiEmbedder) ensure(ctx context.Context) (*genai.Client, error) {
 	return g.client, g.initErr
 }
 
-func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVector, error) {
+func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	// No ceiling here, as there is none in geminiClient.CreateMessage or in
+	// openaiEmbedder.Embed: `request_timeout` is applied once, at submission, in the pool
+	// (pool.go, submit), and covers the door, the queue, this request and the one retry
+	// together. See LLMConfig.RequestTimeout for what it used to be and why that was wrong.
 	client, err := g.ensure(ctx)
 	if err != nil {
 		return nil, err
@@ -325,11 +335,8 @@ func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 	for i, v := range vals32 {
 		vals[i] = float64(v)
 	}
-	return &EmbeddingVector{
-		Model:      g.cfg.Model,
-		Dimensions: len(vals),
-		Values:     vals,
-	}, nil
+	// The norm is settled when the embedder answers; see openaiEmbedder.Embed.
+	return vector.New(vals)
 }
 
 // ContextWindow implements ContextWindower.

@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does the cross-encoder's SCORE DISTRIBUTION separate answerable from unanswerable?
 // (2026-08-07)
 //
@@ -56,6 +70,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // rdistSet is one rerank call: the query the loop issued and every score returned.
@@ -116,7 +131,7 @@ func newRdistProxy(t *testing.T, upstream string) *rdistProxy {
 				r.Header.Set("X-Rdist-Original", fmt.Sprint(n))
 			}
 		}
-		resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+		resp, err := (&http.Client{Timeout: 10 * time.Minute, Transport: testspan.Transport(t, "proxy", nil)}).Do(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, err.Error())
@@ -324,20 +339,21 @@ var rdistStats = []rdistStat{
 }
 
 func TestRerankDistribution(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankDistribution")()
 	if os.Getenv("SHOKA_RDIST") == "" {
 		t.Skip("SHOKA_RDIST unset — reranker distribution measurement, not part of the gate")
 	}
-	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", "http://localhost:11444/v1/rerank")
+	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", diagRerankURL())
 	model := os.Getenv("SHOKA_RDIST_MODEL")
-	base := slotEnv("SHOKA_RDIST_BASE", "http://localhost:11434/v1")
-	synth := slotEnv("SHOKA_RDIST_SYNTH", "gpt-oss:20b")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	base := slotEnv("SHOKA_RDIST_BASE", diagBase())
+	synth := slotEnv("SHOKA_RDIST_SYNTH", diagModel())
+	diagKey(t)
 
 	p := newRdistProxy(t, upstream)
 	// Prove the operator's reranker answers through the proxy BEFORE anything runs, and
 	// fail naming what was configured: a distribution collected from a dead endpoint is
 	// not a null result, it is no result.
-	probe, perr := librarian.NewHTTPCrossEncoder(p.srv.URL, model).
+	probe, perr := crossEncoderService(t, p.srv.URL, model).
 		Rerank(context.Background(), "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer through the proxy",
 		upstream, model)
@@ -347,8 +363,8 @@ func TestRerankDistribution(t *testing.T) {
 	// --- the planted cases, both sides ---
 	cfg := libbench.Config{
 		Name: "rdist", Provider: "openai", BaseURL: base, Model: synth,
-		EmbedModel: "nomic-embed-text", MaxSteps: 8, Vector: true,
-		RerankURL: p.srv.URL, RerankModel: model,
+		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
+		RerankURL: p.srv.URL, RerankModel: model, RerankProvider: diagRerankProvider(),
 	}
 	for _, c := range libbench.NotFoundCases() {
 		p.begin(c.Name(), c.Answerable())
@@ -391,9 +407,9 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 	s, err := storage.NewFSGitStorage(dataDir)
 	require.NoError(t, err)
 	defer s.Close()
-	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: "nomic-embed-text"})
+	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: diagEmbed()})
 	require.NoError(t, eerr)
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: "nomic-embed-text",
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: diagEmbed(),
 		Provider: "openai", BaseURL: base})
 
 	warm, cancelWarm := context.WithTimeout(context.Background(), 60*time.Minute)
@@ -425,7 +441,8 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 		client, cerr := llm.NewClient(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: synth})
 		require.NoError(t, cerr)
 		lib := librarian.New(client, 8)
-		lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(p.srv.URL, model))
+		// The judge is the STORE's, exactly as the server installs it.
+		s.SetRerankJudge(crossEncoderJudge(t, p.srv.URL, model))
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		lib.DeriveWindow(ctx)
 		root, rerr := s.ProjectPath(q.ns, q.proj)
@@ -434,8 +451,8 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 		res, aerr := lib.Ask(ctx, librarian.Request{Question: q.question, Root: root,
 			IgnorePatterns: []string{".shoka*"}, Corpus: corpus})
 		cancel()
-		t.Logf("corpus  %-26s side=%-12s steps=%d rerank_calls=%d answer_len=%d err=%v",
-			q.label, rdistSide(q.answerable), res.Trace.Steps, res.Trace.RerankCalls, len(res.Answer), aerr)
+		t.Logf("corpus  %-26s side=%-12s steps=%d answer_len=%d err=%v",
+			q.label, rdistSide(q.answerable), res.Trace.Steps, len(res.Answer), aerr)
 	}
 }
 
@@ -579,19 +596,20 @@ func rdistAnchorShapeOf(s rdistSet) rdistAnchorShape {
 }
 
 func TestRerankAnchor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankAnchor")()
 	if os.Getenv("SHOKA_RANCHOR") == "" {
 		t.Skip("SHOKA_RANCHOR unset — anchored reranker measurement, not part of the gate")
 	}
-	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", "http://localhost:11444/v1/rerank")
+	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", diagRerankURL())
 	model := os.Getenv("SHOKA_RDIST_MODEL")
-	base := slotEnv("SHOKA_RDIST_BASE", "http://localhost:11434/v1")
-	synth := slotEnv("SHOKA_RDIST_SYNTH", "gpt-oss:20b")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	base := slotEnv("SHOKA_RDIST_BASE", diagBase())
+	synth := slotEnv("SHOKA_RDIST_SYNTH", diagModel())
+	diagKey(t)
 
 	p := newRdistProxy(t, upstream)
 	p.anchor = true
 
-	probe, perr := librarian.NewHTTPCrossEncoder(p.srv.URL, model).
+	probe, perr := crossEncoderService(t, p.srv.URL, model).
 		Rerank(context.Background(), "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer through the proxy",
 		upstream, model)
@@ -602,8 +620,8 @@ func TestRerankAnchor(t *testing.T) {
 
 	cfg := libbench.Config{
 		Name: "ranchor", Provider: "openai", BaseURL: base, Model: synth,
-		EmbedModel: "nomic-embed-text", MaxSteps: 8, Vector: true,
-		RerankURL: p.srv.URL, RerankModel: model,
+		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
+		RerankURL: p.srv.URL, RerankModel: model, RerankProvider: diagRerankProvider(),
 	}
 	for _, c := range libbench.NotFoundCases() {
 		p.begin(c.Name(), c.Answerable())

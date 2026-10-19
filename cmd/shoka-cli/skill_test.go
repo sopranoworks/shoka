@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/skilldist/skillmeta"
+	"time"
 )
 
 // These tests drive the actual cmdSkill subcommands against a LOCAL THROWAWAY git
@@ -19,6 +22,7 @@ import (
 // drift -> change source -> re-update -> outdated -> upgrade -> no drift, plus the
 // gemini runtime. Behaviour-preserving for the existing verbs.
 func TestSkillAptCycle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSkillAptCycle")()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available; skill distribution shells out to git")
 	}
@@ -127,6 +131,7 @@ func TestSkillAptCycle(t *testing.T) {
 // TestSkillInstallUncachedErrors: install of a skill not in the cache errors and
 // points at `skill update` (no implicit fetch).
 func TestSkillInstallUncachedErrors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSkillInstallUncachedErrors")()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
 	}
@@ -143,6 +148,7 @@ func TestSkillInstallUncachedErrors(t *testing.T) {
 // TestResolveRepoDefault: --repo is OPTIONAL; no flag resolves to the baked fixed
 // project repo; an override wins. Asserts the resolver only — no fetch.
 func TestResolveRepoDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveRepoDefault")()
 	if got := resolveRepo(""); got != DefaultSkillsRepo {
 		t.Fatalf("no --repo must resolve to the default %q; got %q", DefaultSkillsRepo, got)
 	}
@@ -155,6 +161,7 @@ func TestResolveRepoDefault(t *testing.T) {
 // the set is DATA-DRIVEN — a skill added to the source is picked up with no CLI
 // change.
 func TestSkillInstallWholeSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSkillInstallWholeSet")()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
 	}
@@ -202,6 +209,7 @@ func TestSkillInstallWholeSet(t *testing.T) {
 // TestSkillPruneAndMakeCurrent: a skill removed upstream is pruned ONLY when it
 // carries Shoka's signature; make-current refreshes+upgrades+prunes in one step.
 func TestSkillPruneAndMakeCurrent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSkillPruneAndMakeCurrent")()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
 	}
@@ -246,6 +254,7 @@ func TestSkillPruneAndMakeCurrent(t *testing.T) {
 
 // TestSkillUnknownRuntime rejects an unknown --runtime.
 func TestSkillUnknownRuntime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSkillUnknownRuntime")()
 	if _, err := skillsConventionDir("emacs", false); err == nil {
 		t.Fatal("unknown runtime must error")
 	}
@@ -299,9 +308,21 @@ func gitInitCommit(t *testing.T, dir, msg string) {
 	runTestGit(t, dir, "-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-q", "-m", msg)
 }
 
+// hostGitDeadline bounds a host `git` invocation. DERIVED: the heaviest of them in this
+// repository — `git grep` over every tracked and untracked .go/.sh/.yaml/.yml/.json file —
+// measured 0.07 s three times running on this machine on 2026-09-11, and a scratch
+// add-and-commit measured under 0.01 s. Four times 0.07 s is 0.28 s, which is far below the
+// thirty-second floor cmd/shoka-test's own deadlineFor puts under every derived deadline,
+// and that floor is what this takes: below it a loaded machine becomes a failure rather than
+// a delay. It bounds a git that has WEDGED — on a lock, on a credential prompt — and nothing
+// else.
+const hostGitDeadline = 30 * time.Second
+
 func runTestGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), hostGitDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)

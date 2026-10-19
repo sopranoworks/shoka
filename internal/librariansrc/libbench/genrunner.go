@@ -126,26 +126,14 @@ type GenRow struct {
 	Tools           []string `json:"tools"`
 	ReadPaths       []string `json:"read_paths"`
 	SearchExhausted bool     `json:"search_exhausted"`
-	// RerankCalls / RerankDegraded persist the trace's reranker counters. They exist
-	// because an arm whose judge failed on EVERY call is otherwise indistinguishable in
-	// a recording from an arm that reranked — which is how every ablation before
-	// 2026-08-10 reported a never-consulted cross-encoder's arm as the cross-encoder's.
-	RerankCalls    int `json:"rerank_calls"`
-	RerankDegraded int `json:"rerank_degraded"`
-	// QuestionAnchorTried / QuestionAnchorOK persist whether the judged window's question
-	// anchor had a question vector to work from. The product keeps that failure silent by
-	// design, so without this record a run whose judge saw anchor-less passages reads
-	// exactly like one whose judge saw anchored ones (2026-08-10).
 	// Phases is where this question's time went. Zero unless GenRunOptions.PhaseTiming was
 	// set. Its Remainder is what none of the timed seams accounts for and is reported, never
 	// distributed into a named phase.
 	Phases PhaseTimes `json:"phases,omitzero"`
 
-	QuestionAnchorTried bool   `json:"question_anchor_tried"`
-	QuestionAnchorOK    bool   `json:"question_anchor_ok"`
-	WallMS              int64  `json:"wall_ms"`
-	Excluded            bool   `json:"excluded"`
-	Error               string `json:"error"`
+	WallMS   int64  `json:"wall_ms"`
+	Excluded bool   `json:"excluded"`
+	Error    string `json:"error"`
 }
 
 // GenRunReport is one configuration's run over one generated corpus.
@@ -204,7 +192,12 @@ type GenRunOptions struct {
 	// Cache, when non-nil, is shared across runs so a second configuration over the same
 	// corpus text reuses its vectors instead of recomputing them.
 	Cache *VectorCache
-	// IndexTimeout bounds the wait for the corpus to become searchable.
+	// IndexTimeout bounds the READINESS half of the index wait — the store's sweep
+	// finishing, which is local work. Zero means the caller's own ctx is the bound, which
+	// it should be: there is nothing to derive a duration from here, and the 90 minutes
+	// that used to stand as the default was a wall clock. The EMBEDDING half is not
+	// bounded by this and never was: its bound is derived from the document count and the
+	// per-request ceiling (embeddingWait).
 	IndexTimeout time.Duration
 	// AskTimeout bounds one question.
 	AskTimeout time.Duration
@@ -263,9 +256,6 @@ func RunGeneratedCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, tria
 func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, opts GenRunOptions, genWall time.Duration) (*GenRunReport, error) {
 	if trials <= 0 {
 		trials = 1
-	}
-	if opts.IndexTimeout <= 0 {
-		opts.IndexTimeout = 90 * time.Minute
 	}
 	if opts.AskTimeout <= 0 {
 		opts.AskTimeout = 10 * time.Minute
@@ -376,19 +366,33 @@ func askOne(
 			row.Error = "canonicalize state: " + err.Error()
 			return row
 		}
-		if cfg.Rerank && cfg.RerankURL != "" {
-			if err := CanonicalizeJudgeState(ctx, librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)); err != nil {
+		if cfg.RerankURL != "" {
+			probe, jerr := RankingService(cfg)
+			if jerr == nil {
+				jerr = CanonicalizeJudgeState(ctx, probe)
+			}
+			if jerr != nil {
 				row.Excluded = true
-				row.Error = "canonicalize judge state: " + err.Error()
+				row.Error = "canonicalize judge state: " + jerr.Error()
 				return row
 			}
 		}
 	}
 
+	// The judge, on the STORE, exactly as the server installs it: re-ranking is a stage
+	// of the search derivation, so an arm that wants one installs it where the
+	// derivation reaches it. An empty RerankURL is a nil judge — the "reranker off" arm.
+	judge, jerr := Judge(cfg)
+	if jerr != nil {
+		row.Excluded = true
+		row.Error = "judge: " + jerr.Error()
+		return row
+	}
+	s.SetRerankJudge(judge)
+
 	c := librariansrc.NewCorpus(store, ns, proj).WithLogger(discardLogger())
 	if embedder != nil {
 		c.WithVectorSearch(s)
-		c.WithChunkFilter(embedAdapter{embedder}, q.Text)
 	}
 	if rec != nil {
 		rec.Reset()
@@ -438,19 +442,18 @@ func askOne(
 		askClient = &timedClient{inner: client, rec: rec}
 	}
 	lib := librarian.New(askClient, cfg.MaxSteps).WithLogger(discardLogger())
-	lib.SetRerank(cfg.Rerank)
 	if cfg.NotFoundOff {
 		lib.SetNotFoundDetection(false)
 	}
-	ce := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)
-	if rec != nil && ce != nil {
-		ce = &timedCrossEncoder{inner: ce, rec: rec}
-	}
-	lib.SetCrossEncoder(ce)
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
 
+	// CONFIGURED: the timeout is the run's `librarian.request_timeout`, resolved by
+	// pkg/librarian/livecfg to DefaultRequestTimeout (90s) when the operator states none.
+	// Its derivation lives on that constant — the caller's own patience, not the model's
+	// speed — and a bench that used a different number would not be measuring what the
+	// server does.
 	askCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -489,14 +492,13 @@ func askOne(
 		row.DecoyBestFusedRank = ranks.bestRank("decoy")
 		row.Searches = ranks.Events()
 	}
-	row.RerankCalls = res.Trace.RerankCalls
-	row.RerankDegraded = res.Trace.RerankDegraded
-	row.QuestionAnchorTried, row.QuestionAnchorOK = c.QuestionAnchorState()
+	// The read set is the librarian's provenance object's, read here (2026-08-26). This
+	// was the fourth independent copy of the same rule; the classifier downstream asks
+	// only whether the answering document is in it (genclassify.pathRead), which the
+	// object's distinct list answers exactly as the duplicated one did.
+	row.ReadPaths = res.Provenance.Paths()
 	for _, call := range res.Calls {
 		row.Tools = append(row.Tools, call.Tool)
-		if call.Tool == "read" && !call.Refused && call.Path != "" {
-			row.ReadPaths = append(row.ReadPaths, call.Path)
-		}
 	}
 	return row
 }
@@ -505,30 +507,6 @@ func askOne(
 // reporting Degraded. Both are needed: the counter reaching the target only says the
 // embeddings finished, while the project is marked ready at the end of the reconcile sweep,
 // and searching in that window returns Degraded.
-func waitIndexed(ctx context.Context, s *storage.FSGitStorage, ns, proj string, docs int, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= docs {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		res, err := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
-		if err == nil && !res.Degraded {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return fmt.Errorf("index did not become searchable within %s", timeout)
-}
 
 // Summary counts the rows by side, which is what a report leads with.
 func (r *GenRunReport) Summary() (answerableCorrect, answerableTotal, declined, notFoundTotal, excluded int) {

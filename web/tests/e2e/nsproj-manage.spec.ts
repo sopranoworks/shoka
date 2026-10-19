@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { startPerSpecServer, type PerSpecServer } from './harness'
+import { signOut, startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 — Namespace/project MANAGEMENT actions + user-management mutations, in a REAL
 // browser against a REAL server over the REAL /ws/ui round-trip (the trash-D&D bar: a
@@ -201,7 +201,7 @@ test('permission gating: a namespace-admin sees only its namespace and no super-
   const code = await page.locator('code').first().innerText()
 
   // Redeem as the scoped invitee.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -239,7 +239,7 @@ test('user management: edit a user scope and it persists', async ({ page }) => {
   await page.getByLabel('namespace').first().fill('rnp')
   await page.getByRole('button', { name: 'Generate invite code' }).click()
   const code = await page.locator('code').first().innerText()
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -250,7 +250,7 @@ test('user management: edit a user scope and it persists', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Set up your account' })).toBeHidden({ timeout: 15000 })
 
   // Back as admin: edit scoped@'s permissions.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await loginAdmin(page)
   await page.goto(`${BASE}/settings?item=users`)
   // Scope to the Users table (the first table) — the pending-invites table also names the user.
@@ -274,7 +274,7 @@ test('user management: remove a user drops the row', async ({ page }) => {
   await page.getByLabel('namespace').first().fill('rnp')
   await page.getByRole('button', { name: 'Generate invite code' }).click()
   const code = await page.locator('code').first().innerText()
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -284,7 +284,7 @@ test('user management: remove a user drops the row', async ({ page }) => {
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Set up your account' })).toBeHidden({ timeout: 15000 })
 
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await loginAdmin(page)
   await page.goto(`${BASE}/settings?item=users`)
   // Scope to the Users table — the pending-invites table also names the user.

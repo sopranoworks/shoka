@@ -1,5 +1,17 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"errors"
@@ -14,6 +26,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -46,6 +59,7 @@ func findLostFoundFile(t *testing.T, baseDir, ns, project, relPath string) strin
 // walworker quarantines instead of looping — while keeping the underlying go-git
 // cause in the chain for diagnostics and keeping the existing dangerous marking.
 func TestCommitEntry_RepoAbsentReturnsPermanentSignal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitEntry_RepoAbsentReturnsPermanentSignal")()
 	s, _ := newStore(t, Options{})
 
 	// No project created: "ghost/maintenance" has no git repo.
@@ -71,6 +85,7 @@ func TestCommitEntry_RepoAbsentReturnsPermanentSignal(t *testing.T) {
 // checkWritable — but a pre-existing / otherwise-permanent entry still reaches the
 // worker, which is exactly the class D3 handles.
 func TestWALWorker_RepoAbsentEntryQuarantinedToLostFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWALWorker_RepoAbsentEntryQuarantinedToLostFound")()
 	center := notify.NewCenter(64)
 	s, dir := newStore(t, Options{NotifyCenter: center})
 
@@ -81,7 +96,7 @@ func TestWALWorker_RepoAbsentEntryQuarantinedToLostFound(t *testing.T) {
 	require.NoError(t, err)
 	s.pool.Notify()
 
-	require.True(t, s.WaitForWAL(5*time.Second), "the uncommittable entry must leave the WAL (quarantined)")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "the uncommittable entry must leave the WAL (quarantined)")
 
 	deposited := findLostFoundFile(t, dir, ns, proj, path)
 	require.NotEmpty(t, deposited, "the entry's content must be deposited to lost+found")
@@ -107,6 +122,7 @@ func TestWALWorker_RepoAbsentEntryQuarantinedToLostFound(t *testing.T) {
 // permanent entry (left from a previous run) is quarantined on its FIRST process()
 // at boot — not looped — and does NOT replay on the next boot (it left the WAL).
 func TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay")()
 	dir := t.TempDir()
 	const ns, proj, path = "ghost", "maintenance", "directives/x.md"
 	payload := []byte("pre-existing orphan")
@@ -122,7 +138,7 @@ func TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay(t *testing.T) {
 	// First boot: NewPool drains the pre-existing entry and quarantines it at once.
 	s1, err := NewFSGitStorageWithOptions(dir, Options{})
 	require.NoError(t, err)
-	require.True(t, s1.WaitForWAL(5*time.Second), "the pre-existing entry must quarantine on first boot")
+	require.True(t, s1.WaitForWAL(WALDrainCeiling), "the pre-existing entry must quarantine on first boot")
 	require.Eventually(t, func() bool { return s1.WorkerStats().QuarantinedTotal == 1 },
 		2*time.Second, 10*time.Millisecond, "exactly one quarantine on first boot, no loop")
 	require.NotEmpty(t, findLostFoundFile(t, dir, ns, proj, path), "content preserved on first boot")

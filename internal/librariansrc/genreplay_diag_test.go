@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Replay one generated-corpus question with the reranker off and on, and show the
 // reranker's view of every search the reranked trajectory issued (2026-08-10).
 //
@@ -33,28 +47,19 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
-// replayEmbed adapts llm.Embedder to the corpus chunk filter, mirroring the runner's
-// unexported embedAdapter.
-type replayEmbed struct{ e llm.Embedder }
-
-func (a replayEmbed) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	vec, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return vec.Values, nil
-}
-
 func TestGenReplay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenReplay")()
 	if os.Getenv("SHOKA_REPLAY") == "" {
 		t.Skip("SHOKA_REPLAY unset — ablation replay, not part of the gate")
 	}
 	seed, err := strconv.ParseUint(slotEnv("SHOKA_REPLAY_SEED", "0x51EED01"), 0, 64)
 	require.NoError(t, err)
 	wantQ := strings.Split(slotEnv("SHOKA_REPLAY_Q", "q011"), ",")
-	rerankURL := slotEnv("SHOKA_REPLAY_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_REPLAY_RERANK_URL", diagRerankURL())
 
 	spec := libbench.DefaultSpec()
 	spec.Documents = 300
@@ -77,14 +82,14 @@ func TestGenReplay(t *testing.T) {
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk))
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "replay")
+		diagKey(t)
 	}
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_REPLAY_EMBED", "nomic-embed-text")
+	cfg.EmbedModel = slotEnv("SHOKA_REPLAY_EMBED", diagEmbed())
 
 	emb, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
 	require.NoError(t, err)
@@ -95,16 +100,14 @@ func TestGenReplay(t *testing.T) {
 	caching.SetIdentity(s.VectorStatus().ModelIdentity)
 	s.StartVectorWorker(ctx, 0)
 	indexStart := time.Now()
-	for {
-		require.NoError(t, ctx.Err())
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			if res, herr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1); herr == nil && !res.Degraded {
-				break
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	// The store's own per-project flag (WaitVectorReady, 9b0fbc1d), woken by the sweep's
+	// broadcast: no search, no interval, nothing sent. The loop this replaced ran a hybrid
+	// search every 200ms once the counter reached the corpus size, and that door embeds the
+	// query — 11,400 embedding requests at worst (this test's own 38min ctx / 200ms) into
+	// the endpoint the build has just saturated. The bound is that same ctx, which the old
+	// loop already checked on every pass.
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+	require.NoError(t, readyErr)
 	t.Logf("indexed %d docs in %.1fs", len(corpus.Docs), time.Since(indexStart).Seconds())
 
 	client, err := llm.NewClient(llm.LLMConfig{
@@ -114,7 +117,7 @@ func TestGenReplay(t *testing.T) {
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 	timed := libbench.NewTimedStore(s, corpus.Times())
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
+	ce := crossEncoderService(t, rerankURL, "")
 
 	for _, q := range corpus.Questions {
 		if !replayHas(wantQ, q.ID) {
@@ -140,11 +143,13 @@ func TestGenReplay(t *testing.T) {
 			for run := 0; run < runs; run++ {
 				c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 				c.WithVectorSearch(s)
-				c.WithChunkFilter(replayEmbed{caching}, q.Text)
 				lib := librarian.New(client, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
-				lib.SetRerank(arm)
+				// The arm, on the STORE: re-ranking is a stage of the search
+				// derivation now, so an arm with the judge off installs none.
 				if arm {
-					lib.SetCrossEncoder(ce)
+					s.SetRerankJudge(search.Sending(ce))
+				} else {
+					s.SetRerankJudge(nil)
 				}
 				askCtx, acancel := context.WithTimeout(ctx, 8*time.Minute)
 				res, askErr := lib.Ask(askCtx, librarian.Request{
@@ -171,7 +176,6 @@ func TestGenReplay(t *testing.T) {
 		for _, query := range rerankQueries {
 			c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 			c.WithVectorSearch(s)
-			c.WithChunkFilter(replayEmbed{caching}, q.Text)
 			hits, herr := c.Search(ctx, query, 30)
 			require.NoError(t, herr)
 			passages := make([]string, len(hits))
@@ -179,10 +183,6 @@ func TestGenReplay(t *testing.T) {
 				at := []int{h.Offset}
 				if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
 					at = append(at, *h.ChunkOffset)
-				}
-				// The question anchor, mirroring passageLines since 2026-08-10.
-				if h.QuestionOffset != nil && *h.QuestionOffset != h.Offset {
-					at = append(at, *h.QuestionOffset)
 				}
 				at = xrerankDistinctSorted(at)
 				per := 700 / len(at)

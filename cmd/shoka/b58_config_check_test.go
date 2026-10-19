@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ func writeCheckConfig(t *testing.T, content string) string {
 
 // OK path: a valid config → nil error, `config OK`, and an address-free summary.
 func TestRunConfigCheck_ValidConfig_OKAndNoSecret(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunConfigCheck_ValidConfig_OKAndNoSecret")()
 	path := writeCheckConfig(t, `
 server:
   http:
@@ -62,6 +64,7 @@ storage:
 
 // Error path 1: an unknown key → non-nil error naming the key (main exits non-zero).
 func TestRunConfigCheck_UnknownKey_Errors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunConfigCheck_UnknownKey_Errors")()
 	path := writeCheckConfig(t, `
 server:
   http:
@@ -84,6 +87,7 @@ storage:
 
 // Error path 2: a semantic failure (neither MCP transport — B-50 rule) → non-nil error.
 func TestRunConfigCheck_SemanticFailure_NeitherMCPPort_Errors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunConfigCheck_SemanticFailure_NeitherMCPPort_Errors")()
 	path := writeCheckConfig(t, `
 server:
   http:

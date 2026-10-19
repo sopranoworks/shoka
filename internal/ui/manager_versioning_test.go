@@ -14,6 +14,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -83,6 +84,7 @@ func roundTrip(t *testing.T, conn *websocket.Conn, typ MessageType, payload stri
 }
 
 func TestWSUI_ReadFileReturnsETag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_ReadFileReturnsETag")()
 	conn, _, _, etag := versioningFixture(t)
 
 	resp := roundTrip(t, conn, ReadFile, `{"namespace":"ns","projectName":"proj","path":"f.md"}`)
@@ -105,6 +107,7 @@ func TestWSUI_ReadFileReturnsETag(t *testing.T) {
 }
 
 func TestWSUI_SaveWithMatchingIfMatchSucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveWithMatchingIfMatchSucceeds")()
 	conn, _, _, etag := versioningFixture(t)
 
 	resp := roundTrip(t, conn, SaveFile,
@@ -125,6 +128,7 @@ func TestWSUI_SaveWithMatchingIfMatchSucceeds(t *testing.T) {
 }
 
 func TestWSUI_SaveWithStaleIfMatchReturnsConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveWithStaleIfMatchReturnsConflict")()
 	conn, _, _, etag := versioningFixture(t)
 
 	// First save moves the file off the original etag.
@@ -155,6 +159,7 @@ func TestWSUI_SaveWithStaleIfMatchReturnsConflict(t *testing.T) {
 }
 
 func TestWSUI_SaveWithoutIfMatchBackwardCompat(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveWithoutIfMatchBackwardCompat")()
 	conn, _, _, _ := versioningFixture(t)
 
 	// A client that has not adopted versioning omits if_match: the write still
@@ -201,6 +206,7 @@ func (c *ctxCapturingStore) lastWriteCtx() context.Context {
 }
 
 func TestWSUI_SaveAttachesOperatorIdentityToContext(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveAttachesOperatorIdentityToContext")()
 	dir, err := os.MkdirTemp("", "shoka-ui-ctx-*")
 	if err != nil {
 		t.Fatal(err)

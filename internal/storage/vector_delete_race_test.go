@@ -3,8 +3,8 @@ package storage
 import (
 	"context"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,6 +54,7 @@ func hybridHasPath(r HybridSearchResult, path string) bool {
 // worker processes the stale queued embed. Pre-guard, X resurfaces as a semantic hit
 // for a path that no longer exists; with the guard it is skipped and dropped.
 func TestVectorDeleteEmbedRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorDeleteEmbedRace")()
 	s, _ := setupVectorStore(t)
 	ctx := context.Background()
 
@@ -78,7 +79,7 @@ func TestVectorDeleteEmbedRace(t *testing.T) {
 		s.processVectorItem(ctx, it) // worker catches up AFTER the delete
 	}
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "race phantom doomed", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "race phantom doomed", "content", 10, "", "")
 	require.NoError(t, err)
 	assert.False(t, hybridHasPath(res, "race.md"),
 		"a file deleted before its async embed ran must NOT resurface as a semantic hit")
@@ -87,6 +88,7 @@ func TestVectorDeleteEmbedRace(t *testing.T) {
 // TestVectorMoveSourceEmbedRace reproduces the §2.4 variant: an embed queued for a
 // path by an earlier write, processed AFTER move_file removed that source path.
 func TestVectorMoveSourceEmbedRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorMoveSourceEmbedRace")()
 	s, _ := setupVectorStore(t)
 	ctx := context.Background()
 
@@ -108,7 +110,7 @@ func TestVectorMoveSourceEmbedRace(t *testing.T) {
 	}
 	drainProcessVec(ctx, s) // the move's destination embed
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "move phantom source", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "move phantom source", "content", 10, "", "")
 	require.NoError(t, err)
 	assert.False(t, hybridHasPath(res, "msrc.md"),
 		"a moved-away source path must NOT resurface as a semantic hit")
@@ -120,17 +122,18 @@ func TestVectorMoveSourceEmbedRace(t *testing.T) {
 // investigation established as real: mode:"exact" reflects a write/delete/move
 // immediately (it reads the working tree; no worker involved).
 func TestExactImmediacyPreserved(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExactImmediacyPreserved")()
 	s, _ := setupVectorStore(t)
 	ctx := context.Background()
 
 	_, err := s.Write(ctx, "", "ns", "proj", "imm.md", "apple immediate body", nil)
 	require.NoError(t, err)
-	ex, err := s.SearchFiles("ns", "proj", "apple", "content")
+	ex, err := exactSearch(s, "ns", "proj", textQuery(t, "apple"), "content")
 	require.NoError(t, err)
 	assert.Len(t, ex, 1, "a write is exact-searchable immediately, before any embed")
 
 	require.NoError(t, s.Delete(ctx, "", "ns", "proj", "imm.md", nil))
-	ex, err = s.SearchFiles("ns", "proj", "apple", "content")
+	ex, err = exactSearch(s, "ns", "proj", textQuery(t, "apple"), "content")
 	require.NoError(t, err)
 	assert.Len(t, ex, 0, "a delete is reflected in exact search immediately")
 
@@ -138,8 +141,8 @@ func TestExactImmediacyPreserved(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = s.Move(ctx, "", "ns", "proj", "b.md", "c.md", nil)
 	require.NoError(t, err)
-	exB, _ := s.SearchFiles("ns", "proj", "b.md", "filename")
-	exC, _ := s.SearchFiles("ns", "proj", "c.md", "filename")
+	exB, _ := exactSearch(s, "ns", "proj", textQuery(t, "b.md"), "filename")
+	exC, _ := exactSearch(s, "ns", "proj", textQuery(t, "c.md"), "filename")
 	assert.Len(t, exB, 0, "the old path is gone from exact search immediately after a move")
 	assert.Len(t, exC, 1, "the new path is exact-searchable immediately after a move")
 }
@@ -148,6 +151,7 @@ func TestExactImmediacyPreserved(t *testing.T) {
 // relocated (intact) vector store's readiness travels to the new key, so hybrid is
 // not needlessly "still building", and the stale old-key entry is removed.
 func TestVecReadyTransferOnRelocation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVecReadyTransferOnRelocation")()
 	build := func(t *testing.T) *FSGitStorage {
 		t.Helper()
 		s := newEmptyStorage(t)
@@ -155,7 +159,7 @@ func TestVecReadyTransferOnRelocation(t *testing.T) {
 		require.NoError(t, s.CreateProject("ns1", "old"))
 		_, err := s.Write(context.Background(), "", "ns1", "old", "a.md", "abcd body content", nil)
 		require.NoError(t, err)
-		require.True(t, s.WaitForWAL(10*time.Second))
+		require.True(t, s.WaitForWAL(WALDrainCeiling))
 		s.reconcileProjectVectors(context.Background(), "ns1", "old")
 		require.True(t, s.vectorProjectReady("ns1", "old"))
 		return s
@@ -163,9 +167,9 @@ func TestVecReadyTransferOnRelocation(t *testing.T) {
 	oldKeyGone := func(t *testing.T, s *FSGitStorage) {
 		t.Helper()
 		s.vecStoreMu.Lock()
-		_, present := s.vecReady[projectKey("ns1", "old")]
+		_, present := s.vecPass[projectKey("ns1", "old")]
 		s.vecStoreMu.Unlock()
-		assert.False(t, present, "the stale old-key vecReady entry must be deleted, not left as garbage")
+		assert.False(t, present, "the stale old-key vecPass entry must be deleted, not left as garbage")
 	}
 
 	t.Run("rename_project", func(t *testing.T) {

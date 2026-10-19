@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Is the embedder's bit-stability position-independence, or identical-batch-composition?
 // (2026-08-10 directive "embedder stability and diversity", §1)
 //
@@ -30,15 +44,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 func TestEmbedderPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedderPosition")()
 	if os.Getenv("SHOKA_EMBPOS") == "" {
 		t.Skip("SHOKA_EMBPOS unset — endpoint measurement, not part of the gate")
 	}
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "embpos")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -63,15 +80,15 @@ func TestEmbedderPosition(t *testing.T) {
 	batcher, ok := emb.(llm.BatchEmbedder)
 	require.True(t, ok, "the shipped embedder implements EmbedBatch")
 
-	maxDiff := func(a, b *llm.EmbeddingVector) float64 {
-		require.Equal(t, len(a.Values), len(b.Values))
+	maxDiff := func(a, b *vector.EvaluationVector) float64 {
+		require.Equal(t, len(a.Values()), len(b.Values()))
 		d := 0.0
-		for i := range a.Values {
-			d = math.Max(d, math.Abs(a.Values[i]-b.Values[i]))
+		for i := range a.Values() {
+			d = math.Max(d, math.Abs(a.Values()[i]-b.Values()[i]))
 		}
 		return d
 	}
-	batchAt := func(companions []string, idx int) *llm.EmbeddingVector {
+	batchAt := func(companions []string, idx int) *vector.EvaluationVector {
 		docs := make([]string, 0, len(companions)+1)
 		docs = append(docs, companions[:idx]...)
 		docs = append(docs, under)

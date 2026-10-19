@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // #4 (MCP, project ops = admin on the target namespace). create_project is RAISED to
 // admin (a write-only principal can no longer create); delete_project is admin-on-ns.
 // Both are enforced by the AuthzMiddleware via toolLevels, so the gate is the assertion.
 func TestProjectOps_AuthzOnTargetNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProjectOps_AuthzOnTargetNamespace")()
 	args := `{"namespace":"foo","project_name":"x"}`
 	for _, tool := range []string{"create_project", "delete_project"} {
 		// super-user → allowed.
@@ -52,6 +54,7 @@ func (f *fakeProjectMover) MoveProject(_ context.Context, oldNs, proj, newNs str
 // is authoritative: a namespace-admin — even on BOTH the source and target — is refused and
 // the move never runs; a super-user succeeds.
 func TestMoveProject_SuperUserOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_SuperUserOnly")()
 	scopedCtx := func(scope string) context.Context {
 		return auth.WithPrincipal(context.Background(), auth.Principal{Scope: scope})
 	}
@@ -82,6 +85,7 @@ func TestMoveProject_SuperUserOnly(t *testing.T) {
 // AuthzMiddleware via toolLevels (admin-on-ns, NOT super-user — the project stays in its
 // namespace), so the gate is the assertion. Mirrors create/delete_project.
 func TestRenameProject_AuthzOnTargetNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRenameProject_AuthzOnTargetNamespace")()
 	args := `{"namespace":"foo","project_name":"x","new_project_name":"y"}`
 	// super-user → allowed.
 	if reached, _ := runGate(t, "*", "rename_project", args); !reached {
@@ -120,6 +124,7 @@ func (f *fakeNamespaceRenamer) RenameNamespace(_ context.Context, oldName, newNa
 // #7 (MCP, namespace RENAME = SUPER-USER only). The handler's requireSuperUser is
 // authoritative: a namespace-admin is refused and the op never runs; a super-user succeeds.
 func TestRenameNamespace_SuperUserOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRenameNamespace_SuperUserOnly")()
 	scopedCtx := func(scope string) context.Context {
 		return auth.WithPrincipal(context.Background(), auth.Principal{Scope: scope})
 	}
@@ -163,6 +168,7 @@ func (f *fakeNamespaceManager) DeleteNamespace(_ context.Context, ns string) err
 // through for its own namespace, so the handler tightens it). A namespace-admin is
 // REFUSED and the underlying op never runs; a super-user succeeds.
 func TestNamespaceOps_SuperUserOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNamespaceOps_SuperUserOnly")()
 	scopedCtx := func(scope string) context.Context {
 		return auth.WithPrincipal(context.Background(), auth.Principal{Scope: scope})
 	}

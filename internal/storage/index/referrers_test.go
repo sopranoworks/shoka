@@ -1,20 +1,22 @@
 package index
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"reflect"
 	"testing"
 )
 
 // OutboundLinks rides the record like Bigrams: additive, no migration.
 func TestOutboundLinksRoundTrip(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	defer testspan.Open(t, testspan.Assert, "TestOutboundLinksRoundTrip")()
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	defer idx.Close()
 
 	want := IndexRecord{Etag: "e1", OutboundLinks: []string{"a.md", "docs/b.md"}}
-	if err := idx.PutRecord("ref.md", want); err != nil {
+	if err := idx.PutRecord("ref.md", want, LexDoc{}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	got, found, err := idx.GetRecord("ref.md")
@@ -29,14 +31,15 @@ func TestOutboundLinksRoundTrip(t *testing.T) {
 // Referrers inverts the forward outbound-link map: "who links to P" is every
 // record whose OutboundLinks contains P, returned sorted.
 func TestReferrers(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	defer testspan.Open(t, testspan.Assert, "TestReferrers")()
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	defer idx.Close()
 
 	put := func(path string, outbound ...string) {
-		if err := idx.PutRecord(path, IndexRecord{Etag: "x", OutboundLinks: outbound}); err != nil {
+		if err := idx.PutRecord(path, IndexRecord{Etag: "x", OutboundLinks: outbound}, LexDoc{}); err != nil {
 			t.Fatalf("PutRecord %s: %v", path, err)
 		}
 	}
@@ -66,12 +69,13 @@ func TestReferrers(t *testing.T) {
 // Referrers normalises its query the same way records are keyed/stored, so a
 // leading slash or "./" prefix on the queried target resolves identically.
 func TestReferrersNormalisesQuery(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	defer testspan.Open(t, testspan.Assert, "TestReferrersNormalisesQuery")()
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	defer idx.Close()
-	if err := idx.PutRecord("a.md", IndexRecord{Etag: "x", OutboundLinks: []string{"sub/t.md"}}); err != nil {
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "x", OutboundLinks: []string{"sub/t.md"}}, LexDoc{}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	for _, q := range []string{"sub/t.md", "/sub/t.md", "./sub/t.md"} {

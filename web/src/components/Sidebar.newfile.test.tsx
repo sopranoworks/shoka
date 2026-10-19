@@ -25,7 +25,6 @@ import {
   Sidebar,
   ContentProvider,
   sidebarStyles,
-  dirOf,
 } from '@shoka/web-core/repo-screens'
 
 const minShell = {

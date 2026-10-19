@@ -2,6 +2,7 @@ package libbench
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,39 @@ import (
 // document. Converted from the test helpers' t.Skipf/t.Logf to error returns.
 
 var answerLetters = [...]string{"A", "B", "C", "D"}
+
+// datasetsBaseURL is the datasets-server this file fetches from. It is a var and not a
+// literal in three format strings so a test can stand up a local server and simulate a
+// short or failed response WITHOUT reaching the real one — which matters here more than
+// usual: the cached rows on the machine are the fixture, and re-fetching to test a fetch
+// failure is the one experiment that could destroy the thing it is about.
+var datasetsBaseURL = "https://datasets-server.huggingface.co"
+
+// mmluPerCategory is how many rows each MMLU category contributes. It is the `length`
+// the request asks for, named once so the request, the cache check and the shortfall
+// error cannot disagree about what a full category is.
+const mmluPerCategory = 20
+
+// ErrShortCorpus is what a fixture path returns when it produced fewer documents than
+// the corpus is defined to contain (the 2026-08-21 "zero or one hundred" directive,
+// § 2).
+//
+// It exists because the alternative was in the tree and shipped: writeQuality and
+// writeLegal answered a failed download with (0, nil), so a mixed corpus missing both
+// datasets built 121 documents instead of 141, ran, graded, and said nothing. A corpus
+// that is sometimes one size and sometimes another is not a fixture, and every trial
+// additionally builds its vector index from it — so the work put on the GPU was not
+// determined either. There is no degraded mode now: short is an error, immediately,
+// naming what it got and what it expected.
+var ErrShortCorpus = errors.New("short corpus")
+
+// shortCorpus builds that error with both numbers in it. A message that says only
+// "download failed" leaves the reader to find out how much of the corpus is missing.
+func shortCorpus(what string, got, want int) error {
+	return fmt.Errorf("%w: %s produced %d document(s), the fixture is defined as %d — "+
+		"a trial on a corpus of the wrong size measures a different corpus, so this does not degrade",
+		ErrShortCorpus, what, got, want)
+}
 
 // mmluCategories6 is the 6-category set used by the production-path case.
 var mmluCategories6 = []string{
@@ -59,12 +93,12 @@ type mmluResponse struct {
 }
 
 func downloadMMLU(client *http.Client, category string) ([]mmluRow, error) {
-	if rows, ok := loadCache[mmluRow](mmluCacheDir(), category); ok {
+	if rows, ok := loadCache[mmluRow](mmluCacheDir(), category, mmluPerCategory); ok {
 		return rows, nil
 	}
 	url := fmt.Sprintf(
-		"https://datasets-server.huggingface.co/rows?dataset=cais/mmlu&config=%s&split=test&offset=0&length=20",
-		category,
+		"%s/rows?dataset=cais/mmlu&config=%s&split=test&offset=0&length=%d",
+		datasetsBaseURL, category, mmluPerCategory,
 	)
 	resp, err := client.Get(url)
 	if err != nil {
@@ -85,6 +119,9 @@ func downloadMMLU(client *http.Client, category string) ([]mmluRow, error) {
 	rows := make([]mmluRow, 0, len(data.Rows))
 	for _, r := range data.Rows {
 		rows = append(rows, r.Row)
+	}
+	if len(rows) != mmluPerCategory {
+		return nil, shortCorpus("mmlu "+category, len(rows), mmluPerCategory)
 	}
 	saveCache(mmluCacheDir(), category, rows)
 	return rows, nil
@@ -111,6 +148,7 @@ func mmluDoc(category string, num int, row mmluRow) string {
 // markdown doc per question, returning the file count.
 func writeMMLU(client *http.Client, w CorpusWriter, categories []string) (int, error) {
 	n := 0
+	want := len(categories) * mmluPerCategory
 	for _, cat := range categories {
 		rows, err := downloadMMLU(client, cat)
 		if err != nil {
@@ -122,6 +160,9 @@ func writeMMLU(client *http.Client, w CorpusWriter, categories []string) (int, e
 			}
 			n++
 		}
+	}
+	if n != want {
+		return 0, shortCorpus("mmlu", n, want)
 	}
 	return n, nil
 }
@@ -139,14 +180,19 @@ type qualityResponse struct {
 	} `json:"rows"`
 }
 
+// qualityCacheKey and legalCacheKey name a dataset's cache entry. One definition each,
+// so DatasetCached asks for the same file the downloader writes.
+func qualityCacheKey(count int) string { return fmt.Sprintf("quality-%d", count) }
+func legalCacheKey(count int) string   { return fmt.Sprintf("legal-%d", count) }
+
 func downloadQuality(client *http.Client, count int) ([]qualityRow, error) {
-	key := fmt.Sprintf("quality-%d", count)
-	if rows, ok := loadCache[qualityRow](qualityCacheDir(), key); ok {
+	key := qualityCacheKey(count)
+	if rows, ok := loadCache[qualityRow](qualityCacheDir(), key, count); ok {
 		return rows, nil
 	}
 	url := fmt.Sprintf(
-		"https://datasets-server.huggingface.co/rows?dataset=emozilla/quality&config=default&split=validation&offset=0&length=%d",
-		count,
+		"%s/rows?dataset=emozilla/quality&config=default&split=validation&offset=0&length=%d",
+		datasetsBaseURL, count,
 	)
 	resp, err := client.Get(url)
 	if err != nil {
@@ -167,6 +213,9 @@ func downloadQuality(client *http.Client, count int) ([]qualityRow, error) {
 	rows := make([]qualityRow, 0, len(data.Rows))
 	for _, r := range data.Rows {
 		rows = append(rows, r.Row)
+	}
+	if len(rows) != count {
+		return nil, shortCorpus("quality", len(rows), count)
 	}
 	saveCache(qualityCacheDir(), key, rows)
 	return rows, nil
@@ -191,17 +240,24 @@ func qualityDoc(num int, row qualityRow) string {
 	return b.String()
 }
 
-// writeQuality is best-effort: a download failure returns (0, nil) so the mixed
-// corpus still builds from the other sources (as the gate did).
+// writeQuality writes the QuALITY half of the mixed corpus, or fails.
+//
+// It used to answer a download failure with (0, nil) — "best-effort, the mixed corpus
+// still builds from the other sources". What that bought was a gate running on 121
+// documents while reporting nothing, which is worse than not running: an absent
+// dataset became a silent change of subject. There is no best-effort here now.
 func writeQuality(client *http.Client, w CorpusWriter, count int) (int, error) {
 	rows, err := downloadQuality(client, count)
 	if err != nil {
-		return 0, nil
+		return 0, fmt.Errorf("quality corpus: %w", err)
 	}
 	for i, row := range rows {
 		if err := w.Write(fmt.Sprintf("benchmark/quality/article%03d.md", i+1), qualityDoc(i+1, row)); err != nil {
 			return 0, err
 		}
+	}
+	if len(rows) != count {
+		return 0, shortCorpus("quality", len(rows), count)
 	}
 	return len(rows), nil
 }
@@ -221,13 +277,13 @@ type legalResponse struct {
 }
 
 func downloadLegal(client *http.Client, count int) ([]legalRow, error) {
-	key := fmt.Sprintf("legal-%d", count)
-	if rows, ok := loadCache[legalRow](legalCacheDir(), key); ok {
+	key := legalCacheKey(count)
+	if rows, ok := loadCache[legalRow](legalCacheDir(), key, count); ok {
 		return rows, nil
 	}
 	url := fmt.Sprintf(
-		"https://datasets-server.huggingface.co/rows?dataset=nguha/legalbench&config=corporate_lobbying&split=test&offset=0&length=%d",
-		count,
+		"%s/rows?dataset=nguha/legalbench&config=corporate_lobbying&split=test&offset=0&length=%d",
+		datasetsBaseURL, count,
 	)
 	resp, err := client.Get(url)
 	if err != nil {
@@ -249,6 +305,9 @@ func downloadLegal(client *http.Client, count int) ([]legalRow, error) {
 	for _, r := range data.Rows {
 		rows = append(rows, r.Row)
 	}
+	if len(rows) != count {
+		return nil, shortCorpus("legalbench", len(rows), count)
+	}
 	saveCache(legalCacheDir(), key, rows)
 	return rows, nil
 }
@@ -264,15 +323,20 @@ func legalDoc(num int, row legalRow) string {
 	return b.String()
 }
 
+// writeLegal writes the legalbench half of the mixed corpus, or fails. Same rule and
+// same reason as writeQuality: this returned (0, nil) too.
 func writeLegal(client *http.Client, w CorpusWriter, count int) (int, error) {
 	rows, err := downloadLegal(client, count)
 	if err != nil {
-		return 0, nil
+		return 0, fmt.Errorf("legalbench corpus: %w", err)
 	}
 	for i, row := range rows {
 		if err := w.Write(fmt.Sprintf("benchmark/legalbench/doc%03d.md", i+1), legalDoc(i+1, row)); err != nil {
 			return 0, err
 		}
+	}
+	if len(rows) != count {
+		return 0, shortCorpus("legalbench", len(rows), count)
 	}
 	return len(rows), nil
 }
@@ -283,7 +347,14 @@ func mmluCacheDir() string    { return filepath.Join(os.TempDir(), "shoka-mmlu-c
 func qualityCacheDir() string { return filepath.Join(os.TempDir(), "shoka-quality-cache") }
 func legalCacheDir() string   { return filepath.Join(os.TempDir(), "shoka-legal-cache") }
 
-func loadCache[T any](dir, key string) ([]T, bool) {
+// loadCache reads a cached dataset, and accepts it only if it holds exactly the number
+// of rows the caller expects.
+//
+// The count check is the point. It used to accept any non-empty file, so a cache
+// written from a truncated response — or from an older, smaller request — was a second
+// silent route to a short corpus, and one that no network failure was needed to reach.
+// A cache that does not hold the full set is a MISS, not a smaller corpus.
+func loadCache[T any](dir, key string, want int) ([]T, bool) {
 	data, err := os.ReadFile(filepath.Join(dir, key+".json"))
 	if err != nil {
 		return nil, false
@@ -292,7 +363,7 @@ func loadCache[T any](dir, key string) ([]T, bool) {
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return nil, false
 	}
-	return rows, len(rows) > 0
+	return rows, len(rows) == want
 }
 
 func saveCache[T any](dir, key string, rows []T) {
@@ -305,3 +376,110 @@ func saveCache[T any](dir, key string, rows []T) {
 }
 
 func newHTTPClient() *http.Client { return &http.Client{Timeout: 60 * time.Second} }
+
+// DatasetCached reports whether the whole downloaded haystack is already on this machine,
+// and says what is missing when it is not — WITHOUT touching the network.
+//
+// It exists for `principles/gate-test-acceptance.md` §4, which requires the gate corpus to
+// be MMLU real data downloaded from huggingface.co and NOT procedurally generated. A test
+// in the ordinary suite must not fetch, so a gate over the downloaded corpus can only run
+// where the datasets are already here — and the difference between "it ran" and "it could
+// not run" has to be a statement, never a silent substitution of the generated corpus.
+// That substitution is the whole reason §4 exists: the corpus it replaced was procedurally
+// generated text carrying MMLU category names, which read in a report as a benchmark
+// result (`directives/2026-07-06-librarian-gate-test-mmlu.md`).
+//
+// It asks loadCache exactly what writeMixedCorpus asks it, at the same row counts, so
+// "cached" here means the same corpus that would be built and not merely some file in the
+// directory.
+func DatasetCached() (bool, string) {
+	var missing []string
+	for _, cat := range mmluCategories6 {
+		if _, ok := loadCache[mmluRow](mmluCacheDir(), cat, mmluPerCategory); !ok {
+			missing = append(missing, "mmlu/"+cat)
+		}
+	}
+	if _, ok := loadCache[qualityRow](qualityCacheDir(), qualityCacheKey(10), 10); !ok {
+		missing = append(missing, "quality")
+	}
+	if _, ok := loadCache[legalRow](legalCacheDir(), legalCacheKey(10), 10); !ok {
+		missing = append(missing, "legalbench")
+	}
+	if len(missing) == 0 {
+		return true, "mmlu(" + strings.Join(mmluCategories6, ",") + ") + quality(10) + legalbench(10), all cached under " + os.TempDir()
+	}
+	return false, "not cached under " + os.TempDir() + ": " + strings.Join(missing, ", ")
+}
+
+// DatasetFetch is one dataset's outcome from [FetchDatasets]: what it is, how many rows it
+// holds, which cache file holds them, and whether this run had to ask the network for them.
+//
+// Downloaded is the distinction the report of a setup run needs. A cache that was already
+// full and a cache this run filled leave the machine in the same state, and only one of
+// them made a request; a setup step that cannot tell them apart cannot say whether the
+// network was touched.
+type DatasetFetch struct {
+	Name       string
+	Rows       int
+	Dir        string
+	Key        string
+	Downloaded bool
+}
+
+// DatasetCacheDirs are the three directories [DatasetCached] reads, in the order it reads
+// them. It is exported so a setup step can say where it is writing and a gate can say where
+// it looked, without either re-deriving the layout — the same reason qualityCacheKey exists
+// once rather than in the reader and the writer separately.
+func DatasetCacheDirs() []string {
+	return []string{mmluCacheDir(), qualityCacheDir(), legalCacheDir()}
+}
+
+// FetchDatasets populates the cache [DatasetCached] reads, through THIS FILE'S OWN
+// downloaders — the same URLs at the same row counts writing the same cache files — so
+// there is no second definition of what the corpus is that could drift from the first.
+//
+// It is the SETUP STEP, and it is deliberately not something a test does on the way past.
+// A gate that fetches while it runs decides for the operator that this machine may reach
+// huggingface.co now, at whatever moment the sweep gets there, and makes the corpus a
+// function of the network rather than of the machine's state. The gate therefore only ever
+// READS the cache (DatasetCached), and this is the only thing in the tree that fills it.
+//
+// A short or failed dataset is an error and no partial set is returned as if it were the
+// corpus — ErrShortCorpus's reason, one level up from the writers.
+func FetchDatasets() ([]DatasetFetch, error) {
+	client := newHTTPClient()
+	out := make([]DatasetFetch, 0, len(mmluCategories6)+2)
+
+	for _, cat := range mmluCategories6 {
+		_, had := loadCache[mmluRow](mmluCacheDir(), cat, mmluPerCategory)
+		rows, err := downloadMMLU(client, cat)
+		if err != nil {
+			return out, fmt.Errorf("mmlu/%s: %w", cat, err)
+		}
+		out = append(out, DatasetFetch{
+			Name: "mmlu/" + cat, Rows: len(rows), Dir: mmluCacheDir(), Key: cat, Downloaded: !had,
+		})
+	}
+
+	qkey := qualityCacheKey(10)
+	_, hadQuality := loadCache[qualityRow](qualityCacheDir(), qkey, 10)
+	qrows, err := downloadQuality(client, 10)
+	if err != nil {
+		return out, fmt.Errorf("quality: %w", err)
+	}
+	out = append(out, DatasetFetch{
+		Name: "quality", Rows: len(qrows), Dir: qualityCacheDir(), Key: qkey, Downloaded: !hadQuality,
+	})
+
+	lkey := legalCacheKey(10)
+	_, hadLegal := loadCache[legalRow](legalCacheDir(), lkey, 10)
+	lrows, err := downloadLegal(client, 10)
+	if err != nil {
+		return out, fmt.Errorf("legalbench: %w", err)
+	}
+	out = append(out, DatasetFetch{
+		Name: "legalbench", Rows: len(lrows), Dir: legalCacheDir(), Key: lkey, Downloaded: !hadLegal,
+	})
+
+	return out, nil
+}

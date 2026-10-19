@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Which quantity differs between two processes that grade the same question differently
 // at temperature 0? (2026-08-10)
 //
@@ -51,6 +65,9 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // hashEmb sits between the raw embedder and the caching one, recording a hash of every
@@ -62,16 +79,16 @@ type hashEmb struct {
 	recs  map[string]string // sha(input) -> sha(vector)
 }
 
-func vecSha(v *llm.EmbeddingVector) string {
+func vecSha(v *vector.EvaluationVector) string {
 	var b strings.Builder
-	for _, f := range v.Values {
+	for _, f := range v.Values() {
 		b.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
 		b.WriteByte(',')
 	}
 	return sha([]byte(b.String()))
 }
 
-func (h *hashEmb) record(text string, v *llm.EmbeddingVector) {
+func (h *hashEmb) record(text string, v *vector.EvaluationVector) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.recs == nil {
@@ -80,7 +97,7 @@ func (h *hashEmb) record(text string, v *llm.EmbeddingVector) {
 	h.recs[sha([]byte(text))] = vecSha(v)
 }
 
-func (h *hashEmb) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (h *hashEmb) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	v, err := h.inner.Embed(ctx, text)
 	if err == nil && v != nil {
 		h.record(text, v)
@@ -88,10 +105,10 @@ func (h *hashEmb) Embed(ctx context.Context, text string) (*llm.EmbeddingVector,
 	return v, err
 }
 
-func (h *hashEmb) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (h *hashEmb) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := h.inner.(llm.BatchEmbedder)
 	if !ok {
-		out := make([]*llm.EmbeddingVector, len(texts))
+		out := make([]*vector.EvaluationVector, len(texts))
 		for i, t := range texts {
 			v, err := h.Embed(ctx, t)
 			if err != nil {
@@ -130,7 +147,7 @@ func (h *hashEmb) dump(path string) error {
 // recCE records every cross-encoder call: the query, each passage's hash, and the score
 // it got, in call order.
 type recCE struct {
-	inner librarian.CrossEncoder
+	inner llm.Ranker
 	mu    sync.Mutex
 	lines []string
 }
@@ -180,6 +197,7 @@ func usageOf(body []byte) (prompt, completion int, ok bool) {
 }
 
 func TestGradeVarianceCapture(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGradeVarianceCapture")()
 	if os.Getenv("SHOKA_GVAR") == "" {
 		t.Skip("SHOKA_GVAR unset — capture diagnostic, not part of the gate")
 	}
@@ -193,7 +211,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 	require.NoError(t, err)
 	defaultArm := slotEnv("SHOKA_GVAR_ARM", "rerank")
 	scrambleMode := os.Getenv("SHOKA_GVAR_SCRAMBLE")
-	rerankURL := slotEnv("SHOKA_GVAR_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_GVAR_RERANK_URL", diagRerankURL())
 
 	type askSpec struct{ arm, qid string }
 	var seq []askSpec
@@ -243,14 +261,14 @@ func TestGradeVarianceCapture(t *testing.T) {
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk))
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "gvar")
+		diagKey(t)
 	}
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_GVAR_EMBED", "nomic-embed-text")
+	cfg.EmbedModel = slotEnv("SHOKA_GVAR_EMBED", diagEmbed())
 
 	raw, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
 	require.NoError(t, err)
@@ -262,23 +280,21 @@ func TestGradeVarianceCapture(t *testing.T) {
 	caching.SetIdentity(s.VectorStatus().ModelIdentity)
 	s.StartVectorWorker(ctx, 0)
 	indexStart := time.Now()
-	for {
-		require.NoError(t, ctx.Err())
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			if res, herr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1); herr == nil && !res.Degraded {
-				break
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	// The store's own per-project flag (WaitVectorReady, 9b0fbc1d), woken by the sweep's
+	// broadcast: no search, no interval, nothing sent. The loop this replaced ran a hybrid
+	// search every 200ms once the counter reached the corpus size, and that door embeds the
+	// query — 11,400 embedding requests at worst (this test's own 38min ctx / 200ms) into
+	// the endpoint the build has just saturated. The bound is that same ctx, which the old
+	// loop already checked on every pass.
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+	require.NoError(t, readyErr)
 	t.Logf("indexed %d docs in %.1fs", len(corpus.Docs), time.Since(indexStart).Seconds())
 	require.NoError(t, hashing.dump(filepath.Join(outDir, "embeds-index.txt")))
 
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 	timed := libbench.NewTimedStore(s, corpus.Times())
-	ce := &recCE{inner: librarian.NewHTTPCrossEncoder(rerankURL, "")}
+	ce := &recCE{inner: crossEncoderService(t, rerankURL, "")}
 	chatCfg := llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: cfg.Temperature}
 
 	var summary []string
@@ -299,11 +315,12 @@ func TestGradeVarianceCapture(t *testing.T) {
 		cc := llm.NewCapturingClient(chatCfg)
 		c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 		c.WithVectorSearch(s)
-		c.WithChunkFilter(replayEmbed{caching}, q.Text)
 		lib := librarian.New(cc, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
+		// The arm, on the STORE: re-ranking is a stage of the search derivation now.
 		if ask.arm == "rerank" {
-			lib.SetRerank(true)
-			lib.SetCrossEncoder(ce)
+			s.SetRerankJudge(search.Sending(ce))
+		} else {
+			s.SetRerankJudge(nil)
 		}
 
 		start := time.Now()

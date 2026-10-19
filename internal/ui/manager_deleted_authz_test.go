@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -13,6 +14,7 @@ import (
 // target namespace. A read-only principal is refused with PERMISSION_DENIED; an
 // admin on the namespace passes the gate (the response is not a denial).
 func TestWSUI_DeletedLog_AuthzAdminOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DeletedLog_AuthzAdminOnly")()
 	// Read-only on foo → both ops denied.
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {

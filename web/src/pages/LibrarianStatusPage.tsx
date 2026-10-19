@@ -152,11 +152,63 @@ export function LibrarianStatusPage() {
                 <span className={styles.bad}>{s.classifier.error}</span>
               </div>
             )}
+            {s.classifier.enabled && s.classifier.checkedAt && (
+              <div className={styles.row}>
+                <span className={styles.label}>Last checked</span>
+                <span>{s.classifier.checkedAt}</span>
+              </div>
+            )}
           </div>
           <p className={styles.intro} data-testid="classifier-config-note">
             The classifier's embedding endpoint is set in the server config file
             (<code>librarian.classifier.embedding_base_url</code>) and applied by
             &ldquo;Reload from config file&rdquo; below — it is not editable here.
+          </p>
+        </>
+      )}
+
+      {s?.ranking && (
+        <>
+          <h2 className={styles.title} style={{ marginTop: '1.5rem' }}>Ranking</h2>
+          <div className={styles.card} data-testid="ranking-section">
+            <div className={styles.row}>
+              <span className={styles.label}>Status</span>
+              <span
+                className={s.ranking.kind === 'ready' ? styles.ok : styles.bad}
+                data-testid="ranking-status"
+              >
+                {s.ranking.configured ? (KIND_LABEL[s.ranking.kind ?? 'unknown'] ?? s.ranking.kind) : 'Not configured'}
+              </span>
+            </div>
+            {s.ranking.configured && s.ranking.provider && (
+              <div className={styles.row}>
+                <span className={styles.label}>Provider</span>
+                <span>{s.ranking.provider}</span>
+              </div>
+            )}
+            {s.ranking.configured && s.ranking.model && (
+              <div className={styles.row}>
+                <span className={styles.label}>Model</span>
+                <span data-testid="ranking-model">{s.ranking.model}</span>
+              </div>
+            )}
+            {s.ranking.configured && s.ranking.kind && s.ranking.kind !== 'ready' && s.ranking.detail && (
+              <div className={styles.row}>
+                <span className={styles.label}>Detail</span>
+                <span className={styles.bad}>{s.ranking.detail}</span>
+              </div>
+            )}
+            {s.ranking.configured && s.ranking.checkedAt && (
+              <div className={styles.row}>
+                <span className={styles.label}>Last checked</span>
+                <span>{s.ranking.checkedAt}</span>
+              </div>
+            )}
+          </div>
+          <p className={styles.intro} data-testid="ranking-config-note">
+            The ranking judge is set in the server config file (<code>librarian.rerank_provider</code>,
+            <code>librarian.rerank_url</code>) and applied by &ldquo;Reload from config file&rdquo; below —
+            it is not editable here.
           </p>
         </>
       )}

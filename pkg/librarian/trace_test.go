@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestAsk_TracePopulated pins P2: Result.Trace carries the loop's structural facts
 // (steps, budget exhaustion, forced-final, peak context size, strip patterns) for
 // every distinct outcome, driven hermetically by the scripted client — no backend.
 func TestAsk_TracePopulated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_TracePopulated")()
 	root, ignore, _ := fixtureCorpus(t)
 	ask := func(c llm.Client, maxSteps int) Result {
 		t.Helper()
@@ -38,6 +40,37 @@ func TestAsk_TracePopulated(t *testing.T) {
 		}
 		if tr.StripPatterns != nil {
 			t.Errorf("StripPatterns = %v, want nil (clean answer)", tr.StripPatterns)
+		}
+	})
+
+	// NoRetrieval (open.md item EM): the fact a caller needs to tell "cited nothing
+	// because nothing was read" apart from "cited nothing and that is fine" — both are
+	// Citations == nil, so neither Citations nor SearchExhausted (which requires
+	// retrieval to have RUN and converged empty) carries this.
+	t.Run("no retrieval at all", func(t *testing.T) {
+		c := &scriptedClient{replies: []llm.Message{
+			{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "The answer is 42."}}},
+		}}
+		tr := ask(c, 8).Trace
+		if tr.Searches != 0 {
+			t.Fatalf("precondition: Searches = %d, want 0", tr.Searches)
+		}
+		if !tr.NoRetrieval {
+			t.Errorf("NoRetrieval = false, want true: the loop issued no search at all")
+		}
+	})
+
+	t.Run("a search issued clears NoRetrieval", func(t *testing.T) {
+		c := &scriptedClient{replies: []llm.Message{
+			{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("s1", "search", searchArgs{Query: "nothing matches this"})}},
+			{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "I could not find that."}}},
+		}}
+		tr := ask(c, 8).Trace
+		if tr.Searches == 0 {
+			t.Fatalf("precondition: Searches = 0, want at least one issued")
+		}
+		if tr.NoRetrieval {
+			t.Errorf("NoRetrieval = true, want false: a search was issued even though it found nothing")
 		}
 	})
 

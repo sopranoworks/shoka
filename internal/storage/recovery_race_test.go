@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,7 @@ import (
 // synthetic timing. Opt-in via SHOKA_RACE_REPRO=1 (same gate as the sibling test)
 // so a committed always-on red test cannot break the `go test ./...` gate.
 func TestRecoveryUnderConcurrentReads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoveryUnderConcurrentReads")()
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
 		t.Skip("opt-in race reproduction: set SHOKA_RACE_REPRO=1 to run. " +
 			"Asserts ZERO ref-rewrite-race manifestations from recovery under concurrent " +

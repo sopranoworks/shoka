@@ -58,6 +58,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"math/rand/v2"
 	"sort"
 	"strconv"
@@ -98,6 +99,19 @@ type Spec struct {
 	// document's answer falls outside the 700-character rerank window.
 	MinLines int `json:"min_lines"`
 	MaxLines int `json:"max_lines"`
+
+	// HeadingsLevels are the values the HEADINGS facet may draw — whether a document has
+	// `## Section` headings below its title — balanced over the documents like every other
+	// facet. Nil or empty is the default, both values: half the documents with headings,
+	// half a title over an unbroken body.
+	//
+	// It is a LEVEL LIST for the same reason OverlapLevels is, and it exists because the
+	// facet decides a document's CHUNKING since chunking.RuleVersion 4 (2026-09-06): a
+	// document with headings is chunked by them, and a document without is one section,
+	// which the splitter divides at its paragraphs. A pin that holds its background to one
+	// population in the embedding space states one value here, as it states one document
+	// length; nothing else changes what the facet does.
+	HeadingsLevels []bool `json:"headings_levels"`
 
 	// MinAnswerGap/MaxAnswerGap set how far the answer sits from the PLANTED MENTION —
 	// the sentence carrying the question's own words. This is the shape a week of
@@ -185,6 +199,65 @@ type Spec struct {
 	// They are near-misses for the complement, exactly as `near-miss` documents are for the
 	// answer, and the self-check refuses any that carry the value.
 	RedundancyComplementDecoys int `json:"redundancy_complement_decoys,omitempty"`
+
+	// The corpus-wide content-word distribution (2026-08-23). The vocabulary scales
+	// with the corpus by Heaps' law — V = ceil(K · T^β) over the expected content-token
+	// count T — and a document's base pool draws from it Zipf(s), so df spans orders of
+	// magnitude instead of saturating at a few hundred words. The relationship, the
+	// defaults and why they are the defaults are stated in genvocab.go; zero values
+	// resolve to those defaults and Generate records the RESOLVED values here, so a
+	// manifest always states the distribution that actually governed it.
+	VocabHeapsK    float64 `json:"vocab_heaps_k,omitempty"`
+	VocabHeapsBeta float64 `json:"vocab_heaps_beta,omitempty"`
+	ZipfS          float64 `json:"zipf_s,omitempty"`
+
+	// NearDupFraction is the share of FILLER documents generated as near duplicates of
+	// an earlier filler, at NearDupSimilarity — the fraction of the source's body lines
+	// the duplicate retains verbatim (its shape and pool are the source's, so the
+	// stated similarity is the knob and the measured pairwise similarity tracks it).
+	// Zero means none, exactly as RedundancyFraction's zero does; the redundancy
+	// factorial duplicates ANSWERS and stays the instrument for that — this knob
+	// duplicates corpus bulk, which is what a diversity constant is measured against.
+	NearDupFraction   float64 `json:"near_dup_fraction,omitempty"`
+	NearDupSimilarity float64 `json:"near_dup_similarity,omitempty"`
+
+	// DenseLineFraction is the share of documents, WITHIN EACH KIND, that carry one very
+	// long token-dense line, and DenseLineBytes is how long it is. Zero means none, so a
+	// Spec written before this generates exactly what it did.
+	//
+	// The condition is a chunk the configured embedder REFUSES, which is what makes
+	// storage.embedNarrowed embed a chunk as several overlapping windows — the one part
+	// of the ranking path that had never run outside a stand-in. It cannot be arranged in
+	// the configuration without measuring a state no deployment is in, so it is stated
+	// here, in the material. gendenseline.go carries the whole argument: why length alone
+	// does not do it, why punctuation does, and why no endpoint limit is named.
+	//
+	// A SHARE and not all of them: a corpus where every document needs narrowing measures
+	// nothing about the path beside it, and the questions need something ordinary to
+	// retrieve.
+	DenseLineFraction float64 `json:"dense_line_fraction,omitempty"`
+	DenseLineBytes    int     `json:"dense_line_bytes,omitempty"`
+
+	// AnswerDupLevels are the RESTATEMENT counts an eligible question may draw
+	// (2026-08-24 "a corpus whose redundancy reaches the answer"): how many
+	// near-duplicates of its ANSWERING document the corpus carries, so the question's
+	// own retrieval surfaces them beside it. NearDupFraction duplicates FILLER — bulk
+	// the questions never look at, which is why 5c8f374 measured three shapes as one;
+	// this knob puts the redundancy where the answer is.
+	//
+	// It is a LEVEL LIST for the same reason NearMissLevels is: every level is present
+	// in ONE corpus and a result groups by GenQuestion.AnswerDups. Levels are balanced
+	// across the ELIGIBLE questions — answerable, not superseded, not in the redundancy
+	// factorial, so no subject confounds two conditions. Empty means none: a Spec
+	// written before this generates exactly what it did, drawing nothing.
+	AnswerDupLevels []int `json:"answer_dup_levels,omitempty"`
+	// AnswerDupSimilarity is the fraction of the answering document's body lines a
+	// restatement keeps verbatim, in [0,1]. The mention line, the answer line and the
+	// restate line (when present) are ALWAYS kept — a restatement of D states what D
+	// states — so 0 is a floor of "same title, same claim, everything else reworded",
+	// not an unrelated document. Each restatement rewrites its remaining lines from a
+	// fresh Zipf pool, so the restatements differ from each other too.
+	AnswerDupSimilarity float64 `json:"answer_dup_similarity,omitempty"`
 
 	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
 	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
@@ -280,6 +353,9 @@ func DefaultSpec() Spec {
 		MaxAnswerGap:       60,
 		NearMissLevels:     []int{0, 2, 4, 8},
 		SupersededFraction: 0.25,
+		VocabHeapsK:        defaultVocabHeapsK,
+		VocabHeapsBeta:     defaultVocabHeapsBeta,
+		ZipfS:              defaultZipfS,
 		Times:              DefaultTimeSpec(),
 	}
 }
@@ -379,6 +455,12 @@ type GenQuestion struct {
 	// whether what displaced the complement was a decoy or the group.
 	DecoyPaths []string `json:"decoy_paths,omitempty"`
 
+	// AnswerDups is the restatement level this question drew — how many near-duplicates
+	// of its answering document the corpus carries (see Spec.AnswerDupLevels) — and
+	// AnswerDupPaths names them. Zero/empty on every question that drew none.
+	AnswerDups     int      `json:"answer_dups,omitempty"`
+	AnswerDupPaths []string `json:"answer_dup_paths,omitempty"`
+
 	// duplicateIdx / complementIdx are those documents' INDICES, re-read after dedupePaths.
 	duplicateIdx  []int
 	complementIdx int
@@ -388,6 +470,9 @@ type GenQuestion struct {
 	// dedupePaths for the same reason every other planted path is.
 	restateCurIdx []int
 	restateSupIdx []int
+
+	// answerDupIdx are the answer-dup documents' INDICES, re-read after dedupePaths.
+	answerDupIdx []int
 
 	// retractionDoc is the retraction's INDEX in GenCorpus.Docs, for the same reason
 	// answerDoc and supersededDoc are indices: dedupePaths can rename a planted document
@@ -424,6 +509,19 @@ type GenDocument struct {
 	// Facets is Shape's fields individually, so a census can count "documents with
 	// frontmatter" without splitting a string on '+'.
 	Facets ShapeFacets `json:"facets"`
+
+	// NearDupOf names the filler document this one was generated as a near duplicate
+	// of (see Spec.NearDupFraction). Empty on every document that is not one. The
+	// unexported index survives dedupePaths' renames the way every planted index does;
+	// the path is re-read from it afterwards.
+	NearDupOf string `json:"near_dup_of,omitempty"`
+	nearDupOf int
+
+	// DenseLineBytes is the length of the dense line this document carries, or 0 for a
+	// document that carries none (see Spec.DenseLineFraction). It is on the document
+	// rather than derived from the text because which documents drew the condition is
+	// what a measurement groups by.
+	DenseLineBytes int `json:"dense_line_bytes,omitempty"`
 
 	Lines []string `json:"-"`
 }
@@ -752,7 +850,11 @@ func assignShapes(spec Spec, r *rand.Rand) []genShape {
 	n := spec.Documents
 	fm := balanced([]bool{false, true}, n, r)
 	lead := balanced([]string{leadNone, leadSummary, leadConclusion}, n, r)
-	headings := balanced([]bool{false, true}, n, r)
+	headingsLevels := spec.HeadingsLevels
+	if len(headingsLevels) == 0 {
+		headingsLevels = []bool{false, true}
+	}
+	headings := balanced(headingsLevels, n, r)
 	restate := balanced([]bool{false, true}, n, r)
 	out := make([]genShape, n)
 	for i := range out {
@@ -827,6 +929,9 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	if err := validateSpec(spec); err != nil {
 		return nil, err
 	}
+	// Resolve the vocabulary distribution BEFORE anything draws from it, and keep the
+	// resolved values: c.Spec below carries them, so the manifest states what governed.
+	spec = resolveVocab(spec)
 	seed := spec.Seed
 	if seed == 0 {
 		var b [8]byte
@@ -841,10 +946,12 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	g := &gen{spec: spec, seed: seed, used: map[string]bool{}}
 
 	// The lexicon, minted in a fixed order so Common and Private do not move when the
-	// question count changes.
+	// question count changes. Private is the SCALED vocabulary — V = ceil(K · T^β),
+	// stated in genvocab.go — not the fixed 400 words that made df saturate whatever
+	// the document count.
 	lr := g.stream("lexicon")
 	g.lex.Common = g.words(lr, 60)
-	g.lex.Private = g.words(lr, 400)
+	g.lex.Private = g.words(lr, contentVocabSize(spec))
 	notFound := int(float64(spec.Questions) * spec.NotFoundFraction)
 	superseded := int(float64(spec.Questions-notFound) * spec.SupersededFraction)
 
@@ -937,8 +1044,30 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	}
 	_ = redCount
 
+	// The answer-dup levels, balanced across the ELIGIBLE questions — answerable,
+	// not superseded, not in the redundancy factorial — so a restatement group never
+	// shares a subject with another planted structure. Consulted only when the spec
+	// names levels: a legacy spec draws nothing from the new streams and generates
+	// byte-identically.
+	adupOf := make([]int, spec.Questions)
+	if len(spec.AnswerDupLevels) > 0 {
+		var eligible []int
+		for i := notFound; i < spec.Questions; i++ {
+			if !hasSuperseded[i] && !hasRed[i] {
+				eligible = append(eligible, i)
+			}
+		}
+		counts := balanced(spec.AnswerDupLevels, len(eligible), g.stream("answer-dup-count"))
+		for k, idx := range eligible {
+			adupOf[idx] = counts[k]
+		}
+	}
+
 	planted := (spec.Questions - notFound) + superseded
 	for _, n := range nearCounts {
+		planted += n
+	}
+	for _, n := range adupOf {
 		planted += n
 	}
 	for i := range cellOf {
@@ -977,7 +1106,12 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		qR    = g.stream("question")
 		fillR = g.stream("filler")
 		ovlR  = g.stream("overlap")
+		adupR = g.stream("answer-dup")
 	)
+	// The Zipf table over the scaled vocabulary. Built here rather than in the filler
+	// section because the answer-dup rewrites draw from it too; construction is
+	// deterministic and consumes no stream, so a legacy spec is unmoved.
+	zipf := newZipfTable(len(g.lex.Private), spec.ZipfS)
 	// The three per-document tables, each from its own stream so changing one distribution
 	// moves nothing else. All three are indexed by CREATION order, which is the same order
 	// documents are appended to c.Docs.
@@ -1155,6 +1289,55 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			Overlap: overlaps[ansIdx], Facets: sh.facets(), Lines: lines,
 		})
 
+		// The RESTATEMENTS: near-duplicates of the ANSWERING document itself, so this
+		// question's own retrieval surfaces them beside it — the redundancy that
+		// reaches the answer, which duplicated filler never did. Mechanically the
+		// filler near-dup with three lines protected: the mention, the answer and the
+		// restate line survive every rewrite, because a restatement of D states what
+		// D states; the rewritten lines draw a FRESH pool per duplicate, so the
+		// restatements differ from each other as well as from the source.
+		if adupOf[i] > 0 {
+			q.AnswerDups = adupOf[i]
+			for k := 0; k < adupOf[i]; k++ {
+				idx := len(c.Docs)
+				dupAt := when[idx]
+				dupDate := genDateOf(dupAt)
+				dupBody := append([]string(nil), body...)
+				protected := map[int]bool{mention: true, answerAt: true}
+				if restateSlot >= 0 {
+					protected[restateSlot] = true
+				}
+				var free []int
+				for li := range dupBody {
+					if !protected[li] {
+						free = append(free, li)
+					}
+				}
+				for a := len(free) - 1; a > 0; a-- {
+					b := adupR.IntN(a + 1)
+					free[a], free[b] = free[b], free[a]
+				}
+				keep := int(math.Ceil(spec.AnswerDupSimilarity * float64(len(dupBody))))
+				rewrite := len(dupBody) - keep
+				if rewrite > len(free) {
+					rewrite = len(free)
+				}
+				edit := zipfWords(adupR, g.lex.Private, zipf, genPoolSlots)
+				for _, li := range free[:rewrite] {
+					dupBody[li] = sentence(adupR, edit)
+				}
+				dupLines, _ := renderDocument(title, dupDate, sh, dupBody, adupR, pool)
+				q.answerDupIdx = append(q.answerDupIdx, idx)
+				c.Docs = append(c.Docs, GenDocument{
+					Path: fmt.Sprintf("%s/%s-%s-%s-restate-%02d.md",
+						pick(adupR, genDirs), dupDate, topic.Subject, topic.Relation, k),
+					Kind: "answer-dup", Topic: i, Time: dupAt, Shape: sh.String(),
+					Overlap: overlaps[ansIdx], Facets: sh.facets(),
+					NearDupOf: path, nearDupOf: q.answerDoc, Lines: dupLines,
+				})
+			}
+		}
+
 		// The rest of the cell: documents restating each value, and — where the cell says
 		// so — a document that explicitly retracts the earlier one.
 		//
@@ -1207,21 +1390,66 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		c.Questions = append(c.Questions, q)
 	}
 
-	// Filler, to the requested size. Each filler draws every content word from the SHARED
-	// pool with ITS OWN drawn probability and from its own private slice otherwise, so the
-	// shared-term density is a per-document property that a result groups by rather than one
-	// number describing the whole corpus.
-	for i := len(c.Docs); i < spec.Documents; i++ {
+	// Filler, to the requested size. Each filler's base pool is a Zipf draw over the
+	// scaled vocabulary (genvocab.go), then each content word comes from the SHARED pool
+	// with ITS OWN drawn probability and from that base pool otherwise — so the
+	// shared-term density stays a per-document property a result groups by, and df over
+	// the corpus spans orders of magnitude instead of saturating.
+	//
+	// A filler slot marked as a NEAR DUPLICATE re-renders an earlier ORIGINAL filler
+	// instead: the source's shape, pool and title, ceil(sim × lines) of its body kept
+	// verbatim, the rest rewritten from the source's own pool. The pair is recorded on
+	// the document. The first slots can draw dup before any original exists; they fall
+	// back to originals, so the recorded census — not the requested fraction — is the
+	// statement of what the corpus carries.
+	zipfR := g.stream("zipf")
+	dupR := g.stream("near-dup")
+	fillerStart := len(c.Docs)
+	isDup := nearDupAssignment(spec.Documents-fillerStart, spec.NearDupFraction, dupR)
+	type fillerSrc struct {
+		idx   int
+		sh    genShape
+		body  []string
+		pool  []string
+		title string
+	}
+	var originals []fillerSrc
+	for i := fillerStart; i < spec.Documents; i++ {
+		at := when[i]
+		date := genDateOf(at)
+		if isDup[i-fillerStart] && len(originals) > 0 {
+			src := originals[dupR.IntN(len(originals))]
+			body := append([]string(nil), src.body...)
+			keep := int(math.Ceil(spec.NearDupSimilarity * float64(len(body))))
+			perm := dupR.Perm(len(body))
+			// The rewritten lines draw a FRESH pool, not the source's: an edit that
+			// reuses the source's own words moves no term statistic, and the stated
+			// similarity would then not be the measured one — measured, the tf-cosine
+			// sat at 0.99 whatever the knob said.
+			edit := zipfWords(dupR, g.lex.Private, zipf, genPoolSlots)
+			for _, li := range perm[keep:] {
+				body[li] = sentence(dupR, edit)
+			}
+			lines, _ := renderDocument(src.title, date, src.sh, body, dupR, src.pool)
+			srcDoc := c.Docs[src.idx]
+			c.Docs = append(c.Docs, GenDocument{
+				Path: fmt.Sprintf("%s/%s-%s-%04d.md", pick(dupR, genDirs), date, src.pool[0], i),
+				Kind: "filler", Topic: -1, Time: at, Shape: src.sh.String(),
+				Overlap: srcDoc.Overlap, Facets: src.sh.facets(),
+				NearDupOf: srcDoc.Path, nearDupOf: src.idx, Lines: lines,
+			})
+			continue
+		}
 		sh := shapes[i]
-		pool := mixPool(ovlR, privateSlice(g.lex.Private, i), g.lex.Common, overlaps[i], genPoolSlots)
+		base := zipfWords(zipfR, g.lex.Private, zipf, genPoolSlots)
+		pool := mixPool(ovlR, base, g.lex.Common, overlaps[i], genPoolSlots)
 		body := make([]string, sh.Length)
 		for j := range body {
 			body[j] = sentence(fillR, pool)
 		}
-		at := when[i]
-		date := genDateOf(at)
 		title := strings.ToUpper(pool[0][:1]) + pool[0][1:] + " " + pool[1]
 		lines, _ := renderDocument(title, date, sh, body, fillR, pool)
+		originals = append(originals, fillerSrc{idx: len(c.Docs), sh: sh, body: body, pool: pool, title: title})
 		c.Docs = append(c.Docs, GenDocument{
 			Path: fmt.Sprintf("%s/%s-%s-%04d.md", pick(fillR, genDirs), date, pool[0], i),
 			Kind: "filler", Topic: -1, Time: at, Shape: sh.String(),
@@ -1229,7 +1457,20 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		})
 	}
 
+	// The dense lines, after every document exists and before anything reads a path: the
+	// condition is a property of a document's TEXT, so it is applied where the text is
+	// final and nothing downstream re-renders a body.
+	applyDenseLines(c.Docs, spec, g.stream("dense-line"))
+
 	dedupePaths(c.Docs)
+	// Dedupe may have renamed a near-duplicate's SOURCE after the pair recorded its
+	// path; the index survives the rename, so the path is re-read from it — the same
+	// move every planted path makes below.
+	for i := range c.Docs {
+		if c.Docs[i].NearDupOf != "" {
+			c.Docs[i].NearDupOf = c.Docs[c.Docs[i].nearDupOf].Path
+		}
+	}
 	// Dedupe may have renamed a PLANTED document, so the manifest re-reads its paths from
 	// the documents themselves. Recording a path before every document exists and never
 	// looking again is how a question came to name its own superseded twin.
@@ -1263,6 +1504,10 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		q.RestateSupersededPaths = q.RestateSupersededPaths[:0]
 		for _, idx := range q.restateSupIdx {
 			q.RestateSupersededPaths = append(q.RestateSupersededPaths, c.Docs[idx].Path)
+		}
+		q.AnswerDupPaths = q.AnswerDupPaths[:0]
+		for _, idx := range q.answerDupIdx {
+			q.AnswerDupPaths = append(q.AnswerDupPaths, c.Docs[idx].Path)
 		}
 	}
 	for _, d := range c.Docs {
@@ -1299,6 +1544,30 @@ func validateSpec(s Spec) error {
 		return fmt.Errorf("spec: SupersededRestateEach must be >= 0, got %d", s.SupersededRestateEach)
 	case s.SupersededSkewFactor < 0:
 		return fmt.Errorf("spec: SupersededSkewFactor must be >= 0, got %d", s.SupersededSkewFactor)
+	case s.VocabHeapsK < 0 || s.VocabHeapsBeta < 0 || s.VocabHeapsBeta > 1 || s.ZipfS < 0:
+		return fmt.Errorf("spec: vocabulary shape out of range (K=%v beta=%v s=%v; need K >= 0, beta in [0,1], s >= 0)",
+			s.VocabHeapsK, s.VocabHeapsBeta, s.ZipfS)
+	case s.NearDupFraction < 0 || s.NearDupFraction >= 1:
+		return fmt.Errorf("spec: NearDupFraction must be in [0,1), got %v", s.NearDupFraction)
+	case s.NearDupFraction > 0 && (s.NearDupSimilarity <= 0 || s.NearDupSimilarity > 1):
+		return fmt.Errorf("spec: NearDupFraction %v needs NearDupSimilarity in (0,1], got %v",
+			s.NearDupFraction, s.NearDupSimilarity)
+	case s.DenseLineFraction < 0 || s.DenseLineFraction > 1:
+		return fmt.Errorf("spec: DenseLineFraction must be in [0,1], got %v", s.DenseLineFraction)
+	case s.DenseLineFraction > 0 && s.DenseLineBytes <= 0:
+		return fmt.Errorf("spec: DenseLineFraction %v needs DenseLineBytes > 0, got %d",
+			s.DenseLineFraction, s.DenseLineBytes)
+	}
+	for _, n := range s.AnswerDupLevels {
+		if n < 0 {
+			return fmt.Errorf("spec: every AnswerDupLevel must be >= 0, got %d", n)
+		}
+	}
+	// Zero is a legal similarity here, unlike NearDupSimilarity's: the protected
+	// mention and answer lines make even a fully-rewritten duplicate a restatement.
+	if len(s.AnswerDupLevels) > 0 && (s.AnswerDupSimilarity < 0 || s.AnswerDupSimilarity > 1) {
+		return fmt.Errorf("spec: AnswerDupLevels need AnswerDupSimilarity in [0,1], got %v",
+			s.AnswerDupSimilarity)
 	}
 	for _, lv := range s.OverlapLevels {
 		if lv < 0 || lv > 1 {
@@ -1383,19 +1652,6 @@ func validateSpec(s Spec) error {
 	return nil
 }
 
-// privateSlice gives filler i a stable window of the private vocabulary. Windows overlap
-// between neighbours and not across the corpus, so a low-Overlap corpus still reads like
-// prose without any two distant documents sharing terms.
-func privateSlice(private []string, i int) []string {
-	const w = 12
-	start := (i * 7) % len(private)
-	out := make([]string, 0, w)
-	for j := 0; j < w; j++ {
-		out = append(out, private[(start+j)%len(private)])
-	}
-	return out
-}
-
 // dedupePaths makes every path unique. Two documents can draw the same date and the same
 // leading word; a collision would silently DROP one when written to the store, which for a
 // planted answering document would turn an answerable question unanswerable without
@@ -1462,6 +1718,33 @@ func (c *GenCorpus) selfCheck() error {
 			}
 		} else if err := c.redundancySelfCheck(q, byPath, qi); err != nil {
 			return err
+		}
+		// The answer-dup restatements: each must exist, restate the value, and name
+		// the answering document — and the manifest's count must equal the corpus's,
+		// or a group-by reads a level with nothing behind it.
+		adCount := 0
+		for _, d := range c.Docs {
+			if d.Topic == qi && d.Kind == "answer-dup" {
+				adCount++
+			}
+		}
+		if adCount != len(q.AnswerDupPaths) || q.AnswerDups != len(q.AnswerDupPaths) {
+			return fmt.Errorf("selfcheck: %s drew level %d, names %d answer-dup(s), corpus has %d",
+				q.ID, q.AnswerDups, len(q.AnswerDupPaths), adCount)
+		}
+		for _, p := range q.AnswerDupPaths {
+			ad, ok := byPath[p]
+			if !ok {
+				return fmt.Errorf("selfcheck: %s names an answer-dup not in the corpus: %s", q.ID, p)
+			}
+			if ad.NearDupOf != q.AnswerPath {
+				return fmt.Errorf("selfcheck: %s's answer-dup %s names %q, not the answering document %q",
+					q.ID, p, ad.NearDupOf, q.AnswerPath)
+			}
+			if len(q.MustContain) > 0 && !strings.Contains(ad.Text(), q.MustContain[0]) {
+				return fmt.Errorf("selfcheck: %s's answer-dup %s does not restate %q",
+					q.ID, p, q.MustContain[0])
+			}
 		}
 		if q.SupersededPath != "" {
 			od, ok := byPath[q.SupersededPath]
@@ -1583,6 +1866,12 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 	}
 	for _, d := range c.Docs {
 		bump("kind", d.Kind)
+		bump("near_dup", strconv.FormatBool(d.NearDupOf != ""))
+		if c.Spec.DenseLineFraction > 0 {
+			// Only when the axis is present, exactly as q.answer_dups is: a corpus
+			// without the condition reports nothing rather than a column of zeros.
+			bump("dense_line", strconv.FormatBool(d.DenseLineBytes > 0))
+		}
 		bump("overlap", strconv.FormatFloat(d.Overlap, 'g', -1, 64))
 		bump("frontmatter", strconv.FormatBool(d.Facets.Frontmatter))
 		bump("lead", d.Facets.Lead)
@@ -1598,6 +1887,11 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 			continue
 		}
 		bump("q.superseded", strconv.FormatBool(q.SupersededPath != ""))
+		if len(c.Spec.AnswerDupLevels) > 0 {
+			// Level 0 is a real condition when the axis is present, so it is counted;
+			// a corpus without the axis reports nothing rather than a column of zeros.
+			bump("q.answer_dups", strconv.Itoa(q.AnswerDups))
+		}
 		if q.RedCell != "" {
 			bump("q.red_cell", q.RedCell)
 			bump("q.red_duplication", q.RedDuplication)

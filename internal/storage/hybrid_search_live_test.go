@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,23 +22,42 @@ import (
 // whole-file score (0.5063, rank 17) buried it, but whose best heading section
 // scores ~0.60.
 //
-// Gated behind SHOKA_HYBRID_LIVE=1 (real ollama nomic-embed-text), so the hermetic
-// -race gate stays LLM-free. Run explicitly:
+// Gated behind SHOKA_HYBRID_LIVE=1, so the hermetic -race gate stays LLM-free. The
+// embedder is the one the DEPLOYMENT configures under librarian.embedding, read
+// from the server's own config file; it used to be `nomic-embed-text:latest` at
+// localhost:11434 written down here, which happened to match and had no way of
+// continuing to. Run explicitly:
 //
-//	SHOKA_HYBRID_LIVE=1 OPENAI_API_KEY=ollama \
+//	SHOKA_HYBRID_LIVE=1 SHOKA_CONFIG=<the server's config> OPENAI_API_KEY=… \
 //	  go test ./internal/storage/ -run TestSearchFilesHybrid_LiveNomic -v -count=1 -timeout 900s
 func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_LiveNomic")()
 	if os.Getenv("SHOKA_HYBRID_LIVE") != "1" {
-		t.Skip("set SHOKA_HYBRID_LIVE=1 (and OPENAI_API_KEY=ollama) to run the live embedding demo")
+		t.Skip("set SHOKA_HYBRID_LIVE=1 to run the live embedding demo")
 	}
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "ollama")
+	backend, cerr := livecfg.Resolve()
+	if cerr != nil {
+		t.Skipf("no configured librarian backend: %v", cerr)
 	}
+	emb := backend.Classifier
+	if emb.Model == "" || emb.BaseURL == "" {
+		t.Skipf("%s configures no classifier embedding model/endpoint", backend.Source)
+	}
+	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
+		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))
+	}
+	// The residency precondition that stood here is REMOVED — 2026-09-03, open.md item
+	// AO. It skipped this diagnostic when the endpoint stated residency and was not
+	// holding the configured embedder, so that the run would not be the thing that loaded
+	// one. That premise was answered and does not hold; see the note in
+	// pkg/librarian/livegate. This still asks for the embedder the configuration names and
+	// no other, which is the whole of what the rung ever guaranteed.
+
 	const srcDir = "/home/operator/Documents/shoka/data/gitcote/development"
 	const target = "reports/2026-07-22-convert-to-bare-repos-complete.md"
 
 	embedder, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: "openai", BaseURL: "http://localhost:11434/v1", Model: "nomic-embed-text:latest",
+		Provider: emb.Provider, BaseURL: emb.BaseURL, Model: emb.Model,
 	})
 	require.NoError(t, err)
 
@@ -70,8 +92,8 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	t.Logf("indexed %d docs (target + %d distractors)", n+1, n)
 
 	s.SetVectorConfig(&VectorIndexConfig{
-		Embedder: embedder, Model: "nomic-embed-text:latest",
-		Provider: "openai", BaseURL: "http://localhost:11434/v1",
+		Embedder: embedder, Model: emb.Model,
+		Provider: emb.Provider, BaseURL: emb.BaseURL,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -80,9 +102,9 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 		600*time.Second, 100*time.Millisecond, "chunk index build must complete")
 
 	q := "how are repositories stored on disk"
-	exact, err := s.SearchFiles("gitcote", "development", q, "content")
+	exact, err := exactSearch(s, "gitcote", "development", textQuery(t, q), "content")
 	require.NoError(t, err)
-	res, err := s.SearchFilesHybrid(context.Background(), "gitcote", "development", q, "content", 10)
+	res, err := s.SearchFilesHybrid(context.Background(), "gitcote", "development", q, "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 

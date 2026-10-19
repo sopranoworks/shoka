@@ -1,5 +1,17 @@
 package ui
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
+// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
+// test can wait on for "the broadcast has been delivered", and what is being observed is
+// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
+// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
+// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
+// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
+// anything — a settle always costs its whole length — so their total cost is fixed and
+// visible, and it is the price of a path that announces nothing.
+
 import (
 	"context"
 	"encoding/json"
@@ -12,6 +24,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -23,6 +36,7 @@ import (
 // delete behind the client grace, so it self-refreshes). It wires the EXISTING
 // storage.Delete; there is no storage or tool change.
 func TestWSUI_DeleteFileEndToEnd(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DeleteFileEndToEnd")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -92,7 +106,7 @@ func TestWSUI_DeleteFileEndToEnd(t *testing.T) {
 	// Commit recorded: once the WAL drains, the path's history carries the create
 	// and the delete (>= 2 commits) — the delete is git-tracked, recoverable via
 	// History (not a lost+found drop).
-	if !s2(t, s).WaitForWAL(10 * time.Second) {
+	if !s2(t, s).WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
 	hist, err := s.GetHistory("ns", "proj", "doomed.md", 10)
@@ -123,6 +137,7 @@ func s2(t *testing.T, s storage.StorageService) *storage.FSGitStorage {
 // SAVE_FILE/MOVE_FILE use — carrying the file's current etag and structurally
 // distinct from the generic ERROR — so the file is not silently destroyed.
 func TestWSUI_DeleteStaleIfMatchReturnsConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DeleteStaleIfMatchReturnsConflict")()
 	conn, s, _, etag := versioningFixture(t)
 
 	// Edit f.md so the original etag goes stale (mid-grace change).
@@ -184,6 +199,7 @@ func (c *deleteCtxCapturingStore) lastDeleteCtx() context.Context {
 // the context user-authored (identity.WithUser, no agent) and stamps the
 // connection's sender so the file.delete NOTIFY is not echoed back.
 func TestWSUI_DeleteAttachesOperatorIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DeleteAttachesOperatorIdentity")()
 	m, base, _ := newSharedCenterManager(t)
 	if err := base.CreateProject("ns", "proj"); err != nil {
 		t.Fatal(err)

@@ -1,5 +1,17 @@
 package wal
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +33,7 @@ func walDir(base string) string       { return filepath.Join(base, ".shoka", "wa
 func corruptedDir(base string) string { return filepath.Join(base, ".shoka", "wal-corrupted") }
 
 func TestWAL_RoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_RoundTrip")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -54,6 +68,7 @@ func TestWAL_RoundTrip(t *testing.T) {
 }
 
 func TestWAL_DeleteEntryShape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_DeleteEntryShape")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -70,6 +85,7 @@ func TestWAL_DeleteEntryShape(t *testing.T) {
 }
 
 func TestWAL_ConcurrentAppend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_ConcurrentAppend")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -100,6 +116,7 @@ func TestWAL_ConcurrentAppend(t *testing.T) {
 }
 
 func TestWAL_AtomicRenameIgnoresTempLeftover(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_AtomicRenameIgnoresTempLeftover")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -121,6 +138,7 @@ func TestWAL_AtomicRenameIgnoresTempLeftover(t *testing.T) {
 }
 
 func TestWAL_CorruptionQuarantinedOnOpen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_CorruptionQuarantinedOnOpen")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -153,6 +171,7 @@ func TestWAL_CorruptionQuarantinedOnOpen(t *testing.T) {
 }
 
 func TestWAL_SequenceRecoveryWithGap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_SequenceRecoveryWithGap")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -173,6 +192,7 @@ func TestWAL_SequenceRecoveryWithGap(t *testing.T) {
 }
 
 func TestWAL_OldestEntryAge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_OldestEntryAge")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)
@@ -191,6 +211,7 @@ func TestWAL_OldestEntryAge(t *testing.T) {
 }
 
 func TestWAL_ReadByID_QuarantinesCorruptOnRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_ReadByID_QuarantinesCorruptOnRead")()
 	base := t.TempDir()
 	l, err := Open(base)
 	require.NoError(t, err)

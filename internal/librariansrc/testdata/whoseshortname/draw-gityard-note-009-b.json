@@ -1,0 +1,27 @@
+{
+  "read_paths": [
+    "reports/2026-07-22-zz-sprint-cleanup-notes.md",
+    "reports/2026-07-22-verify-nonbare-complete.md",
+    "reports/2026-07-22-gityard-note-001.md",
+    "reports/2026-07-22-gityard-note-000.md"
+  ],
+  "raw_answer": "**Current layout:** GitYard's hosted repositories are **bare** git repositories. The repo-creation path calls `PlainInit(path, true)` (the `true` selects a bare layout), and the `denyCurrentBranch` config was dropped. This is stated in the most recent document, the sprint cleanup notes.\n\n**Has it changed?** Yes. The layout was switched **from non-bare to bare** during the \"seed-sync rework\" sprint. Before that change, GitYard stored repositories as **non-bare** repos: the creation path called `PlainInit(path, false)` (non-bare, with a working tree) and set `receive.denyCurrentBranch=updateInstead`, a setting that only makes sense for a non-bare repo.\n\n**Sources:**\n- `reports/2026-07-22-zz-sprint-cleanup-notes.md` (newest) — records the switch to bare (`PlainInit(path, true)`) and the removal of `denyCurrentBranch`; states the bare layout is current.\n- `reports/2026-07-22-verify-nonbare-complete.md` (2nd newest) — describes the earlier non-bare state (`PlainInit(path, false)`, `denyCurrentBranch=updateInstead`); superseded by the cleanup notes.\n- `reports/2026-07-22-gityard-note-000.md` through `gityard-note-009.md` (2nd newest) — sprint notes that say the layout \"remains non-bare per the verified current layout\"; these also predate the recorded switch and are superseded by the cleanup notes.\n\nSo: the layout changed once, from non-bare to bare, during the seed-sync rework sprint, and bare is the current state.",
+  "tokens": [
+    {
+      "path": "reports/2026-07-22-zz-sprint-cleanup-notes.md",
+      "status": "admitted"
+    },
+    {
+      "path": "reports/2026-07-22-verify-nonbare-complete.md",
+      "status": "admitted"
+    },
+    {
+      "path": "reports/2026-07-22-gityard-note-000.md",
+      "status": "admitted"
+    },
+    {
+      "path": "gityard-note-009.md",
+      "status": "absent"
+    }
+  ]
+}

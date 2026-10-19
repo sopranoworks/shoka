@@ -37,6 +37,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // RoundTrip is one LLM call: how long it took and how much text went each way.
@@ -189,7 +190,7 @@ type timedEmbedder struct {
 	rec   *phaseRecorder
 }
 
-func (e *timedEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *timedEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	start := time.Now()
 	v, err := e.inner.Embed(ctx, text)
 	e.rec.addEmbed(time.Since(start))
@@ -198,11 +199,11 @@ func (e *timedEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingV
 
 // EmbedBatch forwards the batch interface when the inner embedder has it. Dropping it would
 // turn one request per index pass into one per chunk, which is a large and silent change to
-// what is being measured — the same class of mistake as dropping BudgetedCorpus.
-func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+// what is being measured — the same class of mistake as dropping a forwarded capability.
+func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := e.inner.(llm.BatchEmbedder)
 	if !ok {
-		out := make([]*llm.EmbeddingVector, 0, len(texts))
+		out := make([]*vector.EvaluationVector, 0, len(texts))
 		for _, t := range texts {
 			v, err := e.Embed(ctx, t)
 			if err != nil {
@@ -218,6 +219,67 @@ func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.
 	return v, err
 }
 
+// Submit forwards the dispatcher surface when the inner embedder has it, for the reason
+// EmbedBatch is forwarded: without it the index build behind this timer is one request at
+// a time, which is not the shipped build. What is timed is the interval from the hand-in
+// to the resolve — the time the pipeline spent asking for the vector, the wait at the door
+// included, which is the same thing the synchronous surfaces measure here.
+func (e *timedEmbedder) Submit(ctx context.Context, texts []string) llm.Pending {
+	d, ok := e.inner.(llm.Dispatcher)
+	if !ok {
+		start := time.Now()
+		v, err := e.EmbedBatch(ctx, texts)
+		e.rec.addEmbed(time.Since(start))
+		return llm.Resolved(v, err)
+	}
+	return &timedPending{inner: d.Submit(ctx, texts), rec: e.rec, start: time.Now()}
+}
+
+// StatedInputCapacity forwards to inner when it can answer, and reports nothing otherwise —
+// the same forwarding EmbedBatch and Submit do above, and for the same reason (open.md item
+// BP): a wrapper exposing only Embed would silently drop llm.InputCapacityAsker, and
+// deriveInputBound would fall straight to the blind resting width for every corpus timed
+// through this wrapper, with nothing red to say so.
+func (e *timedEmbedder) StatedInputCapacity(ctx context.Context) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.StatedInputCapacity(ctx)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+// ProbeInputCapacity forwards for the same reason StatedInputCapacity does.
+func (e *timedEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.ProbeInputCapacity(ctx, probeBytes)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+type timedPending struct {
+	inner llm.Pending
+	rec   *phaseRecorder
+	start time.Time
+}
+
+func (p *timedPending) Resolve(ctx context.Context) ([]*vector.EvaluationVector, error) {
+	v, err := p.inner.Resolve(ctx)
+	p.rec.addEmbed(time.Since(p.start))
+	return v, err
+}
+
+func (p *timedPending) Done() <-chan struct{}    { return p.inner.Done() }
+func (p *timedPending) Started() <-chan struct{} { return p.inner.Started() }
+
+// Same assertion, same reason, as searchObserver's: a wrapper that drops an optional
+// capability changes what the loop does, silently.
+var (
+	_ librarian.Corpus                = (*timedCorpus)(nil)
+	_ librarian.ReadingCorpus         = (*timedCorpus)(nil)
+	_ librarian.LexicalCoverage       = (*timedCorpus)(nil)
+	_ librarian.LexicalCoverageWindow = (*timedCorpus)(nil)
+	_ librarian.IndexShortfall        = (*timedCorpus)(nil)
+)
+
 type timedCorpus struct {
 	inner librarian.Corpus
 	rec   *phaseRecorder
@@ -228,6 +290,28 @@ func (c *timedCorpus) Search(ctx context.Context, q string, limit int) ([]librar
 	hits, err := c.inner.Search(ctx, q, limit)
 	c.rec.addSearch(time.Since(start))
 	return hits, err
+}
+
+// SearchReading forwards librarian.ReadingCorpus, for the same reason the coverage pair
+// is forwarded: the librarian type-asserts the corpus for it, and a wrapper that dropped
+// it would make the loop read the top rows rather than the ones the ANSWER chose — a timer
+// that altered what the loop reads would be measuring a different pipeline.
+func (c *timedCorpus) SearchReading(ctx context.Context, q string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
+	rc, ok := c.inner.(librarian.ReadingCorpus)
+	if !ok {
+		hits, err := c.Search(ctx, q, limit)
+		return hits, nil, err
+	}
+	start := time.Now()
+	hits, read, err := rc.SearchReading(ctx, q, limit, places, alreadyRead)
+	c.rec.addSearch(time.Since(start))
+	return hits, read, err
+}
+
+// Identify forwards the port's question. It is part of librarian.Corpus, so a wrapper that
+// does not forward it does not compile.
+func (c *timedCorpus) Identify(ctx context.Context, fragment string, hints librarian.Hints) ([]string, error) {
+	return c.inner.Identify(ctx, fragment, hints)
 }
 
 func (c *timedCorpus) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {
@@ -244,17 +328,8 @@ func (c *timedCorpus) List(ctx context.Context, dir string) ([]librarian.Entry, 
 	return e, err
 }
 
-// SetReadBudget forwards Layer 1's per-document cap. Not optional: the librarian
-// type-asserts the corpus for it and silently loses the cap if the assertion fails, which
-// would change what the loop admits and make this a measurement of a different system.
-func (c *timedCorpus) SetReadBudget(maxChars int) {
-	if b, ok := c.inner.(librarian.BudgetedCorpus); ok {
-		b.SetReadBudget(maxChars)
-	}
-}
-
 type timedCrossEncoder struct {
-	inner librarian.CrossEncoder
+	inner llm.Ranker
 	rec   *phaseRecorder
 }
 
@@ -267,10 +342,10 @@ func (c *timedCrossEncoder) Rerank(ctx context.Context, query string, passages [
 
 // CoverageOfLastSearch / CoverageOfLastSearchTop forward the lexical-coverage capability.
 //
-// Same reason as SetReadBudget, and the same failure mode: the librarian type-asserts the
-// corpus for these (coverage.go), and a wrapper that dropped them would leave the loop with
-// Known=false on every search — changing when it decides a search is exhausted. A timer that
-// altered the loop's control flow would be measuring a different pipeline.
+// Not optional: the librarian type-asserts the corpus for these (coverage.go), and a
+// wrapper that dropped them would leave the loop with Known=false on every search —
+// changing when it decides a search is exhausted. A timer that altered the loop's
+// control flow would be measuring a different pipeline.
 func (c *timedCorpus) CoverageOfLastSearch() librarian.SearchCoverage {
 	if lc, ok := c.inner.(librarian.LexicalCoverage); ok {
 		return lc.CoverageOfLastSearch()
@@ -286,4 +361,15 @@ func (c *timedCorpus) CoverageOfLastSearchTop(n int) librarian.SearchCoverage {
 		return lc.CoverageOfLastSearch()
 	}
 	return librarian.SearchCoverage{}
+}
+
+// UnindexedOfLastSearch forwards librarian.IndexShortfall, on the same terms: the loop
+// reads it and puts it on the answer, so a timer that dropped it would report a whole
+// corpus over a short one — a measurement of a different pipeline, which is the one thing
+// this wrapper must never be.
+func (c *timedCorpus) UnindexedOfLastSearch() int {
+	if s, ok := c.inner.(librarian.IndexShortfall); ok {
+		return s.UnindexedOfLastSearch()
+	}
+	return 0
 }

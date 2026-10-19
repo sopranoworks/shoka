@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,6 +82,7 @@ func (f fakeOAuth) OAuthTokensIssued() int64      { return f.issued }
 func (f fakeOAuth) OAuthRevocations() int64       { return f.revoked }
 
 func TestMetrics_Exposition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetrics_Exposition")()
 	srv := httptest.NewServer(Handler(fakeSource{}))
 	defer srv.Close()
 
@@ -164,6 +166,7 @@ func TestMetrics_Exposition(t *testing.T) {
 // NotifyDropSource extra surfaces shoka_notify_subscriber_drops_total, while the
 // storage families continue to serve.
 func TestMetrics_Bridge_NotifyDrops(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetrics_Bridge_NotifyDrops")()
 	srv := httptest.NewServer(Handler(fakeSource{}, fakeNotifyDrops{n: 17}))
 	defer srv.Close()
 
@@ -182,6 +185,7 @@ func TestMetrics_Bridge_NotifyDrops(t *testing.T) {
 // TestMetrics_Bridge_NilExtraSafe asserts a nil extra is ignored and the endpoint
 // serves the primary families without the notify-drop family.
 func TestMetrics_Bridge_NilExtraSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetrics_Bridge_NilExtraSafe")()
 	srv := httptest.NewServer(Handler(fakeSource{}, nil))
 	defer srv.Close()
 
@@ -201,6 +205,7 @@ func TestMetrics_Bridge_NilExtraSafe(t *testing.T) {
 // alongside the notify-drop extra and the storage families — the both-extras-present
 // case (M3). The collector resolves each extra independently by capability.
 func TestMetrics_Bridge_OAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetrics_Bridge_OAuth")()
 	srv := httptest.NewServer(Handler(fakeSource{},
 		fakeNotifyDrops{n: 17},
 		fakeOAuth{active: 4, issued: 9, revoked: 2}))
@@ -228,6 +233,7 @@ func TestMetrics_Bridge_OAuth(t *testing.T) {
 // drops the typed-nil before boxing rather than passing it), no OAuth family is
 // emitted, while the notify-drop extra and the storage families still serve.
 func TestMetrics_Bridge_OAuthDisabledNoEmit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetrics_Bridge_OAuthDisabledNoEmit")()
 	srv := httptest.NewServer(Handler(fakeSource{}, fakeNotifyDrops{n: 17}))
 	defer srv.Close()
 

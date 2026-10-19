@@ -12,7 +12,12 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+	"time"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // Role is the conversational role of a message.
@@ -144,6 +149,17 @@ type CreateMessageParams struct {
 	System   string
 	Messages []Message
 	Tools    []ToolDef
+
+	// MaxTokens bounds THIS call's output, overriding the client's own
+	// defaultMaxTokens. Zero (the ordinary case) means "use the client's
+	// default" — it is a per-call override, not a second declaration of the
+	// fact: nothing in LLMConfig sets it, and every caller but one leaves it
+	// zero. It exists for backendprobe.ProbeContextWindow (open.md item CI),
+	// which asks for a context-window READING and needs no completion at
+	// all — the request just has to be well-formed enough to draw a
+	// prompt_tokens count back, so bounding it to one token stops a probe
+	// from paying up to defaultMaxTokens of generation it never reads.
+	MaxTokens int
 }
 
 // Client is the seam the tool-call loop drives. One implementation (Anthropic)
@@ -195,25 +211,53 @@ const (
 	ProviderGemini    = "gemini"
 )
 
-// LLMConfig configures the LLM client. The provider selects the SDK; the model
-// is required (the SDKs have no model env var); BaseURL is optional (omitted ⇒
-// the SDK's production endpoint; set only for ollama/proxy).
+// LLMConfig configures one of the librarian's three clients — chat (NewClient), embedding
+// (NewEmbedder) and ranking (NewRanker). The provider selects the SDK or, for the ranking
+// role, the service (RankProviders); the model is required where the service requires one
+// (the SDKs have no model env var); BaseURL is optional (omitted ⇒ the SDK's or the
+// service's documented endpoint; set for ollama, a proxy, or a self-hosted server).
 //
-// The API key is DELIBERATELY absent: secrets do not belong in config. Each SDK
-// auto-reads its key from the environment — ANTHROPIC_API_KEY for the anthropic
-// provider, OPENAI_API_KEY for the openai provider, GEMINI_API_KEY or
-// GOOGLE_API_KEY for the gemini provider (for ollama debugging the env key is the
-// ignored placeholder "ollama"). Shoka never reads or handles the key.
+// The API key is DELIBERATELY absent from configuration: secrets do not belong in the
+// config file, and a strict decode refuses an `api_key:` line. Every credential is read
+// from the ENVIRONMENT, and which variable depends on the provider. For the three
+// SDK-backed providers the SDK reads it and Shoka does not — ANTHROPIC_API_KEY for
+// anthropic, OPENAI_API_KEY for openai, GEMINI_API_KEY or GOOGLE_API_KEY for gemini (for
+// ollama debugging the env key is the ignored placeholder "ollama"); Shoka checks only
+// whether the variable is SET, to phrase a health message (health.go, apiKeyEnvVars). For
+// the ranking providers, which have no SDK here, Shoka reads the variable itself and puts
+// its value in the request's Authorization header and nowhere else: VOYAGE_API_KEY for
+// voyage, CO_API_KEY for cohere, SHOKA_RERANK_API_KEY (optional) for crossencoder, and
+// for google the Application Default Credentials that GOOGLE_APPLICATION_CREDENTIALS or
+// the gcloud application-default file provide (rank_google.go). What holds for every
+// provider is the narrower statement: a credential is read from the environment at
+// construction or first use, sent only as a request header, and appears in no log, error
+// or health card — the errors this package composes (RankError, MissingCredentialError,
+// classifyError) carry a status, a variable's NAME, or a reply's body, never a header.
 //
 //	prod (anthropic):  {Provider:"anthropic", Model:"claude-…"}                              + ANTHROPIC_API_KEY in env
 //	prod (openai):     {Provider:"openai",    Model:"gpt-…"}                                 + OPENAI_API_KEY in env
 //	prod (gemini):     {Provider:"gemini",    Model:"gemini-…"}                              + GEMINI_API_KEY (or GOOGLE_API_KEY) in env
 //	debug (ollama):    {Provider:"anthropic", BaseURL:"http://localhost:11434", Model:"…"}   + ANTHROPIC_API_KEY=ollama
+//	ranking (voyage):  {Provider:"voyage",    Model:"rerank-2.5"}                            + VOYAGE_API_KEY in env
+//	ranking (local):   {Provider:"crossencoder", BaseURL:"http://127.0.0.1:8090/v1/rerank"}   (+ SHOKA_RERANK_API_KEY if the server wants one)
 type LLMConfig struct {
-	Provider string // "anthropic" | "openai" | "gemini"
-	BaseURL  string // "" => SDK production default; "http://localhost:11434" => local ollama
-	Model    string // required; "claude-…" / "gpt-…" / an ollama tag
+	Provider string // chat/embedding: "anthropic" | "openai" | "gemini"; ranking: one of RankProviders
+	BaseURL  string // "" => SDK production default; "http://localhost:11434" => local ollama; the ranking role's rerank_url
+	Model    string // required by the SDKs; "claude-…" / "gpt-…" / an ollama tag; the ranking role's rerank_model
 	MaxSteps int    // tool-call loop budget (max model round-trips)
+
+	// Project is the Google Cloud project the google RANKING wire calls the Ranking API
+	// under (`librarian.rerank_project`). Read by that wire and no other; the chat and
+	// embedding roles address Gemini through an API key and have no project.
+	Project string
+
+	// InputTokens is the largest input this client sends in one request, in TOKENS,
+	// spent at the CEILING (a token spans at least one byte, so at most N bytes is at
+	// most N tokens). It is the ranking role's `librarian.rerank_input_tokens`, applied
+	// to each passage before the provider sees it (ranking.go, boundPassage). Zero is
+	// absent: the input goes whole. The embedding role's bound is spent where its text
+	// is cut (internal/storage), and the chat role's is a window, not an input bound.
+	InputTokens int
 
 	// Temperature is the sampling temperature sent on every request. The
 	// zero value (0) — the default for any caller that does not set it — pins
@@ -227,7 +271,145 @@ type LLMConfig struct {
 	// a higher value deliberately (e.g. for a bench sweep); leave it unset for the
 	// deterministic default.
 	Temperature float64
+
+	// RequestTimeout is the CEILING on ONE REQUEST THROUGH THE POOL: the wait at the
+	// door, the wait in the queue, the request itself, a wait the endpoint stated, and
+	// the one retry — all of it, together, once. Zero means no ceiling of its own, which
+	// is what every caller that does not set it gets and what the offline tests in this
+	// package rely on; the SERVER always sets it, from the config file
+	// (internal/config, `librarian.request_timeout`), so a deployment never runs
+	// unbounded.
+	//
+	// # What it used to say, and why that was wrong
+	//
+	// Until 2026-09-10 this said *the ceiling on one model round-trip*, and that is what
+	// the code did: it was armed inside each provider call (openai.go, anthropic.go,
+	// gemini.go, rankhttp.go), so the interval before the request left — waiting at the
+	// door, waiting in the queue — was covered by nothing but the caller's own context,
+	// which for an MCP client that set no deadline is not a bound at all
+	// (progress/2026-09-07-one-request-pool.md §4.5). And because it was armed inside
+	// the call, the pool's one retry armed it AGAIN: an operator's 1m30s was a caller's
+	// 3m0s, measured four times within 2 ms
+	// (reports/2026-09-10-y3-and-y4.md §2.3, reports/2026-09-10-inside-the-pool.md §3.3).
+	//
+	// An operator who writes 1m30s is saying what one request may cost a caller, and a
+	// caller's cost is the wait. So it is applied where the caller's wait begins — at
+	// submission, in the pool (pool.go, submit) — and it is the only place it is applied.
+	//
+	// # Why the generation needed one at all
+	//
+	// It is the longest request on the path and the only one whose duration is
+	// unpredictable, and until 2026-08-21 it was the only one with no bound: the
+	// cross-encoder client of the day bounded itself at a five-minute constant (a
+	// number no key reached — it is this ceiling since 2026-09-07, rankhttp.go) and
+	// window derivation at 3 seconds (window.go, `windowHTTPTimeout`), while a
+	// generation ran for as long as its caller allowed — and an MCP caller that set no
+	// deadline allowed forever.
+	//
+	// "For as long as its caller allowed" turned out to be stronger than it sounded.
+	// Measured the same day (pkg/mcpserve/disconnect_test.go): a caller that hangs up,
+	// or that abandons the connection without hanging up, does NOT close the tool
+	// handler's context, and the MCP session reap waits for an active request rather
+	// than cutting it. So "the caller allowed forever" is the ordinary case for any
+	// client that gives up without sending MCP's cancellation notification, and this
+	// ceiling is the only thing that ends such a call.
+	//
+	// # A ceiling, never a floor
+	//
+	// It is applied with context.WithTimeout, which takes the EARLIER of the caller's
+	// deadline and this one. A caller that asked for 200ms still gets 200ms; this can
+	// only ever cut a call short, never extend one.
+	//
+	// # Per request through the pool, not per Ask and not per round trip
+	//
+	// A tool-call loop of eight round trips is eight submissions and gets the ceiling
+	// eight times rather than sharing one: the thing being bounded is a backend that
+	// stopped answering, which is a property of one request, and a loop that
+	// legitimately needs nine minutes of model time across nine calls is not a hung
+	// backend. What changed in 2026-09-10 is the other direction — one submission now
+	// gets it ONCE however many attempts and waits it contains, where it used to get one
+	// per attempt.
+	//
+	// A cross-encoder ranking is the one place this bites, and it is stated rather than
+	// hidden: that provider issues N+1 sequential round trips inside ONE job
+	// (rank_crossencoder.go), so a ranking of N passages must now fit all of them inside
+	// one ceiling. It used to get one ceiling each, which is why an operator's number
+	// said nothing about what a ranking could cost.
+	RequestTimeout time.Duration
+
+	// InFlight is the CEILING on how many requests this process has at this role's
+	// endpoint at once — the consumer count of the ROLE's pool (pool.go): NewEmbedder
+	// hands it to the embedding pool, NewClient to the chat pool, NewRanker to the
+	// ranking pool. Zero or negative resolves to the role's argued default
+	// (DefaultEmbedInFlight, DefaultChatInFlight, DefaultRankInFlight for the ranking
+	// provider), which is what every caller that does not set it gets; the SERVER sets
+	// it from `librarian.embedding.in_flight`, `librarian.in_flight` and
+	// `librarian.rerank_in_flight` through internal/libconfig.
+	//
+	// **A ceiling, not a target.** Since 2026-09-10 the pool runs at a LEVEL that starts
+	// at one and moves within this number on what the endpoint does — up when a request
+	// is served and the level was what held work back, down when one is not served. An
+	// operator who writes 4 is saying never more than four, and a pool that always ran at
+	// four against a server that serves one would merely have moved the queue to the
+	// server, where it is invisible and cannot be withdrawn from.
+	//
+	// The pool is the process's, so the count is the last one handed in: two clients
+	// against one role share the bound and the level, and a reload does not double either.
+	InFlight int
 }
+
+// requestBound applies a per-request ceiling to ctx. A non-positive duration
+// leaves the context exactly as it came, and the returned cancel is always safe to
+// defer.
+//
+// context.WithTimeout is what makes the ceiling a ceiling: it derives from the
+// parent, so a caller whose own deadline is sooner keeps it.
+//
+// CONFIGURED. There is no number here: d is `librarian.request_timeout` (or the classifier's
+// own), and internal/config's defaultLibrarianRequestTimeout argues the default it resolves
+// to and names what it is derived from — the caller's own patience, not the model's speed.
+func requestBound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if d <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// ceilingError names the bound that ended a request, when it was the request ceiling.
+//
+// A context.DeadlineExceeded is the same error whether the caller's own deadline fired or
+// the per-request ceiling did, and on 2026-08-29 four gates reported the same unanswered
+// embedding as "context deadline exceeded" after 90, 600, 900 and 1801 seconds with only
+// one of them saying which bound that was. If the ceiling was set and the PARENT context
+// is still alive, the ceiling is what fired, and the error says so and says how long it
+// was; otherwise the error is returned as it came, because it is the caller's own.
+func ceilingError(parent context.Context, ceiling time.Duration, err error) error {
+	if ceiling > 0 && errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil {
+		return &ceilingExceeded{ceiling: ceiling, err: err}
+	}
+	return err
+}
+
+// ceilingExceeded is what ceilingError composes, and it is a TYPE rather than a wrapped
+// message since 2026-09-08.
+//
+// The text is unchanged and is still the whole of what a reader sees. What the type adds
+// is a reader that is not a person: the dispatcher's reading of an outcome (service.go)
+// has to tell "the endpoint took this request and did not finish it" from "this caller's
+// own deadline expired", and those are the same context.DeadlineExceeded under any number
+// of wrappings. ceilingError is the one place that already knows which — it holds the
+// parent context — so it says so in a form errors.As can find, instead of a later reader
+// guessing from a message.
+type ceilingExceeded struct {
+	ceiling time.Duration
+	err     error
+}
+
+func (c *ceilingExceeded) Error() string {
+	return fmt.Sprintf("the request exceeded its %s request_timeout ceiling: %s", c.ceiling, c.err)
+}
+
+func (c *ceilingExceeded) Unwrap() error { return c.err }
 
 // IsConfigured reports whether the librarian should be enabled: a provider and a
 // model. Whether the env key is present/valid is what the health-check verifies
@@ -239,7 +421,42 @@ func (c LLMConfig) IsConfigured() bool {
 // NewClient builds the LLM client for the configured provider. An unknown
 // provider is a clear error, never a silent fallback. Neither client is given
 // an explicit key option — the SDK reads its key from the environment.
+//
+// What it returns is the provider's client BEHIND THE CHAT POOL (pool.go, chat.go): every
+// round trip the returned value issues waits its turn, and at most cfg.InFlight of this
+// process's chat requests (DefaultChatInFlight when unset) are at the endpoint at once.
+// The provider types are unexported and this is their only constructor, so there is no
+// way to a chat endpoint from outside the package around the pool. The returned value is
+// also an io.Closer — an owner that replaces it calls Close, after which anything still
+// queued through it fails and nothing further is sent through it.
 func NewClient(cfg LLMConfig) (Client, error) {
+	inner, err := newProviderClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	chatPool.setConsumers(orDefault(cfg.InFlight, DefaultChatInFlight))
+	chatPool.builtFor(endpointID(cfg.Provider, cfg.BaseURL))
+	return pooled(inner, cfg.RequestTimeout), nil
+}
+
+// endpointID names WHERE a role's requests go: the wire they are spoken in and the address
+// that answers them, which are the two things that decide who is asked. It is what a pool
+// compares to know whether a rebuilt client re-pointed the role (pool.go, builtFor) — and
+// it is the only thing that legitimately discards what the pool has measured.
+//
+// An empty address is the SDK's own production default for that provider, and it is a
+// different endpoint from any address an operator gave, which is why the provider is half
+// of the identity and not decoration. Nothing else about a configuration enters: a model
+// changed at the same address is the same endpoint, and what the pool measured about it —
+// that it answered, or did not — is still about it.
+func endpointID(provider, baseURL string) string {
+	return strings.TrimSpace(provider) + " @ " + strings.TrimSpace(baseURL)
+}
+
+// newProviderClient is the provider switch: the one place a provider's chat client is
+// built. Its result never leaves this package except behind a door (NewClient,
+// NewCapturingClient).
+func newProviderClient(cfg LLMConfig) (Client, error) {
 	switch cfg.Provider {
 	case ProviderAnthropic:
 		return newAnthropicClient(cfg), nil
@@ -252,16 +469,25 @@ func NewClient(cfg LLMConfig) (Client, error) {
 	}
 }
 
-// EmbeddingVector is the result of an embedding call.
-type EmbeddingVector struct {
-	Model      string
-	Dimensions int
-	Values     []float64
+// orDefault is the resolution every constructor makes: a count below one is the role's
+// default.
+func orDefault(n, def int) int {
+	if n < 1 {
+		return def
+	}
+	return n
 }
 
 // Embedder produces embedding vectors from text via an LLM provider.
+//
+// It returns a *vector.EvaluationVector: the norm is settled here, when the embedder
+// answers, and the constructor's validation runs at the same moment — so a backend
+// that answers successfully and uselessly (an empty array, an all-zero vector, a NaN)
+// is an ERROR from Embed rather than a value every later reader has to guard against.
+// The former EmbeddingVector carried Model and Dimensions beside the values; Model had
+// no reader on the storage path, and Dimensions' readers ask Width() of the vector.
 type Embedder interface {
-	Embed(ctx context.Context, text string) (*EmbeddingVector, error)
+	Embed(ctx context.Context, text string) (*vector.EvaluationVector, error)
 }
 
 // BatchEmbedder is an Embedder that can embed several texts in ONE request. The
@@ -278,19 +504,33 @@ type Embedder interface {
 // without batch support needs no stub and no caller needs to care which it has.
 type BatchEmbedder interface {
 	Embedder
-	EmbedBatch(ctx context.Context, texts []string) ([]*EmbeddingVector, error)
+	EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error)
 }
 
 // NewEmbedder builds an Embedder for the configured provider.
+//
+// What it returns is the provider's embedder BEHIND THE EMBEDDING POOL (pool.go,
+// embedding.go): every request the returned value issues waits its turn, and at most
+// cfg.InFlight of this process's embedding requests (DefaultEmbedInFlight when unset) are
+// at the endpoint at once. There is no other constructor and the provider types are
+// unexported, so this is the only way to an embedding endpoint from outside the package,
+// and there is no way around the pool. The returned value is also an io.Closer — an owner
+// that replaces or discards it calls Close, after which anything still queued through it
+// resolves to an error and nothing further is sent through it — and a Dispatcher, for a
+// caller with more than one request to make.
 func NewEmbedder(cfg LLMConfig) (Embedder, error) {
+	var inner Embedder
 	switch cfg.Provider {
 	case ProviderOpenAI:
-		return newOpenAIEmbedder(cfg), nil
+		inner = newOpenAIEmbedder(cfg)
 	case ProviderGemini:
-		return newGeminiEmbedder(cfg), nil
+		inner = newGeminiEmbedder(cfg)
 	case ProviderAnthropic:
 		return nil, fmt.Errorf("provider %q does not support embeddings", ProviderAnthropic)
 	default:
 		return nil, fmt.Errorf("unknown llm provider %q (want %q, %q or %q)", cfg.Provider, ProviderAnthropic, ProviderOpenAI, ProviderGemini)
 	}
+	embedPool.setConsumers(orDefault(cfg.InFlight, DefaultEmbedInFlight))
+	embedPool.builtFor(endpointID(cfg.Provider, cfg.BaseURL))
+	return queued(inner, embedPool.door(serviceOf, cfg.RequestTimeout)), nil
 }

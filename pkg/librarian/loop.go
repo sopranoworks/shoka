@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -30,8 +30,8 @@ type loopTrace struct {
 	ForcedFinal     bool // forceFinalAnswer was invoked (empty mid-loop or exhaustion)
 	MaxContextChars int  // peak approximate accumulated context size, in chars
 
-	// SearchExhausted reports that the loop stopped because its searches stopped
-	// converging on anything (see notfound.go). It is NOT a failure: the answer is
+	// SearchExhausted reports that the loop stopped because retrieval converged with
+	// nothing admitted (see notfound.go). It is NOT a failure: the answer is
 	// the honest statement of what was searched and not found. It rides here rather
 	// than being folded into Strategy because Strategy names which ADMISSION layer a
 	// query needed, and this is a statement about retrieval, not about admission.
@@ -43,6 +43,19 @@ type loopTrace struct {
 	// instead of spending its remaining steps re-retrieving it.
 	RetrievalConverged bool
 
+	// Unindexed is how many of the project's documents the MEANING half of this
+	// attempt's searches did not hold — the LARGEST any one of them reported.
+	//
+	// The largest, and not the last, because the claim being made is about THIS ANSWER:
+	// the answer rests on every search behind it, so a search that ran over a short
+	// corpus is part of what produced it even if a later one ran over a whole index (a
+	// sweep can conclude between two searches of one question). Reporting the last
+	// would understate what the answer was built from, which is the one direction this
+	// number must not be wrong in.
+	//
+	// Zero says nothing — see librarian.IndexShortfall.
+	Unindexed int
+
 	// What the transcript actually holds, and what it was spared. DistinctDocs is the
 	// number of documents admitted at least once; RedundantAdmissions is how many
 	// admissions were suppressed as already-held. The pair is what makes the refusal's
@@ -53,11 +66,15 @@ type loopTrace struct {
 	RedundantAdmissions int
 	SuppressedChars     int
 
+	// NoRetrieval reports that the loop issued no search at all, so the answer — if
+	// any — was synthesised from nothing the corpus supplied. See Trace.NoRetrieval.
+	NoRetrieval bool
+
 	// Context-budget facts (2026-07-31). Strategy is `direct` on the overwhelming
 	// majority of queries, and that is also the metric proving the direct path
 	// still costs what it always did.
 	Budget          Budget   // the derived bound, including where the window came from
-	AdmittedChars   int      // retrieved material actually admitted
+	AdmittedChars   int      // the budget's own count: retrieved material PLUS stepScaffoldChars per tool result — a size, not a count of retrieved material alone
 	Strategy        Strategy // direct | tightened | reduced | refused
 	ReduceDepth     int      // summarisation passes performed (Layer 2/3)
 	DroppedDocs     []string // paths admitted as a marker only, because the budget was spent
@@ -95,16 +112,17 @@ func (tr *loopTrace) observeOverflow(o llm.Overflow) {
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
-	answer, calls, tr, err := runLoopInner(ctx, client, system, question, tools, maxSteps, window, budgeted, sx, mem, log)
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, mem *servedMemo, notFound bool, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+	answer, calls, tr, err := runLoopInner(ctx, client, system, question, tools, maxSteps, window, budgeted, mem, notFound, log)
 	// Filled here rather than at each of runLoopInner's eight return sites: the memo's
 	// counters are final whichever way the loop ended, and a per-return copy is the
 	// kind of bookkeeping that goes stale the next time a return is added.
 	tr.DistinctDocs, tr.Searches, tr.RedundantAdmissions, tr.SuppressedChars = mem.stat()
+	tr.NoRetrieval = tr.Searches == 0
 	return answer, calls, tr, err
 }
 
-func runLoopInner(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+func runLoopInner(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, mem *servedMemo, notFound bool, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
 	fixed := len(system) + len(question)
@@ -340,6 +358,13 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 			for _, p := range res.autoReadPaths {
 				calls = append(calls, ToolCall{Tool: "read", Path: p})
 			}
+			// The corpus shortfall this dispatch carried back, kept at its largest over
+			// the attempt. Taken here rather than in the search tool because this is
+			// where an attempt's facts accumulate, and the tool has no view of the
+			// attempt.
+			if res.unindexed > tr.Unindexed {
+				tr.Unindexed = res.unindexed
+			}
 			// ADMISSION (Layer 0 + Layer 1). This is the one point where retrieved
 			// material enters the transcript, so it is the only place the bound can
 			// actually be guaranteed — a cap anywhere upstream can be bypassed (a
@@ -387,25 +412,6 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: resultBlocks})
 		tr.AdmittedChars = admitted
 
-		// Stop as soon as the searches stop finding anything. Checked HERE — after this
-		// step's results are in and before another round-trip is spent — because the
-		// evidence is complete the moment the second consecutive uncovered search
-		// returns,
-		// and every step after it is known in advance to produce the same nothing.
-		// The answer is the honest statement, and the caller gets a Result rather
-		// than an error: this is a successful outcome of a different kind.
-		if sx.exhausted() {
-			tr.SearchExhausted = true
-			tr.Steps = step + 1
-			cov, longest, _ := sx.stat()
-			log.Info("librarian: searches found nothing lexically; answering not-found",
-				slog.Int("steps", tr.Steps),
-				slog.Int("tool_calls", len(calls)),
-				slog.Int("longest_uncovered_run", longest),
-				slog.String("coverage", formatCoverage(cov)))
-			return sx.notFoundAnswer(), calls, tr, nil
-		}
-
 		// RETRIEVAL HAS CONVERGED (2026-08-07). The last search returned a result set
 		// every path of which had already been surfaced, so another round-trip spent
 		// searching will return the same documents again — which is precisely what the
@@ -433,9 +439,46 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 		// keeps what a document is ABOUT and loses the strings it contains, and a
 		// question about a format is a question about a string.
 		//
-		// Only when something has actually been admitted — converging on an empty set is
-		// searchExhaustion's outcome, not this one.
-		if mem.converged() && admitted > 0 {
+		// The two arms of convergence split on whether anything was admitted, and the
+		// split is the whole of what used to be a predicate over lexical coverage
+		// (2026-09-09; notfound.go says what that was and why it went).
+		//
+		// **NOTHING ADMITTED** — retrieval converged having offered nothing to answer
+		// from. There is nothing to synthesise, so nothing is asked of the model: a
+		// forced final over an empty transcript is the 11m26s failure this whole line of
+		// work began with, and asking a model to write from nothing is how a fabrication
+		// gets written. Shoka writes the sentence, and the caller gets a Result rather
+		// than an error — this is a successful outcome of a different kind.
+		//
+		// It is not a verdict about the corpus. It says the loop searched, was given
+		// nothing it had not already been given, and had nothing to read.
+		//
+		// **The quantity is DISTINCT DOCUMENTS, not `admitted`**, and that is a
+		// correction to the specification rather than a departure from it
+		// (2026-09-08-no-candidates-is-no-candidates.md §2.4 writes the split as
+		// `admitted == 0`). `admitted` is a CHARACTER total and every tool result adds
+		// stepScaffoldChars to it, so it is non-zero after any dispatch at all — even a
+		// search that returned "(no matches)". Written on `admitted` the arm could never
+		// fire, and the sentence the note means — "there is nothing to synthesise from"
+		// — is the count of documents whose bodies reached the transcript.
+		distinctSoFar, searchesSoFar, _, _ := mem.stat()
+		if mem.converged() && distinctSoFar == 0 && notFound {
+			tr.SearchExhausted = true
+			tr.Steps = step + 1
+			log.Info("librarian: retrieval converged with nothing admitted; stating what was searched",
+				slog.Int("steps", tr.Steps),
+				slog.Int("tool_calls", len(calls)),
+				slog.Int("searches", searchesSoFar),
+				slog.String("coverage", formatCoverage(mem.coverage())))
+			return notFoundAnswer(calls, mem.provenance()), calls, tr, nil
+		}
+
+		// **SOMETHING ADMITTED** — the forced final over the verbatim transcript,
+		// unchanged. This is the measured path (ten cold starts, 2026-08-07) and the
+		// split above touches nothing in it: `admitted > 0` holds wherever a document
+		// body reached the transcript, so no route that used to synthesise stops doing
+		// so.
+		if mem.converged() && admitted > 0 && distinctSoFar > 0 {
 			tr.RetrievalConverged = true
 			tr.Steps = step + 1
 			distinct, searches, redundant, _ := mem.stat()
@@ -606,6 +649,13 @@ const (
 	// reduceTooManyDocuments: so many documents that each one's summary would be too
 	// short to say anything. This is the genuine refusal.
 	reduceTooManyDocuments
+	// reduceAllFailed: every one of the concurrent per-document summaries failed or
+	// was cut off by the caller's own bound before any of them produced text. Treated
+	// the same as reduceDepthExhausted by the caller (answer from the unreduced,
+	// still-held transcript) rather than as a refusal: the material is still there,
+	// unsummarised, and refusing it because summarising it failed would throw away
+	// documents the loop had already gathered.
+	reduceAllFailed
 )
 
 func (r reduceOutcome) String() string {
@@ -618,6 +668,8 @@ func (r reduceOutcome) String() string {
 		return "nothing-to-summarise"
 	case reduceTooManyDocuments:
 		return "too-many-documents"
+	case reduceAllFailed:
+		return "all-failed"
 	}
 	return "unknown"
 }
@@ -666,52 +718,110 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 		slog.Int("documents", len(bodies)),
 		slog.Int("sub_budget_chars", sub))
 
-	summaries := make([]string, 0, len(bodies))
+	// Issued TOGETHER, not one after another: none of these reductions reads another's
+	// output, so there is no reason for the loop to serialise them and every reason not
+	// to — a caller's ctx is the one budget for the whole reduce pass (it is the SAME
+	// ctx every other request in this loop already answers to; nothing here invents a
+	// second one), and seven sequential ceilings for six reductions plus a forced final
+	// is seven times the wait a concurrent pass costs. The chat pool (llm/pool.go)
+	// decides how many of these actually reach the endpoint at once — that is what the
+	// pool is for — so this does not, and must not, throttle them itself.
+	//
+	// A per-document result is written to its OWN slot by its OWN goroutine and read
+	// back only after every goroutine has returned (Wait, below), so no two goroutines
+	// ever touch the same memory and the aggregation itself is single-threaded.
+	type reduced struct {
+		summary string
+		dropped int
+		err     error
+	}
+	results := make([]reduced, len(bodies))
+	var wg sync.WaitGroup
 	for i, body := range bodies {
-		src, _ := TruncateToChars(body, b.AdmissibleChars)
-		reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
-			System: system,
-			Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{
-				Type: llm.BlockText,
-				// "Reproduce verbatim" is not a style preference. Measured 2026-08-07:
-				// asked what format a rohrpost Order ID has, the runs that answered from
-				// the VERBATIM transcript gave `ORD-<YYYYMMDD-HHMMSS>-<sequence>` with the
-				// document's own example, and the runs that answered from a DIGEST of the
-				// same document invented one — a UUID, a hex string, a timestamp form —
-				// each run a different invention. The summariser had paraphrased away the
-				// one string the question was about. A summary is the last time that text
-				// exists in the conversation, so anything the question could be asking for
-				// literally has to survive it intact.
-				Text: fmt.Sprintf(
-					"Summarise the material below, keeping only what bears on this question: %s\n\n"+
-						"Be specific and keep concrete details (names, dates, decisions). "+
-						"Reproduce VERBATIM any literal the question could be asking for — an "+
-						"identifier, a format or pattern, an example value, a path, a command, "+
-						"a version, a number. Quote it exactly rather than describing it: this "+
-						"summary replaces the original text, which will not be available again, "+
-						"and a paraphrase of a literal is not an answer. "+
-						"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
-			}}}},
-		})
-		if err != nil {
-			return nil, 0, reduceOK, fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)
+		wg.Add(1)
+		go func(i int, body string) {
+			defer wg.Done()
+			src, _ := TruncateToChars(body, b.AdmissibleChars)
+			reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
+				System: system,
+				Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{
+					Type: llm.BlockText,
+					// "Reproduce verbatim" is not a style preference. Measured 2026-08-07:
+					// asked what format a rohrpost Order ID has, the runs that answered from
+					// the VERBATIM transcript gave `ORD-<YYYYMMDD-HHMMSS>-<sequence>` with the
+					// document's own example, and the runs that answered from a DIGEST of the
+					// same document invented one — a UUID, a hex string, a timestamp form —
+					// each run a different invention. The summariser had paraphrased away the
+					// one string the question was about. A summary is the last time that text
+					// exists in the conversation, so anything the question could be asking for
+					// literally has to survive it intact.
+					Text: fmt.Sprintf(
+						"Summarise the material below, keeping only what bears on this question: %s\n\n"+
+							"Be specific and keep concrete details (names, dates, decisions). "+
+							"Reproduce VERBATIM any literal the question could be asking for — an "+
+							"identifier, a format or pattern, an example value, a path, a command, "+
+							"a version, a number. Quote it exactly rather than describing it: this "+
+							"summary replaces the original text, which will not be available again, "+
+							"and a paraphrase of a literal is not an answer. "+
+							"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
+				}}}},
+			})
+			if err != nil {
+				results[i] = reduced{err: fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)}
+				return
+			}
+			s := extractText(reply)
+			if s == "" {
+				// A document that summarises to nothing contributes nothing; say so
+				// rather than dropping it silently.
+				s = "(no relevant content)"
+			}
+			s, dropped := TruncateToChars(s, sub)
+			results[i] = reduced{summary: s, dropped: dropped}
+		}(i, body)
+	}
+	wg.Wait()
+
+	// The budget ended, or the backend failed, partway through: build the digest from
+	// whichever documents came back rather than discarding all of them for the one (or
+	// five) that did not. Only when NONE arrived is there nothing to summarise from —
+	// the same "some is material, none is not" line the retrieval side already draws
+	// (2026-09-08-no-candidates-is-no-candidates.md) — and that is reduceAllFailed, not
+	// reduceOK with an empty digest.
+	summaries := make([]string, len(bodies))
+	var firstErr error
+	ok := 0
+	for i, r := range results {
+		if r.err != nil {
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			// Named as missing, not omitted: a digest one document short of what was
+			// admitted must say so, the same way a dropped chunk already does
+			// (DroppedDocs), rather than silently reading as a corpus with less in it.
+			summaries[i] = fmt.Sprintf("(not summarised: %v)", r.err)
+			continue
 		}
-		s := extractText(reply)
-		if s == "" {
-			// A document that summarises to nothing contributes nothing; say so
-			// rather than dropping it silently.
-			s = "(no relevant content)"
-		}
-		s, dropped := TruncateToChars(s, sub)
-		if dropped > 0 {
+		ok++
+		summaries[i] = r.summary
+		if r.dropped > 0 {
 			tr.TruncatedChunks++
-			tr.TruncatedChars += dropped
+			tr.TruncatedChars += r.dropped
 		}
-		summaries = append(summaries, s)
+	}
+	if ok == 0 {
+		log.Debug("librarian: every reduction failed", slog.Int("documents", len(bodies)), slog.Any("error", firstErr))
+		return nil, 0, reduceAllFailed, firstErr
 	}
 
-	digest := "Summarised material (the corpus exceeded the context budget, so each " +
-		"document was condensed; nothing was discarded):\n\n" + strings.Join(summaries, "\n\n---\n\n")
+	digestIntro := "Summarised material (the corpus exceeded the context budget, so each " +
+		"document was condensed; nothing was discarded):"
+	if ok < len(bodies) {
+		digestIntro = fmt.Sprintf("Summarised material (the corpus exceeded the context budget, so "+
+			"each document was condensed; %d of %d could not be condensed in time and are marked "+
+			"below rather than dropped silently):", len(bodies)-ok, len(bodies))
+	}
+	digest := digestIntro + "\n\n" + strings.Join(summaries, "\n\n---\n\n")
 
 	rebuilt := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Block{{Type: llm.BlockText, Text: question}}},
@@ -946,115 +1056,17 @@ func extractText(msg llm.Message) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
-
-// harmonyArtifactRes remove gpt-oss "harmony" commentary/analysis channel
-// tool-call leaks from answer text, in ANY wrapper form. The same leak (the model
-// emitting a commentary-channel tool call where a final answer was expected)
-// surfaces with different delimiters depending on the serving backend's harmony
-// parser: ollama's native parser renders it as a CJK 【…】 block, whereas
-// llama.cpp / LM Studio leak the raw angle-bracket harmony tokens
-// (<|channel|>commentary to=functions.…<|constrain|>json<|message|>{…}), and older
-// captures show a [ … ] square-bracket form. The first fix matched only the CJK
-// 【…】 delimiter and so left the other forms' residue behind after the <|…|> pass.
+// The chat-template leak signature is pkg/librarian/chatleak's, as of 2026-08-28.
 //
-// Every pattern anchors on a signal that is structurally IMPOSSIBLE in ordinary
-// prose from ANY model — the <|channel|> / <|…|> control token, the `to=functions`
-// routing syntax, or a bracketed reference to one of the librarian's own dotted
-// tool names — never on the bare English words "commentary" / "analysis". Those
-// two words are ordinary prose (e.g. a non-gpt-oss model answering over a docs
-// corpus can legitimately write "[analysis of the tradeoffs]" or a markdown
-// reference link "[commentary]"), so matching a bracket merely because it *starts*
-// with one of them would wrongly delete legitimate content. The stripping is
-// applied unconditionally to every provider/model's output (see
-// stripModelArtifacts, called from Librarian.Ask), so this precision is what makes
-// leaving it broadly applied safe: it can only ever match a genuine harmony
-// artifact, regardless of which model produced the text. Legitimate
-// 【path】 / 【N†Lx-Ly】 citations and the plain word "commentary" are preserved.
+// Declared here until this commit as `controlTokenRe` plus `harmonyArtifactRes` plus
+// `harmonyPatternNames` plus `controlTokenPatternName` plus `artifactRemoval` — five
+// package-level names, two of which (`LeaksControlToken`, `StripsAsHarmonyArtifact`) had to
+// be EXPORTED so the bench could ask the same questions, which is how a private decision
+// about width became a public choice a caller makes. The bench then made it differently, and
+// two more copies of the control-token pattern went on standing in cmd/gate-multimodel and
+// tests/ until a rule looked for them.
 //
-// Coverage is complete for every real leak form enumerated in
-// reports/2026-07-24-investigate-harmony-leak-origin-complete.md: each documented
-// bracketed leak that carries a channel keyword ALSO carries `to=functions` and/or
-// a <|…|> token, so anchoring on that syntax (not the keyword) loses no real leak.
-var harmonyArtifactRes = []*regexp.Regexp{
-	// 1. Angle-bracket harmony message on the commentary/analysis channel
-	//    (optionally with its <|start|>assistant header). <|channel|> is a
-	//    chat-template control token; the leak is trailing junk, removed to end.
-	regexp.MustCompile(`(?s)\s*(?:<\|start\|>\s*assistant)?\s*<\|channel\|>\s*(?:commentary|analysis)\b.*$`),
-	// 2. A 【…】 or […] block that CARRIES harmony routing/control syntax — a
-	//    `to=functions` route or a <|…|> token — including an unterminated
-	//    trailing one. Anchored on that prose-impossible syntax, NOT on the
-	//    English keyword, so "[analysis of the tradeoffs]" (no routing) is kept.
-	regexp.MustCompile(`\s*[【\[][^】\]]*(?:to=functions|<\|)[^】\]]*(?:[】\]]|$)`),
-	// 3. A 【…】 or […] block that is a bare functions.<tool> reference to one of
-	//    the librarian's own tools (the `【functions.search】` leak form). These
-	//    exact dotted names are the harmony function namespace, not a file path —
-	//    a real citation like 【src/functions.go】 does not start with
-	//    `functions.` and is preserved.
-	regexp.MustCompile(`\s*[【\[]\s*functions\.(?:search|read|list)\b[^】\]]*(?:[】\]]|$)`),
-	// 4. Bare harmony routing to a function tool. `to=functions.<name>` is harmony
-	//    syntax, never prose; strip it through its trailing json arguments.
-	regexp.MustCompile(`(?s)\s*(?:commentary|analysis)?\s*to=functions\.\w+.*$`),
-}
-
-// harmonyPatternNames labels each harmonyArtifactRes pattern (index-aligned) for
-// the strip-diagnostic WARN in Librarian.Ask, so a log records WHICH artifact form
-// leaked — not merely that something was removed. Keep in sync with the slice above.
-var harmonyPatternNames = []string{
-	"angle-channel",   // 1
-	"bracket-routing", // 2
-	"bracket-func",    // 3
-	"bare-routing",    // 4
-}
-
-// controlTokenPatternName labels the trailing controlTokenRe sweep in the same
-// diagnostic.
-const controlTokenPatternName = "control-token"
-
-// artifactRemoval records that one strip pattern matched, and the substrings it
-// removed, in the order the patterns are applied. It feeds the WARN diagnostic in
-// Librarian.Ask: because content stripping is invisible to the tool caller (only
-// RawAnswer keeps it), the log is the sole place a future debugger can see WHAT
-// leaked and WHICH pattern caught it (the standing requirement from commit 767f614).
-type artifactRemoval struct {
-	Pattern string   // the pattern's diagnostic name (harmonyPatternNames / control-token)
-	Removed []string // the substrings that pattern removed at its stage
-}
-
-// stripModelArtifacts removes gpt-oss harmony channel leaks and chat-template
-// control tokens from an answer, returning the trimmed caller-facing text.
-func stripModelArtifacts(answer string) string {
-	s, _ := stripModelArtifactsReport(answer)
-	return s
-}
-
-// stripModelArtifactsReport is stripModelArtifacts plus a per-pattern account of
-// what was removed, IN APPLICATION ORDER. The harmony passes run first so each
-// takes a whole artifact (brackets/tokens and the json inside it); the
-// control-token pass then sweeps any standalone <|…|> that remains (e.g. a
-// trailing <|end|>).
-//
-// Each pattern's matches are computed against the PROGRESSIVELY-STRIPPED text, not
-// the raw answer, so the account never double-counts a span a broader earlier
-// pattern already took (e.g. the angle-channel pass and the bare-routing pass both
-// reach the end of the same leaked tail — accounted once, against the pass that
-// actually removed it). That accuracy is what makes the WARN it feeds trustworthy
-// for diagnosis.
-func stripModelArtifactsReport(answer string) (string, []artifactRemoval) {
-	s := answer
-	var removals []artifactRemoval
-	for i, re := range harmonyArtifactRes {
-		if m := re.FindAllString(s, -1); len(m) > 0 {
-			removals = append(removals, artifactRemoval{Pattern: harmonyPatternNames[i], Removed: m})
-			s = re.ReplaceAllString(s, "")
-		}
-	}
-	if m := controlTokenRe.FindAllString(s, -1); len(m) > 0 {
-		removals = append(removals, artifactRemoval{Pattern: controlTokenPatternName, Removed: m})
-		s = controlTokenRe.ReplaceAllString(s, "")
-	}
-	return strings.TrimSpace(s), removals
-}
+// One catalogue now, private, each form carrying whether it may be deleted; see chatleak.
 
 func detailIf(cond bool, s string) string {
 	if cond {

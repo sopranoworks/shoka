@@ -4,9 +4,9 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newRestoreStorage(t *testing.T) *storage.FSGitStorage {
@@ -32,7 +32,7 @@ func commitOf(t *testing.T, s *storage.FSGitStorage, path, content string) strin
 	if _, err := s.Write(context.Background(), "", "ns", "proj", path, content, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
 	hist, err := s.GetHistory("ns", "proj", path, 0)
@@ -45,6 +45,7 @@ func commitOf(t *testing.T, s *storage.FSGitStorage, path, content string) strin
 // The handler reports restored:true on a real restore and no_change:true on the
 // idempotent no-op, so a caller can distinguish them.
 func TestRestoreFileAtVersionHandler_RestoredThenNoOp(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileAtVersionHandler_RestoredThenNoOp")()
 	s := newRestoreStorage(t)
 	v1 := commitOf(t, s, "a.md", "first")
 	_ = commitOf(t, s, "a.md", "second")
@@ -63,7 +64,7 @@ func TestRestoreFileAtVersionHandler_RestoredThenNoOp(t *testing.T) {
 	if out.ETag == "" {
 		t.Error("expected an etag on restore")
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	// Restore to v1 again → now current already matches → no_change.
 	_, out2, err := h(context.Background(), nil, RestoreFileAtVersionInput{
@@ -79,6 +80,7 @@ func TestRestoreFileAtVersionHandler_RestoredThenNoOp(t *testing.T) {
 
 // A missing commit yields a clear error result, not a panic or a silent success.
 func TestRestoreFileAtVersionHandler_MissingCommit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileAtVersionHandler_MissingCommit")()
 	s := newRestoreStorage(t)
 	_ = commitOf(t, s, "a.md", "x")
 	h := RestoreFileAtVersionHandler(s)
@@ -100,6 +102,7 @@ func TestRestoreFileAtVersionHandler_MissingCommit(t *testing.T) {
 
 // A required-field omission is rejected.
 func TestRestoreFileAtVersionHandler_Validation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileAtVersionHandler_Validation")()
 	s := newRestoreStorage(t)
 	h := RestoreFileAtVersionHandler(s)
 	res, _, _ := h(context.Background(), nil, RestoreFileAtVersionInput{ProjectName: "proj", Path: "a.md"})
@@ -111,6 +114,7 @@ func TestRestoreFileAtVersionHandler_Validation(t *testing.T) {
 // A stale if_match makes the restore handler report a conflict (isError + conflict:true
 // + current_etag) — the same shape as write_file.
 func TestRestoreFileAtVersionHandler_ConditionalConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileAtVersionHandler_ConditionalConflict")()
 	s := newRestoreStorage(t)
 	v1 := commitOf(t, s, "a.md", "first")
 	_ = commitOf(t, s, "a.md", "second") // current is "second"; v1's content differs
@@ -137,15 +141,16 @@ func TestRestoreFileAtVersionHandler_ConditionalConflict(t *testing.T) {
 // The revive handler surfaces a stale if_match as a conflict; the empty-content etag
 // ('still deleted') lets it proceed.
 func TestReviveFileHandler_Conditional(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReviveFileHandler_Conditional")()
 	s := newRestoreStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "d.md", "body", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 	if err := s.DeleteFile("ns", "proj", "d.md"); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 	h := ReviveFileHandler(s)
 
 	// wrong if_match on a still-deleted file → conflict; current_etag is the absent etag.

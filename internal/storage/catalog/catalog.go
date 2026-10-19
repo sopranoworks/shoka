@@ -18,7 +18,11 @@
 // existence is implied by the existence of the corresponding bucket; there are
 // no marker keys. One special top-level bucket, "_meta", holds the meta rows
 // (the leading underscore avoids collision with a directory literally named
-// "meta", whose bucket would be "/meta").
+// "meta", whose bucket would be "/meta"). A second special bucket,
+// "_commit_times", records each live path's last landed commit instant (the
+// 2026-08-15 record-the-commit-time directive); the leading underscore marks a
+// non-directory bucket, and every walker that iterates directory buckets skips
+// "_"-prefixed names.
 package catalog
 
 import (
@@ -29,13 +33,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // FileEntry is what the catalog stores for each managed file.
@@ -52,15 +57,33 @@ const (
 	MetaNamespace     = "namespace"
 	MetaProjectName   = "project_name"
 	MetaState         = "state" // last-known state; not authoritative at runtime
+	// MetaCommitTimesComplete is the commit-times completeness marker: its
+	// PRESENCE (any value) means the _commit_times bucket covers the whole
+	// history up to when the marker was set, and the commit-land hook maintains
+	// it from there — so a MISSING key under a present marker is the fact "this
+	// path has no landed commit", not an unknown. Absent on catalogs written
+	// before the record existed (and on every rebuild, which creates a fresh
+	// db); the reader backfills from git and sets it. The absence statement is
+	// a bucket miss, never a sentinel value.
+	MetaCommitTimesComplete = "commit_times_complete"
 )
 
 // CurrentSchemaVersion is the schema version this build writes and requires.
 const CurrentSchemaVersion = "1"
 
 const (
-	metaBucket = "_meta"
-	rootBucket = "/"
+	metaBucket        = "_meta"
+	commitTimesBucket = "_commit_times"
+	rootBucket        = "/"
 )
+
+// isDirectoryBucket reports whether a top-level bucket name denotes a
+// directory (they all start with "/"); the "_"-prefixed special buckets
+// (_meta, _commit_times) are not directories and every directory walker
+// skips them through this predicate.
+func isDirectoryBucket(name string) bool {
+	return strings.HasPrefix(name, "/")
+}
 
 // Errors returned by the package.
 var (
@@ -177,7 +200,7 @@ func (c *Catalog) Path() string { return c.path }
 // normalised to forward-slash form (no leading "/"). Intermediate directory
 // buckets are created as needed.
 func (c *Catalog) PutFile(p string, entry FileEntry) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return fmt.Errorf("catalog: cannot put a file at an empty path")
 	}
@@ -199,7 +222,7 @@ func (c *Catalog) PutFile(p string, entry FileEntry) error {
 // operation is idempotent. Also removes any now-empty parent directory buckets
 // (recursive cleanup), never the root bucket.
 func (c *Catalog) DeleteFile(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -219,7 +242,7 @@ func (c *Catalog) DeleteFile(p string) error {
 // GetFile returns the entry at path, or false if not present.
 func (c *Catalog) GetFile(p string) (FileEntry, bool, error) {
 	var entry FileEntry
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return entry, false, nil
 	}
@@ -262,7 +285,7 @@ type ListEntry struct {
 // sorted ascending. Returns an empty result (no error) if the directory does
 // not exist.
 func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error) {
-	dir := normalizePath(p)
+	dir := document.NormalizePath(p)
 	bn := bucketName(dir)
 	files = []ListEntry{}
 	subdirs = []string{}
@@ -308,6 +331,47 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 	return files, subdirs, nil
 }
 
+// EndingWith returns the path of every file the catalog holds whose path ends with fragment
+// (and is not fragment itself), sorted, in one read transaction. It is the store's answer to
+// "which documents does this written name identify": the name rule, the document whose path
+// ends with the name, lives here with the paths. Nothing is listed out — the scan compares
+// each key where it lies and only a match is copied — so what leaves is the matches. A
+// catalog keys files by directory bucket and filename, with no suffix index, so finding a
+// tail is a scan of the keys; that cost stays inside the store and is paid only for a name
+// that stands at no path.
+func (c *Catalog) EndingWith(fragment string) ([]string, error) {
+	if fragment == "" {
+		return nil, nil
+	}
+	var out []string
+	err := c.db.View(func(tx *bolt.Tx) error {
+		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
+			n := string(name)
+			if !isDirectoryBucket(n) || b == nil {
+				return nil // _meta, _commit_times: not directories, not documents
+			}
+			prefix := ""
+			if n != rootBucket {
+				prefix = strings.TrimPrefix(n, "/") + "/"
+			}
+			return b.ForEach(func(k, v []byte) error {
+				if v == nil {
+					return nil // a nested bucket, not a file
+				}
+				if full := prefix + string(k); full != fragment && strings.HasSuffix(full, fragment) {
+					out = append(out, full)
+				}
+				return nil
+			})
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // Meta returns a meta-bucket value. Returns "" if unset.
 func (c *Catalog) Meta(key string) (string, error) {
 	var val string
@@ -335,6 +399,174 @@ func (c *Catalog) SetMeta(key, value string) error {
 	})
 }
 
+// --- commit times ------------------------------------------------------------
+//
+// The _commit_times bucket records, per live path, the instant of the last
+// landed commit that changed it — the fact the librarian's recency signal used
+// to walk git history for on every search. It is written by the commit-land
+// funnel (the walworker), NOT by the write-API path that maintains FileEntry:
+// the instant does not exist until the commit lands, and keeping the two
+// writers in separate buckets keeps them out of each other's values. Keys are
+// normalised within-project paths; values are RFC3339Nano UTC. Absence is a
+// bucket miss read against MetaCommitTimesComplete — see that key's doc.
+
+// commitTimeFormat serialises a commit instant. Nanosecond precision because
+// the fact is a comparator input (the same-day recency tie-break), and two
+// commits in one second must not collapse into a tie the git objects do not
+// have.
+const commitTimeFormat = time.RFC3339Nano
+
+// PutCommitTime records p's last landed commit instant, overwriting any
+// previous record (a newer commit supersedes).
+func (c *Catalog) PutCommitTime(p string, t time.Time) error {
+	np := document.NormalizePath(p)
+	if np == "" {
+		return fmt.Errorf("catalog: cannot record a commit time at an empty path")
+	}
+	return c.db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists([]byte(commitTimesBucket))
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(np), []byte(t.UTC().Format(commitTimeFormat)))
+	})
+}
+
+// DropCommitTime removes p's record (the path was deleted, or was a move
+// source). Idempotent.
+func (c *Catalog) DropCommitTime(p string) error {
+	np := document.NormalizePath(p)
+	if np == "" {
+		return nil
+	}
+	return c.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(commitTimesBucket))
+		if b == nil {
+			return nil
+		}
+		return b.Delete([]byte(np))
+	})
+}
+
+// CommitTimes answers each requested path with its recorded instant — one
+// point read per path, no scan. Paths without a record are absent from the
+// result; under a present MetaCommitTimesComplete marker that absence IS the
+// answer "no landed commit". An unparseable stored value is an error, so a
+// corrupt record degrades to the caller's slow-but-correct fallback rather
+// than silently reading as "no commit".
+func (c *Catalog) CommitTimes(paths []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(paths))
+	err := c.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(commitTimesBucket))
+		if b == nil {
+			return nil
+		}
+		for _, p := range paths {
+			np := document.NormalizePath(p)
+			if np == "" {
+				continue
+			}
+			v := b.Get([]byte(np))
+			if v == nil {
+				continue
+			}
+			t, perr := time.Parse(commitTimeFormat, string(v))
+			if perr != nil {
+				return fmt.Errorf("catalog: corrupt commit time for %q: %w", np, perr)
+			}
+			out[p] = t
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CommitTimeIfComplete is ONE path's recorded instant, read in ONE transaction, and only
+// when the record is known to cover the whole project.
+//
+// It is CommitTimes for a caller that wants a single path and cannot afford three
+// transactions to get it (the marker, then the value) — the search's tie-break asks this
+// once per document whose NAME cannot place it, so its fixed cost is paid per document
+// rather than per project. The marker and the value are read under the same read
+// transaction, so the pair cannot be seen half-updated.
+//
+// complete=false means the record is not known to cover everything and the caller must
+// take the slow route (backfill, or the history walk); it is NOT "this path has no
+// commit". Under complete=true a bucket miss IS that answer, exactly as it is for
+// CommitTimes.
+func (c *Catalog) CommitTimeIfComplete(p string) (t time.Time, found, complete bool, err error) {
+	np := document.NormalizePath(p)
+	if np == "" {
+		return time.Time{}, false, false, nil
+	}
+	err = c.db.View(func(tx *bolt.Tx) error {
+		meta := tx.Bucket([]byte(metaBucket))
+		if meta == nil || len(meta.Get([]byte(MetaCommitTimesComplete))) == 0 {
+			return nil
+		}
+		complete = true
+		b := tx.Bucket([]byte(commitTimesBucket))
+		if b == nil {
+			return nil
+		}
+		v := b.Get([]byte(np))
+		if v == nil {
+			return nil
+		}
+		parsed, perr := time.Parse(commitTimeFormat, string(v))
+		if perr != nil {
+			return fmt.Errorf("catalog: corrupt commit time for %q: %w", np, perr)
+		}
+		t, found = parsed, true
+		return nil
+	})
+	if err != nil {
+		return time.Time{}, false, false, err
+	}
+	return t, found, complete, nil
+}
+
+// CommitTimesComplete reports whether the completeness marker is present.
+func (c *Catalog) CommitTimesComplete() (bool, error) {
+	v, err := c.Meta(MetaCommitTimesComplete)
+	return v != "", err
+}
+
+// BackfillCommitTimes writes the history-derived record set and the
+// completeness marker in ONE transaction, so a reader sees either the
+// unmarked state or the complete one — never a marker over half a backfill.
+// Each put is if-absent: a commit that lands while the backfill's history
+// walk runs stamps its own (newer) record concurrently, and the backfill's
+// older first-sighting must not overwrite it.
+func (c *Catalog) BackfillCommitTimes(times map[string]time.Time) error {
+	return c.db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists([]byte(commitTimesBucket))
+		if err != nil {
+			return err
+		}
+		for p, t := range times {
+			np := document.NormalizePath(p)
+			if np == "" {
+				continue
+			}
+			if b.Get([]byte(np)) != nil {
+				continue // a landed commit already stamped a newer value
+			}
+			if err := b.Put([]byte(np), []byte(t.UTC().Format(commitTimeFormat))); err != nil {
+				return err
+			}
+		}
+		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
+		if err != nil {
+			return err
+		}
+		return meta.Put([]byte(MetaCommitTimesComplete), []byte("1"))
+	})
+}
+
 // InvariantViolation describes a single inconsistency between the catalog and a
 // working tree. Returned by VerifyInvariant.
 type InvariantViolation struct {
@@ -352,7 +584,7 @@ func (c *Catalog) VerifyInvariant(workingTreeRoot string) ([]InvariantViolation,
 	err := c.db.View(func(tx *bolt.Tx) error {
 		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
 			n := string(name)
-			if n == metaBucket {
+			if !isDirectoryBucket(n) {
 				return nil
 			}
 			dir := strings.TrimPrefix(n, "/")
@@ -406,7 +638,7 @@ func (c *Catalog) Stats() (Stats, error) {
 	var st Stats
 	err := c.db.View(func(tx *bolt.Tx) error {
 		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
-			if string(name) == metaBucket {
+			if !isDirectoryBucket(string(name)) {
 				return nil
 			}
 			st.DirCount++
@@ -432,18 +664,11 @@ func (c *Catalog) Stats() (Stats, error) {
 
 // --- internal helpers -------------------------------------------------------
 
-// normalizePath returns the slash-form within-project path with leading and
-// trailing slashes removed and "." / ".." collapsed. "" / "." / "/" all map to
-// "" (the root directory).
-func normalizePath(p string) string {
-	p = filepath.ToSlash(p)
-	p = strings.Trim(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	p = path.Clean(p)
-	return strings.Trim(p, "/")
-}
+// normalizePath is document.NormalizePath, as of 2026-08-28. The rule was declared three
+// times — here, in internal/storage/index and in internal/storage/vectorindex — byte for
+// byte identical and unexported in each, because a path key that differs only in a leading
+// slash is a second entry for one document in all three stores. It is one rule and now one
+// declaration; this stays as a local name so the call sites read as they did.
 
 // splitDirFile splits a normalised path into its directory (normalised, no
 // leading slash, "" for root) and final segment.

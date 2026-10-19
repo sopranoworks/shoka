@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Window derivation (2026-08-01). The window is a property of the MODEL, and the
@@ -21,6 +22,7 @@ import (
 // universal 4096 applied to every backend: right for a bare local runtime, absurd
 // for a hosted 200k-token model, which would summarise constantly for no reason.
 func TestFloors_HostedNoLongerGets4096(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFloors_HostedNoLongerGets4096")()
 	cases := []struct {
 		name string
 		fp   Fingerprint
@@ -109,6 +111,7 @@ func (c *windowerClient) ContextWindow(ctx context.Context) (int, string, error)
 // justifies not blocking the first query: too SMALL is degraded, too LARGE is
 // broken, so the transient after a change is deliberately the small one.
 func TestFingerprint_ChangeDropsToTheFloorThenRises(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFingerprint_ChangeDropsToTheFloorThenRises")()
 	c := &windowerClient{tokens: 128000, source: llm.WindowSourceTable}
 	l := New(c, 8).WithFingerprint(0, Fingerprint{Provider: "openai", Model: "gpt-4o"})
 
@@ -138,6 +141,7 @@ func TestFingerprint_ChangeDropsToTheFloorThenRises(t *testing.T) {
 // TestFingerprint_UnchangedDoesNotReset is §7.4's other half: an idempotent set
 // must not discard a derived value.
 func TestFingerprint_UnchangedDoesNotReset(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFingerprint_UnchangedDoesNotReset")()
 	fp := Fingerprint{Provider: "openai", Model: "gpt-4o"}
 	c := &windowerClient{tokens: 128000, source: llm.WindowSourceTable}
 	l := New(c, 8).WithFingerprint(0, fp)
@@ -169,6 +173,7 @@ func TestFingerprint_UnchangedDoesNotReset(t *testing.T) {
 // that overflows once must be corrected, so the retry succeeds rather than failing
 // identically.
 func TestOracle_CorrectsAnOverEstimate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOracle_CorrectsAnOverEstimate")()
 	fp := Fingerprint{Provider: "openai", BaseURL: "http://localhost:11434/v1", Model: "gpt-oss:20b"}
 	c := &windowerClient{tokens: 131072, source: llm.WindowSourceAPI} // an over-estimate
 	l := New(c, 8).WithFingerprint(0, fp)
@@ -197,6 +202,7 @@ func TestOracle_CorrectsAnOverEstimate(t *testing.T) {
 // TestOracle_ScopedToItsFingerprint is §7.7: a limit measured against one model
 // says nothing about another.
 func TestOracle_ScopedToItsFingerprint(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOracle_ScopedToItsFingerprint")()
 	fp := Fingerprint{Provider: "openai", Model: "gpt-4o"}
 	l := New(&windowerClient{}, 8).WithFingerprint(0, fp)
 	l.NoteOverflow(fp, 65536)
@@ -219,6 +225,7 @@ func TestOracle_ScopedToItsFingerprint(t *testing.T) {
 // TestOracle_ZeroNeverSetsANumber pins the never-widen-on-a-guess rule at its most
 // dangerous point: a recognised-but-unparseable overflow.
 func TestOracle_ZeroNeverSetsANumber(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOracle_ZeroNeverSetsANumber")()
 	fp := Fingerprint{Provider: "openai", Model: "gpt-4o"}
 	l := New(&windowerClient{}, 8).WithFingerprint(0, fp)
 	before := l.currentWindow()
@@ -231,6 +238,7 @@ func TestOracle_ZeroNeverSetsANumber(t *testing.T) {
 // TestOverride_AlwaysWins keeps the demoted key's contract: it is no longer
 // required, but an explicit statement still outranks everything.
 func TestOverride_AlwaysWins(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOverride_AlwaysWins")()
 	fp := Fingerprint{Provider: "openai", Model: "gpt-4o"}
 	l := New(&windowerClient{tokens: 128000, source: llm.WindowSourceTable}, 8).WithFingerprint(16384, fp)
 	l.DeriveWindow(context.Background())
@@ -243,6 +251,7 @@ func TestOverride_AlwaysWins(t *testing.T) {
 // TestClientWithoutWindower_KeepsTheFloor is the degradation path: a client that
 // cannot report leaves the floor in place and nothing breaks.
 func TestClientWithoutWindower_KeepsTheFloor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClientWithoutWindower_KeepsTheFloor")()
 	fp := Fingerprint{Provider: "openai", Model: "gpt-4o"}
 	l := New(&scriptedClient{}, 8).WithFingerprint(0, fp)
 	l.DeriveWindow(context.Background()) // no ContextWindower — a no-op
@@ -254,6 +263,7 @@ func TestClientWithoutWindower_KeepsTheFloor(t *testing.T) {
 // TestDeriveWindow_FailureKeepsTheFloor: an erroring derivation must not install
 // anything.
 func TestDeriveWindow_FailureKeepsTheFloor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeriveWindow_FailureKeepsTheFloor")()
 	fp := Fingerprint{Provider: "openai", BaseURL: "http://localhost:1/v1", Model: "m"}
 	l := New(&windowerClient{err: fmt.Errorf("unreachable")}, 8).WithFingerprint(0, fp)
 	l.DeriveWindow(context.Background())
@@ -278,6 +288,7 @@ func TestDeriveWindow_FailureKeepsTheFloor(t *testing.T) {
 // a subsequent query overflows zero times. What changed is that the caller no longer
 // pays for the discovery with a failed answer.
 func TestConvergence_OverflowThenRetrySucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConvergence_OverflowThenRetrySucceeds")()
 	const realWindowTokens = 2000 // the backend's truth, which Shoka does not know
 
 	root, paths := budgetCorpus(t, 3, 4000) // 12 KB — far more than that window holds

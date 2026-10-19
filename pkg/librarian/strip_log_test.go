@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // fixedAnswerClient is a fake llm.Client whose reply is always the same final
@@ -44,9 +47,10 @@ var perPatternCases = []stripLogCase{
 // expected pattern, with the leaked substring captured — and a clean answer yields
 // no removals at all (so Ask logs nothing).
 func TestStripModelArtifactsReport_PerPattern(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStripModelArtifactsReport_PerPattern")()
 	for _, tc := range perPatternCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, removals := stripModelArtifactsReport(tc.in)
+			_, removals := chatleak.In(tc.in).Strip()
 			if len(removals) != 1 {
 				t.Fatalf("removals = %+v, want exactly 1 (pattern %q)", removals, tc.pattern)
 			}
@@ -60,7 +64,7 @@ func TestStripModelArtifactsReport_PerPattern(t *testing.T) {
 	}
 
 	t.Run("clean answer yields no removals", func(t *testing.T) {
-		_, removals := stripModelArtifactsReport("The build tool was added on July 3, 2026.")
+		_, removals := chatleak.In("The build tool was added on July 3, 2026.").Strip()
 		if len(removals) != 0 {
 			t.Errorf("clean answer removals = %+v, want none", removals)
 		}
@@ -100,6 +104,7 @@ func captureWarns(t *testing.T, answerText string) []map[string]any {
 // today's WARN must name WHICH pattern fired. It drives the real Ask logging path
 // for each of the five patterns and asserts exactly one strip WARN naming it.
 func TestAsk_WarnsPerPattern(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_WarnsPerPattern")()
 	for _, tc := range perPatternCases {
 		t.Run(tc.name, func(t *testing.T) {
 			warns := captureWarns(t, tc.in)

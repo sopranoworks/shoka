@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What the generated corpus COSTS (2026-08-09), §2.6 of the build-the-generator directive.
 //
 // Three numbers an operator needs before pointing a matrix at a 1000-document corpus:
@@ -21,6 +35,7 @@ package librariansrc_test
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,10 +45,12 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
 func TestGeneratedCorpusCost(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGeneratedCorpusCost")()
 	if os.Getenv("SHOKA_GENCOST") == "" {
 		t.Skip("SHOKA_GENCOST unset — instrument cost measurement, not part of the gate")
 	}
@@ -72,7 +89,7 @@ func TestGeneratedCorpusCost(t *testing.T) {
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute), "WAL drain timed out")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timed out")
 	writeWall := time.Since(writeStart)
 
 	onDisk, err := dirBytes(dir)
@@ -87,8 +104,8 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	}
 
 	// 3. Embedding. The model must already be resident — this never pulls or loads one.
-	base := gencostEnv("SHOKA_GENCOST_BASE", "http://localhost:11434/v1")
-	model := gencostEnv("SHOKA_GENCOST_EMBED", "nomic-embed-text")
+	base := gencostEnv("SHOKA_GENCOST_BASE", diagBase())
+	model := gencostEnv("SHOKA_GENCOST_EMBED", diagEmbed())
 	e, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
@@ -111,28 +128,77 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	}
 	countWall := time.Since(embedStart)
 
-	// The count reaching the target is not the same as the project being READY: a search
-	// reports Degraded until the reconcile sweep ends, and that gap is what made an
-	// earlier harness record "unmeasurable" for every trial.
-	readyDeadline := time.Now().Add(10 * time.Minute)
-	ready := false
-	for time.Now().Before(readyDeadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
-		if serr == nil && !res.Degraded {
-			ready = true
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
+	// The count reaching the target is not the same as the project being READY: the sweep
+	// still has its last writes and its prune to do, and that gap is what made an earlier
+	// harness record "unmeasurable" for every trial. Ask the store (WaitVectorReady,
+	// 9b0fbc1d) rather than searching: the wait this replaced ran a hybrid search every
+	// 500ms for ten minutes, and that door embeds the query — 1,200 embedding requests at
+	// worst into the endpoint this test has just saturated. The bound is this test's own
+	// ctx, which already bounds the counter loop above.
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+	ready := readyErr == nil
 	readyWall := time.Since(embedStart)
 
 	t.Logf("EMBED      %d embedded, %d failed in %.1fs (%.1f docs/s) with %s @ %s",
 		embedded, failed, countWall.Seconds(),
 		float64(embedded)/countWall.Seconds(), model, base)
-	t.Logf("READY      hybrid search stopped reporting Degraded after %.1fs (ready=%v)",
-		readyWall.Seconds(), ready)
+	t.Logf("READY      the store reported %s/%s ready after %.1fs (ready=%v, err=%v)",
+		ns, proj, readyWall.Seconds(), ready, readyErr)
 	t.Logf("TOTAL      %.1fs from Generate() to a searchable %d-document corpus",
 		genWall.Seconds()+writeWall.Seconds()+readyWall.Seconds(), len(corpus.Docs))
+}
+
+// TestGeneratedCorpusCost_StandIn is open.md item E's arm: the same instrument
+// TestGeneratedCorpusCost measures, run to completion with no endpoint at all, the way
+// buildtime_diag_test.go's hermetic arm already runs beside its own live one. It is not
+// gated on SHOKA_GENCOST — it needs nothing live to run — and it is deliberately a tiny
+// corpus: what is under test is that the generate/write/embed/ready pipeline itself
+// completes and reports a cost, not what a real embedder's numbers are.
+func TestGeneratedCorpusCost_StandIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGeneratedCorpusCost_StandIn")()
+
+	spec := libbench.DefaultSpec()
+	spec.Documents = 8
+	spec.Questions = 2
+
+	corpus, err := libbench.Generate(spec)
+	require.NoError(t, err)
+	require.Len(t, corpus.Docs, spec.Documents)
+
+	dir := t.TempDir()
+	s, err := storage.NewFSGitStorage(dir)
+	require.NoError(t, err)
+	defer s.Close()
+	const ns, proj = "gencost-standin", "corpus"
+	require.NoError(t, s.CreateProject(ns, proj))
+	for _, d := range corpus.Docs {
+		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
+		require.NoError(t, werr)
+	}
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timed out")
+
+	endpoint := &buildtimeEndpoint{}
+	srv := httptest.NewServer(endpoint)
+	defer srv.Close()
+	e, err := llm.NewEmbedder(llm.LLMConfig{
+		Provider: llm.ProviderOpenAI, BaseURL: srv.URL, Model: libbench.HashEmbedderModel,
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: libbench.HashEmbedderModel})
+	s.StartVectorWorker(ctx, 0)
+
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+	require.NoError(t, readyErr, "the stand-in instrument must reach ready with no endpoint")
+
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	peak, total, texts := endpoint.stat()
+	require.EqualValues(t, spec.Documents, embedded, "every generated document must be embedded")
+	require.Zero(t, failed)
+	t.Logf("STAND-IN   %d documents, %d embed requests (%d texts), peak %d in flight",
+		spec.Documents, total, texts, peak)
 }
 
 func gencostEnv(key, def string) string {

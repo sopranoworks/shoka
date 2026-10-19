@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does the shipped cross-encoder client produce the same scores at any slot count, and
 // while another client is calling the same server? (2026-08-11 directive "same score at
 // any slot count", §1-§3)
@@ -8,7 +22,7 @@ package librariansrc_test
 // position artefact. What it cannot remove is a second caller: llama-server fills one
 // batch from every slot that is processing (server-context.cpp:3115), so another client's
 // pair shares the decode exactly as a second document of Shoka's own request would. This
-// probe measures that through `librarian.HTTPCrossEncoder` itself — the code that ships.
+// probe measures that through the ranking role's `crossencoder` provider itself (pkg/librarian/llm) — the code that ships.
 //
 // # It measures an endpoint AS IT IS RUNNING, and never varies it
 //
@@ -49,7 +63,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 const (
@@ -196,6 +211,7 @@ func slotsSum(v []int) int {
 }
 
 func TestRerankSlotCount(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankSlotCount")()
 	if os.Getenv("SHOKA_SLOTS") == "" {
 		t.Skip("SHOKA_SLOTS unset — endpoint measurement, not part of the gate")
 	}
@@ -206,7 +222,7 @@ func TestRerankSlotCount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 
-	ce := librarian.NewHTTPCrossEncoder(url, "")
+	ce := crossEncoderService(t, url, "")
 	require.NotNil(t, ce)
 
 	reads := slotsInt("SHOKA_SLOTS_READS", 10)
@@ -231,7 +247,7 @@ func TestRerankSlotCount(t *testing.T) {
 	quietRefused := 0
 	for i := 0; i < reads; i++ {
 		scores, err := ce.Rerank(ctx, slotsQuery, passages)
-		if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+		if errors.Is(err, llm.ErrJudgeNotReproducible) {
 			// The shipped client refusing to hand back a ranking it could not reproduce
 			// is a RESULT, not a test failure: it is the behaviour under measurement.
 			quietRefused++
@@ -272,7 +288,7 @@ func TestRerankSlotCount(t *testing.T) {
 		busyReads = 2 * reads
 		for i := 0; i < busyReads; i++ {
 			scores, err := ce.Rerank(ctx, slotsQuery, passages)
-			if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+			if errors.Is(err, llm.ErrJudgeNotReproducible) {
 				refused++
 				continue
 			}
@@ -315,7 +331,7 @@ func TestRerankSlotCount(t *testing.T) {
 			scores, err := ce.Rerank(ctx, slotsQuery, passages)
 			cmu.Lock()
 			defer cmu.Unlock()
-			if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+			if errors.Is(err, llm.ErrJudgeNotReproducible) {
 				concRefused++
 				return
 			}
@@ -346,7 +362,7 @@ func TestRerankSlotCount(t *testing.T) {
 	ungatedDisagreed := 0
 	var umu sync.Mutex
 	var uwg sync.WaitGroup
-	raw := &http.Client{Timeout: 5 * time.Minute}
+	raw := &http.Client{Timeout: 5 * time.Minute, Transport: testspan.Transport(t, "raw", nil)}
 	for i := 0; i < conc; i++ {
 		uwg.Add(1)
 		go func() {

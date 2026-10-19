@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // How similar are the documents that fill the auto-read seats to EACH OTHER?
 // (2026-08-10 directive "embedder stability and diversity", §2.3)
 //
@@ -42,6 +56,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 const redundEmbedBytes = 6000
@@ -57,12 +72,13 @@ func redundCos(a, b []float64) float64 {
 }
 
 func TestSeatRedundancy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSeatRedundancy")()
 	if os.Getenv("SHOKA_REDUND") == "" {
 		t.Skip("SHOKA_REDUND unset — retrieval measurement, not part of the gate")
 	}
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "redund")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Minute)
 	defer cancel()
@@ -75,7 +91,7 @@ func TestSeatRedundancy(t *testing.T) {
 		}
 		v, verr := emb.Embed(ctx, text)
 		require.NoError(t, verr)
-		return v.Values
+		return v.Values()
 	}
 
 	// --- A. the pinned GitCote set ---

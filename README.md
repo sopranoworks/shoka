@@ -22,11 +22,21 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
   (Contract [§ 4](docs/contracts/mcp-v1.md).)
 - **Indexed search & link tracking** — full-text bigram search (`search_files`)
   over a project's documents, plus an internal reverse-link index that keeps
-  inter-document Markdown links consistent. When the classifier is enabled,
-  `ask_the_librarian` also runs **vector similarity search** (semantic matching)
-  alongside fulltext — documents are vectorized on write, and queries are matched
-  by meaning, not just keywords. (Contract § 4.12;
+  inter-document Markdown links consistent. `search_files` takes a `mode`:
+  `exact` (the default — case-insensitive substring) or `hybrid`, which also
+  ranks by term overlap and **by meaning**, so a query reaches related documents
+  whose wording differs. Documents are vectorized on write; hybrid needs the
+  classifier configured, and works whether or not the chat tool is on. Both modes
+  accept a `from`/`to` date range and set `truncated` when more documents matched
+  than the answer holds; a hybrid answer also reports how alike its own rows are
+  (`resembles` on a row, `spread` for the answer). (Contract § 4.12;
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).)
+- **Answers that name their sources, and are checked against them** —
+  `ask_the_librarian` returns the answer together with `sources` and `citations`:
+  every document path the answer *names*, each marked against what retrieval
+  actually read. A path the answer offered as a source that is not in the project
+  is marked `fabricated`, and annotated in the answer text itself, so a caller can
+  branch on it. (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
 - **OAuth 2.1 authorization server** — a built-in AS (discovery, `/authorize`,
   `/token`) an operator can enable so remote MCP clients connect securely; **off
   by default**. (Contract [§ 3.1](docs/contracts/mcp-v1.md);
@@ -160,7 +170,12 @@ webhooks).
 misplaced key fails startup loudly, naming the key, instead of being silently ignored.
 Run `shoka --config-check --config shoka.yaml` to load + validate it without starting
 the server or binding a port: exit `0` and `config OK`, or non-zero with the exact
-error. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Strict config decoding*).
+error. **Upgrading?** `librarian.rerank` was removed — reranking is now a stage of the
+search ranking itself, addressed by `librarian.rerank_url` (with optional
+`librarian.rerank_model`), and absent means no reranker rather than a broken one. A
+config file still carrying `rerank` fails startup; `--config-check` names the key and
+its line. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the
+`librarian` table for `rerank_url`).
 
 **Debugging a connect?** Set `server.debug.dump_http: true` (default off) and
 restart — every HTTP request and response on all three surfaces is then logged
@@ -205,7 +220,7 @@ Google Cloud Translation v3 (optional). See `docs/ARCHITECTURE.md` for why.
 
 - `docs/contracts/mcp-v1.md` (interface), `docs/ARCHITECTURE.md` (design),
   `docs/OPERATIONS.md` (config). Quick-start config mirrors `shoka.example.yaml`
-  and `internal/config/config.go:58-69` (required fields).
+  and the `Config` struct in `internal/config/config.go` (required fields).
 
 ## What's new in v1.0.0-rc3
 

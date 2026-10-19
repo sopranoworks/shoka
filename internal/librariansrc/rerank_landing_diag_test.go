@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What does the reranker do to the corrective, and on what text? (2026-08-08)
 //
 // The storage-side stages are in internal/storage/rank_stages_diag_test.go. This picks up
@@ -34,6 +48,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Mirrored from pkg/librarian: the candidate pool the reranker judges, how many it puts
@@ -68,6 +84,7 @@ func landPassageAt(ctx context.Context, c *librariansrc.Corpus, h librarian.Hit,
 }
 
 func TestRerankLandingDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankLandingDiag")()
 	if os.Getenv("SHOKA_LAND") == "" {
 		t.Skip("SHOKA_LAND unset — retrieval diagnostic, not part of the gate")
 	}
@@ -75,8 +92,8 @@ func TestRerankLandingDiag(t *testing.T) {
 	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	rerankURL := os.Getenv("SHOKA_LAND_RERANK_URL")
 	require.NotEmpty(t, rerankURL, "SHOKA_LAND_RERANK_URL must address the cross-encoder")
 	rerankModel := slotEnv("SHOKA_LAND_RERANK_MODEL", "")
@@ -86,7 +103,7 @@ func TestRerankLandingDiag(t *testing.T) {
 	question := slotEnv("SHOKA_LAND_QUESTION", "Are GitCote's repositories bare?")
 	queries := strings.Split(slotEnv("SHOKA_LAND_QUERIES", "CreateRepo bare|GitCote bare"), "|")
 	target := slotEnv("SHOKA_LAND_TARGET", "reports/2026-07-22-convert-to-bare-repos-complete.md")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -99,7 +116,7 @@ func TestRerankLandingDiag(t *testing.T) {
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: embedModel,
 		Provider: "openai", BaseURL: baseURL})
 
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, rerankModel)
+	ce := crossEncoderService(t, rerankURL, rerankModel)
 	require.NotNil(t, ce, "the cross-encoder client must be configured")
 	probe, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the cross-encoder at %s did not answer — nothing is substituted for it", rerankURL)
@@ -190,7 +207,7 @@ func TestRerankLandingDiag(t *testing.T) {
 			picked = append(picked, pool[i].Path)
 		}
 		ordered := applyPicksLocal(hits, picked)
-		ordered = librarian.TruncatePreservingRecency(ordered, landResultWidth)
+		ordered = landKeepNewest(ordered, landResultWidth)
 		t.Logf("\n  [6] AFTER picks + recency-preserving truncate to %d — target rank %s",
 			landResultWidth, rankIn(ordered))
 
@@ -199,10 +216,10 @@ func TestRerankLandingDiag(t *testing.T) {
 		if readN > len(ordered) {
 			readN = len(ordered)
 		}
-		top, measured := librarian.SlotSimilarityTop(ordered)
+		top, measured := search.SlotSimilarityTop(slotRows(ordered))
 		best := -1
 		for i := readN; i < len(ordered); i++ {
-			if !librarian.SlotEligible(ordered[i], top, measured) {
+			if !search.SlotEligible(slotRow(ordered[i]), top, measured) {
 				continue
 			}
 			if best < 0 || librarian.HitLater(ordered[i], ordered[best]) {
@@ -224,7 +241,7 @@ func TestRerankLandingDiag(t *testing.T) {
 				ordered[best].Path, best+1, readN, ordered[bar].Path)
 		default:
 			t.Logf("  [7] RECENCY SLOT: promotes %s (rank %d), evicting seat %d",
-				ordered[best].Path, best+1, librarian.SlotEvictee(ordered, readN)+1)
+				ordered[best].Path, best+1, search.SlotEvictee(readN, slotLater(ordered))+1)
 		}
 		// Eligibility of the target specifically, whatever the slot decides.
 		for i, h := range ordered {
@@ -232,7 +249,7 @@ func TestRerankLandingDiag(t *testing.T) {
 				continue
 			}
 			t.Logf("      target at rank %d: dated %q eligible=%v",
-				i+1, librarian.DateLabel(h), librarian.SlotEligible(h, top, measured))
+				i+1, librarian.DateLabel(h), search.SlotEligible(slotRow(h), top, measured))
 		}
 
 		t.Logf("\n  [8] AUTO-READ SET (top %d):", readN)
@@ -279,8 +296,14 @@ func hitsOf(paths []string) []librarian.Hit {
 	return out
 }
 
-// applyPicksLocal mirrors pkg/librarian's applyPicks: the picks first, then everything
-// else in its existing order.
+// applyPicksLocal is this diagnostic's OWN reconstruction of "the picks first, then
+// everything else in its existing order". Its comment said it "mirrors pkg/librarian's
+// applyPicks" until 2026-08-28, and that had stopped being true: `applyPicks` is not in
+// pkg/librarian any more, so the sentence pointed a reader at a function they could not find
+// and implied a correspondence nothing checked. The rule still holds inside the derivation;
+// what this file rebuilds is the pipeline stage by stage over Hits, which is why a local
+// version exists at all. Named in reports/2026-08-28-every-copy.md alongside the two other
+// mirrors of deleted constants.
 func applyPicksLocal(hits []librarian.Hit, picked []string) []librarian.Hit {
 	byPath := make(map[string]librarian.Hit, len(hits))
 	for _, h := range hits {
@@ -300,4 +323,29 @@ func applyPicksLocal(hits []librarian.Hit, picked []string) []librarian.Hit {
 		}
 	}
 	return out
+}
+
+// landKeepNewest mirrors the reservation the ranking now applies at the answer's cut
+// (pkg/search.C.keptAdditions): the first limit-1 in the order given, plus
+// the newest across the WHOLE set. It was librarian.TruncatePreservingRecency, applied by
+// consumers of an answer; the rule moved inside the derivation, and this diagnostic keeps
+// a local mirror because it reconstructs the pipeline stage by stage over Hits.
+func landKeepNewest(all []librarian.Hit, limit int) []librarian.Hit {
+	if limit <= 0 || len(all) <= limit {
+		return all
+	}
+	newest := -1
+	for i := range all {
+		if librarian.DateLabel(all[i]) == "" {
+			continue
+		}
+		if newest < 0 || librarian.HitLater(all[i], all[newest]) {
+			newest = i
+		}
+	}
+	kept := append([]librarian.Hit(nil), all[:limit-1]...)
+	if newest >= limit-1 {
+		return append(kept, all[newest])
+	}
+	return append(kept, all[limit-1])
 }

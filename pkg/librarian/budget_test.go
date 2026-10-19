@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The context budget (2026-07-31). These tests are hermetic — a scripted client
@@ -80,6 +81,7 @@ func askWithWindow(t *testing.T, c llm.Client, root string, tokens int, model st
 // It is asserted rather than assumed because every other layer is allowed to cost
 // something, and this one is not.
 func TestBudget_DirectPathUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_DirectPathUnchanged")()
 	root, paths := budgetCorpus(t, 3, 2000) // 6 KB total, comfortably inside 32k tokens
 	c := &readerClient{paths: paths}
 	res := askWithWindow(t, c, root, 32768, "")
@@ -120,6 +122,7 @@ func TestBudget_DirectPathUnchanged(t *testing.T) {
 // which layer fires. The thresholds are properties of the budget, not of the
 // corpus, so the corpus is held constant in shape and only the window moves.
 func TestBudget_LayerEngagement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_LayerEngagement")()
 	t.Run("direct: material fits", func(t *testing.T) {
 		root, paths := budgetCorpus(t, 2, 1000)
 		res := askWithWindow(t, &readerClient{paths: paths}, root, 32768, "")
@@ -167,6 +170,7 @@ func TestBudget_LayerEngagement(t *testing.T) {
 // than the entire budget, with no sub-split boundary available. It must be
 // truncated with the marker and counted — not dropped, and not silently passed.
 func TestBudget_SingleChunkOverBudget(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_SingleChunkOverBudget")()
 	root, paths := budgetCorpus(t, 1, 200_000)
 	res := askWithWindow(t, &readerClient{paths: paths}, root, 4096, "")
 
@@ -184,6 +188,7 @@ func TestBudget_SingleChunkOverBudget(t *testing.T) {
 // TestTruncateToChars pins the primitive: it cuts on a rune boundary, marks the
 // cut, reports the loss, and leaves a fitting string untouched.
 func TestTruncateToChars(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTruncateToChars")()
 	t.Run("under the limit is untouched", func(t *testing.T) {
 		got, dropped := TruncateToChars("hello", 10)
 		if got != "hello" || dropped != 0 {
@@ -242,6 +247,7 @@ func utf8Valid(s string) bool {
 // admissible material must leave room for the answer. A budget that spends the
 // whole window on input reproduces the empty answer by another route.
 func TestBudget_OutputReserveHolds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_OutputReserveHolds")()
 	for _, tokens := range []int{4096, 8192, 32768, 128000} {
 		b := NewBudget(tokens, SourceConfigured, 0)
 		windowChars := tokens * CharsPerToken
@@ -274,6 +280,7 @@ func TestBudget_OutputReserveHolds(t *testing.T) {
 // property that mattered: an unknown window errs SMALL, because erring large
 // produces the failure this work exists to prevent.
 func TestBudget_UnknownStillErrsSmall(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_UnknownStillErrsSmall")()
 	// A local runtime that has told us nothing.
 	local := Fingerprint{Provider: "openai", BaseURL: "http://localhost:11434/v1", Model: "mystery"}
 	if got := local.Floor(); got != DefaultWindowTokens {
@@ -290,6 +297,7 @@ func TestBudget_UnknownStillErrsSmall(t *testing.T) {
 // TestPerDocChars pins Layer 1's share arithmetic, including the spent case that
 // produces a drop rather than a truncation.
 func TestPerDocChars(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPerDocChars")()
 	b := NewBudget(4096, SourceConfigured, 0)
 	if got := b.PerDocChars(0, 4); got != b.AdmissibleChars/4 {
 		t.Errorf("PerDocChars(0,4) = %d, want a quarter of %d", got, b.AdmissibleChars)
@@ -333,6 +341,7 @@ func (c *multiReadClient) CreateMessage(_ context.Context, _ llm.CreateMessagePa
 // the transcript is summarised rather than truncated away. It is the layer that
 // handles "ten equally-relevant sections" — nothing is dropped.
 func TestBudget_ReduceEngages(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_ReduceEngages")()
 	root, paths := budgetCorpus(t, 6, 40000) // 240 KB against a 4k-token window
 	c := &readerClient{paths: paths}
 	res := askWithWindow(t, c, root, 4096, "")
@@ -354,6 +363,7 @@ func TestBudget_ReduceEngages(t *testing.T) {
 // is the correct answer — provided it says so and names what to narrow, and only
 // after the earlier layers ran.
 func TestBudget_RefuseNamesWhatToNarrow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_RefuseNamesWhatToNarrow")()
 	root, paths := budgetCorpus(t, 60, 5000) // 60 documents in one step
 	c := &multiReadClient{paths: paths}
 	res := askWithWindow(t, c, root, 4096, "")
@@ -381,6 +391,7 @@ func TestBudget_RefuseNamesWhatToNarrow(t *testing.T) {
 // reintroduce the failure f004d5e fixed. An over-budget query reduces or refuses;
 // it never returns an empty answer with a nil error.
 func TestBudget_RefusalIsNotEmptySynthesis(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_RefusalIsNotEmptySynthesis")()
 	root, paths := budgetCorpus(t, 60, 5000)
 	res, err := New(&multiReadClient{paths: paths}, 32).WithContextWindow(4096, "").
 		Ask(context.Background(), Request{Question: "q", Root: root})

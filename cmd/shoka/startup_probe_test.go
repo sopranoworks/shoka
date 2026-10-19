@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // capture returns a logger writing to a buffer, so the OPERATOR-VISIBLE output of
@@ -49,6 +51,7 @@ func testProbe(check func(context.Context, llm.LLMConfig) llm.HealthResult) capa
 // kind that will never self-heal must fail the start on the FIRST attempt, never
 // burning the retry budget on a certainty.
 func TestVerify_PermanentKindsAbortImmediately(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_PermanentKindsAbortImmediately")()
 	for _, kind := range []llm.HealthKind{llm.HealthModelNotFound, llm.HealthAuthFailed, llm.HealthMisconfigured} {
 		t.Run(string(kind), func(t *testing.T) {
 			check, calls := probeReturning(kind)
@@ -79,6 +82,7 @@ func TestVerify_PermanentKindsAbortImmediately(t *testing.T) {
 // merely-unreachable backend is waited for (a co-starting ollama must not
 // permanently block Shoka) but the wait is BOUNDED and ends in an abort.
 func TestVerify_UnreachableRetriesThenAborts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_UnreachableRetriesThenAborts")()
 	check, calls := probeReturning(llm.HealthUnreachable)
 	logger, buf := capture()
 	err := verifyDeclaredCapabilities(context.Background(),
@@ -105,6 +109,7 @@ func TestVerify_UnreachableRetriesThenAborts(t *testing.T) {
 // TestVerify_UnreachableThenReadyStarts: the retry exists to succeed. A backend
 // that comes up during the window lets startup proceed.
 func TestVerify_UnreachableThenReadyStarts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_UnreachableThenReadyStarts")()
 	check, calls := probeReturning(llm.HealthUnreachable, llm.HealthUnreachable, llm.HealthReady)
 	logger, buf := capture()
 	if err := verifyDeclaredCapabilities(context.Background(),
@@ -122,6 +127,7 @@ func TestVerify_UnreachableThenReadyStarts(t *testing.T) {
 // TestVerify_ReadyStartsImmediately: the happy path costs exactly one call and
 // still announces what it verified.
 func TestVerify_ReadyStartsImmediately(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_ReadyStartsImmediately")()
 	check, calls := probeReturning(llm.HealthReady)
 	logger, buf := capture()
 	if err := verifyDeclaredCapabilities(context.Background(),
@@ -139,6 +145,7 @@ func TestVerify_ReadyStartsImmediately(t *testing.T) {
 // TestVerify_NoDeclaredCapabilities: nothing declared ⇒ no work and no noise, so
 // a server with no librarian/classifier starts exactly as before.
 func TestVerify_NoDeclaredCapabilities(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_NoDeclaredCapabilities")()
 	logger, buf := capture()
 	if err := verifyDeclaredCapabilities(context.Background(), nil, time.Minute, logger, noSleep); err != nil {
 		t.Fatalf("no declared capabilities must be a no-op: %v", err)
@@ -152,12 +159,13 @@ func TestVerify_NoDeclaredCapabilities(t *testing.T) {
 // declarations. An inferred-active librarian (the migration path) must NOT be
 // probed here — it keeps the legacy non-blocking behaviour and never aborts.
 func TestDeclaredProbes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeclaredProbes")()
 	yes, no := true, false
 
 	t.Run("explicit librarian is probed", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
-		got := declaredProbes(cfg)
+		got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil))
 		if len(got) != 1 || got[0].name != "librarian" {
 			t.Fatalf("want a librarian probe, got %+v", got)
 		}
@@ -166,7 +174,7 @@ func TestDeclaredProbes(t *testing.T) {
 	t.Run("inferred librarian is NOT probed (migration keeps legacy behaviour)", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Provider: "openai", Model: "gpt-x"} // no Enabled
-		if got := declaredProbes(cfg); len(got) != 0 {
+		if got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil)); len(got) != 0 {
 			t.Fatalf("an inferred librarian must not fail-fast, got %+v", got)
 		}
 	})
@@ -175,7 +183,7 @@ func TestDeclaredProbes(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &no, Provider: "openai"}
 		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
-		got := declaredProbes(cfg)
+		got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil))
 		if len(got) != 1 || got[0].name != "classifier" {
 			t.Fatalf("want only a classifier probe, got %+v", got)
 		}
@@ -188,7 +196,7 @@ func TestDeclaredProbes(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
 		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
-		if got := declaredProbes(cfg); len(got) != 2 {
+		if got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil)); len(got) != 2 {
 			t.Fatalf("want both probes, got %+v", got)
 		}
 	})

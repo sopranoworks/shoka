@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +48,7 @@ func deleteVer(t *testing.T, s *FSGitStorage, path string) string {
 // TestDiffVersions_Modified — two versions differing by one line: the hunk has
 // the expected equal/delete/add ops at the right line numbers.
 func TestDiffVersions_Modified(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_Modified")()
 	s := newTestStorage(t)
 	h1 := writeVer(t, s, "a.md", "line1\nline2\nline3\n")
 	h2 := writeVer(t, s, "a.md", "line1\nLINE2\nline3\n")
@@ -76,6 +78,7 @@ func TestDiffVersions_Modified(t *testing.T) {
 // TestDiffVersions_Added — file present only on the to side ⇒ Status "added",
 // a full-add hunk with old side 0,0.
 func TestDiffVersions_Added(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_Added")()
 	s := newTestStorage(t)
 	base := writeVer(t, s, "other.md", "x\n") // a.md absent here
 	added := writeVer(t, s, "a.md", "n1\nn2\n")
@@ -99,6 +102,7 @@ func TestDiffVersions_Added(t *testing.T) {
 // TestDiffVersions_Deleted — file present only on the from side ⇒ Status
 // "deleted", a full-delete hunk with new side 0,0.
 func TestDiffVersions_Deleted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_Deleted")()
 	s := newTestStorage(t)
 	writeVer(t, s, "keep.md", "k\n") // leave a non-empty tree after delete
 	h1 := writeVer(t, s, "a.md", "d1\nd2\n")
@@ -123,6 +127,7 @@ func TestDiffVersions_Deleted(t *testing.T) {
 // TestDiffVersions_Binary — a blob go-git flags binary (contains a NUL) ⇒
 // Binary=true, Suppressed="binary", no hunks; no diff computed.
 func TestDiffVersions_Binary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_Binary")()
 	s := newTestStorage(t)
 	h1 := writeVer(t, s, "b.md", "before text\n")
 	h2 := writeVer(t, s, "b.md", "with a \x00 nul byte\n")
@@ -138,6 +143,7 @@ func TestDiffVersions_Binary(t *testing.T) {
 // TestDiffVersions_TooLarge_ByteCap — a blob over the per-side byte cap ⇒
 // Suppressed="too_large", no hunks.
 func TestDiffVersions_TooLarge_ByteCap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_TooLarge_ByteCap")()
 	s := newTestStorage(t)
 	big := strings.Repeat("a\n", maxDiffInputBytes) // ~2x the byte cap, not binary
 	h1 := writeVer(t, s, "big.md", "small\n")
@@ -154,6 +160,7 @@ func TestDiffVersions_TooLarge_ByteCap(t *testing.T) {
 // total-line cap ⇒ Suppressed="too_large", no hunks (exercises the line cap
 // independently of the byte cap).
 func TestDiffVersions_TooLarge_LineCap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_TooLarge_LineCap")()
 	s := newTestStorage(t)
 	lines := maxDiffLines + 5000            // > line cap
 	content := strings.Repeat("a\n", lines) // ~2*(25005) bytes < byte cap
@@ -171,6 +178,7 @@ func TestDiffVersions_TooLarge_LineCap(t *testing.T) {
 // TestDiffVersions_Timeout — an already-cancelled context ⇒ Suppressed="timeout"
 // via the clean typed cancellation path, no panic.
 func TestDiffVersions_Timeout(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_Timeout")()
 	s := newTestStorage(t)
 	h1 := writeVer(t, s, "a.md", "x\n")
 	h2 := writeVer(t, s, "a.md", "y\n")
@@ -187,6 +195,7 @@ func TestDiffVersions_Timeout(t *testing.T) {
 // TestDiffVersions_BadHash — unknown from/to hashes ⇒ a clean typed error, no
 // panic.
 func TestDiffVersions_BadHash(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_BadHash")()
 	s := newTestStorage(t)
 	h1 := writeVer(t, s, "a.md", "x\n")
 	const zero = "0000000000000000000000000000000000000000" // valid hex, no such object
@@ -208,6 +217,7 @@ func TestDiffVersions_BadHash(t *testing.T) {
 // writer and the differ run to completion — proving neither blocks nor is
 // blocked through any shared lock. Real post-conditions (B-29), no sleeps.
 func TestDiffVersions_ConcurrentWithWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiffVersions_ConcurrentWithWrites")()
 	s := newTestStorage(t)
 	writeVer(t, s, "keep.md", "k\n")
 	h1 := writeVer(t, s, "a.md", "alpha\nbeta\ngamma\n")

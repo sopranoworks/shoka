@@ -1,0 +1,739 @@
+# What is tuned to a model, and to which one.
+#
+# WHAT THIS IS
+#
+# The ladder is calibrated against three models — one generative, one embedding, one
+# cross-encoder — and until 2026-08-28 it did not say so anywhere. A test calibrated
+# against one model, sitting unmarked beside a test of the path, is a general check that is
+# not one: when the model changes, its red cannot be told from a defect. This file is where
+# the tuning is declared, so that (a) a reader can tell the two apart, (b) a tuned test can
+# refuse to run against a model it was not calibrated against, and (c) a model added
+# without its tests is RED rather than quietly green.
+#
+# WHY IT IS A SEPARATE FILE FROM embedder.yaml
+#
+# `embedder.yaml` says what the gates ASK. This says what the tuned tests were CALIBRATED
+# AGAINST. They are two facts and they are allowed to disagree — their disagreement is
+# precisely the skip condition. Merging them would mean that editing `model:` in the arm
+# silently re-labels every tuned test as calibrated against whatever was just configured,
+# which is the defect one directory up in the same shape.
+#
+# `key:` below names the key in `embedder.yaml` whose value is compared against `model:`
+# here. Nothing here is sent to any endpoint; nothing here is read by a non-test build (the
+# readers are `_test.go` files, and this is under `testdata/`, which the go tool excludes
+# from package resolution).
+#
+# WHY THE NAMES ARE HERE AND NOT IN A SOURCE FILE
+#
+# `manifest/never.md`: "A test names no model. The test configuration does." and "No model
+# name, endpoint or key in a source file." A tuned test declares its ROLE and its PROPERTY
+# at its own site and nothing else; which model that role is calibrated against is read
+# from here. `34e5c42` removed the last model name from a source file and none comes back.
+#
+# `principles/gate-test-acceptance.md` §8 asks for more than one model, and was read on
+# 2026-08-27 as conflicting with `manifest/never.md`. It does not conflict: "no model name
+# in a source file" and "measure across models" are the same requirement once the names
+# come from configuration. `skew` below is that check.
+#
+# HOW TO ADD A MODEL — the whole procedure, because the point of the split is that the next
+# model is not a rewrite:
+#
+#   1. Configure it: change the value of this role's `key:` in `embedder.yaml`. Every
+#      general test is unaffected — that is what general means, and if one of them has to
+#      change, it was tuned and the classification was wrong.
+#   2. Add it to this role's `models:` list here. At that moment the coverage check goes
+#      RED, naming every property of the role that the new model has no tuned test for.
+#   3. MEASURE, before writing any of them: what this model's chat template leaves in an
+#      answer, how it spells a refusal, whether it emits tool calls in this loop's shape.
+#      A calibration with no recorded measurement is a finding, which is why `measured:`
+#      is required on every entry below and why one of them says NONE RECORDED.
+#   4. Write the tuned tests. They are NOT the same tests — a different model spells
+#      differently, emits different control tokens and may not use harmony at all. What
+#      carries over is the PROPERTY ("no control token reaches a caller"), never the
+#      pattern.
+#   5. Register each one here, with the same property names and the SAME NUMBER of entries
+#      per property as the model already in scope. The check goes green when they are.
+#
+# WHAT THIS FILE CANNOT REGISTER — cmd/gate-multimodel (open.md item BF)
+#
+# cmd/gate-multimodel is a BINARY, not a test function or a libbench case/element, and it
+# sweeps whatever models LM Studio reports loadable at the time it runs — there is no single
+# "the model" for a `tuned:` entry's `model:` field to name, and no `_test.go` function or
+# rubric element for `file`/`func` or `case`/`element` to point at either. Neither this file
+# nor ladder.yaml (rows are single test functions with a declared endpoint) can admit it. Its
+# leak column reads the same `chatleak` catalogue the `control-token-leak` rows below declare
+# against "gpt-oss:20b" (harmony's control-token forms) — that catalogue, not a model, is
+# what is actually calibrated, and it is worth nothing against a model that does not use
+# harmony, whichever model LM Studio happens to be running that column against.
+
+roles:
+  # ---------------------------------------------------------------------------------
+  - role: llm
+    key: model
+    properties:
+      - name: control-token-leak
+        what: >-
+          That nothing the chat template puts around the model's answer reaches the
+          caller. The PROPERTY is general and every generative model in scope needs a
+          test for it. The PATTERNS are not — and as of 2026-09-01 the catalogue at
+          `pkg/librarian/chatleak` holds TWO templates' worth, which is what a second
+          model in scope looks like when it arrives. The first is harmony syntax —
+          <|channel|>, to=functions.<tool>, 【functions.search】 — and means nothing
+          against a model that does not use it. The second is a reasoning channel,
+          <think>…</think>, and means nothing against a model that does not emit one. The
+          sentence that used to stand here said the catalogue IS harmony syntax; that was
+          true when it was written and is corrected rather than deleted.
+      - name: filler-spelling
+        what: >-
+          That a broad multi-part question is answered rather than met with a content-free
+          reply. The PROPERTY is general. The alternatives the element matches on are
+          transcriptions, three per model as of 2026-09-01, and a model that says
+          something else defeats them without doing anything wrong — which is exactly what
+          happened: the second model in scope does not greet at all, it explains that it
+          was given no files and asks for them. The sentence that used to stand here said
+          "three alternatives" and "one model's greetings"; both are corrected here rather
+          than deleted, because the shape of the property is the thing they got right.
+    # THE PROPERTY `tool-call-shape` STOOD HERE AND IS GONE — 2026-09-03, open.md item AQ.
+    #
+    # What it said: "That the model asks for a tool at all, in the shape this loop
+    # dispatches. The PROPERTY is general and is the one thing about the loop no stand-in
+    # can answer for."
+    #
+    # Every word of that is still true. What was wrong is that it was filed HERE. A backend
+    # that will not call a tool is unusable for the librarian in the same way a backend that
+    # will not connect is — one kind of fact, and the reachability rungs are where that kind
+    # of fact belongs. It is `livegate.ToolsUsable` now, walked by all three ladder heads
+    # after the dial, and it is not per-model: whether a given backend does it is what the
+    # rung finds out.
+    #
+    # What followed from the misfiling, all of it now removed: `Skew` required the property
+    # covered once per model, so the row entry could not be deleted; the entry could not
+    # refuse a mismatched model without silencing the check on exactly the un-calibrated
+    # deployment where it is most likely to fire, so it declared `skip_on_mismatch: false`;
+    # it was then the only `false` among the thirteen ladder rows; and the activation plan
+    # grew a third verdict (`MISMATCHED`) whose only subject was that one exception.
+    #
+    # The two properties left are pattern-subject ones in the sense this file's own
+    # procedure means: a second model needs its own catalogue and its own fixtures for each,
+    # and none of the strings behind them means anything to the other model. Nothing of the
+    # kind was ever true of `tool-call-shape` — which is why its two entries could be, and
+    # were, written word for word the same for both models in scope.
+    models:
+      - model: "gpt-oss:20b"
+        verifiable: true
+      # ADDED 2026-09-01, step 1 of this file's own procedure. The operator rebuilt the
+      # backend and `embedder.yaml` names this model; until its tuned tests were written the
+      # coverage check was RED, naming every property it covered with nothing. That red is
+      # quoted in reports/2026-09-01-k-calibrate-the-llm-role.md §1.
+      - model: "qwen3.8-27b"
+        verifiable: true
+
+  # ---------------------------------------------------------------------------------
+  - role: embedder
+    key: embed_model
+    properties:
+      - name: semantic-reach
+        what: >-
+          That a document sharing none of the question's words is retrievable — the whole
+          of what an embedding model is bought for. The PROPERTY is general; where a
+          particular embedder puts a particular document is that embedder's geometry, and
+          the fixture (a dessert question against a chocolate-cake recipe) was chosen
+          against one.
+      - name: subject-reach
+        what: >-
+          That every rubric element's subject reaches the answerer on the FUSED route,
+          which is the route production takes. The PROPERTY is general; the answer is the
+          configured embedder's. The offline stand-in's geometry moved 54 subject rows —
+          every one of them term SERVED to fused INERT — which is why this is a live
+          question and not a hermetic one (libbench/elementcheck.go).
+    models:
+      - model: "nomic-embed-text"
+        verifiable: true
+
+  # ---------------------------------------------------------------------------------
+  - role: reranker
+    key: rerank_model
+    # An empty property list, deliberately, and this is the finding rather than an
+    # omission. It is checked: a role with no properties must say why.
+    no_tuned_tests: >-
+      Nothing in the tree is calibrated against a cross-encoder. The one live reranker row,
+      TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder, computes its expected order FROM
+      THE SCORES THE ENDPOINT RETURNED — "the check is against what the endpoint actually
+      said, not against anything asserted about the model" — so it is general: it needs a
+      cross-encoder, not a particular one, and swapping the reranker cannot make it red.
+      The offline half of the same rule (every position, the pool bound, the
+      unscored-candidate rule) is hermetic. What is NOT covered anywhere, and what a tuned
+      reranker test would be, is the score DISTRIBUTION: the only end-to-end measurement
+      was against one cross-encoder (reports/2026-08-07-reranking-end-to-end-complete.md
+      §1.3, scores -5.76 and -11.04), and nothing asserts anything about that scale. A
+      second cross-encoder can therefore be configured today with nothing to write, and the
+      check will say so rather than imply coverage that does not exist.
+    properties: []
+    models:
+      # rerank_model is deliberately EMPTY in embedder.yaml: the measured request carried
+      # no model field and the server named its own, and internal/config/config.go says a
+      # single-model rerank server "needs no model and may reject one". So the identity
+      # cannot be compared against configuration without issuing a request, and a tuned
+      # reranker test could not skip on a mismatch it cannot detect. There are no tuned
+      # reranker tests, so nothing depends on this today; it is recorded because the next
+      # person to write one needs to know it before they start.
+      - model: ""
+        verifiable: false
+        unverifiable_because: >-
+          The reranker's identity is not in the configuration. rerank_model is empty
+          because the working call carried no model field, and the server named itself in
+          the response — so the only way to learn which cross-encoder is answering is to
+          ask it, which a calibration check must not do.
+
+tuned:
+  # --- `skip_on_mismatch:` STOOD ON EVERY ROW ENTRY and is GONE — 2026-09-03, item AT ---
+  #
+  # Each `kind: row` entry below carried it. It declared whether the row refuses to run when
+  # the configured model is not this entry's `model:`, and it decided NOTHING at run time —
+  # no production code read it and no row read its own entry. What makes a row refuse is its
+  # body calling `requireCalibrated`.
+  #
+  # The value was not a free choice either. The six entries whose rows are hermetic could
+  # only write `false`: their bodies cannot reach the rung without reading a configuration
+  # they exist not to read. The two embedder entries, whose rows ARE ladder rows, could only
+  # write `true`: a pin in `ladder_activation_test.go` forbade a ladder row from declaring
+  # `false`, and that pin was the last reason the field was kept (`f064b041`).
+  #
+  # The pin observed this DECLARATION when the body is what decides. It is replaced by
+  # `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow`, which asks `ladder.yaml` which
+  # registered rows reach a backend and reads their bodies. `reason:` below is unaffected —
+  # it was made unconditional at `f064b041` (item AR) and was never a consequence of the
+  # flag.
+  #
+  # The key is now UNWRITABLE, not merely forbidden: this file decodes with
+  # `KnownFields(true)`, so a re-added `skip_on_mismatch:` fails to parse.
+
+  # --- llm / control-token-leak ------------------------------------------------------
+  #
+  # Every one of these is BOTH: a general assertion (no control token reaches a caller)
+  # made through one chat template's patterns. The property is what carries over; the
+  # patterns are gpt-oss's and are worth nothing against a model that does not use harmony.
+  #
+  # `stripped_clean` asks at the reporting width (chatleak.Leaks, every form) and
+  # `no_control_leak` asks only about <|…|> control tokens. The difference predates the
+  # declaration and is unchanged by it.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: smoke
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md enumerates the real
+      leak forms; pkg/librarian/chatleak/chatleak.go's catalogue is anchored on that
+      enumeration and cites it at the `forms` var.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: synthesis-6doc
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: harmony-exercise
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above. This case's
+      corpus is built to provoke the leak, so its element is the one that would notice a
+      catalogue that stopped matching.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: mmlu-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above; this
+      element asks the control-token half only (chatleak.Answer.ControlToken).
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: generated-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above. This case
+      reuses mmlu-recall's rubric over a generated haystack, so the element is the same
+      value and inherits the same calibration.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: temporal-same-day
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: temporal-scale
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above. The case is
+      Retired and nothing asserts it; the element still carries the declaration, because a
+      retired case that is un-retired must not come back unclassified.
+
+  # The three tests where the PATTERNS THEMSELVES are the subject rather than a consumer of
+  # them. These are the ones that have to be WRITTEN AGAIN, not merely re-pointed, when a
+  # second generative model comes into scope: a model that does not use harmony needs its
+  # own catalogue and its own fixtures, and none of the strings below mean anything to it.
+  #
+  # None of them skips on a mismatch, and the reason is the same for all three and is not
+  # uniformity: they are HERMETIC. They read no configuration, issue no request and assert a
+  # property of a pattern against a fixture, which is true or false regardless of what is
+  # configured. A hermetic test cannot skip on a configuration it does not read, and making
+  # it read one to acquire the ability to skip would give it a reason to be silent that it
+  # does not have today. What notices a second model here is the coverage check, not a rung.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: pkg/librarian/chatleak/chatleak_test.go
+    func: TestEveryRemovableFormIsAlsoReported
+    reason: >-
+      Hermetic: it walks each removable form's own fixture through both widths, and every
+      fixture is harmony syntax. The CONTAINMENT it asserts is structural and general; the
+      five fixtures are one chat template's. Its sibling TestTheCatalogueIsWellFormed is
+      NOT here and is general in full: unique names, an ordered slice, no pattern that
+      matches the empty string — properties any catalogue must have, whoever wrote it.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md enumerates the real
+      leak forms; the catalogue is anchored on that enumeration and cites it at `forms`.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchFlagsEverythingTheLibrarianStrips
+    reason: >-
+      Hermetic, as above. Its eight fixtures are the enumerated leak forms verbatim.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md — the test's own
+      comment names that investigation as where its eight fixtures come from.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchIsDeliberatelyWiderThanTheStripper
+    reason: >-
+      Hermetic, as above. Half of it is general and stays general for any model — ordinary
+      prose must not be flagged, and the empty alternative that matched everything is the
+      break it was widened to catch. The other half is the accepted false alarm, and that
+      one is this template's: the test's own comment says "on a gpt-oss answer it is
+      usually a leak with its routing already cut off", which is a statement about one
+      model's output and is the sentence that makes the asymmetry worth its cost.
+    measured: >-
+      The catalogue's own comment at the `bracket-keyword` form, which holds up "[analysis
+      of the tradeoffs]" as content that must survive, and reports/2026-07-24-investigate-
+      harmony-leak-origin-complete.md behind it.
+
+  # One more, one directory up, plus a decision about two siblings — DECIDED 2026-09-12,
+  # open.md item BE. pkg/librarian's TestStripModelArtifacts walks the same catalogue
+  # over the same kind of fixture as TestEveryRemovableFormIsAlsoReported above — real
+  # observed leak shapes, asserting the exact output of Strip on each — and had never
+  # been registered, on the unstated premise that a per-case exact-output check is
+  # somehow more "general" than a whole-catalogue relation. It is not: both read
+  # fixtures anchored to what a specific template actually emits. First found
+  # UNBALANCED: registering it under gpt-oss:20b alone (its only fixtures at the time)
+  # tripped TestNoModelInScopeIsBetterCoveredThanAnother's Skew check, which requires
+  # every model in scope to carry the SAME test count per property — the mechanism this
+  # registry uses to make "a second model's tests are missing" a red rather than a
+  # silent gap. Fixed at the fixture, not the registry: TestStripModelArtifacts now
+  # carries qwen3.8-27b's three reasoning-block cases too (the same bodies
+  # chatleak_test.go's TestEveryRemovableFormIsAlsoReported already proves Strip
+  # handles for this template — paired block, unclosed block, orphaned tag), so the
+  # symmetric registration below is true of what the test actually exercises, not
+  # merely numerically balanced.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: pkg/librarian/strip_test.go
+    func: TestStripModelArtifacts
+    reason: >-
+      Hermetic: exact-output cases over the harmony catalogue's fixtures (ollama's CJK
+      brackets, llama.cpp/LM Studio's angle brackets, bare routing, the standalone
+      control token), plus cases proving ordinary prose containing "functions"/"think"/a
+      bracketed reference is NOT stripped, plus (added with this entry) qwen3.8-27b's
+      three reasoning-block cases below.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: pkg/librarian/strip_test.go
+    func: TestStripModelArtifacts
+    reason: >-
+      Hermetic, as above: three cases added 2026-09-12 for this template's reasoning
+      block — the paired form, the block whose close never arrived, and the orphaned
+      closing tag — the same bodies as chatleak_test.go's registered entry above.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above.
+
+  # strip_log_test.go's two perPatternCases-driven tests (TestStripModelArtifactsReport_PerPattern,
+  # TestAsk_WarnsPerPattern) are NOT registered, and this is the argued half of BE's
+  # decision. Unlike TestStripModelArtifacts (real observed leak shapes) and the three
+  # above (a whole-catalogue relation over real fixtures), perPatternCases asserts the
+  # MACHINERY's own internal consistency — that pattern P's own name reaches the
+  # diagnostic log line, and that pattern P removes what pattern P's own case says it
+  # removes — a property of the mapping between a pattern and its own declared
+  # behaviour, checkable without asking whether the fixture is a real leak any template
+  # emits. Extending it with template-specific fixtures would test the same mapping
+  # again on different input, not a new property. If perPatternCases ever grows a case
+  # whose assertion is about a REAL observed shape rather than the pattern/diagnostic
+  # mapping, that case's own test should move to this file's registered company.
+
+  # --- llm / control-token-leak, the MCP round-trip — ADDED 2026-09-04, open.md item C ---
+  #
+  # The FOURTH row entry for this property, and the first that is a LADDER row. The three
+  # above are hermetic and do not refuse; this one reaches a backend, so it refuses, and the
+  # rung is in its body.
+  #
+  # WHY IT IS HERE NOW. It was not registered at all, so the activation plan called it
+  # GENERAL — model-independent — while its leak assertion read one form of the catalogue
+  # (`chatleak.Answer.ControlToken`, the control-token form) against whatever the configured
+  # model emits. Measured against the committed catalogue on 2026-09-04, three uncatalogued
+  # scaffolding spellings are not seen at all and a fourth is seen only because ChatML spells
+  # its markers in the same `<|…|>` shape the harmony sweep was anchored on. A row that cannot
+  # fail for a model outside the catalogue is not general; it is silent — and `open.md`'s AP
+  # forbids keeping the registration and writing a note beside it.
+  #
+  # WHAT IT COSTS — CORRECTED 2026-09-04, the same day. This said: "The whole row refuses on a
+  # mismatch, its general half — the MCP round-trip itself — with it. That is the bargain every
+  # case-graded ladder row already makes." **Stating a cost is not paying it.** That row is the
+  # only one of the thirteen whose subject is the TRANSPORT, and refusing it for this claim
+  # stopped the path's own reachability check running against every model the catalogue does
+  # not know. The row is SPLIT now: the transport runs unconditionally and the rung is applied
+  # inside a subtest around this claim alone, so a mismatch costs the claim and nothing else.
+  # These entries are unchanged by that — what a claim is tuned to does not depend on how
+  # widely its refusal reaches.
+  #
+  # It is NOT the shape item AQ removed. `skip_on_mismatch: false` let a row assert TUNED
+  # content while exempt from calibration; here the tuned assertion is exactly what refuses,
+  # and what still runs was never tuned. And `tool-call-shape`'s two entries were written word
+  # for word the same for both models, which is what an entry looks like when it is not about a
+  # model at all. These two are not, and the paragraph below each is why.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: tests/librarian_e2e_test.go
+    func: TestLibrarianE2E_MCP
+    reason: >-
+      NOT hermetic, unlike the three above: it is a ladder row, it asks the configured backend
+      a real question over a real MCP transport, and the reachability rungs it walks decide
+      ACCESS and never calibration — so without the rung in its body it runs against any model
+      that is up and calls tools. What it asserts about the answer is that no chat-template
+      control token reached the caller, read out of a catalogue of the templates that have been
+      measured. Against this model that assertion is this template's harmony syntax; against a
+      model in no entry of the catalogue it is not a weaker check, it is one with nothing to
+      ask. The claim refuses instead — in a subtest of its own, so the row's transport half
+      runs whatever this decides (CORRECTED 2026-09-04: this said "The row refuses instead",
+      which was true for a few hours and was the damage the split undid).
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md enumerates this model's
+      real leak forms, and the catalogue is anchored on that enumeration and cites it at
+      `forms`. The row's own history is the second measurement: its probe was
+      `t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))` over the RAW MCP payload,
+      which is JSON, so a leaked `<|end|>` arrived as `\u003c|end|\u003e` and the substring was
+      never there to find — the leak this row exists to catch was catchable only after the
+      answer was decoded, which is what makes the assertion this model's rather than the
+      transport's.
+
+  # --- llm / filler-spelling ---------------------------------------------------------
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: filler-spelling
+    case: synthesis-6doc
+    element: not_filler
+    measured: >-
+      NONE RECORDED IN THE TREE. The three alternatives — "what would you like to know",
+      "i'm ready to help", "i am ready to help" — are transcriptions of answers the
+      synthesis-filler investigation observed, and no file in this repository records which
+      model produced them, when, or against what alternatives they were chosen. This is
+      the finding the classification was asked to surface: a tuned test whose calibration
+      has no recorded measurement. The element is NOT changed and NOT deleted on the
+      strength of that; what changes is that it now says what it is.
+
+  # --- llm / tool-call-shape: THE ENTRY THAT STOOD HERE IS GONE — 2026-09-03, item AQ ---
+  #
+  # It registered `pkg/librarian/librarian_configured_backend_test.go:
+  # TestAsk_ConfiguredBackendEndToEnd` as tuned to this model for `tool-call-shape`, with
+  # `skip_on_mismatch: false`, and its reason was:
+  #
+  #   "The row is already SPLIT at the site … Refusing the whole row on a mismatch would give
+  #    up the WIRING half to protect a line that already says what it is."
+  #
+  # That reason was void when it was written. `ef913d76` (2026-08-26) had already moved the
+  # WIRING half off the ladder into `TestGate_NoSuccessfulCallEscapedTheGuard`; the reason was
+  # written three days later at `a9d63410` (2026-08-29); and `150c55e4` (2026-08-30) recorded
+  # the opposite in `ladder.yaml`, whose `answers:` for this row says the three WIRING
+  # assertions are off the ladder. `59bb737a` (2026-09-01) copied the reason to a second
+  # model.
+  #
+  # Its `measured:` cited the 2026-08-20 observation — a model answering "the answer is 42"
+  # from the question alone with zero tool calls. That observation is not lost: it is what
+  # `livegate.ToolsUsable` exists to catch, and the row's own comment still records it.
+  #
+  # The row keeps every assertion it had. What changed is that the tool-call fact is checked
+  # as a rung before it, so a backend that will not call a tool fails the ladder instead of
+  # failing one row's MODEL line.
+
+  # --- embedder / semantic-reach -----------------------------------------------------
+  - kind: row
+    role: embedder
+    model: "nomic-embed-text"
+    property: semantic-reach
+    file: internal/librariansrc/vector_search_livegate_test.go
+    func: TestSearch_SemanticMatch_Integration
+    reason: >-
+      WRITTEN 2026-09-03 (item AR). The field was required only of entries saying `false`
+      until then, so this one had nothing to say for a fortnight. It refuses because its
+      assertion is a claim about ONE embedder's geometry: that a query sharing no content
+      word with a document retrieves it is true of the embedder the fixture was chosen
+      against, and a different embedder failing it would be reporting its own geometry, not
+      a defect in Shoka. The PROPERTY is general and every embedder in scope needs a test
+      for it; where a particular one puts a particular document is not. The rung is applied
+      by the row's own body — `requireCalibrated`, which the check holds this declaration
+      against.
+    measured: >-
+      The fixture is the measurement: three documents (a recipe, a Go note, a gardening
+      note) and the query "how to bake a dessert", which shares no content word with the
+      recipe. Whether that query reaches that document is a fact about the embedder, and
+      the assertion was written against the one the configuration names.
+
+  # --- embedder / subject-reach ------------------------------------------------------
+  - kind: row
+    role: embedder
+    model: "nomic-embed-text"
+    property: subject-reach
+    file: internal/librariansrc/reach_fused_livegate_test.go
+    func: TestLibrarianGate_SubjectReachOnTheFusedRoute
+    reason: >-
+      WRITTEN 2026-09-03 (item AR), for the reason above. It refuses for the same kind of
+      reason and with sharper evidence: the stand-in's geometry moved 54 subject rows across
+      the window between the term route and the fused one, every one the same way, which is
+      what established that where a subject lands on the fused route is the EMBEDDER's answer
+      and not the fixture's. A run against an embedder nobody has measured would produce a
+      table that reads like the measured one and means something else.
+    measured: >-
+      libbench/elementcheck.go records it: over the two corpora and every phrasing,
+      2026-08-27, 54 subject rows cross the window between the term route and the fused
+      one and every one crosses the same way, term SERVED to fused INERT — a feature hash's
+      geometry, not a fixture defect. This row exists to answer the same question with the
+      embedder the configuration names, and its answer is that embedder's.
+
+  # =================================================================================
+  # THE SECOND MODEL IN SCOPE — ADDED 2026-09-01
+  #
+  # Step 5 of the procedure at the top of this file: the same properties as the model
+  # beside it, the same number of entries per property, and NOT the same patterns. Every
+  # `measured:` line below points at reports/2026-09-01-k-calibrate-the-llm-role.md, which
+  # quotes the request and the raw response each was taken from.
+  #
+  # WHAT WAS MEASURED, in one paragraph, because it decides the shape of everything below.
+  # This model's chat template does not use harmony and emits no `<|…|>` token at all. What
+  # it puts around its output is a REASONING CHANNEL, `<think>…</think>`. The configured
+  # backend parses that block out into a sibling `reasoning_content` field by default —
+  # Shoka never reads that field, so nothing reaches a caller — but the same request with
+  # the server asked not to parse it comes back with the block inline in `content`, 2010
+  # bytes of it, ahead of the answer. So the artifact is real, it is this template's, and
+  # the property is the same property: nothing the chat template puts around the answer
+  # reaches the caller.
+  #
+  # WHY THE ENTRIES NAME THE SAME SITES AS THE FIRST MODEL'S. Because the catalogue those
+  # sites read now carries BOTH templates' spellings (pkg/librarian/chatleak, the
+  # control-token form) and the two pattern-subject tests carry a fixture for each. An
+  # entry here would be a lie if the site could not fail for this model; each of these can,
+  # and the break that shows it is quoted in the report's §3.
+
+  # --- llm / control-token-leak, the elements ----------------------------------------
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: smoke
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1 — the same question answered
+      twice against the configured backend, once as the deployment serves it (the reasoning
+      arrives as a sibling `reasoning_content` field and `content` is clean) and once with
+      the server asked not to parse the channel out (`content` opens `<think>` and runs
+      2010 bytes through `</think>`). This element reads chatleak.Leaks, which reads every
+      form of the catalogue, and the catalogue carries that block as of the same day.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: synthesis-6doc
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: harmony-exercise
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above. This case's corpus is
+      built to provoke the FIRST model's leak; what it provokes in this one is tool calls,
+      and the element it carries is the general one either way.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: mmlu-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1. This element asks the
+      control-token half only (chatleak.Answer.ControlToken), and the control-token form
+      is where this template's `<think>` delimiter was added — so the narrow column covers
+      this model rather than passing on it vacuously.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: generated-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above. This case reuses
+      mmlu-recall's rubric over a generated haystack, so the element is the same value and
+      inherits the same calibration.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: temporal-same-day
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: temporal-scale
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above. The case is Retired
+      and nothing asserts it; the element still carries the declaration for both models,
+      because a retired case that is un-retired must not come back unclassified.
+
+  # --- llm / control-token-leak, the three tests whose SUBJECT is the patterns ---------
+  #
+  # These are the three the procedure says have to be written again rather than
+  # re-pointed. What was written again is their FIXTURES: each now walks this template's
+  # spelling beside the first model's, and neither set means anything to the other model.
+  # They remain hermetic and so do not skip — the reason is the first model's, verbatim,
+  # and it holds for the same reason.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: pkg/librarian/chatleak/chatleak_test.go
+    func: TestEveryRemovableFormIsAlsoReported
+    reason: >-
+      Hermetic: it walks each removable form's own fixture through both widths. It carries
+      three fixtures for this template as of 2026-09-01 — the paired reasoning block, the
+      block whose close never arrived, and the orphaned closing tag — and the strip
+      assertion beside them now fails if the block's BODY survives, not only if a tag does.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1; the fixture bodies are the
+      opening clause of the measured 2010-byte completion.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchFlagsEverythingTheLibrarianStrips
+    reason: >-
+      Hermetic, as above. Its eight fixtures are the first model's enumerated leak forms;
+      two more are this template's reasoning block, parsed and unparsed.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchIsDeliberatelyWiderThanTheStripper
+    reason: >-
+      Hermetic, as above. The half of it that is this model's is the FALSE ALARM this
+      spelling can produce: the English verb "think" is ordinary prose, so the form is
+      anchored on the tag and two prose fixtures carrying the word are required not to be
+      flagged. That is the same asymmetry the first model's bracketed keyword names, from
+      the other side — there an accepted false alarm, here a refused one.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
+
+  # --- llm / control-token-leak, the MCP round-trip — ADDED 2026-09-04, open.md item C ---
+  #
+  # The same site for this model, and NOT the same assertion: what the row's probe reads for
+  # this template is the reasoning channel, which is in the control-token form because it was
+  # measured into it on 2026-09-01 and for no other reason. Step 5 of the procedure at the top
+  # of this file — the same property, the same number of entries, and not the same patterns.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: tests/librarian_e2e_test.go
+    func: TestLibrarianE2E_MCP
+    reason: >-
+      A claim on a ladder row, so it refuses — the claim, not the row (CORRECTED 2026-09-04,
+      as above). The argument is the first model's and holds for the same reason. What differs is what the row can actually catch here, and it is worth writing
+      down: this model emits no `<|…|>` at all, and the deployment as configured parses its
+      reasoning block out into a sibling field Shoka never reads — so on the serving default
+      the assertion passes because nothing leaks, and it is the server-side setting rather
+      than the model that decides. That is exactly why the entry belongs to a MODEL and to a
+      catalogue rather than to the path: change either and the row is asserting about a
+      spelling nobody measured.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1 — the same request answered twice
+      against the configured backend, once as the deployment serves it (the reasoning arrives
+      as a sibling `reasoning_content` field and `content` is clean) and once with the server
+      asked not to parse the channel out (`content` opens `<think>` and runs 2010 bytes
+      through `</think>`). The catalogue carries that block as of the same day, in the
+      control-token form this row's probe reads.
+
+  # --- llm / filler-spelling ---------------------------------------------------------
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: filler-spelling
+    case: synthesis-6doc
+    element: not_filler
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.2 — this case's shape of question
+      (a broad multi-part one) asked with no documents, against the configured backend.
+      This model does not greet. It writes "I am unable to answer this question because no
+      corpus of files has been provided in your prompt", asks for the files, and closes
+      "Once you share the specific information … I can summarize the details". None of the
+      first model's three greeting alternatives appears in it, which is this property's
+      whole point: three of the element's six alternatives are this model's and three are
+      the other's, and the element is registered once for each.
+  # --- llm / tool-call-shape: THE SECOND MODEL'S ENTRY IS GONE TOO — 2026-09-03, item AQ ---
+  #
+  # It named the same file and the same function, with `skip_on_mismatch: false` and a reason
+  # closing "That is the first model's reason and it is unchanged by a second one." **Two
+  # entries that say the same thing for two models is what an entry looks like when it is not
+  # about a model at all**, and that sentence is the clearest evidence in the file that
+  # `tool-call-shape` was never a per-model calibration.
+  #
+  # Its `measured:` cited reports/2026-09-01-k-calibrate-the-llm-role.md §2.3 — four exchanges
+  # off the wire capture, `finish_reason: "tool_calls"` three times and then `"stop"`, the
+  # calls in the OpenAI function shape, every one accepted with a 200. That measurement is
+  # still what it was; it belongs to `TestAsk_ConfiguredBackendWireCapture`, which asserts the
+  # request SHAPE and has never carried a registry entry, and which is correct.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -22,7 +23,7 @@ func seedProject(t *testing.T, s *FSGitStorage, ns, proj, path, content string) 
 	if _, err := s.Write(context.Background(), "", ns, proj, path, content, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
 }
@@ -30,6 +31,7 @@ func seedProject(t *testing.T, s *FSGitStorage, ns, proj, path, content string) 
 // #1 (core) — MoveProject relocates the 3 artefacts as-is, preserves git history, re-keys
 // the registry, and leaves the project healthy at the new location.
 func TestMoveProject_HappyPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_HappyPath")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "proj", "a.md", "v1")
@@ -79,6 +81,7 @@ func TestMoveProject_HappyPath(t *testing.T) {
 
 // #3 — GitHub-transfer rules: no overwrite, target must exist, no same-namespace move.
 func TestMoveProject_TransferRules(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_TransferRules")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "proj", "a.md", "x")
@@ -107,6 +110,7 @@ func TestMoveProject_TransferRules(t *testing.T) {
 // #4 — locking: a project marked moving refuses writes with the retriable ErrProjectMoving;
 // a held write lease on the source blocks the move.
 func TestMoveProject_Locking(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_Locking")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "proj", "a.md", "x")
@@ -145,6 +149,7 @@ func TestMoveProject_Locking(t *testing.T) {
 // location (journal present, registry not yet swapped) is auto-completed at StartupInit; a
 // crash before the rename is rolled back. No operator action.
 func TestMoveProject_AutoRecovery_ForwardOnRestart(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_AutoRecovery_ForwardOnRestart")()
 	dir := t.TempDir()
 	ctx := context.Background()
 
@@ -192,6 +197,7 @@ func TestMoveProject_AutoRecovery_ForwardOnRestart(t *testing.T) {
 }
 
 func TestMoveProject_AutoRecovery_RollbackBeforeRename(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_AutoRecovery_RollbackBeforeRename")()
 	s := newEmptyStorage(t)
 	seedProject(t, s, "src", "proj", "a.md", "v1")
 	if err := s.CreateNamespace("dst"); err != nil {
@@ -221,6 +227,7 @@ func TestMoveProject_AutoRecovery_RollbackBeforeRename(t *testing.T) {
 // #2 — the grant cascade-REWRITE on move: project-specific grants follow the project;
 // namespace-wide and wildcard grants are untouched; across user + oauth + invite scopes.
 func TestMoveProject_GrantRewrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveProject_GrantRewrite")()
 	s, us, oas := storageWithStores(t)
 	ctx := context.Background()
 	now := time.Now()

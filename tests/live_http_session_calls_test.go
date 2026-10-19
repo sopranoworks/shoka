@@ -1,5 +1,23 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. The slowest such round trip ever measured
+// on this machine is 35.363ms (2026-09-11, 51 trips through pkg/testspan's Trip spans; the
+// same measurement derives internal/config's defaultShutdownGrace). Every budget here is
+// three to four orders of magnitude above it, so it cannot be reached by a slow server, only
+// by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 // Scenario A: drive ONE client/session through several tools/list + CallTool
 // round-trips without disconnecting, mirroring the dogfooding flow
 // (get_server_info → list_projects → ...) that issues multiple CallTools on a
@@ -13,9 +31,11 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestLiveHTTPSessionCalls(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveHTTPSessionCalls")()
 	// Parameterized on log level like the interop test, so the debug run produces
 	// a server-side log the completion report can include.
 	for _, level := range []string{"info", "debug"} {
