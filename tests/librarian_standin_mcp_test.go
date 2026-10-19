@@ -451,7 +451,7 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 			"this project's index holds every document, so `unindexed` does not apply and must be omitted")
 
 		// Row shapes. `sources` is {path, snippet?}; `citations` is
-		// {path, status, fabricated?} with status one of three values.
+		// {path, status, fabricated?, referenced?} with status one of three values.
 		for i, s := range objects(t, out, "sources") {
 			for _, k := range keysOf(s) {
 				require.Contains(t, []string{"path", "snippet"}, k, "sources[%d] carries undeclared %q", i, k)
@@ -465,12 +465,20 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		}
 		for i, ct := range objects(t, out, "citations") {
 			for _, k := range keysOf(ct) {
-				require.Contains(t, []string{"path", "status", "fabricated"}, k,
+				require.Contains(t, []string{"path", "status", "fabricated", "referenced"}, k,
 					"citations[%d] carries undeclared %q", i, k)
 			}
 			require.NotEmpty(t, ct["path"], "citations[%d] has no path", i)
 			require.True(t, statuses[fmt.Sprint(ct["status"])],
 				"citations[%d] status %v is not one of the three the clause names", i, ct["status"])
+			if v, ok := ct["referenced"]; ok {
+				require.Equal(t, true, v, "citations[%d]: `referenced` is omitted when false, so a "+
+					"present one is true", i)
+				require.Equal(t, string(librarian.CitationAbsent), fmt.Sprint(ct["status"]),
+					"citations[%d]: `referenced` is set only for an absent path", i)
+				require.NotContains(t, ct, "fabricated",
+					"citations[%d]: a name the material makes is never fabricated", i)
+			}
 			if v, ok := ct["fabricated"]; ok {
 				require.Equal(t, true, v, "citations[%d]: `fabricated` is omitted when false, so a "+
 					"present one is true", i)
