@@ -1,5 +1,13 @@
 package main
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Each `context.WithTimeout` bounds a run of the real Shoka binary that is expected
+// to do one thing and EXIT — reset a password, or refuse for want of a flag. Nothing in that
+// path opens a listener or reaches a network; what it costs is a process start plus a bbolt
+// write. Thirty seconds is three orders of magnitude above that, so it is a HANG bound on a
+// binary that failed to exit, which is precisely what these tests assert it does.
+
 import (
 	"context"
 	"os"
@@ -10,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -29,7 +38,12 @@ func shokaBinary(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
 		builtBin = filepath.Join(os.TempDir(), "shoka-userreset-test-bin")
-		cmd := exec.Command("go", "build", "-o", builtBin, ".")
+		// `go build` of this same command takes about a second warm and 16 s against an
+		// empty GOCACHE; two minutes is far above the cold figure. It bounds a hang, not
+		// slowness.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "go", "build", "-o", builtBin, ".")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			buildErr = err
@@ -94,6 +108,7 @@ func seedUser(t *testing.T, dir, email, password string) {
 // to serving (a MySQL --skip-grant-tables-style auth window), the process would stay up
 // and Wait would block past the deadline → the test fails.
 func TestStartupReset_ExitsWithoutServing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartupReset_ExitsWithoutServing")()
 	bin := shokaBinary(t)
 	dir := t.TempDir()
 	cfgPath := writeResetConfig(t, dir)
@@ -138,6 +153,7 @@ func TestStartupReset_ExitsWithoutServing(t *testing.T) {
 // TestStartupReset_NoPasswordFlag: there is NO `--password` flag — the new password is
 // TTY/stdin-only, never argv. Passing one is rejected by the flag parser.
 func TestStartupReset_NoPasswordFlag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartupReset_NoPasswordFlag")()
 	bin := shokaBinary(t)
 	dir := t.TempDir()
 	cfgPath := writeResetConfig(t, dir)

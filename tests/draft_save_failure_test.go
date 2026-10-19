@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/internal/drafts"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,6 +18,7 @@ import (
 // When a draft cannot be persisted, the client must be told rather than having
 // its keystrokes silently dropped.
 func TestDraftSaveFailureNotifiesClient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDraftSaveFailureNotifiesClient")()
 	tempDir, err := os.MkdirTemp("", "shoka-draft-err-*")
 	require.NoError(t, err)
 	defer os.RemoveAll(tempDir)

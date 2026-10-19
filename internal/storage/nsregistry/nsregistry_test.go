@@ -1,6 +1,7 @@
 package nsregistry
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -17,6 +18,7 @@ func open(t *testing.T) *Registry {
 }
 
 func TestRegistry_NamespaceLifecycle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_NamespaceLifecycle")()
 	r := open(t)
 
 	if empty, _ := r.IsEmpty(); !empty {
@@ -50,6 +52,7 @@ func TestRegistry_NamespaceLifecycle(t *testing.T) {
 }
 
 func TestRegistry_ProjectLifecycle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_ProjectLifecycle")()
 	r := open(t)
 
 	// AddProject auto-registers the parent namespace and dedupes.
@@ -97,6 +100,7 @@ func TestRegistry_ProjectLifecycle(t *testing.T) {
 }
 
 func TestRegistry_MoveProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_MoveProject")()
 	r := open(t)
 	if err := r.AddProject("src", "proj"); err != nil {
 		t.Fatal(err)
@@ -136,6 +140,7 @@ func TestRegistry_MoveProject(t *testing.T) {
 }
 
 func TestRegistry_OpJournal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_OpJournal")()
 	r := open(t)
 	if _, found, _ := r.GetOpJournal(); found {
 		t.Fatal("a fresh registry must have no op journal")
@@ -161,6 +166,7 @@ func TestRegistry_OpJournal(t *testing.T) {
 // the bare-name-within-namespace keying gives the exact target-collision check a future
 // MoveProject needs (GitHub-repository-transfer no-overwrite rule).
 func TestRegistry_RenameProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_RenameProject")()
 	r := open(t)
 	if err := r.AddProject("ns", "old"); err != nil {
 		t.Fatal(err)
@@ -188,6 +194,7 @@ func TestRegistry_RenameProject(t *testing.T) {
 }
 
 func TestRegistry_RenameNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_RenameNamespace")()
 	r := open(t)
 	if err := r.AddProject("src", "p1"); err != nil {
 		t.Fatal(err)
@@ -231,6 +238,7 @@ func TestRegistry_RenameNamespace(t *testing.T) {
 }
 
 func TestRegistry_MoveReadiness(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_MoveReadiness")()
 	r := open(t)
 	if err := r.AddProject("src", "proj"); err != nil {
 		t.Fatal(err)

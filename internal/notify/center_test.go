@@ -1,11 +1,13 @@
 package notify
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"sync"
 	"testing"
 )
 
 func TestSingleNotifySnapshot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSingleNotifySnapshot")()
 	c := NewCenter(10)
 	c.Notify("file.write", "ns/proj", "a.md")
 
@@ -26,6 +28,7 @@ func TestSingleNotifySnapshot(t *testing.T) {
 }
 
 func TestNotifyUnderCapacityOrderAndSeq(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyUnderCapacityOrderAndSeq")()
 	c := NewCenter(10)
 	const n = 7
 	for i := 0; i < n; i++ {
@@ -44,6 +47,7 @@ func TestNotifyUnderCapacityOrderAndSeq(t *testing.T) {
 }
 
 func TestNotifyOverCapacityEvictsOldest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyOverCapacityEvictsOldest")()
 	c := NewCenter(5)
 	for i := 0; i < 12; i++ {
 		c.Notify("k", "ns/proj", "p")
@@ -62,48 +66,52 @@ func TestNotifyOverCapacityEvictsOldest(t *testing.T) {
 }
 
 func TestConcurrentNotify(t *testing.T) {
-	c := NewCenter(20000) // large enough to keep them all
-	const goroutines = 100
-	const each = 100
-	var wg sync.WaitGroup
-	wg.Add(goroutines)
-	for g := 0; g < goroutines; g++ {
-		go func() {
-			defer wg.Done()
-			for i := 0; i < each; i++ {
-				c.Notify("k", "ns/proj", "p")
-			}
-		}()
-	}
-	wg.Wait()
+	defer testspan.Open(t, testspan.Assert, "TestConcurrentNotify")()
+	testspan.Repeatable(t, "TestConcurrentNotify", func() {
+		c := NewCenter(20000) // large enough to keep them all
+		const goroutines = 100
+		const each = 100
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		for g := 0; g < goroutines; g++ {
+			go func() {
+				defer wg.Done()
+				for i := 0; i < each; i++ {
+					c.Notify("k", "ns/proj", "p")
+				}
+			}()
+		}
+		wg.Wait()
 
-	got := c.Snapshot()
-	if len(got) != goroutines*each {
-		t.Fatalf("expected %d events, got %d", goroutines*each, len(got))
-	}
-	// Seq values must cover the contiguous range 1..10000 exactly once.
-	seen := make(map[uint64]bool, len(got))
-	for _, e := range got {
-		if e.Seq < 1 || e.Seq > uint64(goroutines*each) {
-			t.Fatalf("Seq out of range: %d", e.Seq)
+		got := c.Snapshot()
+		if len(got) != goroutines*each {
+			t.Fatalf("expected %d events, got %d", goroutines*each, len(got))
 		}
-		if seen[e.Seq] {
-			t.Fatalf("duplicate Seq: %d", e.Seq)
+		// Seq values must cover the contiguous range 1..10000 exactly once.
+		seen := make(map[uint64]bool, len(got))
+		for _, e := range got {
+			if e.Seq < 1 || e.Seq > uint64(goroutines*each) {
+				t.Fatalf("Seq out of range: %d", e.Seq)
+			}
+			if seen[e.Seq] {
+				t.Fatalf("duplicate Seq: %d", e.Seq)
+			}
+			seen[e.Seq] = true
 		}
-		seen[e.Seq] = true
-	}
-	if len(seen) != goroutines*each {
-		t.Fatalf("expected %d distinct Seqs, got %d", goroutines*each, len(seen))
-	}
-	// Snapshot must still be in ascending seq order.
-	for i := 1; i < len(got); i++ {
-		if got[i].Seq <= got[i-1].Seq {
-			t.Fatalf("snapshot not in ascending seq order at %d: %d then %d", i, got[i-1].Seq, got[i].Seq)
+		if len(seen) != goroutines*each {
+			t.Fatalf("expected %d distinct Seqs, got %d", goroutines*each, len(seen))
 		}
-	}
+		// Snapshot must still be in ascending seq order.
+		for i := 1; i < len(got); i++ {
+			if got[i].Seq <= got[i-1].Seq {
+				t.Fatalf("snapshot not in ascending seq order at %d: %d then %d", i, got[i-1].Seq, got[i].Seq)
+			}
+		}
+	})
 }
 
 func TestSinceReturnsOnlyNewer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSinceReturnsOnlyNewer")()
 	c := NewCenter(100)
 	for i := 0; i < 10; i++ {
 		c.Notify("k", "ns/proj", "p")
@@ -121,6 +129,7 @@ func TestSinceReturnsOnlyNewer(t *testing.T) {
 }
 
 func TestSinceMissedWhenOlderThanBuffer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSinceMissedWhenOlderThanBuffer")()
 	c := NewCenter(5)
 	for i := 0; i < 12; i++ {
 		c.Notify("k", "ns/proj", "p")
@@ -139,6 +148,7 @@ func TestSinceMissedWhenOlderThanBuffer(t *testing.T) {
 }
 
 func TestSinceCurrentMaxIsEmptyNotMissed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSinceCurrentMaxIsEmptyNotMissed")()
 	c := NewCenter(10)
 	for i := 0; i < 6; i++ {
 		c.Notify("k", "ns/proj", "p")
@@ -153,6 +163,7 @@ func TestSinceCurrentMaxIsEmptyNotMissed(t *testing.T) {
 }
 
 func TestSinceNoEvents(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSinceNoEvents")()
 	c := NewCenter(10)
 	events, missed := c.Since(0)
 	if missed || events != nil {
@@ -161,6 +172,7 @@ func TestSinceNoEvents(t *testing.T) {
 }
 
 func TestNilReceiverIsSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNilReceiverIsSafe")()
 	var c *Center
 	c.Notify("k", "t", "p") // must not panic
 	if got := c.Snapshot(); len(got) != 0 {
@@ -173,6 +185,7 @@ func TestNilReceiverIsSafe(t *testing.T) {
 }
 
 func TestNewCenterNonPositiveUsesDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewCenterNonPositiveUsesDefault")()
 	for _, size := range []int{0, -1} {
 		c := NewCenter(size)
 		if len(c.buf) != defaultMaxEntries {
@@ -190,6 +203,7 @@ func TestNewCenterNonPositiveUsesDefault(t *testing.T) {
 }
 
 func TestEmptyFieldsRecordedVerbatim(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmptyFieldsRecordedVerbatim")()
 	c := NewCenter(10)
 	c.Notify("", "", "")
 	got := c.Snapshot()
@@ -206,6 +220,7 @@ func TestEmptyFieldsRecordedVerbatim(t *testing.T) {
 }
 
 func TestSnapshotIsACopy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotIsACopy")()
 	c := NewCenter(10)
 	c.Notify("k", "ns/proj", "p")
 	got := c.Snapshot()

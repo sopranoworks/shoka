@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,7 @@ import (
 // endpoint reject the whole request. The serialized assistant message must always
 // carry a content field or tool_calls.
 func TestToOpenAIMessages_EmptyAssistantTurnHasContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToOpenAIMessages_EmptyAssistantTurnHasContent")()
 	msgs := []Message{
 		{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "question"}}},
 		{Role: RoleAssistant, Content: nil}, // block-less reply (empty content, no tools)
@@ -57,6 +59,7 @@ func TestToOpenAIMessages_EmptyAssistantTurnHasContent(t *testing.T) {
 // Anthropic path: a block-less turn must not serialize to an empty content array
 // (the Anthropic API and ollama's Anthropic-compat endpoint reject it).
 func TestToSDKMessages_EmptyTurnHasContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToSDKMessages_EmptyTurnHasContent")()
 	msgs := []Message{
 		{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "question"}}},
 		{Role: RoleAssistant, Content: nil}, // block-less reply

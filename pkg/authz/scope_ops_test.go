@@ -1,11 +1,13 @@
 package authz
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"reflect"
 	"testing"
 )
 
 func TestIsSuperUser(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIsSuperUser")()
 	cases := []struct {
 		scope string
 		want  bool
@@ -28,6 +30,7 @@ func TestIsSuperUser(t *testing.T) {
 }
 
 func TestAdminNamespaces(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAdminNamespaces")()
 	// Super-user → nil set, superUser true.
 	if ns, su := AdminNamespaces("*:admin"); ns != nil || !su {
 		t.Errorf("super-user: got (%v,%v), want (nil,true)", ns, su)
@@ -47,6 +50,7 @@ func TestAdminNamespaces(t *testing.T) {
 }
 
 func TestPruneNamespaceGrants(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneNamespaceGrants")()
 	cases := []struct {
 		name        string
 		scope, ns   string
@@ -77,6 +81,7 @@ func TestPruneNamespaceGrants(t *testing.T) {
 }
 
 func TestPruneProjectGrants(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneProjectGrants")()
 	cases := []struct {
 		name            string
 		scope, ns, proj string
@@ -101,6 +106,7 @@ func TestPruneProjectGrants(t *testing.T) {
 }
 
 func TestRewriteProjectGrants(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteProjectGrants")()
 	cases := []struct {
 		name              string
 		scope, ns, p, dst string
@@ -134,6 +140,7 @@ func TestRewriteProjectGrants(t *testing.T) {
 // TestRewriteProjectGrants_RenameCase covers the generalised helper's OTHER caller: a project
 // RENAME keeps the namespace and changes the project segment.
 func TestRewriteProjectGrants_RenameCase(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteProjectGrants_RenameCase")()
 	// namespace:ns/old:rw → namespace:ns/new:rw (ns fixed, proj changes); ns-wide untouched.
 	got, n := RewriteProjectGrants("namespace:ns/old:rw,namespace:ns:admin", "ns", "old", "ns", "new")
 	if want := "namespace:ns/new:rw,namespace:ns:admin"; got != want || n != 1 {
@@ -145,6 +152,7 @@ func TestRewriteProjectGrants_RenameCase(t *testing.T) {
 // grant AND every project-specific grant follow the new name; wildcards and other namespaces
 // are untouched; perms (and the legacy level-less form) are preserved.
 func TestRewriteNamespaceGrants(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteNamespaceGrants")()
 	cases := []struct {
 		name, scope, old, new string
 		wantScope             string
@@ -170,6 +178,7 @@ func TestRewriteNamespaceGrants(t *testing.T) {
 }
 
 func TestIsSuperUser_ZonedWildcardIsNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIsSuperUser_ZonedWildcardIsNot")()
 	if IsSuperUser("git/*:admin") {
 		t.Fatal("zoned wildcard admin must not be super-user")
 	}
@@ -179,6 +188,7 @@ func TestIsSuperUser_ZonedWildcardIsNot(t *testing.T) {
 }
 
 func TestAdminNamespaces_IgnoresZoned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAdminNamespaces_IgnoresZoned")()
 	ns, su := AdminNamespaces("git/namespace:foo:admin,namespace:bar:admin")
 	if su {
 		t.Fatal("must not be super-user")
@@ -189,6 +199,7 @@ func TestAdminNamespaces_IgnoresZoned(t *testing.T) {
 }
 
 func TestPruneNamespaceGrants_IncludesZoned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneNamespaceGrants_IncludesZoned")()
 	scope := "namespace:foo:admin,git/namespace:foo:rw"
 	got, removed := PruneNamespaceGrants(scope, "foo")
 	if removed != 2 {
@@ -200,6 +211,7 @@ func TestPruneNamespaceGrants_IncludesZoned(t *testing.T) {
 }
 
 func TestPruneNamespaceGrants_ZonedOtherNamespaceUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneNamespaceGrants_ZonedOtherNamespaceUntouched")()
 	scope := "namespace:foo:admin,git/namespace:bar:rw"
 	got, removed := PruneNamespaceGrants(scope, "foo")
 	if removed != 1 {
@@ -211,6 +223,7 @@ func TestPruneNamespaceGrants_ZonedOtherNamespaceUntouched(t *testing.T) {
 }
 
 func TestPruneProjectGrants_IncludesZoned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneProjectGrants_IncludesZoned")()
 	scope := "namespace:foo/p1:rw,git/namespace:foo/p1:admin"
 	got, removed := PruneProjectGrants(scope, "foo", "p1")
 	if removed != 2 {
@@ -222,6 +235,7 @@ func TestPruneProjectGrants_IncludesZoned(t *testing.T) {
 }
 
 func TestRewriteProjectGrants_IncludesZoned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteProjectGrants_IncludesZoned")()
 	scope := "namespace:foo/p1:rw,git/namespace:foo/p1:admin"
 	got, n := RewriteProjectGrants(scope, "foo", "p1", "bar", "p1")
 	if n != 2 {
@@ -233,6 +247,7 @@ func TestRewriteProjectGrants_IncludesZoned(t *testing.T) {
 }
 
 func TestRewriteProjectGrants_ZonedRenameCase(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteProjectGrants_ZonedRenameCase")()
 	scope := "git/namespace:ns/old:rw,namespace:ns/old:admin"
 	got, n := RewriteProjectGrants(scope, "ns", "old", "ns", "new")
 	if n != 2 {
@@ -244,6 +259,7 @@ func TestRewriteProjectGrants_ZonedRenameCase(t *testing.T) {
 }
 
 func TestRewriteNamespaceGrants_IncludesZoned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteNamespaceGrants_IncludesZoned")()
 	scope := "namespace:src:rw,git/namespace:src:admin"
 	got, n := RewriteNamespaceGrants(scope, "src", "dst")
 	if n != 2 {
@@ -255,6 +271,7 @@ func TestRewriteNamespaceGrants_IncludesZoned(t *testing.T) {
 }
 
 func TestRewriteNamespaceGrants_ZonedWithProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteNamespaceGrants_ZonedWithProject")()
 	scope := "git/namespace:src/p1:rw,namespace:src/p1:admin,namespace:other:rw"
 	got, n := RewriteNamespaceGrants(scope, "src", "dst")
 	if n != 2 {
@@ -266,6 +283,7 @@ func TestRewriteNamespaceGrants_ZonedWithProject(t *testing.T) {
 }
 
 func TestRewriteNamespaceGrants_MixedScopes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteNamespaceGrants_MixedScopes")()
 	scope := "namespace:src:r,git/namespace:src:rw,namespace:src/p1:admin,git/namespace:src/p2:r"
 	got, n := RewriteNamespaceGrants(scope, "src", "dst")
 	if n != 4 {
@@ -279,6 +297,7 @@ func TestRewriteNamespaceGrants_MixedScopes(t *testing.T) {
 // TestNoAccessScope_DeniesEverything proves the cascade-cleanup substitute really grants
 // nothing — the whole point of using it instead of "" (which would read as super-user).
 func TestNoAccessScope_DeniesEverything(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoAccessScope_DeniesEverything")()
 	if IsSuperUser(NoAccessScope) {
 		t.Fatal("NoAccessScope must not be super-user")
 	}

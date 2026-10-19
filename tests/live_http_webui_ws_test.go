@@ -20,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // wsProjectInfo mirrors the GET_PROJECTS response element (internal/ui.ProjectInfo)
@@ -36,6 +37,7 @@ type wsFrame struct {
 }
 
 func TestLiveWebUI_WSUpgradeAndGetProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveWebUI_WSUpgradeAndGetProjects")()
 	baseDir := t.TempDir()
 
 	// Seed one real (git-backed) project BEFORE the server starts, the same shape a
@@ -49,7 +51,7 @@ func TestLiveWebUI_WSUpgradeAndGetProjects(t *testing.T) {
 	if err := seed.CreateProject("acme", "widgets"); err != nil {
 		t.Fatalf("seed CreateProject: %v", err)
 	}
-	seed.WaitForWAL(10 * time.Second)
+	seed.WaitForWAL(storage.WALDrainCeiling)
 	if err := seed.Close(); err != nil {
 		t.Fatalf("seed Close: %v", err)
 	}
@@ -115,6 +117,7 @@ func TestLiveWebUI_WSUpgradeAndGetProjects(t *testing.T) {
 // /ws/ui GET_PROJECTS path, so any future enumeration consumer that bypasses the
 // shared predicate fails here.
 func TestLiveWebUI_WSGetProjects_ExcludesLostFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveWebUI_WSGetProjects_ExcludesLostFound")()
 	baseDir := t.TempDir()
 
 	// Seed one real (git-backed) project so startup catalogs it.
@@ -125,7 +128,7 @@ func TestLiveWebUI_WSGetProjects_ExcludesLostFound(t *testing.T) {
 	if err := seed.CreateProject("acme", "widgets"); err != nil {
 		t.Fatalf("seed CreateProject: %v", err)
 	}
-	seed.WaitForWAL(10 * time.Second)
+	seed.WaitForWAL(storage.WALDrainCeiling)
 	if err := seed.Close(); err != nil {
 		t.Fatalf("seed Close: %v", err)
 	}

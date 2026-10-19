@@ -184,6 +184,9 @@ func (v *Verifier) fetch(ctx context.Context, u *url.URL) ([]byte, error) {
 			return ErrRedirectAttempted
 		},
 	}
+	// CONFIGURED, by the caller that built the Verifier: v.timeout is the same value given
+	// to the http.Client above, so the transport and the context cannot disagree about how
+	// long one metadata fetch may take. There is no number in this file to argue.
 	cctx, cancel := context.WithTimeout(ctx, v.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, u.String(), nil)

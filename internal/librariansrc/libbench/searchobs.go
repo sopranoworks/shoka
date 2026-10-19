@@ -33,6 +33,19 @@ type SearchEvent struct {
 
 	// The score shape of the returned set, from a REPLAY of the same query through
 	// SearchFilesHybrid.
+	//
+	// The replay is not forced by the librarian seam. The seam carries the scores:
+	// librarian.Hit has Lexical and
+	// Similarity, which the recency slot uses to ask whether a candidate is about the
+	// question, and this observer wraps the Corpus, so it already SEES both on every hit
+	// it records. TopSim, MinSim, SpreadSim, TopLexical, LexicalHits, ScoredHits and
+	// HasScores are all computable from `hits` without a second search. Only
+	// ReplayReturn — how many rows existed BEFORE the librarian's trim — needs anything
+	// the seam does not carry, and the answer's own Truncated says whether there were
+	// more (Corpus.TruncatedLastSearch).
+	//
+	// What that costs today is a second hybrid search per search, on every generated
+	// run, for a number the wrapper is holding.
 	HasScores  bool    `json:"has_scores"`
 	TopSim     float64 `json:"top_similarity"`
 	MinSim     float64 `json:"min_similarity"`
@@ -61,11 +74,6 @@ type SearchEvent struct {
 }
 
 // searchObserver wraps a Corpus and records every search that passes through it.
-//
-// It forwards BudgetedCorpus, which is not optional: the librarian type-asserts the
-// corpus for SetReadBudget and silently loses Layer 1's per-document cap if the
-// assertion fails. A wrapper that dropped it would change what the loop admits and the
-// measurement would be of a different system.
 type searchObserver struct {
 	inner    librarian.Corpus
 	store    *storage.FSGitStorage
@@ -86,6 +94,17 @@ type searchObserver struct {
 	watch map[string]string
 	best  map[string]int
 }
+
+// The capabilities this wrapper must forward, asserted where it is defined rather than
+// discovered when a gate goes red. Forgetting one is not a compile error by itself — the
+// librarian type-asserts, so a missing method is a silent fall-back.
+var (
+	_ librarian.Corpus                = (*searchObserver)(nil)
+	_ librarian.IndexShortfall        = (*searchObserver)(nil)
+	_ librarian.ReadingCorpus         = (*searchObserver)(nil)
+	_ librarian.LexicalCoverage       = (*searchObserver)(nil)
+	_ librarian.LexicalCoverageWindow = (*searchObserver)(nil)
+)
 
 func newSearchObserver(inner librarian.Corpus, s *storage.FSGitStorage, ns, proj string) *searchObserver {
 	return &searchObserver{inner: inner, store: s, ns: ns, proj: proj, start: time.Now()}
@@ -122,6 +141,34 @@ func (o *searchObserver) searchCount() int {
 
 func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
 	hits, err := o.inner.Search(ctx, query, limit)
+	o.observe(ctx, query, limit, hits, err)
+	return hits, err
+}
+
+// SearchReading forwards librarian.ReadingCorpus.
+//
+// Forwarded for the same reason CoverageOfLastSearch is, and it is the same defect if it
+// is not: the loop falls back to reading the top three rows, so the recency place the
+// ANSWER chose never reaches it, and the corrective is listed instead of read. A wrapper
+// that does not forward an optional capability is indistinguishable from a corpus that
+// never had it.
+//
+// An inner corpus that does not implement it answers the plain Search and names no read
+// places, which is what the caller does with a corpus of its own.
+func (o *searchObserver) SearchReading(ctx context.Context, query string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
+	rc, ok := o.inner.(librarian.ReadingCorpus)
+	if !ok {
+		hits, err := o.Search(ctx, query, limit)
+		return hits, nil, err
+	}
+	hits, read, err := rc.SearchReading(ctx, query, limit, places, alreadyRead)
+	o.observe(ctx, query, limit, hits, err)
+	return hits, read, err
+}
+
+// observe records one search: what it returned, the score shape of the ranking behind it,
+// and where any watched document landed.
+func (o *searchObserver) observe(ctx context.Context, query string, limit int, hits []librarian.Hit, err error) {
 
 	ev := SearchEvent{Query: query, StepsMS: time.Since(o.start).Milliseconds()}
 	ev.Returned = len(hits)
@@ -130,7 +177,7 @@ func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([
 	// Replay for the score shape. Deterministic for a fixed index and query (the
 	// reranker is off by default), so this reports the ranking the loop just used.
 	if o.store != nil {
-		if res, rerr := o.store.SearchFilesHybrid(ctx, o.ns, o.proj, query, "content", limit); rerr == nil {
+		if res, rerr := o.store.SearchFilesHybrid(ctx, o.ns, o.proj, query, "content", limit, "", ""); rerr == nil {
 			ev.ReplayReturn = len(res.Matches)
 			first := true
 			for _, m := range res.Matches {
@@ -185,7 +232,6 @@ func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([
 		}
 	}
 	o.mu.Unlock()
-	return hits, err
 }
 
 func (o *searchObserver) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {
@@ -196,12 +242,10 @@ func (o *searchObserver) List(ctx context.Context, dir string) ([]librarian.Entr
 	return o.inner.List(ctx, dir)
 }
 
-// SetReadBudget forwards Layer 1's per-document cap. See the type comment: dropping it
-// would change what the loop admits.
-func (o *searchObserver) SetReadBudget(maxChars int) {
-	if b, ok := o.inner.(librarian.BudgetedCorpus); ok {
-		b.SetReadBudget(maxChars)
-	}
+// Identify forwards the port's question. It is part of librarian.Corpus, so a wrapper that
+// does not forward it does not compile.
+func (o *searchObserver) Identify(ctx context.Context, fragment string, hints librarian.Hints) ([]string, error) {
+	return o.inner.Identify(ctx, fragment, hints)
 }
 
 // CoverageOfLastSearch forwards librarian.LexicalCoverage.
@@ -232,6 +276,19 @@ func (o *searchObserver) CoverageOfLastSearchTop(n int) librarian.SearchCoverage
 		return c.CoverageOfLastSearch()
 	}
 	return librarian.SearchCoverage{}
+}
+
+// UnindexedOfLastSearch forwards librarian.IndexShortfall.
+//
+// Forwarded for the same reason the coverage pair is, and it is the same defect if it is
+// not — but this one changes what a READER is told rather than only what is measured: the
+// librarian carries the shortfall onto its answer, so an observer that dropped it would
+// make every benched answer report a whole corpus over a short one.
+func (o *searchObserver) UnindexedOfLastSearch() int {
+	if c, ok := o.inner.(librarian.IndexShortfall); ok {
+		return c.UnindexedOfLastSearch()
+	}
+	return 0
 }
 
 func (o *searchObserver) Events() []SearchEvent {

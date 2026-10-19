@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // It is INERT unless SHOKA_DIAG_CORPUS points at a copy of a Shoka data
 // directory, so it never runs in the ordinary gate. It exists because step-budget
 // exhaustion is a LOOP-SHAPE failure — many tool calls producing nothing — and
@@ -24,6 +34,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // recordingClient wraps a real llm.Client and keeps the full request/response
@@ -137,17 +148,6 @@ func oneLine(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// embedDiag adapts an llm.Embedder to the corpus chunk filter.
-type embedDiag struct{ e llm.Embedder }
-
-func (a embedDiag) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	v, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return v.Values, nil
-}
-
 func diagEnv(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -161,6 +161,7 @@ func diagEnv(key, def string) string {
 // produces, and the 1500-char auto-read slice `search` embeds — so "the answer was
 // never in the context" can be established rather than inferred.
 func TestDiag_WhatReadReturns(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiag_WhatReadReturns")()
 	base := os.Getenv("SHOKA_DIAG_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_DIAG_CORPUS unset — diagnostic harness, not part of the gate")
@@ -175,9 +176,9 @@ func TestDiag_WhatReadReturns(t *testing.T) {
 	}
 	ns := diagEnv("SHOKA_DIAG_NS", "gantry")
 	proj := diagEnv("SHOKA_DIAG_PROJECT", "gantry-dev")
-	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", "http://localhost:11434/v1")
-	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", diagBase())
+	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -196,7 +197,6 @@ func TestDiag_WhatReadReturns(t *testing.T) {
 
 	corpus := librariansrc.NewCorpus(s, ns, proj)
 	corpus.WithVectorSearch(s)
-	corpus.WithChunkFilter(embedDiag{embedder}, question)
 
 	t.Logf("=== QUESTION === %s", question)
 	for _, p := range paths {
@@ -234,6 +234,7 @@ func TestDiag_WhatReadReturns(t *testing.T) {
 // what order, for a set of queries. The slots are what the model actually gets
 // content for; everything else arrives as a path and a snippet.
 func TestDiag_SearchOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiag_SearchOrder")()
 	base := os.Getenv("SHOKA_DIAG_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_DIAG_CORPUS unset — diagnostic harness, not part of the gate")
@@ -244,9 +245,9 @@ func TestDiag_SearchOrder(t *testing.T) {
 	}
 	ns := diagEnv("SHOKA_DIAG_NS", "gantry")
 	proj := diagEnv("SHOKA_DIAG_PROJECT", "gantry-dev")
-	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", "http://localhost:11434/v1")
-	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", diagBase())
+	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -289,15 +290,16 @@ func TestDiag_SearchOrder(t *testing.T) {
 // TestDiag_StepBudgetExhaustion runs one question through the REAL Ask path over
 // a copied corpus and prints the whole transcript.
 func TestDiag_StepBudgetExhaustion(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiag_StepBudgetExhaustion")()
 	base := os.Getenv("SHOKA_DIAG_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_DIAG_CORPUS unset — diagnostic harness, not part of the gate")
 	}
 	ns := diagEnv("SHOKA_DIAG_NS", "gantry")
 	proj := diagEnv("SHOKA_DIAG_PROJECT", "gantry-dev")
-	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", "http://localhost:11434/v1")
-	model := diagEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", "nomic-embed-text")
+	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", diagBase())
+	model := diagEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", diagEmbed())
 	question := os.Getenv("SHOKA_DIAG_QUESTION")
 	if question == "" {
 		t.Fatal("SHOKA_DIAG_QUESTION is required")
@@ -308,7 +310,7 @@ func TestDiag_StepBudgetExhaustion(t *testing.T) {
 			t.Fatalf("bad SHOKA_DIAG_MAX_STEPS: %v", err)
 		}
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -330,7 +332,6 @@ func TestDiag_StepBudgetExhaustion(t *testing.T) {
 
 	corpus := librariansrc.NewCorpus(s, ns, proj).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	corpus.WithVectorSearch(s)
-	corpus.WithChunkFilter(embedDiag{embedder}, question)
 
 	inner, err := llm.NewClient(llm.LLMConfig{Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model})
 	if err != nil {

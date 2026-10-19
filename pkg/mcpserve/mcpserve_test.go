@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func oauthLeg(tokens map[string]string) *auth.Authenticator {
@@ -35,6 +36,7 @@ func pinned() context.Context {
 }
 
 func TestApplyPrincipal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestApplyPrincipal")()
 	oauth := oauthLeg(map[string]string{"tok-bob": "nsB:admin"})
 	static := auth.New(auth.Config{Enabled: true, Tokens: []string{"static-tok"}})
 	disabled := auth.New(auth.Config{})
@@ -128,6 +130,7 @@ func TestApplyPrincipal(t *testing.T) {
 // TestWithoutPrincipalMasks is the property WithoutPrincipal exists for: an outer
 // context's principal must not leak through.
 func TestWithoutPrincipalMasks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWithoutPrincipalMasks")()
 	if _, ok := auth.PrincipalFrom(pinned()); !ok {
 		t.Fatal("precondition: pinned context should carry a principal")
 	}
@@ -141,6 +144,7 @@ func TestWithoutPrincipalMasks(t *testing.T) {
 // transport). Without it, such a leg would report bare acceptance and its principal
 // would be cleared — a regression, not a fix.
 func TestFixedResolver(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixedResolver")()
 	static := auth.New(auth.Config{Enabled: true, Tokens: []string{"internal-tok"}})
 	leg := Fixed(static, auth.Principal{Name: "internal", Scope: "*:r"})
 

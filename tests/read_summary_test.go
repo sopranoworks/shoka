@@ -8,11 +8,13 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/markdown"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestReadSummary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadSummary")()
 	s := newToolStorage(t) // defined in optimistic_locking_test.go
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -40,6 +42,7 @@ func TestReadSummary(t *testing.T) {
 }
 
 func TestReadSummary_CapsHugeBody(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadSummary_CapsHugeBody")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -55,6 +58,7 @@ func TestReadSummary_CapsHugeBody(t *testing.T) {
 }
 
 func TestListFilesIncludeSummaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesIncludeSummaries")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -78,6 +82,7 @@ func TestListFilesIncludeSummaries(t *testing.T) {
 // nanosecond format, and (when summaries are requested) each summary's
 // modified_at mirrors the top-level value for the same path.
 func TestListFilesModifiedAt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesModifiedAt")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -121,6 +126,7 @@ func TestListFilesModifiedAt(t *testing.T) {
 // immediately on write, and byte-identical to both places list_files reports the
 // same path's modified_at.
 func TestReadSummaryModifiedAtMatchesListFiles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadSummaryModifiedAtMatchesListFiles")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)

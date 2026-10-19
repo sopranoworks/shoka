@@ -1,8 +1,12 @@
 package storage
 
-import "testing"
+import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"testing"
+)
 
 func TestRewriteLinks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRewriteLinks")()
 	cases := []struct {
 		name      string
 		content   string

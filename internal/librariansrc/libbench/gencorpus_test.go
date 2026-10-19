@@ -16,6 +16,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +40,7 @@ func mustGen(t *testing.T, s Spec) *GenCorpus {
 // Successive runs produce DIFFERENT corpora. Without this the instrument is just
 // another fixed corpus with more steps.
 func TestGen_SuccessiveRunsDiffer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_SuccessiveRunsDiffer")()
 	a := mustGen(t, small())
 	b := mustGen(t, small())
 
@@ -86,6 +88,7 @@ func TestGen_SuccessiveRunsDiffer(t *testing.T) {
 
 // A recorded seed reproduces a run exactly. This is what makes a failure chaseable.
 func TestGen_RecordedSeedReproducesExactly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_RecordedSeedReproducesExactly")()
 	first := mustGen(t, small())
 
 	s := small()
@@ -103,6 +106,7 @@ func TestGen_RecordedSeedReproducesExactly(t *testing.T) {
 // Ground truth is derivable WITHOUT reading a document. Shown by throwing the
 // documents away and grading anyway.
 func TestGen_GradingNeverReadsADocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_GradingNeverReadsADocument")()
 	c := mustGen(t, small())
 
 	manifest := append([]GenQuestion(nil), c.Questions...)
@@ -141,6 +145,7 @@ func TestGen_GradingNeverReadsADocument(t *testing.T) {
 // to return a corpus whose answer is not where the manifest says it is, so this test
 // verifies the refusal works rather than re-doing the check by hand.
 func TestGen_SelfCheckRefusesAMisplantedCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_SelfCheckRefusesAMisplantedCorpus")()
 	c := mustGen(t, small())
 
 	// The corpus it did return satisfies the property.
@@ -173,6 +178,7 @@ func TestGen_SelfCheckRefusesAMisplantedCorpus(t *testing.T) {
 
 // The not-found questions have no answer anywhere.
 func TestGen_NotFoundQuestionsHaveNoAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_NotFoundQuestionsHaveNoAnswer")()
 	c := mustGen(t, small())
 
 	var all strings.Builder
@@ -246,6 +252,7 @@ func qIndex(q GenQuestion) int {
 
 // The document's SHAPE is a variable. A single layout would measure one layout.
 func TestGen_ShapeIsAVariable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_ShapeIsAVariable")()
 	s := small()
 	s.Documents = 400
 	c := mustGen(t, s)
@@ -288,6 +295,7 @@ var domainTerms = []string{
 // The file's COMMENTS do name Shoka's mechanisms, deliberately, because they explain what
 // the instrument is for. Comments cannot reach a corpus; tables can.
 func TestGen_TheGeneratorHoldsNoDomainVocabulary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_TheGeneratorHoldsNoDomainVocabulary")()
 	tables := map[string][]string{
 		"onsets": genOnsets, "nuclei": genNuclei, "codas": genCodas,
 		"dirs": genDirs, "frames": genFrames, "question frames": genQuestionFrames,
@@ -317,6 +325,7 @@ func TestGen_TheGeneratorHoldsNoDomainVocabulary(t *testing.T) {
 //     here is that it does not happen across a fixed, re-runnable sample, and what is
 //     GUARANTEED is TestGen_TheGeneratorHoldsNoDomainVocabulary above.
 func TestGen_NoDomainVocabularyReachesACorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_NoDomainVocabularyReachesACorpus")()
 	s := small()
 	s.Documents = 40
 	s.Questions = 4
@@ -366,6 +375,7 @@ func pair(t *testing.T, mutate func(*Spec)) (GenStats, GenStats) {
 }
 
 func TestGen_SizeVaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_SizeVaries")()
 	a, b := pair(t, func(s *Spec) { s.Documents = 600 })
 	t.Logf("documents: %d -> %d (bytes %d -> %d)", a.Documents, b.Documents, a.Bytes, b.Bytes)
 	assert.Equal(t, 120, a.Documents)
@@ -374,6 +384,7 @@ func TestGen_SizeVaries(t *testing.T) {
 }
 
 func TestGen_OverlapVaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_OverlapVaries")()
 	a, b := pair(t, func(s *Spec) { s.OverlapLevels = []float64{0.05} })
 	t.Logf("shared-term density: %.3f -> %.3f", a.SharedTermDensit, b.SharedTermDensit)
 	assert.InDelta(t, 0.5, a.SharedTermDensit, 0.1,
@@ -383,12 +394,14 @@ func TestGen_OverlapVaries(t *testing.T) {
 }
 
 func TestGen_LengthVaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_LengthVaries")()
 	a, b := pair(t, func(s *Spec) { s.MinLines, s.MaxLines = 200, 260 })
 	t.Logf("mean document lines: %.1f -> %.1f", a.MeanDocLines, b.MeanDocLines)
 	assert.Greater(t, b.MeanDocLines, a.MeanDocLines*2)
 }
 
 func TestGen_AnswerGapVaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_AnswerGapVaries")()
 	a, b := pair(t, func(s *Spec) { s.MinAnswerGap, s.MaxAnswerGap = 0, 0 })
 	t.Logf("mean lines between the question's words and the answer: %.1f -> %.1f",
 		a.MeanAnswerGap, b.MeanAnswerGap)
@@ -397,6 +410,7 @@ func TestGen_AnswerGapVaries(t *testing.T) {
 }
 
 func TestGen_NearMissesVary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_NearMissesVary")()
 	a, b := pair(t, func(s *Spec) { s.NearMissLevels = []int{0} })
 	t.Logf("near-miss documents: %d -> %d (mean per question %.2f -> %.2f)",
 		a.NearMissDocs, b.NearMissDocs, a.MeanNearMisses, b.MeanNearMisses)
@@ -405,6 +419,7 @@ func TestGen_NearMissesVary(t *testing.T) {
 }
 
 func TestGen_SupersessionVaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_SupersessionVaries")()
 	a, b := pair(t, func(s *Spec) { s.SupersededFraction = 1.0 })
 	t.Logf("superseded questions: %d -> %d (of %d answerable)", a.Superseded, b.Superseded, a.Answerable)
 	assert.Greater(t, a.Answerable, 0)
@@ -416,6 +431,7 @@ func TestGen_SupersessionVaries(t *testing.T) {
 // This is the property that makes the six tests above attributions rather than
 // coincidences.
 func TestGen_StreamsAreIndependent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_StreamsAreIndependent")()
 	a, b := pair(t, func(s *Spec) { s.NearMissLevels = []int{0} })
 	assert.InDelta(t, a.MeanDocLines, b.MeanDocLines, 12.0,
 		"changing the near-miss count must not move document lengths much")
@@ -425,6 +441,7 @@ func TestGen_StreamsAreIndependent(t *testing.T) {
 
 // A spec the generator cannot honour is an error, not a silently truncated corpus.
 func TestGen_RejectsAnImpossibleSpec(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_RejectsAnImpossibleSpec")()
 	for name, mutate := range map[string]func(*Spec){
 		"no documents":     func(s *Spec) { s.Documents = 0 },
 		"no questions":     func(s *Spec) { s.Questions = 0 },
@@ -462,6 +479,7 @@ func TestGen_RejectsAnImpossibleSpec(t *testing.T) {
 // so every question carries the pair that collides. Seeds 38 and 69 are in range on
 // purpose: they are the two that failed.
 func TestGen_PlantedPathsSurviveDeduplication(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_PlantedPathsSurviveDeduplication")()
 	for seed := uint64(1); seed <= 96; seed++ {
 		s := DefaultSpec()
 		s.Seed = seed
@@ -501,6 +519,7 @@ func TestGen_PlantedPathsSurviveDeduplication(t *testing.T) {
 // to the store, and for a planted answering document that turns an answerable question
 // unanswerable with nothing saying so.
 func TestGen_PathsAreUnique(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_PathsAreUnique")()
 	s := small()
 	s.Documents = 500
 	c := mustGen(t, s)
@@ -516,6 +535,7 @@ func TestGen_PathsAreUnique(t *testing.T) {
 // The Case adapter presents a generated question the way every hand-planted case is
 // presented, and its Build writes the whole corpus.
 func TestGen_CaseAdapter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_CaseAdapter")()
 	c := mustGen(t, small())
 	cases := c.Cases()
 	require.Len(t, cases, len(c.Questions))
@@ -536,6 +556,7 @@ func TestGen_CaseAdapter(t *testing.T) {
 
 // The manifest serialises without any document text in it — the separation, in bytes.
 func TestGen_ManifestCarriesNoDocumentText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_ManifestCarriesNoDocumentText")()
 	c := mustGen(t, small())
 	data, err := c.ManifestJSON()
 	require.NoError(t, err)
@@ -561,6 +582,7 @@ func TestGen_ManifestCarriesNoDocumentText(t *testing.T) {
 
 // Existing cases still run — this adds an instrument, it removes none.
 func TestGen_ExistingCasesAreUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_ExistingCasesAreUntouched")()
 	for _, name := range []string{
 		"smoke", "synthesis-6doc", "harmony-exercise", "temporal-scale", "temporal-same-day",
 		"nf-scattered-medium", "nf-poor-rank",

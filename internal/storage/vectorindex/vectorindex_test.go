@@ -7,9 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestCreateAndOpen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateAndOpen")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 
@@ -36,11 +40,13 @@ func TestCreateAndOpen(t *testing.T) {
 }
 
 func TestOpenNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenNotFound")()
 	_, err := Open("/nonexistent/path.db")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestPutFileChunksRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPutFileChunksRoundTrip")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "model-a", 3)
@@ -48,20 +54,22 @@ func TestPutFileChunksRoundTrip(t *testing.T) {
 	defer st.Close()
 
 	hash := []byte("hash-a-32-bytes-padded-xxxxxxxxx")
-	chunks := []ChunkVec{
-		{Ordinal: 0, StartLine: 0, EndLine: 2, Vector: []float64{0.1, 0.2, 0.3}},
-		{Ordinal: 1, StartLine: 2, EndLine: 5, Vector: []float64{0.4, 0.5, 0.6}},
+	chunks := []document.Chunk{
+		storedChunk(t, "docs/readme.md", 0, document.Span{StartLine: 0, EndLine: 2}, []float64{0.1, 0.2, 0.3}),
+		storedChunk(t, "docs/readme.md", 1, document.Span{StartLine: 2, EndLine: 5}, []float64{0.4, 0.5, 0.6}),
 	}
 	require.NoError(t, st.PutFileChunks("docs/readme.md", hash, chunks))
 
 	got, err := st.FileChunks("docs/readme.md")
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.Equal(t, 0, got[0].Ordinal)
-	assert.Equal(t, 2, got[0].EndLine)
-	assert.InDeltaSlice(t, []float64{0.1, 0.2, 0.3}, got[0].Vector, 1e-10)
-	assert.Equal(t, 1, got[1].Ordinal)
-	assert.InDeltaSlice(t, []float64{0.4, 0.5, 0.6}, got[1].Vector, 1e-10)
+	assert.Equal(t, 0, got[0].Part().Ordinal())
+	assert.Equal(t, 2, got[0].Span().EndLine)
+	assert.InDeltaSlice(t, []float64{0.1, 0.2, 0.3}, got[0].Vector().Values(), 1e-10)
+	assert.Equal(t, 1, got[1].Part().Ordinal())
+	assert.InDeltaSlice(t, []float64{0.4, 0.5, 0.6}, got[1].Vector().Values(), 1e-10)
+	assert.Equal(t, chunks[0].Vector().Norm(), got[0].Vector().Norm(),
+		"the norm is read back from the record, not recomputed")
 
 	// FileHash round-trips.
 	h, found, err := st.FileHash("docs/readme.md")
@@ -70,8 +78,8 @@ func TestPutFileChunksRoundTrip(t *testing.T) {
 	assert.Equal(t, hash, h)
 
 	// Replacing with a smaller chunk set drops the old chunks.
-	require.NoError(t, st.PutFileChunks("docs/readme.md", []byte("h2"), []ChunkVec{
-		{Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 1, 1}},
+	require.NoError(t, st.PutFileChunks("docs/readme.md", []byte("h2"), []document.Chunk{
+		storedChunk(t, "docs/readme.md", 0, document.Span{StartLine: 0, EndLine: 1}, []float64{1, 1, 1}),
 	}))
 	got, _ = st.FileChunks("docs/readme.md")
 	require.Len(t, got, 1)
@@ -85,17 +93,19 @@ func TestPutFileChunksRoundTrip(t *testing.T) {
 }
 
 func TestForEachChunkAndCount(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestForEachChunkAndCount")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "m", 2)
 	require.NoError(t, err)
 	defer st.Close()
 
-	require.NoError(t, st.PutFileChunks("a.md", []byte("ha"), []ChunkVec{
-		{Ordinal: 0, Vector: []float64{1, 2}}, {Ordinal: 1, Vector: []float64{3, 4}},
+	require.NoError(t, st.PutFileChunks("a.md", []byte("ha"), []document.Chunk{
+		storedChunk(t, "a.md", 0, document.Span{EndLine: 1, EndByte: 1}, []float64{1, 2}),
+		storedChunk(t, "a.md", 1, document.Span{EndLine: 1, EndByte: 1}, []float64{3, 4}),
 	}))
-	require.NoError(t, st.PutFileChunks("b.md", []byte("hb"), []ChunkVec{
-		{Ordinal: 0, Vector: []float64{5, 6}},
+	require.NoError(t, st.PutFileChunks("b.md", []byte("hb"), []document.Chunk{
+		storedChunk(t, "b.md", 0, document.Span{EndLine: 1, EndByte: 1}, []float64{5, 6}),
 	}))
 
 	n, err := st.ChunkCount()
@@ -103,8 +113,8 @@ func TestForEachChunkAndCount(t *testing.T) {
 	assert.Equal(t, 3, n)
 
 	seen := map[string]int{}
-	require.NoError(t, st.ForEachChunk(func(path string, c ChunkVec) {
-		seen[path]++
+	require.NoError(t, st.ForEachChunk(func(c document.Chunk) {
+		seen[c.Key()]++
 	}))
 	assert.Equal(t, 2, seen["a.md"])
 	assert.Equal(t, 1, seen["b.md"])
@@ -115,6 +125,7 @@ func TestForEachChunkAndCount(t *testing.T) {
 }
 
 func TestCheckModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckModel")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "model-a", 768)
@@ -127,6 +138,7 @@ func TestCheckModel(t *testing.T) {
 }
 
 func TestCorruptDB(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorruptDB")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "bad.vector.db")
 	require.NoError(t, os.WriteFile(p, []byte("not a bbolt db"), 0o600))
@@ -136,6 +148,7 @@ func TestCorruptDB(t *testing.T) {
 }
 
 func TestNormalizePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNormalizePath")()
 	cases := []struct {
 		in, out string
 	}{
@@ -146,6 +159,6 @@ func TestNormalizePath(t *testing.T) {
 		{".", ""},
 	}
 	for _, tc := range cases {
-		assert.Equal(t, tc.out, normalizePath(tc.in), "input: %q", tc.in)
+		assert.Equal(t, tc.out, document.NormalizePath(tc.in), "input: %q", tc.in)
 	}
 }

@@ -163,8 +163,7 @@ func NewBudget(windowTokens int, source BudgetSource, fixedChars int) Budget {
 }
 
 // PerDocChars is Layer 1's fair share: what one document may occupy when `docs`
-// documents remain to be admitted and `admitted` chars are already spent. It is
-// the cap that chunkFilter has never had.
+// documents remain to be admitted and `admitted` chars are already spent.
 //
 // The share is computed over the documents in hand rather than over the whole
 // future, because the future is unknown; a step that admits fewer documents than
@@ -244,7 +243,7 @@ const TruncationMarker = "\n[… truncated %d chars …]"
 // TruncateToChars bounds s to at most maxChars characters and returns the result
 // with the number of characters dropped. It is the character-level primitive the
 // admission path needs and that the chunking layer deliberately does not provide:
-// internal/chunking's splitLargeChunk stops at newline boundaries and keeps an
+// internal/chunking's subSplit stops at newline boundaries and keeps an
 // over-budget single line whole ("Keep it whole rather than lose it"), which is
 // correct for INDEXING — where a chunk is a unit of retrieval, not of context —
 // and unusable for admission, where the piece must fit or the query fails.

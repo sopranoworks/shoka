@@ -4,17 +4,36 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	yaml "go.yaml.in/yaml/v4"
 )
 
 // DefaultConfig is the single live-backend config the bench uses when
-// --configs=default: the same openai@ollama setup the live server runs.
-var DefaultConfig = Config{
-	Name:     "ollama/gpt-oss:20b",
-	Provider: "openai",
-	BaseURL:  "http://localhost:11434/v1",
-	Model:    "gpt-oss:20b",
-	MaxSteps: 12,
+// --configs=default: the backend THE DEPLOYMENT IS CONFIGURED WITH, read from
+// the server's own config file (see livecfg).
+//
+// It was a var holding `ollama/gpt-oss:20b` at localhost:11434, described as "the
+// same setup the live server runs" — a claim that was true when written and that
+// nothing kept true. It is a function now because it reads a file, and it returns
+// an error rather than a default because there is no default: a bench with no
+// configured backend has nothing to measure, and saying so beats measuring
+// something the product does not use.
+//
+// MaxSteps comes from the config too; an unset max_steps leaves the librarian's
+// own default in force, exactly as it does for the server.
+func DefaultConfig() (Config, error) {
+	b, err := livecfg.Resolve()
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{
+		Name:       b.Provider + "/" + b.Model,
+		Provider:   b.Provider,
+		BaseURL:    b.BaseURL,
+		Model:      b.Model,
+		EmbedModel: b.Classifier.Model,
+		MaxSteps:   b.MaxSteps,
+	}, nil
 }
 
 // BenchFile is the YAML an operator edits to describe a matrix: an explicit list
@@ -83,7 +102,11 @@ func (a *Axes) Expand() []Config {
 // explicit Configs plus any Axes.Expand().
 func LoadConfigs(path string) ([]Config, error) {
 	if path == "" || path == "default" {
-		return []Config{DefaultConfig}, nil
+		cfg, err := DefaultConfig()
+		if err != nil {
+			return nil, fmt.Errorf("--configs=default needs the deployment's config: %w", err)
+		}
+		return []Config{cfg}, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

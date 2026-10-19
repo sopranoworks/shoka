@@ -1,6 +1,7 @@
 package deletedlog
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,12 +19,14 @@ func mustCreate(t *testing.T) *Store {
 }
 
 func TestOpenMissingIsNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenMissingIsNotFound")()
 	if _, err := Open(filepath.Join(t.TempDir(), "absent.deleted.db")); err != ErrNotFound {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }
 
 func TestUpsertDropList(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestUpsertDropList")()
 	st := mustCreate(t)
 	now := time.Now().UTC()
 	if err := st.Upsert(DeletedRecord{Path: "a.md", DeletionCommit: "h1", DeletedAt: now}, 0); err != nil {
@@ -58,6 +61,7 @@ func TestUpsertDropList(t *testing.T) {
 
 // TestFIFOCap: Upsert past the cap evicts the OLDEST by DeletedAt.
 func TestFIFOCap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFIFOCap")()
 	st := mustCreate(t)
 	base := time.Now().UTC()
 	// Insert oldest..newest.
@@ -80,6 +84,7 @@ func TestFIFOCap(t *testing.T) {
 
 // TestReplaceAllCaps: ReplaceAll keeps the newest maxEntries by DeletedAt.
 func TestReplaceAllCaps(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReplaceAllCaps")()
 	st := mustCreate(t)
 	base := time.Now().UTC()
 	recs := []DeletedRecord{
@@ -108,6 +113,7 @@ func TestReplaceAllCaps(t *testing.T) {
 
 // TestReplaceAllReplaces: ReplaceAll drops stale entries wholesale.
 func TestReplaceAllReplaces(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReplaceAllReplaces")()
 	st := mustCreate(t)
 	_ = st.Upsert(DeletedRecord{Path: "stale.md", DeletionCommit: "x", DeletedAt: time.Now()}, 0)
 	if err := st.ReplaceAll([]DeletedRecord{{Path: "fresh.md", DeletionCommit: "y", DeletedAt: time.Now()}}, 0); err != nil {

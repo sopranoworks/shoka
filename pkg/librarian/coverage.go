@@ -5,64 +5,61 @@ import (
 	"strings"
 )
 
-// Lexical coverage, observing-only.
+// Lexical coverage.
 //
-// How many of the documents a search returned were in its LEXICAL (BM25) result set at
-// all. It separates the two sides at search one — zero for in-scope unanswerable
-// questions, full for answerable ones — much earlier than consolidation can speak, and
-// it reaches the two classes consolidation is structurally blind to (no vocabulary
-// overlap; a corpus below the search limit).
+// Which of a QUESTION's terms the corpus holds, and how informative the ones it holds
+// are. It is a per-TERM statistic, because a count over the documents a search returned
+// is a statement about the returned set rather than about the question, and it carries
+// the ranker's own idf for the terms it names.
 //
-// # It now feeds the refusal
+// # NOTHING DECIDES ON IT
 //
-// searchExhaustion reads it. See notfound.go for the run length and why it is two rather
-// than one.
 //
-// # What it is NOT
+// A refusal rule over these terms would read the QUERY THE MODEL ISSUED, and a model
+// decomposes a question into single words, so a one-word query whose word the corpus does
+// not hold makes `Covered == 0` a fact about the query. So nothing decides not-found from
+// a statistic about terms — not df, not idf, not a count of covered terms, not a bar.
+// What stops the loop is served.go's `converged`, and an empty retrieval states itself.
 //
-// It is not evidence that a corpus lacks an answer. Three colloquial rephrasings of an
-// ANSWERABLE question — "shoved aside", "chucked out", "how many tries" — return zero
-// lexical hits while the semantic half returns the answering document. Coverage is a
-// statement about the QUERY: whether the words searched for appear in this corpus. That is
-// why only a RUN of uncovered searches refuses, and why a single uncovered
-// search refuses nothing.
+// # What is left is OBSERVATION
+//
+// `Covered`/`Total` are the log line's (`formatCoverage`) and `CoveredFraction` is the
+// trace's, and no branch anywhere reads either. `Known` is still load-bearing for the
+// reason it always was — a search that could not be measured must not look like a search
+// that found nothing — and it now guards an observation rather than a verdict.
+//
+// # It does not vary with the ORDER, and that stays true
+//
+// Nothing here reads a rank, a score, a limit or a returned document: it is a function of
+// the query's terms and the corpus's df table. A reranker cannot move it, a wider fetch
+// cannot move it, and a different limit cannot move it — which is what
+// coverage_window_test.go pins. It was the property that made this a signal a
+// correctly-working ranking stage could not defeat; it is now the property that makes the
+// observation comparable between two runs.
 
 // SearchCoverage is one search's lexical coverage.
 //
 // Known distinguishes "measured" from "not measurable", and the distinction is the whole
 // safety property. A corpus with no lexical half, or one whose lexical half degraded,
-// must not report zero coverage — zero is byte-identical to the firing condition, so an
-// absent input would look like the strongest possible positive signal.
+// must not report zero coverage — zero is byte-identical to what a rule over this would
+// fire on, so an absent input would look like the strongest possible positive signal. No
+// rule reads this, and Known is kept at full strength anyway: the hazard is about what a
+// reader of the observation may conclude, and a reader is what this has.
 type SearchCoverage struct {
 	Covered int  // query TERMS that occur somewhere in the corpus
 	Total   int  // query terms
 	Known   bool // false ⇒ no measurement was possible; Covered/Total mean nothing
 
-	// Present and Absent name the terms, so a refusal can be reconstructed from the
-	// trace rather than re-derived. Bounded on the way in — a pathological query must
-	// not put an unbounded list in a log line.
+	// Present and Absent name the terms, so a log line can be read against the question
+	// rather than re-derived. Bounded on the way in — a pathological query must not put
+	// an unbounded list in a log line.
 	Present []string
 	Absent  []string
 }
 
-// Uncovered reports that NONE of the query's terms occur anywhere in the corpus.
-//
-// # Why "none", and not "a majority" or "any"
-//
-// Why "none present" is the rule. On the ANSWERABLE side
-// every search has at least one term present, so "none present" never fires there — which
-// is the zero-false-refusal property, and it holds by construction rather than by a
-// margin that a new corpus could eat. "Any absent" fires on almost every real query,
-// answerable or not, because one unusual word is normal. "A majority absent" separates no
-// better than "none" and introduces a threshold with no measured support.
-//
-// It is false when the coverage is not Known, so an unmeasurable search never counts as
-// uncovered.
-func (c SearchCoverage) Uncovered() bool { return c.Known && c.Total > 0 && c.Covered == 0 }
-
 // CoveredFraction is the share of the query's terms the corpus contains. It is what the
-// trace reports so the distribution can be watched on a real corpus, and it is what a
-// future rule would be derived from if "none" ever proves too strict.
+// trace reports so the distribution can be watched on a real corpus. It decides nothing,
+// and neither does anything else here.
 func (c SearchCoverage) CoveredFraction() float64 {
 	if !c.Known || c.Total == 0 {
 		return 0
@@ -77,17 +74,18 @@ func (c SearchCoverage) CoveredFraction() float64 {
 //
 // Optional-by-absence is the point. A field on Hit would be left false by every corpus
 // without a lexical half — fsCorpus, and any embedder-less deployment — so those would
-// report every search uncovered, which is exactly the condition a refusal would key on.
-// A consumer that cannot ask must get nothing, not a positive.
+// report every search uncovered, which is exactly the condition a rule over this would key
+// on. A consumer that cannot ask must get nothing, not a positive.
 //
 // # The per-search-state wart, stated because it is a real constraint
 //
 // This holds state on the CORPUS: the coverage of the search it most recently performed.
 // If a corpus ever becomes shared
 // between concurrent Asks, two in-flight searches would overwrite each other's coverage
-// and each could read the other's. The symptom would not be a crash; it would be a WRONG
-// REFUSAL once something acts on this. Anything that makes the corpus shared must move
-// this to the return path first.
+// and each could read the other's. The symptom would not be a crash; it would be a trace
+// and a log line attributing one question's terms to another's search. Anything that makes
+// the corpus shared must move this to the return path first.
+//
 // # Anything that WRAPS a Corpus must forward this
 //
 // Optional-by-absence protects against a corpus that cannot measure being read as one
@@ -104,20 +102,22 @@ type LexicalCoverage interface {
 // LexicalCoverageWindow reported coverage over the first n results of the last search.
 //
 // It existed because the old statistic counted RETURNED DOCUMENTS, so its answer changed
-// with how many the caller asked for — and since a reranker widens the fetch, the
-// detector's verdict depended on whether one was configured. Per-term coverage is a
-// statement about the query and the corpus, so it has no window at all: the same terms are
-// present or absent whatever the limit and whatever the ordering. The interface is kept so
-// a corpus that still implements it is honoured, and n is now ignored by the production
-// corpus, which is the correct answer rather than a stub.
+// with how many the caller asked for — and the search tool widened its fetch when a
+// reranker was configured, so a verdict over it depended on the deployment. Both halves of
+// that are gone: per-term coverage has no window, and the tool asks retrieval for the
+// caller's limit and nothing else. Per-term coverage is a statement about the query and the
+// corpus, so it has no window at all: the same terms are present or absent whatever the
+// limit and whatever the ordering. The interface is kept so a corpus that still implements
+// it is honoured, and n is now ignored by the production corpus, which is the correct
+// answer rather than a stub.
 type LexicalCoverageWindow interface {
 	CoverageOfLastSearchTop(n int) SearchCoverage
 }
 
 // coverageOfLastSearch reads a corpus's coverage over the fixed window n, preferring the
 // windowed capability and falling back to the whole result when the corpus cannot narrow
-// it. A corpus with neither capability yields the zero value — Known false — which never
-// extends an uncovered run.
+// it. A corpus with neither capability yields the zero value — Known false — which is
+// recorded as "no measurement was possible" and read as nothing.
 func coverageOfLastSearch(c Corpus, n int) SearchCoverage {
 	if w, ok := c.(LexicalCoverageWindow); ok {
 		return w.CoverageOfLastSearchTop(n)
@@ -145,17 +145,4 @@ func formatCoverage(cov []SearchCoverage) string {
 		parts[i] = fmt.Sprintf("%d/%d", c.Covered, c.Total)
 	}
 	return strings.Join(parts, " ")
-}
-
-// countUncovered counts searches that returned results of which NONE were lexically
-// matched. Unmeasurable searches are not counted, for the same reason they do not extend
-// a run: they say nothing.
-func countUncovered(cov []SearchCoverage) int {
-	n := 0
-	for _, c := range cov {
-		if c.Uncovered() {
-			n++
-		}
-	}
-	return n
 }

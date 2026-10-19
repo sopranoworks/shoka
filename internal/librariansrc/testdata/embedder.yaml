@@ -1,0 +1,158 @@
+# The test configuration: the backend a GATE asks.
+#
+# WHAT THIS IS
+#
+# A test names no model; the test configuration names it instead, in a file of the
+# repository's own with its own shape, written for tests and not in the deployment's
+# config format. The deployment's
+# file is the live environment, which a test must not read.
+#
+# WHERE THE VALUES COME FROM
+#
+#   base_url    `http://localhost:11434/v1`, the default embedding base.
+#   embed_model `nomic-embed-text`, the default embedding model. `livecfg.SameTag`
+#               treats an absent tag as `:latest`, so `nomic-embed-text:latest` is the
+#               same value.
+#   provider    `openai` — the model server's OpenAI-compatible surface, which is what `/v1` is.
+#
+# `vector_search_test.go` says that backend is one "this deployment does not run", and
+# `llm/openai.go` says "this environment's ollama + nomic-embed-text". Neither statement
+# is the deployment's file; both are in the tree.
+#
+# THE FORMAT IS NOT THE DEPLOYMENT'S
+#
+# `configs:` is `libbench.LoadConfigs`'s shape (internal/librariansrc/libbench/config.go),
+# which the bench already reads and which `internal/config` and `livecfg` cannot decode:
+# a server handed this file rejects it, because `configs` is not a key of the server's
+# document and its decode is strict. That is the structural half of "test-only". The
+# other half is the reader: `testconfig_test.go` is a _test.go file, so no non-test build
+# — `cmd/shoka` included — can contain the code that names this path.
+#
+# WHAT IS NOT HERE
+#
+# No credential, and no placeholder standing in for one. The provider decides
+# which variable the SDK reads, and the gate's ladder checks that the environment has it.
+#
+# THE CHAT ARM. `model` is the chat model, for the live gates that ask one. It is named
+# here because a gate must not read the deployment's config file.
+#
+#   model  `example-model` is a placeholder: set it to the chat model of whoever runs the
+#          live tests. No environment variable changes what is read
+#          from this file (testconfig_test.go). It is at the SAME endpoint as the embedder, which is why
+#          there is one arm and not two: `base_url` is a single value for both.
+#
+# WHAT IS STILL NOT HERE, AND WHY
+#
+# `max_steps`. Each gate states its own and
+# none of them reads one from a configuration, so there is nothing here for them to read.
+#
+# `request_timeout`. Deliberately absent rather than typed in: the reader resolves an
+# omitted value to `livecfg.DefaultRequestTimeout`, which is the same resolution
+# `internal/config.applyDefaults` performs for the server. A deployment that omits the key
+# gets the ceiling it actually runs with, and so does a gate.
+#
+# The section below is theirs.
+#
+# No credential, still. See above.
+#
+# THE RERANKER'S KEYS ARE HERE, AND rerank_url IS FILLED
+#
+# WHAT THEY ARE. `internal/config/config.go:571-592`, the operator's own documentation of
+# the two keys, quoted rather than paraphrased:
+#
+#   // RerankURL addresses a dedicated cross-encoder rerank endpoint (the
+#   // /v1/rerank shape that llama.cpp, TEI and the hosted rerank APIs share).
+#   //
+#   // It is a THIRD API shape - neither chat nor embeddings - so Shoka's configured
+#   // LLM style cannot reach it and it needs its own address. Absent, which is the
+#   // default, no judge is installed and the search ranking is its fusion's own order.
+#   ...
+#   // A configured endpoint that does not answer degrades to the unreranked order
+#   // rather than failing the query, and the door logs that it degraded.
+#   RerankURL string `yaml:"rerank_url"`
+#   // RerankModel is sent as the model field when set. A single-model rerank server
+#   // needs no model and may reject one, so it is omitted when empty.
+#   RerankModel string `yaml:"rerank_model"`
+#
+# The spelling here is the same, because the reader is `libbench.LoadConfigs` and
+# `libbench.Config` (bench.go:55-56) tags them `rerank_url` and `rerank_model` too.
+#
+# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE.
+# `cmd/shoka/main.go`, at the wiring: "Absent means absent: with no
+# rerank_url configured this returns nil". A nil judge is what a deployment that configures no
+# `rerank_url` ships, and the ranking it ships with is the fusion's own order. A gate reading
+# an empty value measures that arm rather than a broken thing.
+#
+# WHY THE KEYS EXIST HERE AT ALL, THEN.
+#
+# WHAT FILLING THEM CHANGES, BY NAME. Every gate below reads this file through
+# `testConfiguredBackend` (testconfig_test.go) and passes these two fields into its
+# `libbench.Config`:
+#
+#   TestLibrarianGate_ProductionPath      (via gateBenchConfig, librarian_gate_test.go)
+#   TestLibrarianGate_SynthesisCases      (via gateBenchConfig)
+#   TestLibrarianGate_LiveBackend         (librarian_livegate_test.go)
+#   TestLibrarianGate_TemporalSameDay     (via runTemporalGate, librarian_livegate_test.go)
+#   TestTemporalScaleRequiresALift        (via runTemporalGate; a diagnostic, not a gate)
+#
+# Empty, each of those ranks by the fusion alone. Filled, each of them installs the
+# configured ranker as the judge of the ranking itself, and its quality figures become figures
+# about a DIFFERENT ranking - not a better-measured one. A result taken before and a result
+# taken after are not comparable, and neither is wrong.
+#
+#   TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder (rerank_arith_gate_test.go)
+#
+# is the one that cannot run without them: its subject IS the configured judge's
+# verdicts reaching the order, so an empty address leaves it nothing to ask and it fails on
+# that rung, naming this file and this key.
+#
+# ONE ARM, DELIBERATELY. The reader requires exactly one entry: a file that grew a second
+# would otherwise have its first silently chosen. The chat model and the embedder share
+# this arm because they share an endpoint and a provider; two arms would be two
+# declarations of one base URL.
+#
+# THE BACKEND'S VALUES
+#
+# The values below are declared: nothing is probed, discovered, guessed or adjusted, and no
+# endpoint is asked to confirm one.
+#
+#   model         `example-model`, a placeholder (see THE CHAT ARM).
+#   rerank_url    `http://127.0.0.1:11434/v1/rerank`. The reranker is not a separate
+#                 process on its own port; all three surfaces answer on one.
+#   rerank_model  `bge-reranker-v2-m3`.
+#
+# In `configs:` below, the entry's own rerank_* keys name the decision model (`d1-3b` at
+# `/v1/systemone`); the two rerank values above are those of its `cross_encoder:` block.
+#
+# This backend NAMES its rerank model, and a named
+# model is sent. `calibration.yaml`'s reranker role still records the identity as
+# unverifiable-from-configuration; that entry is about what a tuned test could compare and is
+# not disturbed here.
+#
+# `base_url` is UNCHANGED: `127.0.0.1:11434` is the address this value already resolves to.
+#
+# NOTHING here is re-registered or re-calibrated to make a row run.
+configs:
+  - name: local-backend
+    provider: openai
+    base_url: "http://localhost:11434/v1"
+    model: "example-model"
+    embed_model: "nomic-embed-text"
+    # It names its model,
+    # so a model is sent.
+    #
+    # The entry's own rerank_* keys name the ranker the PRODUCT SHIPS: the decision model,
+    # systemone, which every row that ranks reads - ProductionPath, LiveBackend,
+    # TemporalSameDay and the rest. The address and the model are the ones
+    # testdata/decision.yaml names (TestTheShippedRankerIsTheDecisionModelDecisionYamlNames).
+    rerank_provider: "systemone"
+    rerank_url: "http://127.0.0.1:11434/v1/systemone"
+    rerank_model: "d1-3b"
+    # The CROSS-ENCODER rows and the diagnostics that speak /v1/rerank
+    # (TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder, the rerank_* diagnostics) ask
+    # this ranker instead, in the same three keys: their subject IS a /v1/rerank server, so
+    # it is named for a reason and not because it was once the default.
+    cross_encoder:
+      rerank_provider: "crossencoder"
+      rerank_url: "http://127.0.0.1:11434/v1/rerank"
+      rerank_model: "bge-reranker-v2-m3"

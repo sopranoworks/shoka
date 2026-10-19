@@ -1,6 +1,7 @@
 package oauthstore
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -14,6 +15,7 @@ import (
 // domains, or cmd/shoka stops calling it) and an unseeded upgrade has no trusted domains —
 // TrustedDomain is false below — so this fails.
 func TestMigrationNotStranded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMigrationNotStranded")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 

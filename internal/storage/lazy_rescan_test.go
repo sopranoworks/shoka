@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,7 @@ import (
 // reconciled drift out-of-band); the lazy rescan recomputes healthy and the write
 // goes through. The counter increments exactly once (self-extinguishing).
 func TestLazyRescan_StaleCorruptedButClean_WriteProceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLazyRescan_StaleCorruptedButClean_WriteProceeds")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "original", nil)
@@ -58,6 +60,7 @@ func TestLazyRescan_StaleCorruptedButClean_WriteProceeds(t *testing.T) {
 // the lazy rescan re-detects Modified, the state stays corrupted, and the write is
 // (correctly) refused. The clear path is recovery, which then unblocks writes.
 func TestLazyRescan_ContentDivergence_StillRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLazyRescan_ContentDivergence_StillRefused")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "original", nil)
@@ -88,6 +91,7 @@ func TestLazyRescan_ContentDivergence_StillRefused(t *testing.T) {
 // state is still healthy, a write hits case StateHealthy and does NOT re-detect —
 // the counter stays 0 and the state is left untouched.
 func TestLazyRescan_HealthyNeverPays(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLazyRescan_HealthyNeverPays")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "original", nil)
@@ -116,6 +120,7 @@ func TestLazyRescan_HealthyNeverPays(t *testing.T) {
 // corrupted-branch-only). case StateDangerous returns before the corrupted branch,
 // so the counter stays 0.
 func TestLazyRescan_DangerousNotRescanned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLazyRescan_DangerousNotRescanned")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "original", nil)
@@ -136,6 +141,7 @@ func TestLazyRescan_DangerousNotRescanned(t *testing.T) {
 // stale-corrupted-but-clean project must all complete (bounded), proving the
 // rescan introduces no lock-ordering issue with the per-file lock that follows.
 func TestLazyRescan_NoDeadlockUnderConcurrentWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLazyRescan_NoDeadlockUnderConcurrentWrites")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "seed.md", "seed", nil)

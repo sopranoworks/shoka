@@ -5,11 +5,13 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // list_projects results are filtered to the namespaces the principal
 // has at least read on. A super-user sees all.
 func TestFilterProjectsByReadScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFilterProjectsByReadScope")()
 	all := []string{"foo/a", "foo/b", "bar/c", "baz/d"}
 
 	// Super-user (no principal ⇒ scope "") keeps everything.

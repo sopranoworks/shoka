@@ -8,6 +8,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage/catalog"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,6 +25,7 @@ func newCatalogStore(t *testing.T) (*FSGitStorage, *notify.Center) {
 }
 
 func TestCatalog_WriteInsertsEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_WriteInsertsEntry")()
 	s, _ := newCatalogStore(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "directives/a.md", "alpha", nil)
 	require.NoError(t, err)
@@ -38,6 +40,7 @@ func TestCatalog_WriteInsertsEntry(t *testing.T) {
 }
 
 func TestCatalog_DeleteRemovesEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_DeleteRemovesEntry")()
 	s, _ := newCatalogStore(t)
 	ctx := context.Background()
 	_, err := s.Write(ctx, "sess", "ns", "proj", "a.md", "x", nil)
@@ -52,6 +55,7 @@ func TestCatalog_DeleteRemovesEntry(t *testing.T) {
 }
 
 func TestCatalog_ListFilesReadsFromCatalog(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_ListFilesReadsFromCatalog")()
 	s, _ := newCatalogStore(t)
 	ctx := context.Background()
 	for _, p := range []string{"a.md", "b.md", "c.md"} {
@@ -64,6 +68,7 @@ func TestCatalog_ListFilesReadsFromCatalog(t *testing.T) {
 }
 
 func TestCatalog_ListFilesExcludesWorkingTreeNoise(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_ListFilesExcludesWorkingTreeNoise")()
 	s, _ := newCatalogStore(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "real.md", "x", nil)
 	require.NoError(t, err)
@@ -82,6 +87,7 @@ func TestCatalog_ListFilesExcludesWorkingTreeNoise(t *testing.T) {
 }
 
 func TestCatalog_ReadFileAbsentPathIsCleanNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_ReadFileAbsentPathIsCleanNotFound")()
 	s, _ := newCatalogStore(t)
 	before := s.catInvariantViolations.Load()
 
@@ -93,6 +99,7 @@ func TestCatalog_ReadFileAbsentPathIsCleanNotFound(t *testing.T) {
 }
 
 func TestCatalog_ReadFileInvariantViolation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_ReadFileInvariantViolation")()
 	s, nc := newCatalogStore(t)
 	ctx := context.Background()
 	_, err := s.Write(ctx, "sess", "ns", "proj", "a.md", "alpha", nil)
@@ -120,6 +127,7 @@ func TestCatalog_ReadFileInvariantViolation(t *testing.T) {
 }
 
 func TestCatalog_CreateProjectCreatesCatalog(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_CreateProjectCreatesCatalog")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("myns", "myproj"))
 
@@ -142,6 +150,7 @@ func TestCatalog_CreateProjectCreatesCatalog(t *testing.T) {
 }
 
 func TestCatalog_WriteCatalogFailureIsNonFatal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCatalog_WriteCatalogFailureIsNonFatal")()
 	s, _ := newCatalogStore(t)
 	ctx := context.Background()
 

@@ -10,6 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // listToolNames builds the MCP server via setupMCPServer for the given config and
@@ -51,22 +52,29 @@ func listToolNames(t *testing.T, cfg *config.Config) map[string]bool {
 
 // TestAskTheLibrarian_ConditionalRegistration: the tool is ABSENT when the LLM is
 // not configured and PRESENT when it is (the translate_file/OAuth conditional
-// pattern). The on-config uses a local placeholder, so no
-// real key or network is involved — registration builds the client but never
-// calls it.
+// pattern).
+//
+// The on-config points at unroutableBackend rather than at a plausible local
+// endpoint. Registration builds the client, and setupMCPServer also calls
+// DeriveWindow, which ASKS the backend for its context window, so a placeholder
+// aimed at the port a local Ollama listens on would send a request to whatever is
+// running on the machine. Nothing about registration depends on the answer — the
+// derivation falls back and logs — so the address is one nothing can be listening
+// on, and the test runs without the network.
 func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAskTheLibrarian_ConditionalRegistration")()
 	// Off: no llm block.
 	off := &config.Config{}
 	if listToolNames(t, off)["ask_the_librarian"] {
 		t.Error("ask_the_librarian must be ABSENT when the LLM is not configured")
 	}
 
-	// On: a configured (ollama placeholder) LLM.
+	// On: a configured LLM, at an address nothing listens on.
 	on := &config.Config{}
 	on.Librarian = config.LLMConfig{
 		Provider: "anthropic",
-		BaseURL:  "http://localhost:11434",
-		Model:    "Logprob3:1.7b-q4_K_M",
+		BaseURL:  unroutableBackend,
+		Model:    "placeholder-not-a-deployment-model",
 		MaxSteps: 4,
 	}
 	names := listToolNames(t, on)

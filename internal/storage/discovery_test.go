@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -15,6 +16,7 @@ func findChange(changes []FileChange, path string) (FileChange, bool) {
 }
 
 func TestListFilesSince_TimestampIncludesNewWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesSince_TimestampIncludesNewWrites")()
 	s := newTestStorage(t)
 	before := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	if _, err := s.WriteFileVersioned("ns", "proj", "a.md", "hello", ""); err != nil {
@@ -38,6 +40,7 @@ func TestListFilesSince_TimestampIncludesNewWrites(t *testing.T) {
 }
 
 func TestListFilesSince_HashIsExclusive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesSince_HashIsExclusive")()
 	s := newTestStorage(t)
 	// The write API now returns a content etag, not a commit hash; fetch the real
 	// commit hash for a.md from the (drained) history to use as the 'since' bound.
@@ -67,6 +70,7 @@ func TestListFilesSince_HashIsExclusive(t *testing.T) {
 }
 
 func TestListFilesSince_ReportsDeletion(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesSince_ReportsDeletion")()
 	s := newTestStorage(t)
 	before := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
@@ -89,11 +93,12 @@ func TestListFilesSince_ReportsDeletion(t *testing.T) {
 }
 
 func TestSearchFiles_Content(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_Content")()
 	s := newTestStorage(t)
 	s.WriteFileVersioned("ns", "proj", "doc1.md", "hello world foo", "")
 	s.WriteFileVersioned("ns", "proj", "notes.txt", "bar baz", "")
 
-	matches, err := s.SearchFiles("ns", "proj", "world", "content")
+	matches, err := exactSearch(s, "ns", "proj", textQuery(t, "world"), "content")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +111,11 @@ func TestSearchFiles_Content(t *testing.T) {
 }
 
 func TestSearchFiles_FilenameCaseInsensitive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_FilenameCaseInsensitive")()
 	s := newTestStorage(t)
 	s.WriteFileVersioned("ns", "proj", "Notes.md", "anything", "")
 
-	matches, err := s.SearchFiles("ns", "proj", "notes", "filename")
+	matches, err := exactSearch(s, "ns", "proj", textQuery(t, "notes"), "filename")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,9 +125,10 @@ func TestSearchFiles_FilenameCaseInsensitive(t *testing.T) {
 }
 
 func TestSearchFiles_NoMatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_NoMatch")()
 	s := newTestStorage(t)
 	s.WriteFileVersioned("ns", "proj", "a.md", "content", "")
-	matches, err := s.SearchFiles("ns", "proj", "zzzzz", "both")
+	matches, err := exactSearch(s, "ns", "proj", textQuery(t, "zzzzz"), "both")
 	if err != nil {
 		t.Fatal(err)
 	}

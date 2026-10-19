@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 // served, so a discovery-path failure is visible (not a black box).
 
 func TestDiscoveryLog_PRMServed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiscoveryLog_PRMServed")()
 	logger, buf := bufLogger()
 	h := ProtectedResourceMetadataHandler(DiscoveryConfig{ExternalURL: "https://rs.example", Logger: logger})
 	rec := httptest.NewRecorder()
@@ -24,6 +26,7 @@ func TestDiscoveryLog_PRMServed(t *testing.T) {
 }
 
 func TestDiscoveryLog_ASServed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiscoveryLog_ASServed")()
 	logger, buf := bufLogger()
 	h := AuthorizationServerMetadataHandler(DiscoveryConfig{ExternalURL: "https://rs.example", Logger: logger})
 	rec := httptest.NewRecorder()

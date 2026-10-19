@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestParseScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope")()
 	cases := []struct {
 		in   string
 		want Scope
@@ -40,6 +42,7 @@ func TestParseScope(t *testing.T) {
 // TestStartSnapshotSweep_DisabledNoOp — a disabled (or interval<=0) sweep starts
 // no goroutine and produces nothing; the output dir is never created.
 func TestStartSnapshotSweep_DisabledNoOp(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartSnapshotSweep_DisabledNoOp")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 
@@ -56,6 +59,7 @@ func TestStartSnapshotSweep_DisabledNoOp(t *testing.T) {
 // TestRunSnapshotCycle_WritesAndPrunes — one cycle writes an archive per project
 // and prunes old snapshots down to the retention count.
 func TestRunSnapshotCycle_WritesAndPrunes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunSnapshotCycle_WritesAndPrunes")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "p1"))
 	require.NoError(t, s.CreateProject("ns", "p2"))
@@ -82,6 +86,7 @@ func TestRunSnapshotCycle_WritesAndPrunes(t *testing.T) {
 // TestRunSnapshotCycle_PerProjectFailureNonFatal — one project failing does not
 // abort the cycle: the others still produce archives, and the error is returned.
 func TestRunSnapshotCycle_PerProjectFailureNonFatal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunSnapshotCycle_PerProjectFailureNonFatal")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns1", "a"))
 	require.NoError(t, s.CreateProject("ns2", "b"))

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +41,7 @@ func makeProjectStore(t *testing.T, projects ...string) *FSGitStorage {
 // Exactly one wins; the rest get etag conflicts. The catalog and working tree
 // agree on the winner, and the invariant holds.
 func TestConcurrent_SameFileWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_SameFileWrites")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	const writers = 20
@@ -82,6 +84,7 @@ func TestConcurrent_SameFileWrites(t *testing.T) {
 
 // test-2: distinct paths in one project, all concurrent, all succeed.
 func TestConcurrent_DistinctPathsSameProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_DistinctPathsSameProject")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	const n = 20
@@ -107,6 +110,7 @@ func TestConcurrent_DistinctPathsSameProject(t *testing.T) {
 
 // test-3: 4 projects, 5 goroutines each, distinct paths; all consistent.
 func TestConcurrent_CrossProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_CrossProject")()
 	projects := []string{"p1", "p2", "p3", "p4"}
 	s := makeProjectStore(t, projects...)
 	ctx := context.Background()
@@ -137,6 +141,7 @@ func TestConcurrent_CrossProject(t *testing.T) {
 // test-4: write and delete racing on the same path. Both run under the same
 // per-file lock, so the last to complete sets a consistent (file+catalog) state.
 func TestConcurrent_WriteDeleteSamePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_WriteDeleteSamePath")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	const rounds = 50
@@ -163,6 +168,7 @@ func TestConcurrent_WriteDeleteSamePath(t *testing.T) {
 // test-5: writes racing with list_files. Every listing is internally consistent
 // and every listed entry has a working-tree file.
 func TestConcurrent_WriteListRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_WriteListRace")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	const n = 30
@@ -195,6 +201,7 @@ func TestConcurrent_WriteListRace(t *testing.T) {
 // test-6: writes racing with reads. No torn content: every successful read
 // returns one of the values that was actually written.
 func TestConcurrent_WriteReadRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_WriteReadRace")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	valid := map[string]bool{"alpha": true, "bravo": true, "charlie": true}
@@ -228,6 +235,7 @@ func TestConcurrent_WriteReadRace(t *testing.T) {
 // Asserts no deadlock (every goroutine completes), no panic, and a clean
 // invariant at the end. Runs under -race.
 func TestConcurrent_MixedStress(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrent_MixedStress")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	const goroutines = 50

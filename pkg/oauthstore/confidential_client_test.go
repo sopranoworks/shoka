@@ -2,6 +2,7 @@ package oauthstore
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 // RED proof: store the raw secret (e.g. set entry.Secret.Hash = raw) → it appears at rest →
 // this test fails.
 func TestIssueConfidentialClient_HashedNotRaw(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIssueConfidentialClient_HashedNotRaw")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -61,6 +63,7 @@ func TestIssueConfidentialClient_HashedNotRaw(t *testing.T) {
 }
 
 func TestConfidentialClientLookupAndExpiry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConfidentialClientLookupAndExpiry")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -85,6 +88,7 @@ func TestConfidentialClientLookupAndExpiry(t *testing.T) {
 }
 
 func TestRevokeByClientID_Cascade(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRevokeByClientID_Cascade")()
 	s := openTemp(t)
 	now := time.Now()
 	p := Principal{Name: "Op"}

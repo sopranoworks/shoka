@@ -4,10 +4,10 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +29,7 @@ func newToolStorage(t *testing.T) *storage.FSGitStorage {
 // webhooks) are observable. Commits are asynchronous in the redesign.
 func drainTool(t *testing.T, s *storage.FSGitStorage) {
 	t.Helper()
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatalf("WAL did not drain within 10s (pending=%d)", s.WALPending())
 	}
 }
@@ -38,6 +38,7 @@ func drainTool(t *testing.T, s *storage.FSGitStorage) {
 // if_match; the first wins and the second receives a conflict carrying the
 // current etag.
 func TestOptimisticLockingConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOptimisticLockingConflict")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -75,6 +76,7 @@ func TestOptimisticLockingConflict(t *testing.T) {
 }
 
 func TestListFilesSummariesIncludeETag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesSummariesIncludeETag")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)

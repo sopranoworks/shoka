@@ -1,11 +1,13 @@
 package markdown
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
 
 func TestParse_Frontmatter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_Frontmatter")()
 	content := `---
 title: My Doc
 summary: A short summary
@@ -33,6 +35,7 @@ Second paragraph.
 }
 
 func TestParse_MalformedFrontmatter_NoCrash(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_MalformedFrontmatter_NoCrash")()
 	content := `---
 a: b: c
 not valid yaml
@@ -54,6 +57,7 @@ Body text here.
 }
 
 func TestParse_NoFrontmatter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_NoFrontmatter")()
 	content := "# Just A Title\n\nSome content.\n"
 	s := Parse(content)
 	if len(s.Frontmatter) != 0 {
@@ -68,6 +72,7 @@ func TestParse_NoFrontmatter(t *testing.T) {
 }
 
 func TestParse_NoHeading(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_NoHeading")()
 	s := Parse("just some text with no heading\n")
 	if s.Heading != "" {
 		t.Fatalf("expected empty heading, got %q", s.Heading)
@@ -78,6 +83,7 @@ func TestParse_NoHeading(t *testing.T) {
 }
 
 func TestParse_ExcerptCappedForHugeFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_ExcerptCappedForHugeFile")()
 	// A huge single paragraph with no blank lines or headings.
 	huge := strings.Repeat("la ", 5000) // ~15000 chars
 	s := Parse(huge)
@@ -87,6 +93,7 @@ func TestParse_ExcerptCappedForHugeFile(t *testing.T) {
 }
 
 func TestParse_ExcerptCappedWithFrontmatterAndHeading(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_ExcerptCappedWithFrontmatterAndHeading")()
 	huge := "---\ntitle: X\n---\n# H\n\n" + strings.Repeat("word ", 5000)
 	s := Parse(huge)
 	if n := len([]rune(s.Excerpt)); n > MaxExcerptRunes {

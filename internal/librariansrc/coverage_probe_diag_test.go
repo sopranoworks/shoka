@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // Is lexical coverage luck or structure? (2026-08-05)
 //
 // Whether that is luck or structure decides whether a first-search refusal is
@@ -27,6 +37,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 type covWriter struct {
@@ -54,6 +65,7 @@ type covProbe struct {
 }
 
 func TestCoverageProbe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageProbe")()
 	if os.Getenv("SHOKA_COV_PROBE") == "" {
 		t.Skip("SHOKA_COV_PROBE unset — retrieval-only diagnostic, not part of the gate")
 	}
@@ -122,7 +134,7 @@ func TestCoverageProbe(t *testing.T) {
 		require.NoError(t, s.CreateProject(ns, proj))
 		w := &covWriter{s: s, ns: ns, proj: proj}
 		require.NoError(t, kase.Build(context.Background(), w))
-		require.True(t, s.WaitForWAL(120*time.Second))
+		require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk))
 
 		// The vector half, when the embedder is reachable. It decides the design
 		// question: an uncovered query that the SEMANTIC half still answers is
@@ -132,10 +144,10 @@ func TestCoverageProbe(t *testing.T) {
 		vector := false
 		if os.Getenv("SHOKA_COV_VECTOR") != "" {
 			e, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-				BaseURL: denv("SHOKA_COV_BASE", "http://localhost:11434/v1"), Model: "nomic-embed-text"})
+				BaseURL: denv("SHOKA_COV_BASE", diagBase()), Model: diagEmbed()})
 			if eerr == nil {
 				if _, perr := e.Embed(context.Background(), "probe"); perr == nil {
-					s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: "nomic-embed-text"})
+					s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: diagEmbed()})
 					s.StartVectorWorker(context.Background(), 0)
 					deadline := time.Now().Add(5 * time.Minute)
 					for time.Now().Before(deadline) {
@@ -152,7 +164,7 @@ func TestCoverageProbe(t *testing.T) {
 		t.Logf("=== corpus %s (%d documents, vector=%v) ===", prof, w.Count(), vector)
 		t.Logf("  %-24s %-6s %-9s %-9s %-10s %s", "probe", "ret", "bm25hits", "topBM25", "answerdoc", "verdict")
 		for _, p := range set.probes {
-			res, serr := s.SearchFilesHybrid(context.Background(), ns, proj, p.query, "content", 10)
+			res, serr := s.SearchFilesHybrid(context.Background(), ns, proj, p.query, "content", 10, "", "")
 			require.NoError(t, serr)
 			if res.Degraded {
 				t.Logf("    DEGRADED: %s", res.Notice)

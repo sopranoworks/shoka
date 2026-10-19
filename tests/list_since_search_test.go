@@ -6,11 +6,13 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestListFilesSince_FindsWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesSince_FindsWrite")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	before := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
@@ -36,6 +38,7 @@ func TestListFilesSince_FindsWrite(t *testing.T) {
 }
 
 func TestListFilesSince_EmptyProjectIsGraceful(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListFilesSince_EmptyProjectIsGraceful")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	since := tools.ListFilesSinceHandler(s)
@@ -49,6 +52,7 @@ func TestListFilesSince_EmptyProjectIsGraceful(t *testing.T) {
 }
 
 func TestSearchFiles_Content(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_Content")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -64,6 +68,7 @@ func TestSearchFiles_Content(t *testing.T) {
 }
 
 func TestSearchFiles_NoMatchIsGraceful(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_NoMatchIsGraceful")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -78,6 +83,7 @@ func TestSearchFiles_NoMatchIsGraceful(t *testing.T) {
 }
 
 func TestGetHistorySince_HashExclusive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetHistorySince_HashExclusive")()
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)

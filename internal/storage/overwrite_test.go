@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 )
 
@@ -13,6 +14,7 @@ import (
 // a replacement is recoverable. This test pins all four cases, through the exact
 // Write(...,*string) signature the handler calls.
 func TestWriteFile_OverwritesExistingPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFile_OverwritesExistingPath")()
 	s := newTestStorage(t) // git-inits ns/proj
 	ctx := context.Background()
 	const path = "doc.md"

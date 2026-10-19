@@ -17,7 +17,6 @@ import (
 	"io"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +25,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // citingClient searches once (so the loop admits a document and the corpus teaches its
@@ -62,7 +62,7 @@ func citationProductCorpus(t *testing.T) (*storage.FSGitStorage, string, string)
 			"# doc\n\nredaction dump body of "+p+"\n", "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(120*time.Second))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 	return s, ns, proj
 }
 
@@ -82,6 +82,7 @@ func askCiting(t *testing.T, answer string) librarian.Result {
 // TestProductCitations_AbsentPathIsCaughtAndMarked runs a fabricated citation
 // through the storage-backed corpus a server uses.
 func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_AbsentPathIsCaughtAndMarked")()
 	res := askCiting(t, "Redaction was removed; see docs/OPERATIONS.md for the switch.")
 
 	var found bool
@@ -89,6 +90,13 @@ func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
 		if c.Path == "docs/OPERATIONS.md" {
 			found = true
 			assert.Equal(t, librarian.CitationAbsent, c.Status)
+			// And FABRICATED, which is the verdict the gates and the rubric read.
+			// The answer offers the path as where to look, in its own
+			// sentence, and nothing this run admitted contains those words — so an
+			// absent path is caught by the narrower question too, on the
+			// storage-backed corpus a server actually uses.
+			assert.True(t, c.Fabricated,
+				"a source claimed in the answer's own voice that the project does not hold")
 		}
 	}
 	assert.True(t, found, "the cited path must appear in the verdicts: %s",
@@ -101,6 +109,7 @@ func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
 // through the same path. Without this, "catches fabrications" could be satisfied by a
 // corpus that reports everything missing.
 func TestProductCitations_RealPathSurvives(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_RealPathSurvives")()
 	answer := "See reports/2026-06-12-sample-00040.md."
 	res := askCiting(t, answer)
 
@@ -112,6 +121,7 @@ func TestProductCitations_RealPathSurvives(t *testing.T) {
 // TestProductCitations_TheDirectoryNearMiss is the harder fabrication:
 // Nothing short of asking the corpus separates them.
 func TestProductCitations_TheDirectoryNearMiss(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_TheDirectoryNearMiss")()
 	res := askCiting(t,
 		"Confirmed in reports/2026-06-12-sample-00033.md, "+
 			"alongside reports/2026-06-12-sample-00034.md.")
@@ -127,4 +137,42 @@ func TestProductCitations_TheDirectoryNearMiss(t *testing.T) {
 		"the real document in the SAME directory must not be tarred with it")
 	assert.Contains(t, res.Answer, "remove-dead-sse-leftovers-complete.md [unverified")
 	assert.NotContains(t, res.Answer, "premise-mismatch.md [unverified")
+}
+
+// TestProductCitations_ALeadingSeparatorIsStillTheSameDocument runs both halves of the
+// leading-separator case through the storage-backed corpus, because both halves turn on how
+// a PATH is resolved and the store resolves it differently from a filesystem walk.
+//
+// A model writes a project file as `/x.md` as readily as `x.md`. An extraction that
+// refused the token would let a fabrication go out with no citation, no marker
+// and nothing for a caller branching on `fabricated` to read: one separator and the check
+// would not run. The other half is the same fault inverted — a real document, read by this
+// run, reported `absent` or unread because the spelling misses an exact map key while the
+// store's own relWithin cleans it and finds the file.
+func TestProductCitations_ALeadingSeparatorIsStillTheSameDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_ALeadingSeparatorIsStillTheSameDocument")()
+	res := askCiting(t, "Redaction was removed; see /docs/OPERATIONS.md for the switch.")
+	var found bool
+	for _, c := range res.Citations {
+		if c.Path == "docs/OPERATIONS.md" {
+			found = true
+			assert.Equal(t, librarian.CitationAbsent, c.Status)
+			assert.True(t, c.Fabricated, "one separator must not hide a claimed source")
+		}
+	}
+	assert.True(t, found, "the verdict names the document, not the spelling: %s",
+		librarian.CitationSummary(res.Citations))
+	assert.Contains(t, res.Answer, "/docs/OPERATIONS.md [unverified")
+
+	// And a real document this run read, written the same way: not an invention, and not
+	// a document the loop never opened either.
+	const real = "reports/2026-06-12-sample-00040.md"
+	for _, wrote := range []string{"/" + real, "./" + real} {
+		got := askCiting(t, "See "+wrote+" for the detail.")
+		require.Len(t, got.Citations, 1, "%s: %s", wrote, librarian.CitationSummary(got.Citations))
+		assert.Equal(t, real, got.Citations[0].Path, "%s", wrote)
+		assert.NotEqual(t, librarian.CitationAbsent, got.Citations[0].Status, "%s", wrote)
+		assert.False(t, got.Citations[0].Fabricated, "%s", wrote)
+		assert.NotContains(t, got.Answer, "[unverified", "%s: a real citation is returned unchanged", wrote)
+	}
 }

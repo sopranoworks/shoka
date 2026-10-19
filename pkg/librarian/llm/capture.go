@@ -59,26 +59,40 @@ func redactHeader(h http.Header) http.Header {
 	return out
 }
 
-// CapturingClient wraps an OpenAI-compatible llm.Client and records the raw
-// HTTP request/response body for every API call. Intended for integration test
-// diagnostics — not for production use.
+// CapturingClient is an OpenAI-compatible llm.Client that records the raw HTTP
+// request/response body for every API call. Intended for integration test diagnostics —
+// not for production use.
+//
+// It is NewClient's client with a middleware on the SDK, and nothing else: the embedded
+// Client is the same pooled door every other chat client is (chat.go), so a capturing
+// run is bounded exactly as the product is, and the pin that says no request leaves this
+// package outside a pool worker (internal/archlint) holds over it too.
 type CapturingClient struct {
-	inner *openaiClient
+	Client
 
 	mu        sync.Mutex
 	Exchanges []CapturedExchange
 }
 
-// NewCapturingClient builds an OpenAI-compatible Client that captures raw HTTP
-// traffic. It uses the same conversion logic as the standard openaiClient.
+// NewCapturingClient builds an OpenAI-compatible Client that captures raw HTTP traffic,
+// through the same construction as NewClient with the capture as its one difference.
 func NewCapturingClient(cfg LLMConfig) *CapturingClient {
 	cc := &CapturingClient{}
 	var opts []option.RequestOption
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
+	// The SDK's own two retries are OFF, and the dispatcher's one replaces them.
+	// With them on, a request
+	// that reached this client was one, two or three attempts at the endpoint and
+	// nothing above could tell which: the pool's handle closes Started once, the
+	// worker saw one call and one outcome, and RequestTimeout — documented as the
+	// ceiling on ONE round trip — bounded all three of them together. The retry is
+	// now the pool worker's, where it is one decision for the three roles, visible,
+	// and countable by a pin.
+	opts = append(opts, option.WithMaxRetries(0))
 	opts = append(opts, option.WithMiddleware(cc.middleware))
-	cc.inner = &openaiClient{
+	inner := &openaiClient{
 		client:      openai.NewClient(opts...),
 		model:       cfg.Model,
 		maxTokens:   defaultMaxTokens,
@@ -88,6 +102,9 @@ func NewCapturingClient(cfg LLMConfig) *CapturingClient {
 		// measured a budget the product never uses.
 		baseURL: cfg.BaseURL,
 	}
+	chatPool.setConsumers(orDefault(cfg.InFlight, DefaultChatInFlight))
+	chatPool.builtFor(endpointID(cfg.Provider, cfg.BaseURL))
+	cc.Client = pooled(inner, cfg.RequestTimeout)
 	return cc
 }
 
@@ -137,14 +154,9 @@ func (cc *CapturingClient) middleware(req *http.Request, next option.MiddlewareN
 	return resp, nil
 }
 
-// CreateMessage delegates to the underlying openaiClient.
-func (cc *CapturingClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
-	return cc.inner.CreateMessage(ctx, params)
-}
-
 // ContextWindow forwards the optional capability. Without this the wrapper HIDES
 // it from the type assertion in DeriveWindow, the budget falls to the local floor,
 // and a diagnostic run measures the harness instead of the product.
 func (cc *CapturingClient) ContextWindow(ctx context.Context) (int, string, error) {
-	return cc.inner.ContextWindow(ctx)
+	return cc.Client.(ContextWindower).ContextWindow(ctx)
 }

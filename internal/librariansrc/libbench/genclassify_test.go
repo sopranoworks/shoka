@@ -12,11 +12,13 @@ package libbench
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestClassify_SeparatesTheThreeFailures(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassify_SeparatesTheThreeFailures")()
 	rep := &GenRunReport{
 		Manifest: []GenQuestion{
 			{ID: "q000", Answerable: true, AnswerPath: "notes/a.md", MustContain: []string{"siala-8978"}},
@@ -69,6 +71,7 @@ func TestClassify_SeparatesTheThreeFailures(t *testing.T) {
 // An excluded row is neither right nor wrong and must not be counted as a failure of any
 // mechanism — the ask errored before there was an answer to judge.
 func TestClassify_ExcludedIsItsOwnClass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassify_ExcludedIsItsOwnClass")()
 	rep := &GenRunReport{
 		Manifest: []GenQuestion{{ID: "q000", Answerable: true, AnswerPath: "notes/a.md",
 			MustContain: []string{"siala-8978"}}},
@@ -88,6 +91,7 @@ func TestClassify_ExcludedIsItsOwnClass(t *testing.T) {
 // that must stay rejected, because a comparison that accepts a missing value would classify
 // every synthesis failure as a rubric failure and send the work nowhere.
 func TestClassify_ValueStatedForgivesTranscriptionAndNothingElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassify_ValueStatedForgivesTranscriptionAndNothingElse")()
 	const value = "siala-8978"
 
 	for name, answer := range map[string]string{
@@ -127,6 +131,7 @@ func TestClassify_ValueStatedForgivesTranscriptionAndNothingElse(t *testing.T) {
 // wrong would report delivered documents as never retrieved and send the whole fix to the
 // wrong mechanism.
 func TestClassify_PathReadMatchesOnPathAndBasename(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassify_PathReadMatchesOnPathAndBasename")()
 	assert.True(t, pathRead([]string{"notes/2026-03-04-a-b.md"}, "notes/2026-03-04-a-b.md"))
 	assert.True(t, pathRead([]string{"./notes/2026-03-04-a-b.md"}, "notes/2026-03-04-a-b.md"))
 	assert.False(t, pathRead([]string{"notes/2026-03-04-a-c.md"}, "notes/2026-03-04-a-b.md"))

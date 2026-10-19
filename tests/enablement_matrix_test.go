@@ -1,5 +1,21 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. Such a round trip takes tens of
+// milliseconds at most, and every budget here is three to four orders of magnitude above
+// that, so it cannot be reached by a slow server, only by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 // Live proof of the four enablement cells, against the REAL Shoka binary. The librarian and the
 // classifier are INDEPENDENT capabilities, so all four combinations must start
 // correctly and expose exactly the right surface — including the cell that was
@@ -22,6 +38,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // stubBackend answers both /v1/chat/completions and /v1/embeddings well enough for
@@ -63,7 +80,7 @@ func writeMatrixConfig(t *testing.T, baseDir string, httpPort, mcpPort int, back
 	}
 	classifier := ""
 	if classifierOn {
-		classifier = "  classifier:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
+		classifier = "  embedding:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
 	}
 	cfg := fmt.Sprintf(`server:
   http:
@@ -109,7 +126,11 @@ func mcpConnect(t *testing.T, url string) (*mcp.ClientSession, context.Context, 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	client := mcp.NewClient(&mcp.Implementation{Name: "matrix-test", Version: "0.0.1"}, nil)
-	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url}, nil)
+	// Every MCP round trip this cell makes is recorded: request written -> first byte ->
+	// last byte. The span carries the method and the path and never the host, so nothing
+	// an endpoint is addressed by reaches the record.
+	httpc := &http.Client{Transport: testspan.Transport(t, "mcp", nil)}
+	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: httpc}, nil)
 	if err != nil {
 		cancel()
 		t.Fatalf("connect: %v", err)
@@ -177,57 +198,65 @@ func TestEnablementMatrix_AllFourCells(t *testing.T) {
 	t.Run("librarian on + classifier on", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, true, true)
 		defer cleanup()
-		sess, ctx, done := mcpConnect(t, url)
-		defer done()
-		if !toolNames(t, ctx, sess)["ask_the_librarian"] {
-			t.Fatal("ask_the_librarian must be registered when the librarian is enabled")
-		}
-		if n := hybridNotice(t, ctx, sess); strings.Contains(n, "not configured") {
-			t.Fatalf("semantic search must be ACTIVE when the classifier is enabled; notice=%q", n)
-		}
+		testspan.Measure(t, testspan.Assert, "the cell registers ask_the_librarian and semantic search is active", func() {
+			sess, ctx, done := mcpConnect(t, url)
+			defer done()
+			if !toolNames(t, ctx, sess)["ask_the_librarian"] {
+				t.Fatal("ask_the_librarian must be registered when the librarian is enabled")
+			}
+			if n := hybridNotice(t, ctx, sess); strings.Contains(n, "not configured") {
+				t.Fatalf("semantic search must be ACTIVE when the classifier is enabled; notice=%q", n)
+			}
+		})
 	})
 
 	t.Run("librarian on + classifier off", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, true, false)
 		defer cleanup()
-		sess, ctx, done := mcpConnect(t, url)
-		defer done()
-		if !toolNames(t, ctx, sess)["ask_the_librarian"] {
-			t.Fatal("ask_the_librarian must be registered")
-		}
-		if n := hybridNotice(t, ctx, sess); !strings.Contains(n, "not configured") {
-			t.Fatalf("hybrid must report semantic search unconfigured when the classifier is off; notice=%q", n)
-		}
+		testspan.Measure(t, testspan.Assert, "the cell registers ask_the_librarian and reports semantic search unconfigured", func() {
+			sess, ctx, done := mcpConnect(t, url)
+			defer done()
+			if !toolNames(t, ctx, sess)["ask_the_librarian"] {
+				t.Fatal("ask_the_librarian must be registered")
+			}
+			if n := hybridNotice(t, ctx, sess); !strings.Contains(n, "not configured") {
+				t.Fatalf("hybrid must report semantic search unconfigured when the classifier is off; notice=%q", n)
+			}
+		})
 	})
 
 	// THE NEWLY-POSSIBLE CELL: semantic search with no chat tool.
 	t.Run("librarian off + classifier on", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, false, true)
 		defer cleanup()
-		sess, ctx, done := mcpConnect(t, url)
-		defer done()
-		names := toolNames(t, ctx, sess)
-		if names["ask_the_librarian"] {
-			t.Fatal("ask_the_librarian must NOT be registered when the librarian is disabled")
-		}
-		if !names["search_files"] {
-			t.Fatal("search_files must still be available")
-		}
-		if n := hybridNotice(t, ctx, sess); strings.Contains(n, "not configured") {
-			t.Fatalf("semantic search must work WITHOUT the librarian — the cell this change enables; notice=%q", n)
-		}
+		testspan.Measure(t, testspan.Assert, "the cell omits ask_the_librarian and semantic search is active", func() {
+			sess, ctx, done := mcpConnect(t, url)
+			defer done()
+			names := toolNames(t, ctx, sess)
+			if names["ask_the_librarian"] {
+				t.Fatal("ask_the_librarian must NOT be registered when the librarian is disabled")
+			}
+			if !names["search_files"] {
+				t.Fatal("search_files must still be available")
+			}
+			if n := hybridNotice(t, ctx, sess); strings.Contains(n, "not configured") {
+				t.Fatalf("semantic search must work WITHOUT the librarian — the cell this change enables; notice=%q", n)
+			}
+		})
 	})
 
 	t.Run("librarian off + classifier off", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, false, false)
 		defer cleanup()
-		sess, ctx, done := mcpConnect(t, url)
-		defer done()
-		if toolNames(t, ctx, sess)["ask_the_librarian"] {
-			t.Fatal("ask_the_librarian must not be registered")
-		}
-		if n := hybridNotice(t, ctx, sess); !strings.Contains(n, "not configured") {
-			t.Fatalf("hybrid must report semantic search unconfigured when neither is on; notice=%q", n)
-		}
+		testspan.Measure(t, testspan.Assert, "the cell omits ask_the_librarian and reports semantic search unconfigured", func() {
+			sess, ctx, done := mcpConnect(t, url)
+			defer done()
+			if toolNames(t, ctx, sess)["ask_the_librarian"] {
+				t.Fatal("ask_the_librarian must not be registered")
+			}
+			if n := hybridNotice(t, ctx, sess); !strings.Contains(n, "not configured") {
+				t.Fatalf("hybrid must report semantic search unconfigured when neither is on; notice=%q", n)
+			}
+		})
 	})
 }

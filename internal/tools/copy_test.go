@@ -4,11 +4,11 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authz"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newCopyStorage(t *testing.T) *storage.FSGitStorage {
@@ -28,6 +28,7 @@ func newCopyStorage(t *testing.T) *storage.FSGitStorage {
 
 // 1. Copy file across projects — success
 func TestCopyFileHandler_AcrossProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_AcrossProjects")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("src-ns", "src-proj"); err != nil {
 		t.Fatal(err)
@@ -38,7 +39,7 @@ func TestCopyFileHandler_AcrossProjects(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "src-ns", "src-proj", "doc.md", "# Hello\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 	res, out, err := h(context.Background(), nil, CopyFileInput{
@@ -65,6 +66,7 @@ func TestCopyFileHandler_AcrossProjects(t *testing.T) {
 
 // 2. Copy file within same project — success
 func TestCopyFileHandler_WithinSameProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_WithinSameProject")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatal(err)
@@ -72,7 +74,7 @@ func TestCopyFileHandler_WithinSameProject(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "original.md", "content here\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 	res, out, err := h(context.Background(), nil, CopyFileInput{
@@ -96,6 +98,7 @@ func TestCopyFileHandler_WithinSameProject(t *testing.T) {
 
 // 3. Copy with rename (different destination path) — success
 func TestCopyFileHandler_WithRename(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_WithRename")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "src"); err != nil {
 		t.Fatal(err)
@@ -106,7 +109,7 @@ func TestCopyFileHandler_WithRename(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "src", "notes.md", "some notes\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 	res, out, err := h(context.Background(), nil, CopyFileInput{
@@ -139,6 +142,7 @@ func TestCopyFileHandler_WithRename(t *testing.T) {
 
 // 4. Copy to subdirectory (path includes dir) — success
 func TestCopyFileHandler_ToSubdirectory(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_ToSubdirectory")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "src"); err != nil {
 		t.Fatal(err)
@@ -149,7 +153,7 @@ func TestCopyFileHandler_ToSubdirectory(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "src", "file.md", "subdirectory test\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 	res, out, err := h(context.Background(), nil, CopyFileInput{
@@ -181,6 +185,7 @@ func TestCopyFileHandler_ToSubdirectory(t *testing.T) {
 
 // 5. Destination file exists — error, no overwrite
 func TestCopyFileHandler_DestinationExists(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_DestinationExists")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "src"); err != nil {
 		t.Fatal(err)
@@ -194,7 +199,7 @@ func TestCopyFileHandler_DestinationExists(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "dst", "a.md", "already here\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 	res, _, err := h(context.Background(), nil, CopyFileInput{
@@ -224,6 +229,7 @@ func TestCopyFileHandler_DestinationExists(t *testing.T) {
 
 // 6. Source file not found — error
 func TestCopyFileHandler_SourceNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_SourceNotFound")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "src"); err != nil {
 		t.Fatal(err)
@@ -251,6 +257,7 @@ func TestCopyFileHandler_SourceNotFound(t *testing.T) {
 
 // 7. Insufficient source permission (no read) — error
 func TestCopyFileHandler_InsufficientSourcePermission(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_InsufficientSourcePermission")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("secret", "proj"); err != nil {
 		t.Fatal(err)
@@ -261,7 +268,7 @@ func TestCopyFileHandler_InsufficientSourcePermission(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "secret", "proj", "data.md", "secret data\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	// Scope grants rw to public/proj but nothing on secret/proj.
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
@@ -289,6 +296,7 @@ func TestCopyFileHandler_InsufficientSourcePermission(t *testing.T) {
 // Note: destination write permission is enforced by AuthzMiddleware (not the handler).
 // This test verifies the middleware behavior by testing it directly.
 func TestCopyFileHandler_InsufficientDestinationPermission(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_InsufficientDestinationPermission")()
 	// The AuthzMiddleware checks namespace/project_name from the call arguments against
 	// toolLevels["copy_file"] which we register at LevelWrite. A principal with only
 	// read on the destination would be blocked by the middleware. We verify toolLevel
@@ -302,6 +310,7 @@ func TestCopyFileHandler_InsufficientDestinationPermission(t *testing.T) {
 // Concurrency: racing a write_file and copy_file to the same destination must not
 // result in silent overwrite — one succeeds and one fails.
 func TestCopyFileHandler_ConcurrentDestinationRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_ConcurrentDestinationRace")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "src"); err != nil {
 		t.Fatal(err)
@@ -312,7 +321,7 @@ func TestCopyFileHandler_ConcurrentDestinationRace(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "src", "race.md", "source content\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 
@@ -323,7 +332,7 @@ func TestCopyFileHandler_ConcurrentDestinationRace(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "dst", "race.md", "concurrent writer\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	// The handler should detect the conflict and refuse the copy.
 	res, _, err := h(context.Background(), nil, CopyFileInput{
@@ -353,6 +362,7 @@ func TestCopyFileHandler_ConcurrentDestinationRace(t *testing.T) {
 
 // 9. Copy preserves content exactly (byte-identical)
 func TestCopyFileHandler_PreservesContentExactly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCopyFileHandler_PreservesContentExactly")()
 	s := newCopyStorage(t)
 	if err := s.CreateProject("ns", "src"); err != nil {
 		t.Fatal(err)
@@ -365,7 +375,7 @@ func TestCopyFileHandler_PreservesContentExactly(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "src", "rich.md", original, nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := CopyFileHandler(s)
 	res, _, err := h(context.Background(), nil, CopyFileInput{

@@ -11,10 +11,12 @@ import (
 	"github.com/sopranoworks/shoka/internal/drafts"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
 func TestManager_ServeHTTP(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestManager_ServeHTTP")()
 	tmpDir, err := os.MkdirTemp("", "shoka-ui-test-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)

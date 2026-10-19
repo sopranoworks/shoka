@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // What the verification re-read and the serialisation gate COST, measured, not computed.
 //
 // Two claims hold arithmetically and are timed here:
@@ -42,7 +52,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // costCandidates and costChars mirror the shipped reranker's candidate count and passage
@@ -126,6 +137,7 @@ func (c costStats) String() string {
 }
 
 func TestRerankCost(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankCost")()
 	if os.Getenv("SHOKA_RERANK_COST") == "" {
 		t.Skip("SHOKA_RERANK_COST unset — endpoint measurement, not part of the gate")
 	}
@@ -137,9 +149,9 @@ func TestRerankCost(t *testing.T) {
 	defer cancel()
 
 	passages := costPassages(costCandidates)
-	ce := librarian.NewHTTPCrossEncoder(url, "")
+	ce := crossEncoderService(t, url, "")
 	require.NotNil(t, ce)
-	plain := &http.Client{Timeout: 5 * time.Minute}
+	plain := &http.Client{Timeout: 5 * time.Minute, Transport: testspan.Transport(t, "plain", nil)}
 
 	// One pair on its own, so the per-request figure the arithmetic uses is measured here
 	// too rather than carried over from elsewhere.
@@ -164,7 +176,7 @@ func TestRerankCost(t *testing.T) {
 		start = time.Now()
 		_, err := ce.Rerank(ctx, costQuery, passages)
 		elapsed := time.Since(start)
-		if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+		if errors.Is(err, llm.ErrJudgeNotReproducible) {
 			// A refusal still paid for all 31 requests, so it is a valid cost sample and
 			// an invalidating condition for nothing but the score.
 			refused++
@@ -198,7 +210,7 @@ func TestRerankCost(t *testing.T) {
 			start := time.Now()
 			_, err := ce.Rerank(ctx, costQuery, passages)
 			each[i] = time.Since(start)
-			if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+			if errors.Is(err, llm.ErrJudgeNotReproducible) {
 				mu.Lock()
 				concRefused++
 				mu.Unlock()

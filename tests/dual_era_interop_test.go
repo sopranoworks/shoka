@@ -1,5 +1,21 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. Such a round trip takes tens of
+// milliseconds at most, and every budget here is three to four orders of magnitude above
+// that, so it cannot be reached by a slow server, only by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 // Era characterisation for the go-sdk v1.7.0 upgrade.
 //
 // These tests establish, on the wire, whether ONE running Shoka binary serves both a
@@ -32,6 +48,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 const modernProtocolVersion = "2026-07-28"
@@ -88,7 +105,7 @@ func recordingProxy(t *testing.T, target string, tr *transcript) *httptest.Serve
 				out.Header.Add(k, v)
 			}
 		}
-		resp, err := http.DefaultClient.Do(out)
+		resp, err := testspan.Client(t, "sse").Do(out)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -136,7 +153,7 @@ func post(t *testing.T, url string, body map[string]any, headers map[string]stri
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: testspan.Transport(t, "rpc", nil)}
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("do: %v", err)
@@ -201,6 +218,7 @@ func startDualEraServer(t *testing.T) (mcpURL string, cleanup func()) {
 // 2026-07-28 protocol on Stateless=true — which Shoka does not enable. Legacy
 // works; modern is refused, with the reason.
 func TestEra_StatefulServerIsLegacyOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEra_StatefulServerIsLegacyOnly")()
 	realURL, cleanup := startDualEraServer(t)
 	defer cleanup()
 
@@ -286,6 +304,7 @@ func TestEra_StatefulServerIsLegacyOnly(t *testing.T) {
 // negotiates DOWN to a legacy version and performs the handshake, rather than
 // being misled into sending modern requests that would be refused.
 func TestEra_DiscoverAdvertisesLegacyOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEra_DiscoverAdvertisesLegacyOnly")()
 	realURL, cleanup := startDualEraServer(t)
 	defer cleanup()
 
@@ -333,6 +352,7 @@ func TestEra_DiscoverAdvertisesLegacyOnly(t *testing.T) {
 // refuses. This characterises the SDK; it changes nothing in Shoka (the shipped
 // server keeps Stateless=false so SessionTimeout reaping stays effective).
 func TestEra_StatelessHandlerServesModern(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEra_StatelessHandlerServesModern")()
 	server := mcp.NewServer(&mcp.Implementation{Name: "era-probe", Version: "0.0.1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: "echo"},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, struct{}, error) {
@@ -380,6 +400,7 @@ func TestEra_StatelessHandlerServesModern(t *testing.T) {
 // 400 that still names the supported versions. Asserted as observed, not as
 // wished.
 func TestEra_UnsupportedVersionRejection(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEra_UnsupportedVersionRejection")()
 	realURL, cleanup := startDualEraServer(t)
 	defer cleanup()
 
@@ -404,6 +425,7 @@ func TestEra_UnsupportedVersionRejection(t *testing.T) {
 // drives the real server end to end after the upgrade, and records which era it
 // negotiated.
 func TestEra_SDKClientStillWorks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEra_SDKClientStillWorks")()
 	realURL, cleanup := startDualEraServer(t)
 	defer cleanup()
 

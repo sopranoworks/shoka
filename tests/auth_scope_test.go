@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,6 +15,7 @@ import (
 // the MCP endpoint (wrapped by the header-only Middleware) a query token must NOT
 // authenticate; only Authorization: Bearer is accepted.
 func TestAuth_MCP_RejectsQueryToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuth_MCP_RejectsQueryToken")()
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})
 	h := a.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -31,7 +33,7 @@ func TestAuth_MCP_RejectsQueryToken(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/mcp", nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer secret")
-	resp2, err := http.DefaultClient.Do(req)
+	resp2, err := testspan.Client(t, "http").Do(req)
 	require.NoError(t, err)
 	resp2.Body.Close()
 	assert.Equal(t, http.StatusOK, resp2.StatusCode, "Bearer header must authenticate on the MCP endpoint")

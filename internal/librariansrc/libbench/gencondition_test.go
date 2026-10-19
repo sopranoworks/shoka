@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,6 +25,7 @@ import (
 // One corpus contains every condition, in the counts the spec's balanced
 // assignment fixes.
 func TestGen_OneCorpusCarriesEveryCondition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_OneCorpusCarriesEveryCondition")()
 	spec := DefaultSpec()
 	// A fixed seed, for one assertion only: the MINIMUM count over the 24 layout
 	// combinations. Every other count here is exact by construction and seed-independent —
@@ -120,6 +122,7 @@ func TestGen_OneCorpusCarriesEveryCondition(t *testing.T) {
 // The counts are a property of the SPEC, not of the seed. Before assignment was balanced they
 // were binomial, and this test would have failed on the first seed that left a bucket short.
 func TestGen_ConditionCountsDoNotDependOnTheSeed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_ConditionCountsDoNotDependOnTheSeed")()
 	spec := DefaultSpec()
 	spec.Documents = 240
 	spec.Questions = 16
@@ -155,6 +158,7 @@ func TestGen_ConditionCountsDoNotDependOnTheSeed(t *testing.T) {
 // by the observable the level controls: how much of a document's vocabulary is the corpus's
 // shared pool.
 func TestGen_RecordedOverlapMatchesTheText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_RecordedOverlapMatchesTheText")()
 	spec := DefaultSpec()
 	spec.Documents = 500
 	spec.Questions = 8

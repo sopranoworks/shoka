@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io/fs"
 	"testing"
 )
@@ -12,6 +13,7 @@ import (
 // pipeline failure (vite build not run, dist/ cleared but not rebuilt, root-owned
 // files blocking emptyOutDir) before the binary ships.
 func TestDistBundleHasIndexHTML(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDistBundleHasIndexHTML")()
 	data, err := fs.ReadFile(DistFS, "dist/index.html")
 	if err != nil {
 		t.Fatal("embedded dist is missing index.html — run `npm run build` in web/ before building the Go binary")
@@ -31,6 +33,7 @@ func TestDistBundleHasIndexHTML(t *testing.T) {
 // it at the shipped-artifact level, independent of the source-level
 // Vitest component tests.
 func TestDistBundleHasNoStrayKanji(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDistBundleHasNoStrayKanji")()
 	needle := []byte(string(rune(0x8549))) // 蕉, UTF-8 E8 95 89
 
 	checked := 0
@@ -69,6 +72,7 @@ func TestDistBundleHasNoStrayKanji(t *testing.T) {
 // (not the bare word "repository"), so legitimate "project"/"namespace" copy never
 // false-positives.
 func TestDistBundleHasNoRepositoryWording(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDistBundleHasNoRepositoryWording")()
 	needles := [][]byte{
 		[]byte("Repositories"),         // the list heading
 		[]byte("Choose a repository"),  // the sidebar empty-state prompt

@@ -12,6 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/drafts"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -22,6 +23,7 @@ import (
 // committer (and NO changed-file list field); GET_FILE_AT returns a version's
 // content; GET_DIFF returns the structured FileDiff.
 func TestManager_HistoryReads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestManager_HistoryReads")()
 	tmpDir, err := os.MkdirTemp("", "shoka-ui-history-*")
 	if err != nil {
 		t.Fatalf("temp dir: %v", err)
@@ -40,13 +42,13 @@ func TestManager_HistoryReads(t *testing.T) {
 	if err := s.WriteFile("ns", "proj", "doc.md", "line1\nline2\n"); err != nil {
 		t.Fatalf("write v1: %v", err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain after v1")
 	}
 	if err := s.WriteFile("ns", "proj", "doc.md", "line1\nCHANGED\n"); err != nil {
 		t.Fatalf("write v2: %v", err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain after v2")
 	}
 

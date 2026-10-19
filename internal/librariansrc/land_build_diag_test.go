@@ -26,7 +26,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"context"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"time"
 )
 
 // landGeneratorCommit reads the commit the generator is being built from, so the land records
@@ -35,9 +38,20 @@ import (
 // A DIRTY tree is recorded as such rather than silently reported as the commit: a land built
 // from uncommitted changes is not reproducible from that commit, and a manifest claiming
 // otherwise would be the same class of error as a fingerprint that was never measured.
+// hostGitDeadline bounds a host `git` invocation. DERIVED: the heaviest of them in this
+// repository — `git grep` over every tracked and untracked .go/.sh/.yaml/.yml/.json file —
+// takes well under a second, and a scratch add-and-commit takes less still.
+// The value is the thirty-second floor cmd/shoka-test's own deadlineFor puts under
+// every derived deadline: below it a loaded machine becomes a failure rather than
+// a delay. It bounds a git that has WEDGED — on a lock, on a credential prompt — and nothing
+// else.
+const hostGitDeadline = 30 * time.Second
+
 func landGeneratorCommit(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), hostGitDeadline)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -48,12 +62,12 @@ func landGeneratorCommit(t *testing.T) string {
 	// a clean commit over modified and untracked generator files.
 	// A manifest that claims a commit it was not built from is the same class of error as a
 	// fingerprint that was never measured.
-	root, rerr := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	root, rerr := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel").Output()
 	if rerr != nil {
 		return commit + "-unknown-worktree"
 	}
 	libbenchDir := filepath.Join(strings.TrimSpace(string(root)), "internal", "librariansrc", "libbench")
-	status, serr := exec.Command("git", "status", "--porcelain", "--", libbenchDir).Output()
+	status, serr := exec.CommandContext(ctx, "git", "status", "--porcelain", "--", libbenchDir).Output()
 	if serr != nil {
 		return commit + "-unknown-worktree"
 	}
@@ -82,6 +96,7 @@ func landSpecFor(t *testing.T, kind string, seed uint64) libbench.Spec {
 }
 
 func TestBuildLand(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBuildLand")()
 	if os.Getenv("SHOKA_LAND_BUILD") == "" {
 		t.Skip("SHOKA_LAND_BUILD unset — land builder, not part of the gate")
 	}

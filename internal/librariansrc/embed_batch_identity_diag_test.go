@@ -30,6 +30,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,11 +41,12 @@ import (
 // arms then talk to the same model on the same machine at the same time.
 type singleOnly struct{ inner llm.Embedder }
 
-func (s singleOnly) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (s singleOnly) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	return s.inner.Embed(ctx, text)
 }
 
 func TestEmbedBatchIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatchIdentity")()
 	if os.Getenv("SHOKA_EMBIDENT") == "" {
 		t.Skip("SHOKA_EMBIDENT unset — live batch-identity check, not part of the gate")
 	}
@@ -60,8 +63,8 @@ func TestEmbedBatchIdentity(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("corpus seed %016x — %d documents", corpus.Seed, len(corpus.Docs))
 
-	base := embreakEnv("SHOKA_EMBIDENT_BASE", "http://localhost:11434/v1")
-	model := embreakEnv("SHOKA_EMBIDENT_EMBED", "nomic-embed-text")
+	base := embreakEnv("SHOKA_EMBIDENT_BASE", diagBase())
+	model := embreakEnv("SHOKA_EMBIDENT_EMBED", diagEmbed())
 	real, rerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
 	require.NoError(t, rerr)
 	batcher, ok := real.(llm.BatchEmbedder)
@@ -72,8 +75,10 @@ func TestEmbedBatchIdentity(t *testing.T) {
 	// --- 1. The vectors, on this corpus's own chunk texts ---------------------------
 	var texts []string
 	for _, d := range corpus.Docs {
-		for _, ch := range chunking.SplitHeadings(d.Text(), 5529) {
-			texts = append(texts, ch.Text)
+		for _, ch := range chunking.SplitHeadings(d.Text()) {
+			for _, w := range chunking.Indexes(ch.Text, 5529) {
+				texts = append(texts, ch.Text[w.Off:w.End()])
+			}
 			if len(texts) >= 64 {
 				break
 			}
@@ -91,10 +96,10 @@ func TestEmbedBatchIdentity(t *testing.T) {
 	for i, text := range texts {
 		single, serr := real.Embed(ctx, text)
 		require.NoError(t, serr)
-		require.Equal(t, single.Dimensions, batched[i].Dimensions)
-		assert.Equal(t, single.Values, batched[i].Values,
+		require.Equal(t, single.Width(), batched[i].Width())
+		assert.Equal(t, single.Values(), batched[i].Values(),
 			"chunk %d (%d bytes) embedded differently in a batch than alone", i, len(text))
-		if assert.ObjectsAreEqual(single.Values, batched[i].Values) {
+		if assert.ObjectsAreEqual(single.Values(), batched[i].Values()) {
 			identical++
 		}
 	}

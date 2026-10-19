@@ -1,8 +1,20 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains).
+// It cannot be reached by a slow pass, only by one that stopped.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"strings"
 	"sync"
@@ -45,6 +57,7 @@ import (
 // the `go test ./...` gate, the test is opt-in: set SHOKA_RACE_REPRO=1 to run it, and
 // require zero manifestations.
 func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRefRewriteRace_GetHistoryAndListFilesSince")()
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
 		t.Skip("opt-in race reproduction: set SHOKA_RACE_REPRO=1 to run. " +
 			"Asserts ZERO ref-rewrite-race manifestations — RED when ref writes are not atomic " +

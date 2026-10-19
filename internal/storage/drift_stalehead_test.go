@@ -10,6 +10,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/storage/catalog"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // These tests pin the stale-HEAD `corrupted` defect: an EXTERNAL git HEAD move (a host
@@ -28,9 +29,20 @@ import (
 // runGitExternal runs the host git CLI against an existing project repo, standing in
 // for an out-of-band actor (operator on the host, a mobile "git add" landing). A
 // non-zero exit fails the test.
+// hostGitDeadline bounds a host `git` invocation. DERIVED: the heaviest of them in this
+// repository — `git grep` over every tracked and untracked .go/.sh/.yaml/.yml/.json file —
+// takes well under a second, and a scratch add-and-commit takes less still.
+// The value is the thirty-second floor cmd/shoka-test's own deadlineFor puts under
+// every derived deadline: below it a loaded machine becomes a failure rather than
+// a delay. It bounds a git that has WEDGED — on a lock, on a credential prompt — and nothing
+// else.
+const hostGitDeadline = 30 * time.Second
+
 func runGitExternal(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), hostGitDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=External Actor", "GIT_AUTHOR_EMAIL=ext@example.com",
 		"GIT_COMMITTER_NAME=External Actor", "GIT_COMMITTER_EMAIL=ext@example.com",
@@ -50,6 +62,7 @@ func runGitExternal(t *testing.T, dir string, args ...string) {
 // corrupted; the write is refused with ErrProjectCorrupted and the lazy rescan
 // re-confirms it against the same stale catalog.
 func TestStaleHead_ExternalReset_WriteSucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStaleHead_ExternalReset_WriteSucceeds")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")
@@ -100,6 +113,7 @@ func TestStaleHead_ExternalReset_WriteSucceeds(t *testing.T) {
 // "git add" + commit landing). HEAD advances, the tree is clean against it, but the
 // catalog holds the pre-edit etag, which must not read as corrupted.
 func TestStaleHead_ExternalCommit_WriteSucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStaleHead_ExternalCommit_WriteSucceeds")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")
@@ -137,6 +151,7 @@ func TestStaleHead_ExternalCommit_WriteSucceeds(t *testing.T) {
 // TestStaleHead_ReadsStayCorrect is the guard that reads were always correct (they
 // cross-check disk), and must remain so after the external move.
 func TestStaleHead_ReadsStayCorrect(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStaleHead_ReadsStayCorrect")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")
@@ -179,6 +194,7 @@ func TestStaleHead_ReadsStayCorrect(t *testing.T) {
 // recovery operation ResyncToHead — the one the MCP `recover_project` tool and the
 // Web UI recover action invoke — clears it and a write succeeds.
 func TestStaleHead_ResyncToHead_ClearsStuck(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStaleHead_ResyncToHead_ClearsStuck")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 
@@ -222,6 +238,7 @@ func TestStaleHead_ResyncToHead_ClearsStuck(t *testing.T) {
 // the restart with its stale entries; the new instance's startup must reconcile it
 // against the on-disk HEAD rather than stranding the project in corrupted.
 func TestStaleHead_RestartCleanDisk_Healthy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStaleHead_RestartCleanDisk_Healthy")()
 	ctx := context.Background()
 	baseDir, err := os.MkdirTemp("", "shoka-stalehead-restart-*")
 	if err != nil {
@@ -245,7 +262,7 @@ func TestStaleHead_RestartCleanDisk_Healthy(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(t, s1)
-	if !s1.WaitForWAL(10 * time.Second) {
+	if !s1.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain before close")
 	}
 	_ = s1.Close()
@@ -274,6 +291,7 @@ func TestStaleHead_RestartCleanDisk_Healthy(t *testing.T) {
 // diverges from HEAD) still reports corrupted, the write is still refused, and
 // ResyncToHead does NOT paper over it.
 func TestStaleHead_GenuineDrift_StillCorrupted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStaleHead_GenuineDrift_StillCorrupted")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")

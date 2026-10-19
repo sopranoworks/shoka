@@ -33,6 +33,10 @@ func (s *FSGitStorage) StartSnapshotSweep(ctx context.Context, cfg SnapshotSweep
 		return
 	}
 	go func() {
+		// CONFIGURED: `storage.backup.interval`. How often a deployment wants a backup
+		// is the deployment's judgement about what it can afford to lose, which is not a
+		// thing this package can measure. Disabled unless both enabled and positive
+		// above; there is no number in code to derive.
 		t := time.NewTicker(cfg.Interval)
 		defer t.Stop()
 		for {
