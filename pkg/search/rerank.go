@@ -8,19 +8,10 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"sort"
 	"sync"
 )
-
-// rerankPicks is how many the judge's verdict is allowed to promote. Five is what was
-// measured; it comfortably covers the three slots a search reads automatically. Same
-// value, same reason, as pkg/librarian's rerankPicks.
-//
-// It is not a width and it is not the expression's: it says how far a VERDICT may move a
-// candidate, not how many candidates there are. What used to stand beside it was
-// `rerankCandidates = 30`, which said how many the judge was SHOWN — and that is the
-// expression's, and it is `limit`. See rerank.
-const rerankPicks = 5
 
 // Judge is the last word on the ORDER of a set's candidates: it is shown the candidates
 // the answer can hold and says how relevant each is.
@@ -212,11 +203,18 @@ type RerankOutcome struct {
 // the candidates it was given, or name one twice, or name none at all; or there was
 // nothing to rank. Each returns the receiver.
 //
-// The whole set is returned, never a subset: the top rerankPicks BY SCORE first, in the
-// judge's order, then every remaining candidate in the receiver's order — a candidate the
-// judge scored and did not promote, one it did not score at all, and one past the pool
-// alike. A reranker modifies a candidate list, it does not select one, and it must never
-// empty a result set or fail a search.
+// The whole set is returned, never a subset. The pool is reordered by byBonus — retrieval's
+// order, plus a bonus for each place the judge raised a candidate — and every candidate
+// past the pool follows in the receiver's order. A judge that placed a candidate lower
+// than retrieval did takes nothing from it. A reranker modifies a candidate list, it does
+// not select one, and it must never empty a result set or fail a search.
+//
+// # What "promoted" means
+//
+// A candidate is promoted when its place after this stage is above its place before it.
+// That is the one fact C.reading reads, to decline spending a recency place on a seat the
+// judge raised. A candidate retrieval already had at the top and the judge left there is
+// not promoted; one the judge could only have kept in place is not either.
 func (c C) rerank(ctx context.Context) (C, RerankOutcome) {
 	// Fewer than two candidates cannot be reordered, and a nil judge is the shipped
 	// configuration: absent, not broken. Neither is an attempt, so neither is counted.
@@ -260,22 +258,24 @@ func (c C) rerank(ctx context.Context) (C, RerankOutcome) {
 	copy(ranked, scores)
 	sort.SliceStable(ranked, func(a, b int) bool { return ranked[a].At < ranked[b].At })
 	sort.SliceStable(ranked, func(a, b int) bool { return ranked[a].Value > ranked[b].Value })
-	n := rerankPicks
-	if n > len(ranked) {
-		n = len(ranked)
+	place := make([]int, len(pool))
+	for i := range place {
+		place[i] = -1
+	}
+	for r, s := range ranked {
+		place[s.At] = r
 	}
 
-	promoted := make(map[string]bool, n)
+	order := byBonus(place)
 	reordered := make([]Candidate, 0, c.Len())
-	for _, s := range ranked[:n] {
-		promoted[pool[s.At].Key()] = true
-		reordered = append(reordered, pool[s.At])
-	}
-	for _, it := range c.items {
-		if !promoted[it.Key()] {
-			reordered = append(reordered, it)
+	promoted := make(map[string]bool, len(pool))
+	for final, f := range order {
+		reordered = append(reordered, pool[f])
+		if final < f {
+			promoted[pool[f].Key()] = true
 		}
 	}
+	reordered = append(reordered, c.items[len(pool):]...)
 
 	// Every candidate here came out of this set, so the re-emission cannot fail and
 	// there is no failure path left to degrade through: the only ways this method
@@ -288,6 +288,65 @@ func (c C) rerank(ctx context.Context) (C, RerankOutcome) {
 	judged := c.reEmitted(reordered)
 	judged.promoted = promoted
 	return judged, out
+}
+
+// byBonus orders a pool by retrieval's order PLUS a bonus for what the judge raised, and
+// returns the pool's positions in the order they now stand. place[f] is the judge's place
+// for the candidate at fused place f, or -1 when it did not score that one.
+//
+//	A(p)  = 1 / (rrfK + p + 1)                 what a fused place p is worth
+//	s     = (A(0) - A(P-1)) / (P-1)            the mean step per place over a pool of P
+//	score = A(f) + s * max(0, f - r)           f the fused place, r the judge's place
+//
+// Ties are broken by fused place. A candidate the judge placed LOWER than retrieval did
+// gains nothing and loses nothing — max(0, f-r) is zero — and one it did not score is
+// treated the same way. The judge's verdict can therefore only add.
+//
+// # Why the candidate at place 1 cannot be passed, for any P and any rrfK
+//
+// The factor on the bonus is 1 — it is not a setting, it is the largest factor for which
+// this holds. Take a candidate at fused place f, 0 < f <= P-1. The most it can be given is
+// the bonus of being placed first, r = 0, so its score is at most
+//
+//	g(f) = A(f) + s*f.
+//
+// The candidate at place 1 (f = 0) has score A(0) whatever the judge said of it, because
+// max(0, 0-r) = 0. So place 1 is passed only if g(f) > A(0) for some f in 1..P-1.
+//
+// A(x) = 1/(rrfK+x+1) is convex on x > -(rrfK+1), hence so is g, which is A plus a line.
+// A convex function on an interval is at most the larger of its values at the ends, and
+//
+//	g(0)   = A(0)
+//	g(P-1) = A(P-1) + s*(P-1) = A(P-1) + A(0) - A(P-1) = A(0)
+//
+// by the definition of s. So g(f) <= A(0) for every f in 0..P-1: no raised candidate
+// scores above place 1. Equality is possible only at f = P-1, where g is exactly A(0),
+// and there the tie goes to the lower fused place, which is place 1. The argument uses
+// only that A is convex and decreasing; P >= 2 is needed for s to exist and the stage
+// does not run on fewer. A larger factor on the bonus breaks it at f = P-1.
+//
+// Floating point would make the equality at f = P-1 a coin toss — A(P-1) + s*(P-1) can
+// round above A(0) — so the scores are exact rationals. A pool is at most the answer's
+// width, so the cost is nothing.
+func byBonus(place []int) []int {
+	p := len(place)
+	a := func(x int) *big.Rat { return big.NewRat(1, int64(rrfK+x+1)) }
+	step := new(big.Rat).Sub(a(0), a(p-1))
+	step.Quo(step, big.NewRat(int64(p-1), 1))
+	score := make([]*big.Rat, p)
+	for f := range score {
+		score[f] = a(f)
+		if r := place[f]; r >= 0 && f > r {
+			bonus := new(big.Rat).Mul(step, big.NewRat(int64(f-r), 1))
+			score[f].Add(score[f], bonus)
+		}
+	}
+	order := make([]int, p)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool { return score[order[x]].Cmp(score[order[y]]) > 0 })
+	return order
 }
 
 // scoresName checks that a verdict is about the set it was asked about: every score names

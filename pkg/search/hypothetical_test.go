@@ -107,9 +107,9 @@ func TestTheHypotheticalJudgeScoresOnlyWhatTheIndexMeasured(t *testing.T) {
 	require.Equal(t, hypotheticalPrompt, w.gotSystem, "the prompt is the judge's own")
 	require.Equal(t, "what does the ledger say", w.gotQuestio, "and the question is the question")
 
-	require.Equal(t, []string{"c.md", "a.md", "b.md", "u.md", "v.md"}, out.Keys(),
-		"the measured candidate nearest the hypothetical is promoted; the two carrying no "+
-			"vector keep their fused places, behind every candidate that was scored")
+	require.Equal(t, []string{"a.md", "c.md", "b.md", "u.md", "v.md"}, out.Keys(),
+		"the measured candidate nearest the hypothetical is raised, to second and not first, "+
+			"because nothing passes place 1; the two carrying no vector gain nothing and keep their fused places")
 	require.Equal(t, c.Len(), out.Len(), "nothing is dropped")
 
 	// The verdict itself, since an order alone cannot tell a score of zero from no
@@ -265,7 +265,7 @@ func TestAJudgeSeesTheCandidates(t *testing.T) {
 func TestSending_ProjectsTheWordsAndPairsTheAnswerBack(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSending_ProjectsTheWordsAndPairsTheAnswerBack")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
-	svc := &fakeService{scores: []float64{1, 3, 2}}
+	svc := &fakeService{scores: []float64{1, 2, 3}}
 	j := Sending(svc)
 	require.NotNil(t, j)
 
@@ -274,7 +274,7 @@ func TestSending_ProjectsTheWordsAndPairsTheAnswerBack(t *testing.T) {
 	require.Equal(t, []string{"passage of a.md", "passage of b.md", "passage of c.md"}, svc.gotPass,
 		"the words at the position each candidate names, in the receiver's order")
 	require.Equal(t, "q", svc.gotQuery)
-	require.Equal(t, []string{"b.md", "c.md", "a.md"}, out.Keys(), "and the dense answer is paired back by position")
+	require.Equal(t, []string{"a.md", "c.md", "b.md"}, out.Keys(), "and the dense answer is paired back by position: c.md, the service's first, is raised to second and no further")
 }
 
 // TestSending_RefusesAServiceThatScoresTheWrongNumber. The count check is the SERVICE's,

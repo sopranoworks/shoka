@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"math/big"
 	"sort"
 	"strings"
 	"testing"
@@ -411,8 +412,8 @@ func (j *recordingJudge) Rerank(_ context.Context, query string, passages []stri
 // the rule the stage defines, applied to the scores the judge itself returned over
 // the passages it was itself shown:
 //
-//	the top 5 of the pool by score, descending, stable; then every other
-//	candidate in the pre-judge order.
+//	retrieval's order plus a bonus of one mean step for each place the judge raised
+//	a candidate, ties to the lower fused place; place 1 cannot be passed.
 //
 // The land is sized so the pool covers every ranked candidate and the caller's
 // limit cuts nothing: the whole permutation is then visible in the rows, and the
@@ -494,35 +495,57 @@ func TestStageLand_Rerank_TheJudgeMovesTheOrderItWasGiven(t *testing.T) {
 		"the pool covers every ranked candidate here, so the judge was shown exactly the pre-judge order")
 
 	// The expected order, from the judge's OWN record and the stage's rule — not
-	// from anything this test knows about the corpus: rank the pool by the returned
-	// scores (descending, stable), promote the top five, keep the rest in the
-	// pre-judge order.
-	idx := make([]int, len(judge.scores))
-	for i := range idx {
-		idx[i] = i
-	}
-	sort.SliceStable(idx, func(a, b int) bool { return judge.scores[idx[a]] > judge.scores[idx[b]] })
-	picks := 5
-	if picks > len(idx) {
-		picks = len(idx)
-	}
-	promoted := map[string]bool{}
-	want := make([]string, 0, len(pre))
-	for _, i := range idx[:picks] {
-		promoted[pre[i]] = true
-		want = append(want, pre[i])
-	}
-	for _, p := range pre {
-		if !promoted[p] {
-			want = append(want, p)
-		}
-	}
+	// from anything this test knows about the corpus: retrieval's order plus a bonus of
+	// one mean step per place the judge raised a candidate, in exact fractions.
+	want := expectedByBonus(pre, judge.scores)
 	require.Equal(t, want, got,
 		"the order out of the door is the judge's score order over the set it was given, under the stage's rule, at every position")
 
-	// And the move the land was built to require: the document that answers is
-	// first now, because its passage — and only its passage — carries the answer.
-	require.Equal(t, q.AnswerPath, got[0],
-		"the judge moved the answering document from index %d to the front", posBefore)
+	// And the move the land was built to require: the document that answers is raised
+	// from where retrieval had it to the second place, which is as far as the stage lets a
+	// raised candidate go — nothing passes the one at place 1 — because its passage, and
+	// only its passage, carries the answer.
+	require.Equal(t, q.AnswerPath, got[1],
+		"the judge raised the answering document from index %d to just behind place 1", posBefore)
+	require.NotEqual(t, q.AnswerPath, got[0], "and no further: place 1 is not passed")
 	t.Logf("rerank land: order after the judge = %v", got)
+}
+
+// expectedByBonus is the stage's rule in exact fractions (pkg/search, byBonus), written
+// here again by a different route so that a drift in the stage is a disagreement.
+func expectedByBonus(pre []string, scores []float64) []string {
+	p := len(scores)
+	if p > len(pre) {
+		p = len(pre)
+	}
+	if p < 2 {
+		return append([]string{}, pre...)
+	}
+	// Exact fractions, 60 written as the literal on purpose: A(x)=1/(60+x+1), s the mean
+	// step over the pool, score=A(f)+s*max(0,f-r), ties to the lower fused place.
+	a := func(x int) *big.Rat { return big.NewRat(1, int64(60+x+1)) }
+	s := new(big.Rat).Quo(new(big.Rat).Sub(a(0), a(p-1)), big.NewRat(int64(p-1), 1))
+	score := make([]*big.Rat, p)
+	for f := 0; f < p; f++ {
+		r := 0
+		for k := 0; k < p; k++ {
+			if scores[k] > scores[f] || (scores[k] == scores[f] && k < f) {
+				r++
+			}
+		}
+		score[f] = a(f)
+		if d := f - r; d > 0 {
+			score[f].Add(score[f], new(big.Rat).Mul(s, big.NewRat(int64(d), 1)))
+		}
+	}
+	idx := make([]int, p)
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(x, y int) bool { return score[idx[x]].Cmp(score[idx[y]]) > 0 })
+	want := make([]string, 0, len(pre))
+	for _, i := range idx {
+		want = append(want, pre[i])
+	}
+	return append(want, pre[p:]...)
 }

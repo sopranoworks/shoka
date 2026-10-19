@@ -94,7 +94,8 @@ func rerankFixtureAt(t *testing.T, limit int, keys ...string) C {
 func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerank_PromotesTheJudgesPicksAndKeepsTheRest")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md")
-	// The judge likes the tail. Only the top rerankPicks are promoted.
+	// The judge likes the tail. A raised candidate gains by the places it was raised, and
+	// nothing passes the one at place 1 (TestByBonus_NothingPassesPlaceOne).
 	j := &fakeJudge{scores: []float64{1, 2, 3, 4, 5, 6, 7}}
 
 	out, res := judged(t, c, j).rerank(context.Background())
@@ -103,9 +104,10 @@ func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
 	require.NoError(t, res.Err)
 	require.Equal(t, c.Len(), out.Len(), "nothing is dropped")
 	require.Equal(t,
-		[]string{"g.md", "f.md", "e.md", "d.md", "c.md", "a.md", "b.md"},
+		[]string{"a.md", "g.md", "f.md", "b.md", "e.md", "c.md", "d.md"},
 		out.Keys(),
-		"five picks in the judge's order, then the unpromoted in the receiver's order")
+		"exact-rational oracle: retrieval's order plus s per place raised; place 1 stays, "+
+			"and g.md, raised six places, ties it and loses the tie to the lower fused place")
 
 	require.Equal(t, "q", j.gotQuery)
 	require.Equal(t, []string{
@@ -263,10 +265,10 @@ func TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore(t *testing.T) {
 func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerank_ResultCarriesTheGuarantee")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
-	j := &fakeJudge{scores: []float64{1, 3, 2}}
+	j := &fakeJudge{scores: []float64{1, 2, 3}}
 
 	out, _ := judged(t, c, j).rerank(context.Background())
-	require.Equal(t, []string{"b.md", "c.md", "a.md"}, out.Keys())
+	require.Equal(t, []string{"a.md", "c.md", "b.md"}, out.Keys())
 
 	sel, err := out.MMR(1.0, 0)
 	require.NoError(t, err)
