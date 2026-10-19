@@ -106,12 +106,15 @@ func TestProvenance_ACarriedNameIsNotAClaimedSource(t *testing.T) {
 		"a name carried out of a document the answer quotes is not a source it claimed")
 }
 
-// TestProvenance_AClaimedSourceIsStillMarked is the other direction, and the one that keeps
-// this from being a hole: the same name, the same corpus, the same admitted document — but
-// the sentence is the answer's own, so nothing it read put those words in front of the
-// model, and the claim is withdrawn exactly as before.
-func TestProvenance_AClaimedSourceIsStillMarked(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedSourceIsStillMarked")()
+// TestProvenance_AClaimedNameTheMaterialContainsIsAReference is the other direction, under
+// the rule of 2026-10-19. The same name, the same corpus, the same admitted document, and
+// the sentence is the answer's own — nothing it read put those WORDS in front of the model.
+// Until 2026-10-19 that withdrew the claim. It does not now: the needle itself says
+// "added to README.md", so the name is a reference the material makes, the answer was
+// handed it, and calling it a fabricated source was the check's error. It stays absent (the
+// project holds no such document), is reported as Referenced, and is not annotated.
+func TestProvenance_AClaimedNameTheMaterialContainsIsAReference(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedNameTheMaterialContainsIsAReference")()
 	marked, cites, p := verifyQuoted(t, claimedAnswer)
 
 	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
@@ -119,9 +122,28 @@ func TestProvenance_AClaimedSourceIsStillMarked(t *testing.T) {
 	require.Len(t, occ, 1)
 	assert.False(t, occ[0].Reproduced,
 		"the answer wrote this sentence; no document it read contains these words")
-	assert.Contains(t, marked, "README.md"+citationMarker,
-		"a source the answer claims and the corpus does not hold is still marked")
-	assert.True(t, fabricatedOf(cites, "README.md"),
+	assert.NotContains(t, marked, citationMarker,
+		"a name the read document contains is not annotated as an invention")
+	assert.False(t, fabricatedOf(cites, "README.md"))
+	for _, c := range cites {
+		if c.Path == "README.md" {
+			assert.True(t, c.Referenced)
+		}
+	}
+}
+
+// TestProvenance_AClaimedSourceNoReadDocumentContainsIsStillMarked keeps the rule from being
+// a hole: the same sentence offering a document that neither the project nor anything the
+// run read contains is withdrawn exactly as before.
+func TestProvenance_AClaimedSourceNoReadDocumentContainsIsStillMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedSourceNoReadDocumentContainsIsStillMarked")()
+	answer := "The build tool's setup procedure was added on July 3, 2026. " +
+		"The details are in docs/SETUP.md, which documents the prerequisites and the installation steps."
+	marked, cites, _ := verifyQuoted(t, answer)
+
+	assert.Equal(t, CitationAbsent, statusOf(cites, "docs/SETUP.md"))
+	assert.Contains(t, marked, "docs/SETUP.md"+citationMarker)
+	assert.True(t, fabricatedOf(cites, "docs/SETUP.md"),
 		"and the verdict a rubric reads says the same thing the reader is shown")
 }
 
@@ -140,20 +162,24 @@ func fabricatedOf(cites []Citation, path string) bool {
 // above cannot: the same path written twice, once inside the quotation and once in the
 // answer's own sentence.
 //
-// It is a fabrication. The quotation does not retract the offer, and the reader sees the
-// same thing — the marker annotates the claimed place and leaves the quoted one alone — so
-// what a gate fails on and what a caller reads cannot disagree about one answer.
+// It is a fabrication when the name is the answer's own invention. The quotation does not
+// retract the offer, and the reader sees the same thing — the marker annotates the claimed
+// place and leaves the quoted one alone — so what a gate fails on and what a caller reads
+// cannot disagree about one answer. (Written with README.md until 2026-10-19; that name is
+// the needle's own and is now a reference, see
+// TestProvenance_AClaimedNameTheMaterialContainsIsAReference. The name below is in neither
+// the project nor the needle, and the quotation carries a different one.)
 func TestProvenance_OneClaimedOccurrenceIsEnough(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestProvenance_OneClaimedOccurrenceIsEnough")()
-	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see README.md."
+	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see docs/SETUP.md."
 	marked, cites, p := verifyQuoted(t, answer)
 
 	occ := p.Occurrences("README.md")
-	require.Len(t, occ, 2, "the answer writes it twice")
-	assert.True(t, occ[0].Reproduced, "the first stands inside the excerpt")
-	assert.False(t, occ[1].Reproduced, "the second is the answer's own sentence")
+	require.Len(t, occ, 1, "the quotation writes README.md once, inside the excerpt")
+	assert.True(t, occ[0].Reproduced)
+	assert.False(t, fabricatedOf(cites, "README.md"), "and it is the material's own name")
 
-	assert.True(t, fabricatedOf(cites, "README.md"),
+	assert.True(t, fabricatedOf(cites, "docs/SETUP.md"),
 		"one occurrence offered as a source makes the citation a fabricated one")
 	assert.Equal(t, 1, strings.Count(marked, citationMarker),
 		"and exactly the claimed place is annotated")
