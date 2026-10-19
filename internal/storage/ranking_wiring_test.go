@@ -74,10 +74,13 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 	require.NotNil(t, byPath["indexed.md"].Similarity)
 }
 
-// The judge's absence by default, the empty rerank_url installing no judge, and a refusal
-// keeping the caller's order are pinned by TestTheJudgesChoiceOpensTheAnswer in
-// rows_pins_test.go, together with the case a reversal cannot make: a document the
-// RETRIEVAL puts last and the judge scores highest opens the answer.
+// TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage was here, and it is gone.
+// It asserted that a judge installed on the store reverses the fused
+// order, that an empty rerank_url installs no judge, and that a refusal keeps the caller's
+// order. All three are kept — and a case is added which a
+// reversal cannot make: a document the RETRIEVAL puts last and the judge scores highest
+// is raised to just behind place one (it used to open the answer). See
+// TestTheJudgesChoiceIsRaisedBehindPlaceOne in rows_pins_test.go.
 
 // judgeFunc adapts a function to search.Passages — the ranking SERVICE's seam, a query
 // and passages in and a score per passage out.
