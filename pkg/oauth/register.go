@@ -20,9 +20,9 @@ import (
 //
 // DCR is ADDITIVE to CIMD: a DCR client_id is an opaque handle (NewHandle), a CIMD
 // client_id is an https URL, so /authorize and /token distinguish them and CIMD is
-// unchanged. Only the supported grant/response/auth methods are accepted; a
-// confidential-client request (any token_endpoint_auth_method other than "none")
-// is rejected — there is no confidential-client path.
+// unchanged. Only the supported grant/response types are accepted; a confidential
+// token_endpoint_auth_method is DOWNGRADED to "none" (RFC 7591 §3.2.1 — the
+// registration response is authoritative), since DCR issues no client_secret.
 
 // registrationRequest is the RFC 7591 §2 client-metadata document a client POSTs.
 // Unknown fields are tolerated (forward-compatible). Only the fields Shoka acts on
@@ -100,18 +100,20 @@ func (s *AuthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Public client only: token_endpoint_auth_method must be "none" (or omitted,
-	// which we treat as "none"). A confidential method is rejected — there is no
-	// client_secret path, matching token_endpoint_auth_methods_supported:["none"].
-	authMethod := strings.TrimSpace(req.TokenEndpointAuthMethod)
-	if authMethod == "" {
-		authMethod = "none"
-	}
-	if authMethod != "none" {
-		lg.Warn("oauth register rejected", "error", "invalid_client_metadata", "reason", "non-public-auth-method")
-		s.registerError(w, http.StatusBadRequest, "invalid_client_metadata",
-			"only token_endpoint_auth_method \"none\" (public client) is supported")
-		return
+	// Public client only — but a confidential REQUEST is DOWNGRADED, not refused.
+	// RFC 7591 §3.2.1 makes the registration RESPONSE authoritative: the client must use
+	// the metadata it gets back, so returning "none" is how this AS says "here you are a
+	// public client". Refusing instead dead-ends a conformant client that read
+	// client_secret_basic / client_secret_post out of the AS metadata — which the token
+	// endpoint does advertise, for PRE-ISSUED confidential clients (B-71 Stage 3) and
+	// never for a DCR client, which is issued no secret. That refusal is what broke the
+	// claude.ai connector on 2026-09-01: it had registered on 2026-06-12 against the
+	// then-advertised ["none"], and its first re-registration after Stage 3 widened the
+	// advertisement asked for client_secret_post and was turned away with nowhere to go.
+	if requested := strings.TrimSpace(req.TokenEndpointAuthMethod); requested != "" && requested != "none" {
+		lg.Info("oauth register downgraded to public client",
+			"requested_token_endpoint_auth_method", requested,
+			"issued_token_endpoint_auth_method", "none")
 	}
 
 	// grant_types / response_types: default to the supported set when omitted;
