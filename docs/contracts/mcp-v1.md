@@ -212,13 +212,24 @@ of being handed a static one.
   sole runtime source. (Source: `pkg/oauth/cimd.go` (`Verifier`),
   `pkg/oauth/discovery.go` (`DiscoveryConfig`); `pkg/oauthstore`
   `TrustedDomain`; `internal/ui/manager.go` domain ops.)
+- **A DCR registration is always PUBLIC — a confidential request is downgraded, never
+  refused.** `/register` issues **no `client_secret`** and answers
+  `token_endpoint_auth_method: "none"`. A client that POSTs `client_secret_basic` or
+  `client_secret_post` is **registered as a public client and told so in the response**;
+  RFC 7591 § 3.2.1 makes the registration response authoritative, so the client uses the
+  returned metadata. It is downgraded rather than rejected **because the AS legitimately
+  advertises those methods** for confidential pre-issued clients (below), and a conformant
+  client may pick one from that list — refusing it leaves the client with nowhere to go
+  and no way to connect. Confidential status is **operator-issued only** (it carries a
+  scope grant); it can never be obtained by asking for it at `/register`. (Source:
+  `pkg/oauth/register.go` `handleRegister`; `pkg/oauth/server.go`
+  `resolveAuthorizeClient` — `Confidential` is set only from a UI-issued entry.)
 - **Consent:** approval at `/authorize` is **per-domain**: the submitted credential is
   verified (hashed, constant-time) against the connecting client's domain's own stored
   consent, set by the operator in the web UI. A domain with **no per-domain consent**,
   or a client with **no domain entry** (and not a confidential client, below),
-  **cannot be approved** — there is **no global consent fallback** (the `consent_credential`
-  config key is retired). The consent value is stored hashed and never
-  returned. (Source: `pkg/oauth/server.go` (`AuthServer`);
+  **cannot be approved** — there is **no global consent fallback**. The consent value is
+  stored hashed and never returned. (Source: `pkg/oauth/server.go` (`AuthServer`);
   `pkg/oauthstore` (`Store`).)
 - **Confidential pre-issued clients (Client ID + Secret):** the operator
   may **pre-issue a Client ID + Secret** from the web UI (super-user only) for a Claude.ai
