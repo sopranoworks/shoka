@@ -163,6 +163,7 @@ func TestDiagLogprobWire(t *testing.T) {
 		srv := httptest.NewServer(fw)
 		rc := cfg
 		rc.RerankURL = srv.URL
+		rc.RerankProvider = diagRerankProvider()
 		rc.RerankModel = rm
 		svc, err := libbench.RankingService(rc)
 		if err != nil {

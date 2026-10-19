@@ -297,6 +297,7 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		MaxSteps:       bcfg.MaxSteps,
 		RerankURL:      bcfg.RerankURL,
 		RerankModel:    bcfg.RerankModel,
+		RerankProvider: bcfg.RerankProvider,
 		RequestTimeout: timeout,
 		Classifier: livecfg.Embeddings{
 			Enabled:  bcfg.EmbedModel != "",

@@ -245,13 +245,13 @@ func TestInFlightPerRole_ANegativeCountIsRejectedNamingTheKey(t *testing.T) {
 //   - `google` states `rerank_project` and `rerank_url`; `rerank_model` is optional.
 //   - `self` is not a value: a ranking chat model is configured by naming its wire.
 
-func TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge")()
+func TestRerankProvider_AbsentIsSystemOneAndAnAddressAloneIsAJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_AbsentIsSystemOneAndAnAddressAloneIsAJudge")()
 	c := LLMConfig{Provider: "openai", Model: "m", RerankURL: "http://127.0.0.1:8090/v1/rerank", RerankModel: "bge-reranker"}
 	require.NoError(t, c.Validate())
 	assert.True(t, c.JudgeConfigured(), "an address alone is a judge")
-	assert.Equal(t, "crossencoder", c.ResolvedRerankProvider(),
-		"an absent rerank_provider is the provider every existing rerank_url configuration runs")
+	assert.Equal(t, "systemone", c.ResolvedRerankProvider(),
+		"an absent rerank_provider is the decision model")
 
 	none := LLMConfig{Provider: "openai", Model: "m", RerankModel: "m"}
 	require.NoError(t, none.Validate())
@@ -261,12 +261,12 @@ func TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge(t *testing
 	assert.False(t, ws.JudgeConfigured(), "whitespace is neither a provider nor an address")
 }
 
-// TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchanged: the
+// TestRerankProvider_SystemOneIsTheDefaultAndCrossEncoderIsNamed: the
 // decision-model wire is a ranking wire like the others - it takes an address, its model is
 // optional (the endpoint has a default of its own and the field is left out when empty) - and
-// naming it is the only way to it: an address alone is still `crossencoder`.
-func TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchanged(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchanged")()
+// an address alone selects it, while the cross-encoder is the one that is named.
+func TestRerankProvider_SystemOneIsTheDefaultAndCrossEncoderIsNamed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_SystemOneIsTheDefaultAndCrossEncoderIsNamed")()
 	const addr = "http://127.0.0.1:11434/v1/systemone"
 	c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "systemone", RerankURL: addr}
 	require.NoError(t, c.Validate(), "an address and nothing else, as for crossencoder")
@@ -282,7 +282,11 @@ func TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchang
 	assert.Contains(t, err.Error(), "librarian.rerank_url")
 
 	byAddress := LLMConfig{Provider: "openai", Model: "m", RerankURL: addr}
-	assert.Equal(t, "crossencoder", byAddress.ResolvedRerankProvider(), "the default does not change")
+	assert.Equal(t, "systemone", byAddress.ResolvedRerankProvider(), "the default is the decision model")
+
+	named := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "crossencoder", RerankURL: "http://127.0.0.1:8090/v1/rerank"}
+	require.NoError(t, named.Validate())
+	assert.Equal(t, "crossencoder", named.ResolvedRerankProvider(), "the cross-encoder is still a provider, named")
 }
 
 func TestRerankProvider_AProviderNamedAloneIsAJudge(t *testing.T) {
@@ -338,8 +342,9 @@ func TestRerank_ARankingWireTakesAnAddress(t *testing.T) {
 	})
 
 	t.Run("crossencoder needs no model, because a single-model server applies its own", func(t *testing.T) {
-		// This is the whole of what every existing deployment writes.
-		c := LLMConfig{Provider: "openai", Model: "m", RerankURL: "http://127.0.0.1:8090/v1/rerank"}
+		// What a deployment running a /v1/rerank server writes: the provider is
+		// named, because an address alone is the decision model.
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "crossencoder", RerankURL: "http://127.0.0.1:8090/v1/rerank"}
 		require.NoError(t, c.Validate())
 		assert.Equal(t, "crossencoder", c.ResolvedRerankProvider())
 		assert.True(t, c.JudgeConfigured())

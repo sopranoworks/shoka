@@ -65,6 +65,7 @@ type Ranker interface {
 
 // Ranking provider names accepted by NewRanker. They are the values of
 // `librarian.rerank_provider` (internal/config), where an absent key is
+// RankProviderSystemOne. A deployment that runs a /v1/rerank server names
 // RankProviderCrossEncoder.
 const (
 	// RankProviderCrossEncoder is a self-hosted cross-encoder server speaking the

@@ -137,5 +137,11 @@ configs:
     embed_model: "nomic-embed-text"
     # It names its model,
     # so a model is sent.
+    #
+    # `rerank_provider: crossencoder` is named because an absent provider is
+    # `systemone`: this address IS a /v1/rerank server and the model is a
+    # cross-encoder, and TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder's subject is
+    # that judge. It is named for a reason; it is not the default's.
+    rerank_provider: "crossencoder"
     rerank_url: "http://127.0.0.1:11434/v1/rerank"
     rerank_model: "bge-reranker-v2-m3"
