@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,6 +55,7 @@ func supQuestions(c *GenCorpus) (superseded, controls []GenQuestion) {
 // TestGenSup_EveryCellIsDrawn — a factorial with an empty cell is not a factorial, and an
 // empty cell is invisible in a results table that only lists the cells it saw.
 func TestGenSup_EveryCellIsDrawn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_EveryCellIsDrawn")()
 	c, err := Generate(supTestSpec())
 	require.NoError(t, err)
 
@@ -75,6 +77,7 @@ func TestGenSup_EveryCellIsDrawn(t *testing.T) {
 // SupDateSameDay the two documents carry the SAME filename day, so DateLabel — which reads
 // the filename first — cannot separate them, and only the commit-time tie-break can.
 func TestGenSup_TheDateRelationIsReal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_TheDateRelationIsReal")()
 	c, err := Generate(supTestSpec())
 	require.NoError(t, err)
 	byPath := map[string]GenDocument{}
@@ -117,6 +120,7 @@ func TestGenSup_TheDateRelationIsReal(t *testing.T) {
 // leave a reader with the same problem, so the document names the old value, says it no
 // longer holds, and states the new one.
 func TestGenSup_RetractionSaysBothValues(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_RetractionSaysBothValues")()
 	c, err := Generate(supTestSpec())
 	require.NoError(t, err)
 	byPath := map[string]GenDocument{}
@@ -151,6 +155,7 @@ func TestGenSup_RetractionSaysBothValues(t *testing.T) {
 // TestGenSup_BalanceIsACountOfDocuments — "the superseded value is restated by several
 // times as many documents" has to be true of the corpus, not only of a label on the row.
 func TestGenSup_BalanceIsACountOfDocuments(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_BalanceIsACountOfDocuments")()
 	spec := supTestSpec()
 	c, err := Generate(spec)
 	require.NoError(t, err)
@@ -195,6 +200,7 @@ func TestGenSup_BalanceIsACountOfDocuments(t *testing.T) {
 // something other than supersession, and that reading is only available if the controls are
 // genuinely clean.
 func TestGenSup_ControlsCarryNoStructure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_ControlsCarryNoStructure")()
 	c, err := Generate(supTestSpec())
 	require.NoError(t, err)
 	_, controls := supQuestions(c)
@@ -225,6 +231,7 @@ func TestGenSup_ControlsCarryNoStructure(t *testing.T) {
 // before it existed must generate what it did, or every earlier recorded run silently
 // refers to a corpus that can no longer be rebuilt.
 func TestGenSup_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_ASpecWithoutTheAxesIsUnchanged")()
 	spec := DefaultSpec()
 	spec.Seed = 0xC0FFEE
 	spec.Documents = 300
@@ -253,6 +260,7 @@ func TestGenSup_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
 // TestGenSup_TheSameSeedRebuildsTheSameCorpus — every number this directive reports is
 // keyed to a seed, so a seed that does not reproduce makes the report unverifiable.
 func TestGenSup_TheSameSeedRebuildsTheSameCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_TheSameSeedRebuildsTheSameCorpus")()
 	a, err := Generate(supTestSpec())
 	require.NoError(t, err)
 	b, err := Generate(supTestSpec())
@@ -269,6 +277,7 @@ func TestGenSup_TheSameSeedRebuildsTheSameCorpus(t *testing.T) {
 // corpus identical to the balanced one, and would be reported as a measured difference of
 // zero rather than as a spec that asked for nothing.
 func TestGenSup_ARejectedSpecIsRejectedEarly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_ARejectedSpecIsRejectedEarly")()
 	spec := supTestSpec()
 	spec.SupersededRestateEach = 0
 	_, err := Generate(spec)
@@ -292,6 +301,7 @@ func TestGenSup_ARejectedSpecIsRejectedEarly(t *testing.T) {
 // answer being available to be given. If the stale value appears nowhere, a run that never
 // answers from it has demonstrated nothing.
 func TestGenSup_TheStaleValueIsPresentInTheCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenSup_TheStaleValueIsPresentInTheCorpus")()
 	c, err := Generate(supTestSpec())
 	require.NoError(t, err)
 	all := make([]string, 0, len(c.Docs))

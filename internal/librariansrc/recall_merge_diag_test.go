@@ -20,6 +20,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func renv(key, def string) string {
@@ -30,6 +31,7 @@ func renv(key, def string) string {
 }
 
 func TestRecallMergeDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecallMergeDiag")()
 	base := os.Getenv("SHOKA_RECALL_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_RECALL_CORPUS unset — diagnostic harness, not part of the gate")
@@ -37,13 +39,13 @@ func TestRecallMergeDiag(t *testing.T) {
 	ns := renv("SHOKA_RECALL_NS", "rohrpost")
 	proj := renv("SHOKA_RECALL_PROJECT", "rohrpost-dev")
 	target := renv("SHOKA_RECALL_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
-	baseURL := renv("SHOKA_RECALL_BASE_URL", "http://localhost:11434/v1")
-	embedModel := renv("SHOKA_RECALL_EMBED_MODEL", "nomic-embed-text")
+	baseURL := renv("SHOKA_RECALL_BASE_URL", diagBase())
+	embedModel := renv("SHOKA_RECALL_EMBED_MODEL", diagEmbed())
 	queries := strings.Split(os.Getenv("SHOKA_RECALL_QUERIES"), "|")
 	if len(queries) == 0 || queries[0] == "" {
 		t.Skip("SHOKA_RECALL_QUERIES unset")
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)

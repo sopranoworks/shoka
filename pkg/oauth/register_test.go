@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // register POSTs a raw client-metadata body to /register and returns the recorder.
@@ -82,6 +83,7 @@ func (h testAS) registerClient(t *testing.T, redirectURIs []string) string {
 
 // /register issues an opaque, persistent, PUBLIC (no secret) client_id per RFC 7591.
 func TestRegister_IssuesPersistentPublicClient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegister_IssuesPersistentPublicClient")()
 	h := newTestAS(t)
 	h.trustDomain(t, "app.example") // Stage 2c: the redirect host must be a trusted domain
 	body := `{"redirect_uris":["https://app.example/cb"],` +
@@ -168,6 +170,7 @@ func TestRegister_DowngradesConfidentialAuthMethodToPublic(t *testing.T) {
 
 // Bad client metadata is rejected with the RFC 7591 error codes.
 func TestRegister_RejectsBadMetadata(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegister_RejectsBadMetadata")()
 	cases := []struct {
 		name      string
 		body      string
@@ -198,6 +201,7 @@ func TestRegister_RejectsBadMetadata(t *testing.T) {
 }
 
 func TestRegister_RejectsNonPOST(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegister_RejectsNonPOST")()
 	h := newTestAS(t)
 	rec := httptest.NewRecorder()
 	h.as.handleRegister(rec, httptest.NewRequest(http.MethodGet, "/register", nil))
@@ -209,6 +213,7 @@ func TestRegister_RejectsNonPOST(t *testing.T) {
 // A DCR-registered client completes authorize + token end-to-end — the second
 // registration path alongside CIMD (TestFullFlow proves the CIMD path).
 func TestDCR_FullFlow_AuthorizeAndToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDCR_FullFlow_AuthorizeAndToken")()
 	h := newTestAS(t)
 	clientID := h.registerClient(t, []string{testRedirectURI})
 	verifier, challenge := pkcePair()
@@ -255,6 +260,7 @@ func TestDCR_FullFlow_AuthorizeAndToken(t *testing.T) {
 // The DCR redirect_uri binding holds: a redirect_uri not in the registered set is
 // rejected on-page (no redirect to an unregistered target).
 func TestDCR_RedirectURINotRegistered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDCR_RedirectURINotRegistered")()
 	h := newTestAS(t)
 	clientID := h.registerClient(t, []string{testRedirectURI})
 	_, challenge := pkcePair()
@@ -268,6 +274,7 @@ func TestDCR_RedirectURINotRegistered(t *testing.T) {
 
 // An unknown DCR client_id at /authorize is invalid_client, on-page (no redirect).
 func TestDCR_UnknownClientAtAuthorize(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDCR_UnknownClientAtAuthorize")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm("unregistered-opaque-handle-xyz", challenge)
@@ -284,6 +291,7 @@ func TestDCR_UnknownClientAtAuthorize(t *testing.T) {
 // invalid_client (per the help-center article + RFC 6749) so claude.ai
 // re-registers. The CIMD path (an https client_id) is never store-checked here.
 func TestToken_UnknownDCRClientReturns401InvalidClient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToken_UnknownDCRClientReturns401InvalidClient")()
 	h := newTestAS(t)
 	rec := h.token(t, url.Values{
 		"grant_type":    {"authorization_code"},
@@ -304,6 +312,7 @@ func TestToken_UnknownDCRClientReturns401InvalidClient(t *testing.T) {
 // client's trusted domain (the redirect_uris host) on the RegisteredClient, so its series can
 // later be grouped under a domain like a CIMD one. Record-only — no gate is added.
 func TestRegister_RecordsDomainFromRedirectURIs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegister_RecordsDomainFromRedirectURIs")()
 	h := newTestAS(t)
 	clientID := h.registerClient(t, []string{"https://connector.example/cb"})
 	client, err := h.store.GetClient(clientID)

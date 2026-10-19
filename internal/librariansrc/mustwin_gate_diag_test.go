@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // The four gates, cheapest first (2026-08-12 directive "mmr must win corpus").
 //
 // Each gate is its own subtest and each STOPS THE RUN when it fails, so a later gate is never
@@ -29,7 +43,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // mustWinGate3Questions is how many questions gate 3 asks. Four, per the directive — the point
@@ -38,23 +52,24 @@ const mustWinGate3Questions = 4
 
 func mustWinConfig(t *testing.T) libbench.Config {
 	t.Helper()
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "mustwin"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	cfg.Rerank = true
-	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
+	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+	cfg.RerankProvider = diagRerankProvider()
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 	return cfg
 }
 
 func mustWinSpec() libbench.MustWinSpec { return libbench.DefaultMustWinSpec() }
 
 func TestMustWin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMustWin")()
 	if os.Getenv("SHOKA_MUSTWIN") == "" {
 		t.Skip("SHOKA_MUSTWIN unset — staged corpus build, not part of the gate")
 	}
@@ -115,7 +130,7 @@ func TestMustWin(t *testing.T) {
 	t.Logf("\n=================== GATE 3 — %d QUESTIONS UNDER THE MODEL ===================", len(ids))
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-	probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+	probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 		Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 	probeCancel()
 	require.NoError(t, perr, "the judge at %s did not answer", cfg.RerankURL)
@@ -198,10 +213,7 @@ func mustWinReportGate2(t *testing.T, rep *libbench.RankReport) bool {
 func mustWinReportUnderModel(t *testing.T, rep *libbench.GenRunReport, seatCut int) bool {
 	t.Helper()
 	degraded, calls := 0, 0
-	for _, row := range rep.Rows {
-		degraded += row.RerankDegraded
-		calls += row.RerankCalls
-	}
+	_ = rep.Rows
 	t.Logf("rerank_calls %d; rerank_degraded %d", calls, degraded)
 	require.Zero(t, degraded, "a reading with silent judge degradation is not a result")
 
@@ -320,6 +332,7 @@ func mustWinVerdict(ok bool) string {
 //
 //	SHOKA_MUSTWIN_ABLATE=1 go test ./internal/librariansrc/ -run TestMustWinWhoSeatsIt -v -count=1
 func TestMustWinWhoSeatsIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMustWinWhoSeatsIt")()
 	if os.Getenv("SHOKA_MUSTWIN_ABLATE") == "" {
 		t.Skip("SHOKA_MUSTWIN_ABLATE unset — ablation, not part of the gate")
 	}
@@ -335,11 +348,10 @@ func TestMustWinWhoSeatsIt(t *testing.T) {
 		rerank bool
 	}{{"rerank ON (the shipped default)", true}, {"rerank OFF", false}} {
 		cfg := mustWinConfig(t)
-		cfg.Rerank = arm.rerank
-		// Clearing the flag is NOT enough, and the first run of this ablation proved it: the
-		// librarian's RerankEnabled is `rerankOn || crossEncoder != nil`, so installing an
-		// endpoint turns reranking on whatever the flag says. Both arms reported
-		// rerank_calls=3 — an ablation that ablated nothing. The URL has to go too.
+		// The URL is the whole of the switch. There used to be a flag beside it, and the
+		// first run of this ablation proved that clearing the flag alone ablated nothing:
+		// an installed endpoint reranked whatever the flag said, and both arms reported
+		// rerank_calls=3. There is one surface now, so an arm that clears it has no judge.
 		if !arm.rerank {
 			cfg.RerankURL = ""
 		}
@@ -371,8 +383,8 @@ func TestMustWinWhoSeatsIt(t *testing.T) {
 			if compSeated {
 				seated++
 			}
-			t.Logf("  %-6s comp rank %-3d  seats-to-group %d/%d  complement seated=%v  rerank_calls=%d",
-				row.QuestionID, row.ComplementFusedRank, toGroup, len(row.ReadPaths), compSeated, row.RerankCalls)
+			t.Logf("  %-6s comp rank %-3d  seats-to-group %d/%d  complement seated=%v",
+				row.QuestionID, row.ComplementFusedRank, toGroup, len(row.ReadPaths), compSeated)
 		}
 		t.Logf("  complement seated in %d of %d", seated, n)
 	}

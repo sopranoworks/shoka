@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
@@ -228,9 +231,16 @@ func splitNSProject(arg string) (string, string, error) {
 	return parts[0], parts[1], nil
 }
 
+// open.md item GJ: this request carried no context at all, so nothing but a hard kill
+// could stop it if the local server's admin handler hung. It is a one-shot CLI call, so a
+// context scoped to the call itself (cancelled by the operator's own SIGINT/SIGTERM) is
+// enough — no duration is derived or guessed here, only interruptibility that did not
+// exist before.
 func adminCall(cfg *config.Config, method, path string, q url.Values) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	u := webBaseURL(cfg) + path + "?" + q.Encode()
-	req, err := http.NewRequest(method, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return err
 	}

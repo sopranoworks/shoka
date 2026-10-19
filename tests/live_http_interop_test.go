@@ -1,5 +1,23 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. The slowest such round trip ever measured
+// on this machine is 35.363ms (2026-09-11, 51 trips through pkg/testspan's Trip spans; the
+// same measurement derives internal/config's defaultShutdownGrace). Every budget here is
+// three to four orders of magnitude above it, so it cannot be reached by a slow server, only
+// by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 // Live, wire-level interoperability tests for Shoka's MCP transport.
 //
 // These tests run the REAL Shoka binary as a separate process bound to an
@@ -29,6 +47,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // mcpPath is the documented Streamable HTTP endpoint path (see
@@ -39,6 +59,17 @@ const mcpPath = "/mcp"
 // builtServerBin is the path to the Shoka binary built once for all live tests.
 var builtServerBin string
 
+// buildDeadline bounds the `go build` below. It is a HANG bound and not a performance
+// budget: a build that is merely slow still finishes inside it.
+//
+// DERIVED. `go build -o … ./cmd/shoka` was measured on this machine on 2026-09-11 at 1.37 s
+// with a warm build cache and 16.38 s against an empty GOCACHE. The cold figure is the one a
+// bound has to survive, and four times it is 65.5 s — the same factor cmd/shoka-test's
+// -deadline-factor argues, that four times what a thing took is not slow but stuck. The
+// constant is the next whole minute above that, because a bound written in seconds invites
+// being nudged by one.
+const buildDeadline = 2 * time.Minute
+
 func TestMain(m *testing.M) {
 	// Build the real binary once; every live test execs this same artifact so we
 	// exercise the actual startup, config loading, and listener wiring.
@@ -48,7 +79,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	bin := filepath.Join(dir, "shoka-server")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/shoka")
+	// BOUNDED. Before this, a `go build` that never returned hung TestMain, and the only
+	// thing that would have ended the run was `go test -timeout` — thirty minutes later,
+	// with no test having started. buildDeadline says where its number came from.
+	buildCtx, cancelBuild := context.WithTimeout(context.Background(), buildDeadline)
+	defer cancelBuild()
+	build := exec.CommandContext(buildCtx, "go", "build", "-o", bin, "./cmd/shoka")
 	build.Dir = ".." // repo root, relative to the tests/ package dir
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "live interop: build failed: %v\n%s\n", err, out)
@@ -206,6 +242,13 @@ func launchProc(t *testing.T, cfgPath, logPath string) *liveProc {
 	if err != nil {
 		t.Fatalf("launchProc: create log: %v", err)
 	}
+	// NO CONTEXT, and the reason is that this one is ALREADY bounded: stop() below signals
+	// the process and gives it liveStopGrace before it kills it, and every caller runs
+	// stop() through the cleanup startLiveServer returns. liveStopGrace is DERIVED from
+	// the server's own shutdown grace (4x it, config.DefaultShutdownGrace) rather than a
+	// second, independent five seconds — the two ceilings meeting at the same number (open
+	// item FH) was the defect a prior commit (30ddf9b3) fixed, so this comment no longer
+	// names an open question.
 	cmd := exec.Command(builtServerBin, "-config", cfgPath)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -228,13 +271,31 @@ func (p *liveProc) alive() bool {
 	}
 }
 
+// liveStopGrace is how long stop() waits for the signalled server to be gone before it
+// kills it.
+//
+// DERIVED from the server's own bound, and single-sourced from it. A Shoka listener
+// promises to stop within `server.shutdown_grace`, which these configs do not set, so it
+// is config.DefaultShutdownGrace — whose own derivation is written where the constant is.
+// The harness must never be the one that decides when the server has had enough: it kills
+// only once the server has FAILED its own promise, so the factor is four, the same factor
+// this tree uses elsewhere for "not slow but stuck", and it leaves the exit itself (the
+// errgroup unwinding and the process returning from main) inside the margin rather than
+// racing it.
+//
+// The number this replaces was five seconds against the server's five seconds, and the
+// equality was the defect: the two were not a promise and a check on it but the same
+// number written twice, so a server legitimately spending its whole budget would have been
+// killed mid-shutdown by the harness that was supposed to be waiting for it.
+const liveStopGrace = 4 * config.DefaultShutdownGrace
+
 // stop signals the server to exit, waits for the reaper up to a grace period, then
 // force-kills if needed, and closes the log file. Safe to call exactly once.
 func (p *liveProc) stop() {
 	_ = p.cmd.Process.Signal(os.Interrupt)
 	select {
 	case <-p.waited:
-	case <-time.After(5 * time.Second):
+	case <-time.After(liveStopGrace):
 		_ = p.cmd.Process.Kill()
 		<-p.waited
 	}
@@ -316,12 +377,22 @@ type liveLaunch struct {
 // non-bind startup death or a genuine hang fails fast with the server log.
 func startLiveServer(t *testing.T, build func() liveLaunch) func() {
 	t.Helper()
+	// Starting a server is not the thing any of these tests claims, and stopping one is
+	// not either. Both are recorded as what they are — pkg/testspan's Launch and Teardown —
+	// so that neither is ever added into the figure a reader compares, and so that the five
+	// seconds stop() below can spend is VISIBLE instead of arriving inside a package line.
+	launchStart := time.Now()
 	for attempt := 1; attempt <= maxLaunchAttempts; attempt++ {
 		spec := build()
 		p := launchProc(t, spec.cfgPath, spec.logPath)
 		ready, died := awaitReady(p, spec.readyPorts)
 		if ready {
-			return p.stop
+			testspan.Record(t, testspan.Launch, "live server start", time.Since(launchStart), "")
+			return func() {
+				done := testspan.Open(t, testspan.Teardown, "live server stop")
+				p.stop()
+				done()
+			}
 		}
 		p.stop()
 		if died && looksLikeBindFailure(spec.logPath) {
@@ -504,6 +575,7 @@ func runLifecycle(t *testing.T, mcpURL string, httpClient *http.Client, phase st
 }
 
 func TestLiveHTTPInterop_NoAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveHTTPInterop_NoAuth")()
 	for _, level := range []string{"info", "debug"} {
 		level := level
 		t.Run(level, func(t *testing.T) {
@@ -529,6 +601,7 @@ func TestLiveHTTPInterop_NoAuth(t *testing.T) {
 }
 
 func TestLiveHTTPInterop_Auth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveHTTPInterop_Auth")()
 	const token = "live-interop-secret-token"
 	baseDir := t.TempDir()
 	var mcpPort int
@@ -544,7 +617,7 @@ func TestLiveHTTPInterop_Auth(t *testing.T) {
 	mcpURL := mcpEndpoint(mcpPort)
 	// Reuse bearerRT (defined in logging_secret_test.go) to carry the token, since
 	// StreamableClientTransport exposes no header field — only a custom http.Client.
-	httpClient := &http.Client{Transport: bearerRT{base: http.DefaultTransport, token: token}}
+	httpClient := &http.Client{Transport: testspan.Transport(t, "mcp", bearerRT{base: http.DefaultTransport, token: token})}
 
 	runLifecycle(t, mcpURL, httpClient, "auth-first")
 	runLifecycle(t, mcpURL, httpClient, "auth-reconnect")

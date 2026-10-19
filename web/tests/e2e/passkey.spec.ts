@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { startPerSpecServer, type PerSpecServer } from './harness'
+import { signOut, startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 stage 1 — the real-browser passkey ceremony. WebAuthn needs a genuine secure
 // context, so this MUST run in a real browser with a virtual authenticator (a jsdom
@@ -60,7 +60,7 @@ test('first-run enrols a passkey, then a fresh session logs in by passkey assert
   expect(status.principal.is_admin).toBe(true)
 
   // --- assert (passwordless login) ---
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeVisible()
   await page.locator('#lg-email').fill('admin@example.com')

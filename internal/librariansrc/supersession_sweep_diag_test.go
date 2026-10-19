@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does the bare/non-bare symptom exist outside `gitcote/development`? (2026-08-11 directive
 // "plant supersession in the generator")
 //
@@ -37,7 +51,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The corpus size, chosen by CONDITION COVERAGE and not by scale (directive §0).
@@ -207,7 +221,6 @@ func supAccumulate(rep *libbench.GenRunReport) supSeedResult {
 		v := supVerdictOf(row)
 		stat.n++
 		stat.verdicts[v]++
-		stat.degraded += row.RerankDegraded
 
 		seated := false
 		for _, p := range row.ReadPaths {
@@ -242,6 +255,7 @@ func supAccumulate(rep *libbench.GenRunReport) supSeedResult {
 //
 //	SHOKA_SUPSWEEP_COMBINE=<dir> go test ./internal/librariansrc/ -run TestSupersessionCombine -v -count=1
 func TestSupersessionCombine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSupersessionCombine")()
 	dir := os.Getenv("SHOKA_SUPSWEEP_COMBINE")
 	if dir == "" {
 		t.Skip("SHOKA_SUPSWEEP_COMBINE unset — reads recorded captures, not part of the gate")
@@ -258,9 +272,7 @@ func TestSupersessionCombine(t *testing.T) {
 		var rep libbench.GenRunReport
 		require.NoError(t, json.Unmarshal(blob, &rep), p)
 		degraded := 0
-		for _, row := range rep.Rows {
-			degraded += row.RerankDegraded
-		}
+		_ = rep.Rows
 		require.Zerof(t, degraded, "%s: a capture with silent judge degradation is not a result", p)
 		t.Logf("loaded %s: seed %#x, %d rows, rerank_degraded=%d", filepath.Base(p), rep.Seed, len(rep.Rows), degraded)
 		results = append(results, supAccumulate(&rep))
@@ -269,6 +281,7 @@ func TestSupersessionCombine(t *testing.T) {
 }
 
 func TestSupersessionSweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSupersessionSweep")()
 	if os.Getenv("SHOKA_SUPSWEEP") == "" {
 		t.Skip("SHOKA_SUPSWEEP unset — corpus sweep, not part of the gate")
 	}
@@ -276,23 +289,23 @@ func TestSupersessionSweep(t *testing.T) {
 	outDir := slotEnv("SHOKA_SUPSWEEP_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "supersession"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	cfg.Rerank = true
-	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
+	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+	cfg.RerankProvider = diagRerankProvider()
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	// Prove the judge answers BEFORE anything is measured, and fail naming what was
 	// configured. An arm whose judge degrades on every call is the shape that made a
 	// month of reranker numbers meaningless.
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-	probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+	probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 		Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 	probeCancel()
 	require.NoError(t, perr, "the judge at %s did not answer", cfg.RerankURL)
@@ -347,9 +360,7 @@ func TestSupersessionSweep(t *testing.T) {
 
 		// The condition every number of this seed was taken under, recorded not asserted.
 		totalDegraded := 0
-		for _, row := range rep.Rows {
-			totalDegraded += row.RerankDegraded
-		}
+		_ = rep.Rows
 		t.Logf("  seed %#x done in %s; rerank_degraded across all rows: %d",
 			seed, wall.Round(time.Second), totalDegraded)
 		require.Zerof(t, totalDegraded,

@@ -1,0 +1,535 @@
+# The closed-class surface list.
+#
+# WHAT IT IS FOR. A run of letters and digits that no analyser claimed is one token, and
+# nothing about that token says whether it is a word a question is ABOUT. This file is what
+# says so: a surface in it is Ordinary, and a surface not in it is not. That is the whole of
+# its job.
+#
+# WHAT READS IT. internal/lexeme/surfaces.go, and nothing else, ever. It is embedded in the
+# binary; no deployment names it, supplies it or replaces it, and no caller of lexeme.Tokens
+# can see it, add to it or exempt a word from it.
+#
+# ENTRIES ARE SURFACES, WITHOUT A LANGUAGE. One per line, lower-cased, sorted, with no
+# language tag and no part of speech. The run split names no language and the router that
+# offers a run to the analysers names no language, so nothing between them has one to
+# record; a per-language section would be a field nothing could read, and the first thing
+# that tried to read it would have to detect a language, which is the decision this whole
+# arrangement is built to avoid. The file is accordingly NOT English-only: "der", "les",
+# "el" and "di" sit in it beside "the" and "for", in one sorted list.
+#
+# WHAT DECIDES AN ENTRY — three conditions, all of them:
+#
+#   1. THE CLASS IS CLOSED. Determiners, pronouns, prepositions, conjunctions and
+#      subordinators, the copula and the auxiliaries, the negators. A new noun enters a
+#      language every week; a new preposition does not. This is what makes the file finite
+#      and, more importantly, what makes it STOP GROWING — a list that admits open-class
+#      words has no criterion for when it is done, and every subsequent corpus is an
+#      argument for one more entry. ADVERBS ARE NOT ADMITTED, because the class is open:
+#      "never", "only", "always", "very" and "just" are absent for that reason and not by
+#      oversight.
+#
+#   2. THE SURFACE HAS NO SUBJECT READING IN ANY LANGUAGE ALREADY IN THIS FILE. Checkable
+#      against the file rather than against the world: a list whose admission test were "this
+#      is grammar in every language there is" would be making a claim about the world it
+#      cannot support. Scoping it to the languages the file already represents makes the
+#      claim finite, and makes ADDING a language a review of the existing entries rather
+#      than an append. The languages presently represented are English, German, French,
+#      Spanish, Italian and Portuguese.
+#
+#   3. BEING WRONG ABOUT THE ENTRY MUST BE RECOVERABLE. A surface in this list is not
+#      required and not scored, so if it turns out to carry subject somewhere, the document
+#      must still be findable by its other terms. For a grammar word that holds by
+#      construction — it occurs beside the whole rest of the sentence. For a surface that
+#      could be a document's entire subject it does not, and the surface is not admitted.
+#
+# THE COLLISION RULE: THIS LIST IS AN INTERSECTION, NEVER A UNION. A surface is admitted
+# only if every language represented here agrees that it is grammar. Where a surface is a
+# function word in one language and a content word in another it is EXCLUDED, IN BOTH —
+# resolved by exclusion, never by preference, and never by deciding which language the run
+# is in. A rule that needs a language named is not available here.
+#
+#   die   article in German            the verb in English
+#   son   possessive in French         the noun in English
+#   was   copula in English            the interrogative in German
+#   no    negation in Spanish          a noun and a determiner in English
+#   a     article in English           the verb "has" in French
+#   war   copula in German             the noun in English
+#   hat   auxiliary in German          the noun in English
+#   den   article in German            the noun in English
+#   man   pronoun in German            the noun in English
+#   sur   preposition in French        "south" in Spanish
+#   par   preposition in French        the noun in English
+#   pas   negation in French           "step" in French itself
+#   con   preposition in Spanish       a noun and a verb in English
+#   sin   preposition in Spanish       the noun in English
+#   era   copula in Spanish            the noun in English
+#   ser   copula in Spanish            "a being" in Spanish itself
+#   est   copula in French             "east" in French itself
+#   este  demonstrative in Spanish     "east" in Spanish itself
+#   pelo  preposition in Portuguese    "hair" in Portuguese itself
+#   sobre preposition in Spanish       "envelope" in Spanish itself
+#   ton   possessive in French         the noun in English
+#   via   preposition in English       "street" in Italian
+#   it    pronoun in English           the field, written IT
+#   us    pronoun in English           the country, written US
+#   os    article in Portuguese        the operating system, written OS
+#   io    pronoun in Italian           input/output, written IO
+#   ci    pronoun in Italian           continuous integration, written CI
+#   eu    pronoun in Portuguese        the union, written EU
+#
+# The last six are one case of condition 2 that is easy to miss: the index lower-cases, so a
+# surface collides with every acronym spelled with its letters. That is a collision worth
+# acting on only where the acronym is an ordinary written subject of documents — "IT", "US",
+# "OS", "IO", "CI" and "EU" are; the element symbols "He", "In", "As", "At" and "Be" appear
+# in chemical notation and not in prose, so "he", "in", "as", "at" and "be" stay.
+#
+# The cost of the rule is stated rather than hidden: German keeps "die" in its index, French
+# keeps "son", Spanish keeps "no", English keeps "was". Those surfaces compete as terms in
+# documents where they are pure grammar. That cost is bounded by something already in the
+# path — a genuine grammar word occurs in nearly every document of its language, so its
+# document frequency approaches the corpus size and idf collapses toward zero, which means
+# the list is removing a term idf was already discounting. The cost of the opposite policy
+# is NOT bounded: a content word admitted here is absent from no index (every token is
+# indexed) but is absent from every question, and no reranking, fusion or embedding recall
+# puts it back. That asymmetry is why the intersection is the side to err on.
+#
+# THE SAME RULE INSIDE ONE LANGUAGE, WHICH IS THIS FILE'S REAL LIMIT. Collisions are not
+# only across languages. English "can", "will", "may", "might", "must", "like", "about",
+# "that", "since", "down", "up", "out", "over" and "past" are function words in one
+# syntactic use and content words in another — the can, his will, the month of May, a must,
+# a like, an about-face — inside one language, with the same spelling. A list matches
+# surfaces and cannot see the use, so the intersection rule excludes these too. That is not
+# a defect to be fixed later by a longer list; it is what a list IS.
+#
+# SO THIS IS NOT A PART-OF-SPEECH TAGGER AND MUST NOT BE DESCRIBED AS A SUBSTITUTE FOR ONE.
+# It removes the surfaces that are grammar under every reading and leaves everything else to
+# idf. "will" in "the will of the operator" and "will" in "it will run" are one term here,
+# and nothing in the term half distinguishes them. The gap is named, not covered.
+#
+# ONE MORE STATED GAP: contractions. The run split treats an apostrophe as a separator, so
+# "don't" is "don" and "t". The fragments are not admitted — a one-letter surface is
+# excluded outright, because in a corpus of code and identifiers "i", "n", "x" and "s" carry
+# subject — and neither is "don". A contraction is therefore two kept terms.
+#
+aber
+above
+across
+after
+against
+agli
+ai
+al
+all
+alla
+alle
+allo
+along
+als
+although
+am
+among
+amongst
+an
+and
+another
+any
+anybody
+anyone
+anything
+aquel
+aquela
+aquele
+aquella
+are
+around
+as
+at
+até
+au
+auf
+aus
+aux
+avec
+avere
+aveva
+avoir
+be
+because
+been
+before
+behind
+bei
+beim
+below
+beneath
+beside
+besides
+between
+beyond
+both
+but
+by
+ce
+ces
+cet
+cette
+che
+chez
+chi
+comme
+cual
+cuando
+cui
+da
+dal
+dans
+das
+dass
+de
+degli
+dei
+dein
+del
+della
+delle
+dello
+dem
+depuis
+der
+des
+despite
+di
+dich
+did
+diese
+dieser
+dieses
+do
+does
+donde
+dont
+dos
+dove
+du
+durante
+durch
+during
+each
+ed
+ein
+eine
+einem
+einen
+einer
+eines
+either
+el
+ela
+elas
+ele
+eles
+ellas
+elle
+elles
+ellos
+em
+en
+enough
+entre
+er
+eran
+es
+esa
+esas
+ese
+esos
+essa
+esse
+essere
+essi
+esta
+estar
+estas
+estos
+está
+están
+et
+etwas
+euch
+euer
+every
+everybody
+everyone
+everything
+except
+few
+fewer
+for
+fra
+from
+für
+gegen
+gli
+ha
+haben
+había
+had
+han
+hanno
+has
+hasta
+hatte
+have
+he
+her
+hers
+herself
+him
+himself
+his
+how
+ich
+if
+ihn
+ihnen
+ihr
+il
+ils
+im
+in
+into
+is
+ist
+its
+itself
+je
+jede
+jeder
+la
+las
+le
+les
+leur
+leurs
+lhe
+lhes
+lo
+loro
+los
+lui
+ma
+mais
+many
+me
+mehr
+mein
+mes
+meu
+mia
+mich
+minha
+mio
+mis
+mit
+mon
+more
+most
+much
+my
+myself
+más
+na
+nach
+nas
+ne
+nei
+neither
+nel
+nella
+nicht
+nobody
+noi
+non
+none
+nor
+nos
+nosotros
+nossa
+nosso
+nostro
+not
+nothing
+notre
+nous
+nuestra
+nuestro
+não
+ob
+oder
+of
+ohne
+on
+ont
+onto
+oppure
+or
+ou
+our
+ours
+ourselves
+para
+parce
+pela
+pendant
+per
+pero
+più
+por
+pour
+quand
+que
+quel
+quella
+quelle
+quello
+questa
+queste
+questi
+questo
+qui
+quien
+quoi
+sans
+se
+según
+sein
+sem
+seu
+several
+she
+si
+sich
+sie
+sind
+so
+some
+somebody
+someone
+something
+sont
+sous
+su
+sua
+such
+sul
+sulla
+suo
+sus
+são
+te
+tem
+tes
+teu
+than
+the
+their
+theirs
+them
+themselves
+these
+they
+this
+those
+though
+through
+throughout
+ti
+tinha
+to
+toda
+todas
+todos
+tous
+tout
+toute
+toutes
+toward
+towards
+tra
+tu
+tua
+tuo
+tutta
+tutte
+tutti
+tutto
+têm
+um
+uma
+umas
+un
+unas
+und
+under
+underneath
+une
+unless
+unos
+uns
+unser
+unter
+until
+unto
+upon
+versus
+viele
+voi
+vom
+von
+vosotros
+vostro
+votre
+vous
+vuestro
+vós
+waren
+we
+weil
+wenn
+wer
+werden
+were
+what
+whatever
+when
+where
+whereas
+whether
+which
+whichever
+who
+whoever
+whom
+whomever
+whose
+why
+wie
+wir
+wird
+with
+within
+without
+wo
+yet
+yo
+you
+your
+yours
+yourself
+yourselves
+zu
+zum
+zur
+était
+être
+über

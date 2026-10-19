@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // The build-once runner against a live backend (2026-08-09).
 //
 // Two harnesses, both INERT unless their env var is set, both building their own corpus in
@@ -32,6 +46,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,39 +64,37 @@ func genIndexOnce(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, mode
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute), "WAL drain timed out")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timed out")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
 	t.Cleanup(cancel)
 	start := time.Now()
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: e, Model: model, Provider: "openai",
-		BaseURL: embreakEnv("SHOKA_GENCACHE_BASE", "http://localhost:11434/v1"),
+		BaseURL: embreakEnv("SHOKA_GENCACHE_BASE", diagBase()),
 	})
 	if setter, ok := e.(*libbench.CachingEmbedder); ok && identity == "" {
 		setter.SetIdentity(s.VectorStatus().ModelIdentity)
 	}
 	s.StartVectorWorker(ctx, 0)
 
+	// One wait, asking the store (WaitVectorReady, 9b0fbc1d): the per-project flag the
+	// sweep sets when this project's index is built, woken by its broadcast — no search,
+	// no interval, nothing sent. The two loops this replaced polled the counter and then
+	// ran a hybrid search every 200ms until it stopped reporting Degraded; that door
+	// embeds the query, so the second one could have sent 13,500 embedding requests
+	// (45min / 200ms) into the endpoint this build has just saturated. The bound is the
+	// deadline this function already has.
 	deadline := time.Now().Add(45 * time.Minute)
-	for time.Now().Before(deadline) {
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for time.Now().Before(deadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
-		if serr == nil && !res.Degraded {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	wctx, wcancel := context.WithDeadline(ctx, deadline)
+	defer wcancel()
+	_, readyErr := s.WaitVectorReady(wctx, ns, proj)
+	require.NoError(t, readyErr)
 	return s, time.Since(start)
 }
 
 func TestGenVectorCacheLive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenVectorCacheLive")()
 	if os.Getenv("SHOKA_GENCACHE") == "" {
 		t.Skip("SHOKA_GENCACHE unset — live vector-cache check, not part of the gate")
 	}
@@ -98,8 +111,8 @@ func TestGenVectorCacheLive(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("corpus seed %016x — %d documents", corpus.Seed, len(corpus.Docs))
 
-	base := embreakEnv("SHOKA_GENCACHE_BASE", "http://localhost:11434/v1")
-	model := embreakEnv("SHOKA_GENCACHE_EMBED", "nomic-embed-text")
+	base := embreakEnv("SHOKA_GENCACHE_BASE", diagBase())
+	model := embreakEnv("SHOKA_GENCACHE_EMBED", diagEmbed())
 	real, rerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
 	require.NoError(t, rerr)
 
@@ -142,6 +155,7 @@ func TestGenVectorCacheLive(t *testing.T) {
 }
 
 func TestGenMatrixCostLive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenMatrixCostLive")()
 	if os.Getenv("SHOKA_GENMATRIX") == "" {
 		t.Skip("SHOKA_GENMATRIX unset — live matrix cost measurement, not part of the gate")
 	}
@@ -168,11 +182,11 @@ func TestGenMatrixCostLive(t *testing.T) {
 		spec.Seed = n
 	}
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Vector = true
-	cfg.EmbedModel = embreakEnv("SHOKA_GENMATRIX_EMBED", "nomic-embed-text")
+	cfg.EmbedModel = embreakEnv("SHOKA_GENMATRIX_EMBED", diagEmbed())
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "genmatrix")
+		diagKey(t)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Hour)

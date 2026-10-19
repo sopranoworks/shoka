@@ -1,5 +1,17 @@
 package ui
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
+// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
+// test can wait on for "the broadcast has been delivered", and what is being observed is
+// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
+// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
+// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
+// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
+// anything — a settle always costs its whole length — so their total cost is fixed and
+// visible, and it is the price of a path that announces nothing.
+
 import (
 	"context"
 	"encoding/json"
@@ -13,6 +25,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -47,6 +60,7 @@ func readUntil(t *testing.T, conn *websocket.Conn, msgType MessageType, dst inte
 // (archlint Anchor 1); this test asserts the ui-layer wiring through the identity
 // ctx in TestWSUI_MoveAttachesOperatorIdentity below.
 func TestWSUI_MoveFileEndToEnd(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_MoveFileEndToEnd")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -147,6 +161,7 @@ func (c *moveCtxCapturingStore) lastMoveCtx() context.Context {
 // sender so the file.move NOTIFY is not echoed back. (The resulting operator
 // commit author is pinned by storage.TestMove_WebIsUserAuthored.)
 func TestWSUI_MoveAttachesOperatorIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_MoveAttachesOperatorIdentity")()
 	m, base, _ := newSharedCenterManager(t)
 	if err := base.CreateProject("ns", "proj"); err != nil {
 		t.Fatal(err)

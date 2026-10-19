@@ -1,5 +1,17 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"os"
@@ -7,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +50,7 @@ func openIndexRO(t *testing.T, s *FSGitStorage, ns, proj string) *index.Index {
 }
 
 func TestIndexSweep_StaleMarkerRebuildsAndAdvances(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_StaleMarkerRebuildsAndAdvances")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
@@ -64,6 +78,7 @@ func TestIndexSweep_StaleMarkerRebuildsAndAdvances(t *testing.T) {
 }
 
 func TestIndexSweep_UpToDateIsCheapNoOp(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_UpToDateIsCheapNoOp")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -79,6 +94,7 @@ func TestIndexSweep_UpToDateIsCheapNoOp(t *testing.T) {
 }
 
 func TestIndexSweep_CorruptStoreRebuilt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_CorruptStoreRebuilt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
@@ -103,6 +119,7 @@ func TestIndexSweep_CorruptStoreRebuilt(t *testing.T) {
 }
 
 func TestIndexSweep_MissingStoreBuilt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_MissingStoreBuilt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
@@ -126,6 +143,7 @@ func TestIndexSweep_MissingStoreBuilt(t *testing.T) {
 }
 
 func TestStartIndexSweep_CleanShutdown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartIndexSweep_CleanShutdown")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -140,6 +158,7 @@ func TestStartIndexSweep_CleanShutdown(t *testing.T) {
 }
 
 func TestStartIndexSweep_ZeroIntervalDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartIndexSweep_ZeroIntervalDisabled")()
 	s, _ := newStore(t, Options{})
 	// interval <= 0 is a no-op: returns immediately, starts no goroutine.
 	s.StartIndexSweep(context.Background(), 0)
@@ -155,6 +174,7 @@ func mustMarker(t *testing.T, ix *index.Index) string {
 // TestIndexSweep_RebuildStoresBigrams (I2 §3.2) — the wholesale rebuild derives
 // bigrams from working-tree bytes too, not just the etag.
 func TestIndexSweep_RebuildStoresBigrams(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_RebuildStoresBigrams")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "日本語の本文", nil)

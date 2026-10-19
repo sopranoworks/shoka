@@ -5,11 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLoad(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad")()
 	yamlContent := `
 server:
   http:
@@ -51,6 +53,7 @@ storage:
 }
 
 func TestLoad_Auth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_Auth")()
 	yamlContent := `
 server:
   http:
@@ -84,6 +87,7 @@ storage:
 }
 
 func TestLoad_OAuthTransport(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_OAuthTransport")()
 	// B-50: the OAuth transport's fields live under server.mcp.oauth; "is OAuth
 	// active" is the presence of mcp.oauth.listen (no separate enable flag). The
 	// former server.auth.oauth block is gone.
@@ -130,6 +134,7 @@ storage:
 // loaded verbatim, defaults to cimd when absent, and rejects any value other than
 // cimd|dcr so a typo cannot leave the AS advertising neither posture.
 func TestLoad_OAuthRegistrationMode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_OAuthRegistrationMode")()
 	write := func(t *testing.T, mode string) string {
 		t.Helper()
 		modeLine := ""
@@ -173,6 +178,7 @@ func TestLoad_OAuthRegistrationMode(t *testing.T) {
 }
 
 func TestLoad_PlainBearerAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_PlainBearerAuth")()
 	// The plain transport carries a bearer_auth flag (default false).
 	yamlContent := `
 server:
@@ -198,6 +204,7 @@ storage:
 }
 
 func TestLoad_PlainBearerAuthDefaultsOff(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_PlainBearerAuthDefaultsOff")()
 	yamlContent := `
 server:
   http:
@@ -222,6 +229,7 @@ storage:
 // TestLoad_MCPTransportPresence is the B-50 presence matrix: each MCP transport
 // opens iff its listen is set; both is valid; neither is a startup error.
 func TestLoad_MCPTransportPresence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_MCPTransportPresence")()
 	write := func(t *testing.T, mcpBlock string) string {
 		t.Helper()
 		body := "server:\n  http:\n    listen: \":8080\"\n  mcp:\n" + mcpBlock + "storage:\n  base_dir: \"/tmp/shoka\"\n"
@@ -268,6 +276,7 @@ func TestLoad_MCPTransportPresence(t *testing.T) {
 // (idle-reap tunable, shared by both transports); a zero/absent value falls to the
 // 72h default (covered by TestLoad_StorageRedesignDefaults).
 func TestLoad_MCPSessionTimeout(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_MCPSessionTimeout")()
 	body := "server:\n  http:\n    listen: \":8080\"\n  mcp:\n    session_timeout: \"6h\"\n    plain:\n      listen: \":8081\"\nstorage:\n  base_dir: \"/tmp/shoka\"\n"
 	cfg, err := Load(writeConfig(t, body))
 	require.NoError(t, err)
@@ -276,6 +285,7 @@ func TestLoad_MCPSessionTimeout(t *testing.T) {
 }
 
 func TestLoad_AuthDefaultsDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_AuthDefaultsDisabled")()
 	yamlContent := `
 server:
   http:
@@ -299,6 +309,7 @@ storage:
 }
 
 func TestLoad_LogConfig(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_LogConfig")()
 	write := func(t *testing.T, body string) string {
 		t.Helper()
 		f, err := os.CreateTemp(t.TempDir(), "cfg-*.yaml")
@@ -382,6 +393,7 @@ server:
 }
 
 func TestLoad_Errors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_Errors")()
 	t.Run("missing file", func(t *testing.T) {
 		_, err := Load("non-existent-file.yaml")
 		assert.Error(t, err)
@@ -499,6 +511,7 @@ storage:
 `
 
 func TestLoad_StorageRedesignDefaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StorageRedesignDefaults")()
 	cfg, err := Load(writeConfig(t, minimalServerStorage))
 	require.NoError(t, err)
 
@@ -529,6 +542,7 @@ func TestLoad_StorageRedesignDefaults(t *testing.T) {
 }
 
 func TestLoad_StorageRedesignOverrides(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StorageRedesignOverrides")()
 	body := minimalServerStorage + `  drift_scan:
     on_startup: false
     interval: 5m
@@ -569,6 +583,7 @@ metrics:
 }
 
 func TestLoad_StorageRedesignErrors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StorageRedesignErrors")()
 	t.Run("invalid duration", func(t *testing.T) {
 		_, err := Load(writeConfig(t, minimalServerStorage+`filelock:
   max_lease_duration: "not-a-duration"

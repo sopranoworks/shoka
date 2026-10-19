@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,6 +38,7 @@ type recordedAnswer struct {
 }
 
 func TestCitationsRecordedAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitationsRecordedAnswers")()
 	path := os.Getenv("SHOKA_CITEFIX")
 	if path == "" {
 		t.Skip("SHOKA_CITEFIX unset — replay of recorded answers, not part of the gate")
@@ -57,17 +59,21 @@ func TestCitationsRecordedAnswers(t *testing.T) {
 		if len(row.ReadPaths) == 0 {
 			continue
 		}
-		// A corpus holding exactly the documents this answer's run read.
+		// A corpus holding exactly the documents this answer's run read, and the
+		// provenance a run over it would have built: each document admitted with the
+		// body the corpus holds, which is what the recorded fixture can supply.
 		root := t.TempDir()
 		read := map[string]bool{}
+		prov := NewProvenance()
 		for _, p := range row.ReadPaths {
 			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(root, p), []byte("# doc\n"), 0o644))
 			read[p] = true
+			prov.Admit(p, "# doc\n")
 		}
 
 		marked, cites := verifyCitations(context.Background(), NewFSCorpus(root),
-			NewGuard(root, nil), row.Answer, row.ReadPaths, log)
+			NewGuard(root, nil), row.Answer, prov, log)
 		after += strings.Count(marked, citationMarker)
 		for _, c := range cites {
 			checked++

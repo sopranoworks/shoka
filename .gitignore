@@ -24,3 +24,11 @@ server/dist/
 # markdown files per experiment would grow the repository without adding anything that the
 # manifest does not already pin.
 lands/
+
+# Test artifacts written by a run, at the repository root so that the rule which forbids
+# reading outside the tree does not also forbid reading a capture the suite itself produced
+# (manifest/never.md; the wire-capture row's full record of a failed exchange went to a
+# temporary directory until 2026-08-28 and was consequently unreadable). Ignored because a
+# capture holds whatever the configured model wrote: it is evidence for a report, not a
+# source, and this entry is what keeps a captured body out of a commit.
+artifacts/

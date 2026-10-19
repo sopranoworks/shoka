@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +24,7 @@ func newEmptyStorage(t *testing.T) *FSGitStorage {
 }
 
 func TestListAllProjects_CrossNamespaceSorted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListAllProjects_CrossNamespaceSorted")()
 	s := newEmptyStorage(t)
 	for _, p := range []struct{ ns, name string }{
 		{"shoka", "maintenance"},
@@ -45,6 +47,7 @@ func TestListAllProjects_CrossNamespaceSorted(t *testing.T) {
 }
 
 func TestListAllProjects_EmptyBaseDir(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListAllProjects_EmptyBaseDir")()
 	s := newEmptyStorage(t)
 	got, err := s.ListAllProjects()
 	if err != nil {
@@ -56,6 +59,7 @@ func TestListAllProjects_EmptyBaseDir(t *testing.T) {
 }
 
 func TestListNamespaces_ManagedOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListNamespaces_ManagedOnly")()
 	// B-28 stage A: ListNamespaces returns the MANAGED set (the registry), NOT every
 	// base-dir subdir (the part-1 regression this rewrites). A namespace appears once it is
 	// managed — via CreateProject's auto-registration of the parent namespace, or an
@@ -88,6 +92,7 @@ func TestListNamespaces_ManagedOnly(t *testing.T) {
 }
 
 func TestListNamespaces_EmptyBaseDir(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListNamespaces_EmptyBaseDir")()
 	s := newEmptyStorage(t)
 	got, err := s.ListNamespaces()
 	if err != nil {

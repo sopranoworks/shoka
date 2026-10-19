@@ -3,11 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/configload"
 	yaml "go.yaml.in/yaml/v4"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 )
 
 // Duration is a time.Duration that unmarshals from a YAML scalar written in
@@ -526,6 +529,26 @@ type LLMConfig struct {
 	//     where the operator's number is the truth.
 	//
 	// It is first in the priority order, so an explicit value always wins.
+	//
+	// # Why it is not called chat_context_tokens
+	//
+	// It is one of three per-role input bounds — this one, RerankInputTokens and
+	// ClassifierConfig.EmbeddingInputTokens — and since 2026-09-05 all three are stated
+	// in TOKENS, which is the unit a backend states a limit in and the unit an operator
+	// knows. What makes them one shape is not a shared prefix, though: under `librarian:`
+	// the keys `provider`, `base_url`, `model`, `max_steps`, `temperature` and
+	// `request_timeout` are ALL the chat model's, unprefixed. The file's rule is that an
+	// unprefixed key under `librarian:` is the chat model's and a key for another role
+	// names its role. Prefixing this one alone would make it the only chat key that says
+	// "chat", which reads as though its six neighbours were somebody else's.
+	//
+	// Their relative position is one rule too: each role's limit sits beside that role's
+	// model key — this one by `model`, RerankInputTokens by `rerank_model`,
+	// EmbeddingInputTokens by `embedding_model`.
+	//
+	// It differs from the other two in WHAT it bounds, and the name says so: they bound
+	// what Shoka SENDS in one request, this bounds the WINDOW Shoka budgets prompt and
+	// completion against. That is why it is `context_` and they are `input_`.
 	ContextTokens int `yaml:"context_tokens"`
 	// StartupProbeTimeout bounds the startup connectivity retry for a DECLARED
 	// capability whose backend is merely unreachable (see the per-HealthKind abort
@@ -534,41 +557,211 @@ type LLMConfig struct {
 	// model_not_found / auth_failed / misconfigured abort immediately, since they
 	// never self-heal. 0/unset resolves to defaultStartupProbeTimeout (90s).
 	StartupProbeTimeout Duration `yaml:"startup_probe_timeout"`
+	// RequestTimeout is the CEILING on ONE model round-trip of the librarian's
+	// tool-call loop — the generation itself, which is the longest request on the
+	// path and the only one whose duration is unpredictable.
+	//
+	// **What it is for.** It releases what an agent that has GONE is still
+	// occupying. That job was assumed when the key was added on 2026-08-21 and
+	// measured on the same day: an agent's disconnect does not reach this server.
+	// Neither closing the TCP connection nor abandoning it closes the tool handler's
+	// context (measured over 30 seconds in pkg/mcpserve/disconnect_test.go), and the
+	// idle-session reap cannot help because session.Close WAITS for an active request
+	// rather than cutting it. Only MCP's own cancellation notification reaches a
+	// handler, and only a client that sends one. Without this ceiling, a generation
+	// whose agent gave up runs to completion — holding a slot of the chat pool and,
+	// while it searches, the rerank pool's worker (pkg/librarian/llm, pool.go) and a
+	// share of the backend's throughput — and, against a backend that accepted the
+	// request and then stopped answering, runs forever.
+	//
+	// It is a CEILING, not a budget: a caller whose own deadline is sooner keeps it,
+	// and it can only ever cut a call short. It applies PER REQUEST — a loop of eight
+	// round-trips gets it eight times — because what it exists to catch is one
+	// request that stopped, not a question that legitimately needs several minutes of
+	// model time.
+	//
+	// **An absent, zero or negative value resolves to defaultLibrarianRequestTimeout
+	// (90s).** There is deliberately no way to spell "unbounded": that was the state
+	// this field was added to end. An operator whose CLIENT waits longer than the
+	// default must raise this with it — see defaultLibrarianRequestTimeout, which
+	// takes its number from how long a client waits, not from how fast a model is.
+	RequestTimeout Duration `yaml:"request_timeout"`
+	// InFlight is how many chat requests Shoka has at the chat endpoint at once — the
+	// consumer count of the chat role's pool (pkg/librarian/llm, pool.go, chat.go). It is
+	// a property of the ENDPOINT, which is why it sits beside the endpoint's address and
+	// model and is unprefixed like every other chat key under `librarian:`; the rerank
+	// role's is `rerank_in_flight` beside `rerank_model`, and the embedder's is
+	// `classifier.in_flight` beside `embedding_model`.
+	//
+	// Within one call the librarian's loop is sequential — one round trip at a time —
+	// so this bounds CALLS: how many agents' questions are at the endpoint at once. An
+	// MCP client that asks five questions at once puts five loops on the endpoint, and
+	// until 2026-09-07 nothing bounded that. Absent or zero resolves to the client's
+	// argued default (llm.DefaultChatInFlight, 2 — the smallest count at which a second
+	// client's question is at the endpoint beside a running call); the resolution is
+	// the configuration owner's (internal/libconfig). Negative is rejected at load.
+	//
+	// What a caller sees when the bound is full: its step waits, in arrival order, and
+	// that wait is NOT under request_timeout — the ceiling starts when the request is
+	// issued — so the only bound on it is the caller's own deadline, and the error a
+	// caller gets when that ends names the queued interval.
+	InFlight int `yaml:"in_flight"`
 	// Temperature is the sampling temperature for the librarian's LLM. The zero
 	// value (0, the default when the key is absent) keeps the deterministic,
 	// greedy behavior every existing deployment already has; set it deliberately
 	// only when variance is wanted.
 	Temperature float64 `yaml:"temperature"`
-	// Rerank turns ON the search reranker, which is OFF by default.
+	// RerankProvider names the ranking judge, and **the name is the WIRE** — the API
+	// shape the request is made in — never the vendor it came from. There are seven, in
+	// two kinds:
 	//
-	// Reranking spends one extra model round-trip per distinct search to move the
-	// answering document into the three results the search tool reads
-	// automatically. Measured on the 2026-08-04 corpus it took that from 3 of 13
-	// phrasings to 6 — real recall. It is off by default because measured END TO
-	// END it made answers worse: on the temporal-same-day case the corrective
-	// document was read either way, yet the answer was correct 3 of 3 without it
-	// and 0 of 3 with it. It also costs 2.5-5.5x the wall time of a question. Turn
-	// it on if recall matters more to you than latency and you have measured your
-	// own corpus.
-	Rerank bool `yaml:"rerank"`
-	// RerankURL addresses a dedicated cross-encoder rerank endpoint (the
-	// /v1/rerank shape that llama.cpp, TEI and the hosted rerank APIs share).
+	// **Ranking wires**, which take a query and a list of passages and score each one:
+	// `systemone` (a decision model's `/v1/systemone`, the default), `crossencoder` (the
+	// plain `/v1/rerank` shape that llama.cpp `--reranking`,
+	// text-embeddings-inference and vLLM serve), `voyage`, `cohere`, `google` (the Cloud
+	// Ranking API's, under rerank_project).
 	//
-	// It is a THIRD API shape — neither chat nor embeddings — so Shoka's configured
-	// LLM style cannot reach it and it needs its own address. Absent, which is the
-	// default, nothing changes: the librarian behaves exactly as it does today.
-	// Present, it turns reranking on and the cross-encoder becomes the judge instead
-	// of the chat model, which is a different kind of judge and not merely a
-	// cheaper one — measured over the recorded 13 phrasings it reached the auto-read
-	// slots on 11 against the chat model's 6.
+	// **Chat wires**, which rank with the deployment's own models and send no ranking
+	// request at all: `anthropic`, `openai`, `gemini`, spelled exactly as `provider` is.
+	// A chat model writes the answer the question would have and the candidates are
+	// ordered by the cosine against the vectors the index already holds. None of the
+	// three publishes a ranking service under the credential Shoka holds for it, so
+	// there is nothing else such a name could mean.
 	//
-	// A configured endpoint that does not answer degrades to unreranked results
-	// rather than failing the query, and the trace records that it degraded.
+	// # A name is a shape, so a server of your own needs no word of its own
+	//
+	// With `rerank_url` given, the address is not a vendor's endpoint — it is the
+	// operator's, served with the operator's key and the stated model — so the name is
+	// carrying the shape and nothing else. A ranking server speaking Cohere's shape is
+	// `rerank_provider: cohere` with your address; a chat server writing the
+	// hypothetical answer is `rerank_provider: openai` with yours. See
+	// docs/OPERATIONS.md for a worked configuration of each.
+	//
+	// `librarian.rerank_wire` existed for one commit to say which shape a "free"
+	// provider name spoke. The premise was wrong — the name was already the shape — and
+	// the key is gone; a configuration carrying it is rejected by the strict decode.
+	// `self` is gone with it (see rankProviderSelf).
+	//
+	// **A shape none of the seven speak is not expressible.** A ranking name outside the
+	// four leaves the request undefined and is refused by pkg/librarian/llm, the layer
+	// that cannot serve it — so the file still loads and the judge is a recorded
+	// failure, not a server that will not start.
+	//
+	// ABSENT MEANS `systemone`, not the chat `provider`: the decision model is the ranking
+	// the product ships with (2026-10-19, directives/2026-10-19-decision-model-to-main.md),
+	// and a configuration that has set rerank_url for a /v1/rerank server since 2026-08-07
+	// now names `rerank_provider: crossencoder` to keep it. **A
+	// judge is configured by this key or by rerank_url**; neither is no reranker, which
+	// is the shipped default and a supported configuration — the ranking is its fusion's
+	// own order. **Nothing is ever inferred**: a deployment that has a chat model and an
+	// embedder does not thereby acquire a judge it never asked for.
+	RerankProvider string `yaml:"rerank_provider"`
+	// RerankURL is the address the ranking request is sent to, and setting it alone,
+	// with no rerank_provider, is the `systemone` provider (until 2026-10-19 it was
+	// `crossencoder`, which is now named with rerank_provider).
+	//
+	// **REQUIRED for a RANKING wire** (validateRerank, 2026-09-08): the operator says
+	// where the ranking goes. **OPTIONAL for a CHAT wire**, where absent means that
+	// vendor's own documented endpoint, or `base_url` when it is the wire the deployment
+	// already chats with.
+	//
+	// **Given, it is not a vendor's endpoint.** It is the operator's, and what is used is
+	// that address, the stated model and the operator's own key — nothing about the
+	// vendor is in play. That is what makes every one of the seven wires self-hostable
+	// with no second key: the name says the shape and this says who speaks it.
+	//
+	// Each wire's documented endpoint is still pkg/librarian/llm's default, for a Go
+	// caller of that module that is not a Shoka configuration file. For a ranking wire
+	// the address is also what decides the credential — the vendor's at the vendor's own
+	// endpoint, the operator's at the operator's (llm, rank_credential.go). Nothing reads
+	// the address to decide anything else: no localhost check, no hostname match, no
+	// scheme test.
+	//
+	// **Despite living under `librarian:`, the judge applies to every search** —
+	// search_files in hybrid mode and ask_the_librarian rank the same corpus through the
+	// same judge. A judge that does not answer degrades to the unreranked order rather
+	// than failing the query, and the store logs that it degraded.
 	RerankURL string `yaml:"rerank_url"`
-	// RerankModel is sent as the model field when set. A single-model rerank server
-	// needs no model and may reject one, so it is omitted when empty.
-	RerankModel string           `yaml:"rerank_model"`
-	Classifier  ClassifierConfig `yaml:"classifier"`
+	// RerankModel is the model the judge is asked for: the ranking service's model, or
+	// for a CHAT wire the model that WRITES the hypothetical answer.
+	//
+	// **Required where nothing can stand in for it, and only there** (validateRerank,
+	// 2026-09-08):
+	//
+	//   - a chat wire EQUAL to `provider` falls back to `model` — the case an operator
+	//     wants when the writer should be a smaller and cheaper model of the same
+	//     vendor: name the model alone and the address comes with it;
+	//   - a chat wire that DIFFERS has no matching block, so it is stated;
+	//   - `voyage` and `cohere` require a model in every request and publish no default,
+	//     so it is stated (wireAppliesNoDefaultModel);
+	//   - `systemone`, `crossencoder` and `google` apply their own when the field is absent, so it may
+	//     be OMITTED — a single-model `/v1/rerank` server ranks with what it loaded and
+	//     may reject a model it was not built for, and the Ranking API applies its own
+	//     current default.
+	//
+	// **Shoka never chooses a model.** Where a service has a default, an absent key means
+	// the FIELD IS OMITTED from the request body and the service applies its own; there
+	// is no name in this repository standing in for one, because such a name is a
+	// measured value in code that goes stale on the vendor's schedule.
+	RerankModel string `yaml:"rerank_model"`
+	// RerankProject is the Google Cloud project the `google` wire calls the Ranking API
+	// under, and the project the request is billed to (`X-Goog-User-Project`). Asked of
+	// `rerank_provider: google` — the wire, which since the name IS the wire is the same
+	// thing as the name, so the answer did not change when the free-word premise was
+	// withdrawn — WHATEVER the address, because it is a header and a path segment of that
+	// request; refused for every other. It is configuration, not a secret, but it appears
+	// in no log or error the judge produces.
+	RerankProject string `yaml:"rerank_project"`
+	// RerankInputTokens is the largest PASSAGE Shoka sends the rerank endpoint in one
+	// request, in TOKENS. A passage longer than the bound is cut at a rune boundary
+	// before it is sent.
+	//
+	// # Why the reranker needs one of its own
+	//
+	// Because it already had one and it was the wrong model's. A passage is a chunk's
+	// own text (pkg/search/rerank.go, C.rerank), a chunk's text is what
+	// the splitter cut at max_bytes, and max_bytes is derived from the EMBEDDING
+	// endpoint's input limit. Two different models, two different limits, one number —
+	// set by whichever of them happens to be the embedder.
+	//
+	// **Absent is the normal case and absent means absent**: passages are sent whole,
+	// which is what every deployment does today. Set it only for a rerank endpoint that
+	// refuses or truncates a passage the embedder's bound allows — a refusal there
+	// costs the whole ranking, since the judge's contract is that any error means "keep
+	// the order you had" (pkg/librarian/llm/ranking.go). The hosted providers truncate
+	// a long document themselves, at the limit their documentation states; a
+	// self-hosted server may refuse instead, and this is the key for it.
+	//
+	// In TOKENS, and reached through the CEILING: a token spans at least one byte, so a
+	// passage of N bytes is at most N tokens, and cutting at N bytes satisfies a bound
+	// of N tokens exactly — for every tokeniser and every script, with nothing estimated
+	// and so nothing discounted. See LLMConfig.ContextTokens for why the key is not
+	// prefixed with its role and this one is.
+	//
+	// Negative is rejected at load. It is not a build condition — nothing stored depends
+	// on it.
+	RerankInputTokens int `yaml:"rerank_input_tokens"`
+	// RerankInFlight is how many RANKINGS Shoka has at the ranking endpoint at once — the
+	// consumer count of the ranking role's pool (pkg/librarian/llm, ranking.go). A
+	// ranking is one job — for the `crossencoder` provider every pair of one search and
+	// its verification re-read, issued by one worker as one uninterrupted run; for a
+	// hosted provider one request carrying the list. Absent or zero resolves to the
+	// PROVIDER's argued default (llm.DefaultRankInFlight: 1 for `crossencoder`, where on
+	// the server family measured two rankings in flight share one decode and each score
+	// is then a function of the other's presence; 2 for a hosted service, by the chat
+	// role's argument); the resolution is the configuration owner's (internal/libconfig).
+	// Negative is rejected at load. No effect without a judge.
+	//
+	// Raising it for `crossencoder` is a claim that the server isolates its slots. If
+	// the claim is wrong the verification re-read says so — a ranking whose first pair
+	// does not reproduce is refused, and the search keeps the order it had — so the cost
+	// of being wrong is a search's ranking, never its results.
+	//
+	// Refused at load for a CHAT wire (open.md items DE/ES): that judge sends no ranking
+	// request at all — llm.NewRanker is never called on that arm — so there is no
+	// ranking-role pool for this key to size. See validateRerank.
+	RerankInFlight int              `yaml:"rerank_in_flight"`
+	Classifier     ClassifierConfig `yaml:"embedding"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +
@@ -581,15 +774,68 @@ type ClassifierConfig struct {
 	EmbeddingModel   string `yaml:"embedding_model"`
 	EmbeddingBaseURL string `yaml:"embedding_base_url"`
 
-	// Chunk-index tuning (all optional; each derives a sensible default when
-	// unset). MaxInputTokens overrides the embedder input limit used to derive the
-	// chunk-size bound; MinSimilarity overrides the query floor; EndpointKind and
-	// ModelIdentity let the operator assert model identity explicitly rather than
-	// relying on Shoka's auto-classification (see the invalidation design).
-	MaxInputTokens int     `yaml:"max_input_tokens"`
-	MinSimilarity  float64 `yaml:"min_similarity"`
-	EndpointKind   string  `yaml:"endpoint_kind"`
-	ModelIdentity  string  `yaml:"model_identity"`
+	// EmbeddingInputTokens is the largest text Shoka sends the EMBEDDING endpoint in
+	// one request, in TOKENS. It is the operator's override of the request width
+	// (storage.deriveInputBound rung 1).
+	//
+	// # The name, and the unit
+	//
+	// It replaces `max_input_tokens` (removed 2026-09-05). Two things were wrong with
+	// that key and NEITHER of them was the unit.
+	//
+	// The NAME said neither the role it governs nor how it differs from the chat
+	// window: `pkg/librarian/llm/anthropic.go` reads a backend field of exactly that
+	// spelling as the CHAT context window, so one name meant two models' limits in one
+	// repository. This one says which model it is about, and it sits in the block where
+	// that model is configured, beside `embedding_model` — the same rule that puts
+	// LLMConfig.RerankInputTokens beside `rerank_model`.
+	//
+	// The PLACEMENT was the second: a limit is only useful next to the address it
+	// applies to, and until 2026-09-05 this rung's own value was multiplied by an
+	// assumed 3.0 bytes per token and a 0.9 margin, so the one number an operator states
+	// exactly was the number Shoka estimated over.
+	//
+	// The UNIT is tokens because that is what a model's limit IS, what a backend states,
+	// and what an operator knows. Bytes are Shoka's own business — the index rule cuts
+	// bytes, chunkWindows slices bytes — and the conversion needs no ratio: a token
+	// spans at least one byte, so a text of N bytes is at most N tokens and sending at
+	// most N bytes satisfies a bound of N tokens, exactly, for every tokeniser and every
+	// script. That CEILING is what storage.deriveInputBound applies, to this rung and to
+	// every rung below it (vectorbuild.go). Nothing is estimated, so nothing is
+	// discounted: there is no safety margin on this value.
+	//
+	// **Absent is the normal case**: the ladder asks the endpoint (metadata, a
+	// published-name table for a managed API, a probe at the resting width — the widest
+	// limit the repository documents), and only what nothing answered is bounded at that
+	// resting width itself (llm.RestingInputTokens).
+	//
+	// It is a BUILD CONDITION (BuildConditions.MaxBytes): changing it discards and
+	// rebuilds every project's vector index. Negative is rejected at load.
+	//
+	// EndpointKind and ModelIdentity let the operator assert model identity explicitly
+	// rather than relying on Shoka's auto-classification (see the invalidation design).
+	//
+	// There is NO query-time similarity floor here (the former min_similarity key was
+	// removed 2026-09-04, open.md H, and strict-KnownFields loading now REJECTS a
+	// config that still carries it). How far from a question a document may sit is the
+	// caller's coarse choice — ask_the_librarian's `band` (open.md BB, the same day:
+	// this line first named search_files, which carried the parameter for part of it)
+	// — and not a deployment's number; see docs/OPERATIONS.md, Removed keys.
+	EmbeddingInputTokens int    `yaml:"embedding_input_tokens"`
+	EndpointKind         string `yaml:"endpoint_kind"`
+	ModelIdentity        string `yaml:"model_identity"`
+
+	// InFlight is how many embedding requests Shoka has at this endpoint at once — the
+	// number of consumers behind the embedding role's pool (pkg/librarian/llm, pool.go).
+	// It is a property of the ENDPOINT, which is why it lives beside the endpoint's
+	// address and model: one local runner with one parallel slot answers two requests no
+	// faster than one, a served model behind a balancer answers eight, and the operator
+	// knows which they run. Absent or zero resolves to the client's argued default
+	// (llm.DefaultEmbedInFlight, 2 — the smallest count under which the endpoint is
+	// never idle between two of our requests, and a question can be in flight beside an
+	// index build); the resolution is the configuration owner's (internal/libconfig).
+	// Negative is rejected at load.
+	InFlight int `yaml:"in_flight"`
 }
 
 // LibrarianDeclared reports whether enablement was stated explicitly
@@ -640,6 +886,18 @@ func (c LLMConfig) Validate() error {
 	if c.Model == "" {
 		return fmt.Errorf("librarian.model is required (the provider has no model environment variable)")
 	}
+	if c.RerankInputTokens < 0 {
+		return fmt.Errorf("librarian.rerank_input_tokens must not be negative, got %d", c.RerankInputTokens)
+	}
+	if c.InFlight < 0 {
+		return fmt.Errorf("librarian.in_flight must not be negative, got %d", c.InFlight)
+	}
+	if c.RerankInFlight < 0 {
+		return fmt.Errorf("librarian.rerank_in_flight must not be negative, got %d", c.RerankInFlight)
+	}
+	if err := c.validateRerank(); err != nil {
+		return err
+	}
 	if c.Classifier.Enabled {
 		if err := c.Classifier.validate(c.Provider); err != nil {
 			return err
@@ -648,19 +906,215 @@ func (c LLMConfig) Validate() error {
 	return nil
 }
 
+// JudgeConfigured reports whether the ranking has a judge: a provider named, or an
+// address for the default one. Whitespace is neither. It is the ONE reading of the
+// question, made from the configuration alone — internal/libconfig answers it from here,
+// and nothing asks a constructor's pointer.
+func (c LLMConfig) JudgeConfigured() bool {
+	return strings.TrimSpace(c.RerankProvider) != "" || strings.TrimSpace(c.RerankURL) != ""
+}
+
+// ResolvedRerankProvider is the ranking provider a judge is built for: the key's value,
+// or `systemone` when it is absent (see RerankProvider for why not the parent's).
+func (c LLMConfig) ResolvedRerankProvider() string {
+	if p := strings.TrimSpace(c.RerankProvider); p != "" {
+		return p
+	}
+	return rankProviderSystemOne
+}
+
+// validateRerank checks the ranking judge's keys against what its provider requires,
+// so a judge that cannot be built is refused at load rather than at the first search.
+// With no judge configured every rerank key is inert and none is checked, which is what
+// "no effect without a judge" means.
+//
+// # The rule (2026-09-08): the name IS the wire
+//
+// `librarian.rerank_provider` names an API SHAPE, and there are two kinds of shape:
+//
+//	if the name is a CHAT wire (anthropic, openai, gemini):
+//	    it ranks with the deployment's own models — a chat model writes the answer the
+//	    question would have and the candidates are ordered by the cosine against the
+//	    vectors the index measured. No ranking request is sent.
+//	    classifier.enabled false → error   (that is where the vectors are)
+//	    rerank_model empty and the wire is not librarian.provider → error
+//	    rerank_url   empty → that vendor's own documented endpoint
+//	    each empty key with the wire EQUAL to librarian.provider → the chat block's
+//	    the credential is the chat client's own, and Shoka reads none
+//	else (a RANKING wire: systemone, crossencoder, voyage, cohere, google):
+//	    rerank_url   empty → error
+//	    rerank_model empty → error only where that service publishes no default
+//	    the credential is the service's, and its rule is llm's (rank_credential.go)
+//
+// # What a name supplies, and when
+//
+// Three things, and two of them only when a key is absent:
+//
+//   - **The wire** — always. It is what the request is shaped as, and nothing else can say
+//     it.
+//   - **The documented endpoint** — only when `rerank_url` is omitted. GIVEN AN ADDRESS THE
+//     NAME CONTRIBUTES NO ENDPOINT AT ALL, and no vendor: what is used is that address, the
+//     stated model and the operator's own key.
+//   - **A default model** — only when `rerank_model` is omitted, and only where the service
+//     has one to apply.
+//
+// So writing a name is doing vendor-specific work only where a key is absent, and with both
+// keys given it selects a shape and nothing more. **That is why a server of the operator's
+// needs no word of its own**: an operator whose ranking server speaks Cohere's shape writes
+// `rerank_provider: cohere` with their own address, model and key, and an operator whose
+// chat server writes the hypothetical answer writes `rerank_provider: openai` with theirs.
+// `librarian.rerank_wire` existed for one commit on the premise that the name was a free
+// word needing resolution to a shape; the name was already the shape, and the key is gone.
+//
+// # Which names exist is still not this function's business
+//
+// The ranking arm is defined NEGATIVELY — not a chat wire — so any word lands in it and is
+// checked for what that arm requires. Whether a shape can be SERVED is pkg/librarian/llm's
+// business: a name outside its four leaves the request shape undefined and is refused
+// there, by the layer that cannot serve it, so the file still loads and the judge is a
+// recorded failure rather than a server that will not start.
+//
+// # Where each check lives, and why it is not all in one place
+//
+// **Here**: everything that is a fact about the CONFIGURATION FILE — which keys are
+// present, and which are meaningless for the arm the name is on. An operator meets these at
+// load, with the key named, and never needs the source.
+//
+// **internal/libconfig (ResolveJudge)**: the fallbacks, because resolution is what that
+// package does and it is where the chat block is already resolved once.
+//
+// **pkg/librarian/llm**: the credential, because a credential is an environment fact read
+// where the request is made; and whether a name is a wire it speaks.
+func (c LLMConfig) validateRerank() error {
+	if !c.JudgeConfigured() {
+		return nil
+	}
+	prov := c.ResolvedRerankProvider()
+	url := strings.TrimSpace(c.RerankURL) != ""
+	model := strings.TrimSpace(c.RerankModel) != ""
+	project := strings.TrimSpace(c.RerankProject) != ""
+
+	// `self` was a value here from 2026-09-08 until 2026-09-08 and never shipped. It
+	// meant "rank with a chat model I will describe": an address, a model, and
+	// `rerank_chat_provider` naming the chat wire that address spoke. With the name
+	// being the wire that is the wire's own name with an address — the same
+	// configuration written twice — so the word is refused rather than aliased, because
+	// a second value meaning the first is the duplication this rule removes.
+	if prov == rankProviderSelf {
+		return fmt.Errorf("librarian.rerank_provider %q is not a name: a name is the WIRE, so write the chat wire your writer speaks — "+
+			"%q for a server speaking the OpenAI chat shape, which is what %q meant, or %q or %q — and address it with librarian.rerank_url",
+			rankProviderSelf, llmProviderOpenAI, rankProviderSelf, llmProviderAnthropic, llmProviderGemini)
+	}
+
+	if isChatProvider(prov) {
+		// A CHAT wire: it ranks by the cosine between the hypothetical answer and
+		// the vector the index measured, so a deployment with no embedder has
+		// nothing for it to compare against. That is a configuration fact, known
+		// here, and refusing it at load is better than a judge that degrades every
+		// search.
+		if !c.Classifier.Enabled {
+			return fmt.Errorf("librarian.embedding.enabled must be true for rerank_provider %q: "+
+				"it is a chat wire, so it ranks by the vectors the index measured, and without an embedder there are none", prov)
+		}
+		// The address is optional — absent is that vendor's own documented endpoint
+		// — so only the model has to be stated, and only when this is not the wire
+		// the deployment already chats with.
+		if !model && prov != strings.TrimSpace(c.Provider) {
+			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q when librarian.provider is not %q: "+
+				"set it to the model that writes the hypothetical answer — it falls back to librarian.model only when "+
+				"that is the same wire", prov, prov)
+		}
+		// A chat wire sends no ranking request (open.md items DE/ES): it ranks by the
+		// cosine between the hypothetical answer and a vector the index already holds,
+		// so there is no ranking-role pool for this key to size — `llm.NewRanker` is
+		// never called on this arm at all. What actually bounds such a ranking is the
+		// CHAT pool (the hypothetical answer's completion) and the EMBED pool (nothing
+		// further, since the candidate vectors are already indexed), neither the
+		// ranking role's. Refused here rather than resolved to a number that governs
+		// nothing, the same shape rerank_project is refused in for a non-google wire.
+		if c.RerankInFlight != 0 {
+			return fmt.Errorf("librarian.rerank_in_flight has no effect for rerank_provider %q: it is a chat wire, "+
+				"so no ranking request is ever sent — librarian.in_flight, the writer's own chat-pool key, "+
+				"is what bounds this instead", prov)
+		}
+	} else {
+		// A RANKING wire. It is nobody's chat block, so there is nothing for an
+		// absent key to mean and the operator says where the ranking goes.
+		if !url {
+			return fmt.Errorf("librarian.rerank_url is required for rerank_provider %q: set it to the address the ranking request is sent to — "+
+				"the service's own documented endpoint, or your own server speaking that wire", prov)
+		}
+		// The MODEL is required only where the service applies no default of its
+		// own. Where it does, an absent key means the field is omitted from the
+		// request and the service's own default applies — which is the whole of what
+		// "a default model" can mean here, because a model name chosen by Shoka
+		// would be a measured value in code that goes stale on a vendor's schedule.
+		if !model && wireAppliesNoDefaultModel(prov) {
+			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q: that service takes a model in every "+
+				"request and applies no default when the field is absent, so there is nothing for an empty key to mean", prov)
+		}
+	}
+
+	// The project belongs to one wire: it is a header and a path segment of the Ranking
+	// API's request, so it is asked of that wire and is meaningless to every other. The
+	// name being the wire changes nothing about which — it is `google`, as it was.
+	if prov == rankProviderGoogle {
+		if !project {
+			return fmt.Errorf("librarian.rerank_project is required for rerank_provider %q: the Google Cloud project the Ranking API is called under", prov)
+		}
+	} else if project {
+		return fmt.Errorf("librarian.rerank_project is the %q wire's and has no meaning for rerank_provider %q", rankProviderGoogle, prov)
+	}
+	return nil
+}
+
+// wireAppliesNoDefaultModel reports whether a ranking wire's service takes a model in every
+// request rather than applying one of its own when the field is absent. It is read from
+// what each service documents, not chosen:
+//
+//   - `voyage` — `model` is REQUIRED by the Reranker API. No default. Key required.
+//   - `cohere` — `model` is REQUIRED by the Rerank API. No default. Key required.
+//   - `systemone` — a decision-model server's `/v1/systemone`; the field is omitted when
+//     the key is empty and the endpoint applies its own (rank_systemone.go). Key optional.
+//   - `crossencoder` — a self-hosted `/v1/rerank` server serves ONE model; the field is
+//     omitted from the request when the key is empty and the server ranks with what it
+//     loaded, which a single-model server may in fact reject a `model` for. Key optional.
+//   - `google` — `model` is optional and an absent field means the service's own current
+//     default ranking model. The field is already omitted when empty
+//     (rank_google.go, body). Key optional.
+//
+// A name that is none of the four is not asked for a model: what it is asked for is
+// whether it is a wire at all, and that refusal is pkg/librarian/llm's.
+func wireAppliesNoDefaultModel(prov string) bool {
+	return prov == rankProviderVoyage || prov == rankProviderCohere
+}
+
+// isChatProvider reports whether name is one of the three chat wires — the names that make
+// `librarian.rerank_provider` a judge that sends no ranking request. It is
+// llm.RanksWithOwnModels' reading, duplicated for the same reason the wire names are.
+func isChatProvider(name string) bool {
+	return name == llmProviderAnthropic || name == llmProviderOpenAI || name == llmProviderGemini
+}
+
 func (c ClassifierConfig) validate(parentProvider string) error {
 	if c.EmbeddingModel == "" {
-		return fmt.Errorf("librarian.classifier.embedding_model is required when classifier is enabled")
+		return fmt.Errorf("librarian.embedding.embedding_model is required when embedding is enabled")
 	}
 	prov := c.Provider
 	if prov == "" {
 		prov = parentProvider
 	}
 	if prov == llmProviderAnthropic {
-		return fmt.Errorf("librarian.classifier: provider %q does not support embeddings", llmProviderAnthropic)
+		return fmt.Errorf("librarian.embedding: provider %q does not support embeddings", llmProviderAnthropic)
 	}
 	if prov != llmProviderOpenAI && prov != llmProviderGemini {
-		return fmt.Errorf("librarian.classifier.provider must be %q or %q, got %q", llmProviderOpenAI, llmProviderGemini, prov)
+		return fmt.Errorf("librarian.embedding.provider must be %q or %q, got %q", llmProviderOpenAI, llmProviderGemini, prov)
+	}
+	if c.InFlight < 0 {
+		return fmt.Errorf("librarian.embedding.in_flight must not be negative, got %d", c.InFlight)
+	}
+	if c.EmbeddingInputTokens < 0 {
+		return fmt.Errorf("librarian.embedding.embedding_input_tokens must not be negative, got %d", c.EmbeddingInputTokens)
 	}
 	return nil
 }
@@ -691,6 +1145,23 @@ const (
 	llmProviderGemini    = "gemini"
 )
 
+// Ranking provider names, kept in sync with pkg/librarian/llm.RankProviders for the same
+// reason.
+const (
+	rankProviderCrossEncoder = "crossencoder"
+	rankProviderSystemOne    = "systemone"
+	rankProviderVoyage       = "voyage"
+	rankProviderCohere       = "cohere"
+	rankProviderGoogle       = "google"
+	// rankProviderSelf is a REMOVED value of `librarian.rerank_provider`, kept only so
+	// that validateRerank can refuse it by name and say what to write instead. It meant
+	// "rank with a chat model I will describe" — an address, a model, and
+	// `rerank_chat_provider` naming the chat wire that address spoke — which, once a name
+	// is the wire, is that wire's own name with an address. It lived on one unmerged
+	// branch and never shipped.
+	rankProviderSelf = "self"
+)
+
 type Config struct {
 	Server struct {
 		HTTP  ServerSettings `yaml:"http"`
@@ -698,6 +1169,12 @@ type Config struct {
 		Auth  AuthConfig     `yaml:"auth"`
 		Log   LogConfig      `yaml:"log"`
 		Debug DebugConfig    `yaml:"debug"`
+		// ShutdownGrace is how long a listener waits, after the stop signal, for the
+		// requests that are ALREADY RUNNING to finish before it ends them. It is not a
+		// wait for clients to go away: a connection that has not begun a request is
+		// closed at once (see serveListener in cmd/shoka), so this bounds in-flight
+		// work only. Absent, zero or negative resolves to defaultShutdownGrace.
+		ShutdownGrace Duration `yaml:"shutdown_grace"`
 	} `yaml:"server"`
 	Identity IdentityConfig `yaml:"identity"`
 	Storage  struct {
@@ -738,6 +1215,84 @@ const (
 // genuinely absent backend fails the start promptly rather than hanging a
 // process supervisor.
 const defaultStartupProbeTimeout = Duration(90 * time.Second)
+
+// defaultLibrarianRequestTimeout is the ceiling one librarian model round-trip
+// gets when `librarian.request_timeout` is absent, zero or negative.
+//
+// **The number comes from how long a CLIENT waits, not from how fast a model is.**
+// That is the correction of 2026-08-21: the first value (10m) was reasoned from
+// Shoka's own cross-encoder bound and a four-model speed comparison, and neither is
+// about the case the ceiling exists for — an answer nobody is left to receive.
+//
+// Shoka's clients reach it over Streamable HTTP, and a Claude Code MCP tool call to
+// an HTTP server carries three limits: a wall-clock limit (~28h by default), an idle
+// window with no response and no progress notification (5 minutes), and a
+// per-request timer covering everything up to the server's FIRST RESPONSE BYTE
+// (60 seconds unless a per-server `timeout` or MCP_TOOL_TIMEOUT raises it).
+//
+// The first-byte timer is the one that binds, and that is measured rather than
+// assumed: pkg/mcpserve's TestHandler_NothingReachesTheClientUntilTheToolAnswers
+// records that ZERO bytes reach the client while a tool is still running. The SDK
+// writes a priming event only when an event store is configured and the protocol
+// predates 2026-07-28, and Shoka configures none; ask_the_librarian sends no
+// progress notifications either. So a call that has not answered has sent nothing,
+// and the client abandons it at sixty seconds.
+//
+// Ninety seconds is that sixty plus half again. The margin is deliberate and small:
+// Shoka should never be the FIRST of the two to give up — a server-side cut is
+// reported as an unreachable backend (see the HealthKind table), so beating the
+// client's own timeout would turn Shoka's configuration into the apparent fault —
+// while everything past the client's window is work for a caller who has gone.
+// TestTheCeilingIsSizedByTheCallersPatience pins that band rather than the bare
+// number, so a future change has to argue with the reason and not just the constant.
+//
+// An operator who RAISES the client's timeout (a per-server `timeout` in .mcp.json,
+// or MCP_TOOL_TIMEOUT) must raise `librarian.request_timeout` with it, or Shoka will
+// cut calls that client is still waiting on.
+// It is livecfg's constant and not a second 90s written here (2026-08-28). The two were
+// declared separately and kept equal by TestTheServerAndTheGatesAgreeOnTheCeiling, which is
+// a test standing in for a declaration: it caught a divergence but could not prevent one,
+// and the value the gates read and the value the server resolves are by definition the same
+// number. livecfg owns it because livecfg is what a gate reads; this is the server saying so.
+const defaultLibrarianRequestTimeout = Duration(livecfg.DefaultRequestTimeout)
+
+// callerFirstByteTimeout is the documented default of the per-request timer a Claude
+// Code MCP tool call to an HTTP server runs: the client abandons the call if the
+// server has sent no byte of a response within this long. It is not Shoka's setting
+// and Shoka cannot read it; it is recorded here because it is what
+// defaultLibrarianRequestTimeout is derived FROM, and a derivation that lives only in
+// prose drifts. See defaultLibrarianRequestTimeout.
+const callerFirstByteTimeout = 60 * time.Second
+
+// defaultShutdownGrace is how long a listener gives the requests already running
+// when the stop signal arrives, if `server.shutdown_grace` is absent, zero or negative.
+//
+// **DERIVED from the slowest request a live Shoka server was measured to serve.** On
+// 2026-09-11 the live suite's own instrumentation (pkg/testspan's Trip spans, 51 round
+// trips across TestLiveHTTPInterop_*, TestLiveHTTPSessionCalls, TestEnablementMatrix_*
+// and TestLiveMCP_TwoTransports_*) recorded a slowest round trip of 35.363 ms — a
+// standalone-SSE `GET /mcp` — and a slowest tool dispatch (`POST /mcp`) of 15.999 ms.
+// Four times the slowest measurement is 142 ms: the same factor cmd/shoka-test's
+// -deadline-factor argues, that four times what a thing took is not slow but stuck. The
+// constant is one second, the next whole second above it, because a bound written in tens
+// of milliseconds is one a loaded machine turns into a false cut — and a second is still
+// 28 times the slowest request ever measured here.
+//
+// **What it deliberately does NOT cover.** `ask_the_librarian` is bounded by
+// `librarian.request_timeout` (90 s by default — see defaultLibrarianRequestTimeout), and
+// a librarian call in flight when the operator stops the server IS cut by this grace. That
+// is the intended trade and it is stated rather than discovered: the alternative is a
+// process that ignores Ctrl-C for a minute and a half, and `signal.NotifyContext` keeps
+// the handler registered, so a second Ctrl-C would not rescue the operator either. A
+// deployment that would rather wait sets `server.shutdown_grace` to its own number.
+const defaultShutdownGrace = Duration(time.Second)
+
+// DefaultShutdownGrace is defaultShutdownGrace as a time.Duration, exported so that
+// anything which has to OUTLAST a Shoka listener's shutdown derives its own bound from
+// this one number instead of writing a second copy of it. Its only consumer today is the
+// live test harness's stop(), whose five seconds used to equal the server's five seconds —
+// a promise and its check being the same literal, which is not a check at all.
+const DefaultShutdownGrace = time.Duration(defaultShutdownGrace)
 
 // defaultMCPSessionTimeout is the idle-reap timeout for MCP sessions when
 // server.mcp.session_timeout is unset (see MCPConfig.SessionTimeout). 72h clears
@@ -782,6 +1337,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.WALWorker.BackoffMax == 0 {
 		c.WALWorker.BackoffMax = Duration(30 * time.Second)
+	}
+	if c.Server.ShutdownGrace <= 0 {
+		c.Server.ShutdownGrace = defaultShutdownGrace
 	}
 	// WebUI login session lifetime (B-28 stage 1): default 30 days.
 	if c.Server.Auth.Users.SessionTTL == 0 {
@@ -844,6 +1402,12 @@ func (c *Config) applyDefaults() {
 	// an "unreachable" backend is always waited for a bounded, non-zero time.
 	if c.Librarian.StartupProbeTimeout <= 0 {
 		c.Librarian.StartupProbeTimeout = defaultStartupProbeTimeout
+	}
+	// The librarian generation's per-request ceiling (2026-08-21). Absent, zero and
+	// negative all resolve to the finite default, so no deployment runs a generation
+	// with nothing bounding it but its caller.
+	if c.Librarian.RequestTimeout <= 0 {
+		c.Librarian.RequestTimeout = defaultLibrarianRequestTimeout
 	}
 	// Backup scheduler (B-70): default a 24h cadence and whole-store scope.
 	// Enabled defaults to FALSE (BackupConfig.IsEnabled); retention_count defaults
@@ -958,6 +1522,9 @@ func (c *Config) Validate() error {
 		if err := c.Librarian.Classifier.validate(c.Librarian.Provider); err != nil {
 			return err
 		}
+		if err := c.Librarian.validateRerank(); err != nil {
+			return err
+		}
 	case c.Librarian.Enabled == nil && c.Librarian.librarianFieldsSet():
 		// Neither capability is active, but the block is partially filled and was
 		// never explicitly disabled — the long-standing guardrail against a
@@ -965,6 +1532,13 @@ func (c *Config) Validate() error {
 		// An explicit `enabled: false` silences it: the operator has said they mean
 		// the block to be inert.
 		if err := c.Librarian.Validate(); err != nil {
+			return err
+		}
+	default:
+		// The chat tool is off and there is no classifier. The ranking judge is still
+		// independent of both — it applies to every search — so its keys are checked
+		// on their own, the way the classifier's are in the cell above.
+		if err := c.Librarian.validateRerank(); err != nil {
 			return err
 		}
 	}
@@ -982,7 +1556,17 @@ func Load(path string) (*Config, error) {
 	// (D9 promotion); only the section structs + applyDefaults/Validate below are
 	// Shoka-specific. The full legitimate key set is the yaml tags on Config and its
 	// nested structs; shoka.example.yaml decodes cleanly.
-	if err := configload.Load(path, &cfg); err != nil {
+	//
+	// The file is read here, rather than left to configload.Load, so the bytes can pass
+	// through acceptLegacyClassifierKey first (open.md item BT) — the one exception to
+	// "the full legitimate key set is the yaml tags": `librarian.classifier` is the old
+	// spelling of `librarian.embedding` and is rewritten before strict decoding sees it,
+	// silently, rather than becoming a hard load error.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config file: %w", err)
+	}
+	if err := configload.Decode(acceptLegacyClassifierKey(data), &cfg); err != nil {
 		return nil, err
 	}
 
@@ -993,4 +1577,42 @@ func Load(path string) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// acceptLegacyClassifierKey rewrites a config's `librarian.classifier` block to
+// `librarian.embedding` before strict decoding (open.md item BT: the block was
+// named for something it stopped being — nothing under it is a classifier any
+// more — and the rename must not turn an old-spelled file into a load error).
+//
+// It is a no-op, returning data unchanged, whenever there is nothing to
+// rewrite: malformed YAML, no `librarian` block, no `classifier` key under it,
+// or an `embedding` key already present beside it (an ambiguous file — both
+// spelled — is left for strict decoding to reject `classifier` as unknown,
+// naming its own line). A caller who never wrote the old spelling gets back
+// exactly the bytes it read; only a file that needs the rewrite is
+// re-marshalled, so strict decoding's own line numbers are what every other
+// mistake is reported against.
+func acceptLegacyClassifierKey(data []byte) []byte {
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return data
+	}
+	librarian, ok := doc["librarian"].(map[string]any)
+	if !ok {
+		return data
+	}
+	old, hasOld := librarian["classifier"]
+	if !hasOld {
+		return data
+	}
+	if _, hasNew := librarian["embedding"]; hasNew {
+		return data
+	}
+	librarian["embedding"] = old
+	delete(librarian, "classifier")
+	rewritten, err := yaml.Marshal(doc)
+	if err != nil {
+		return data
+	}
+	return rewritten
 }

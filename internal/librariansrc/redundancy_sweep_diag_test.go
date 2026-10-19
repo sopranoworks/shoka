@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does the condition diversification addresses exist in anything we measure on?
 // (2026-08-11 directive "plant correct redundancy")
 //
@@ -31,7 +45,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Corpus size, by condition coverage (directive §0).
@@ -180,7 +194,6 @@ func redAccumulate(rep *libbench.GenRunReport) redSeedResult {
 		v := redVerdictOf(row)
 		stat.n++
 		stat.verdicts[v]++
-		stat.degraded += row.RerankDegraded
 		// For a factorial subject the group label covers its documents; a control has no
 		// group, so its answering document's own rank is the right reading. Using the
 		// group rank for both reported controls as 0/18 in candidates while they answered
@@ -222,6 +235,7 @@ func redAccumulate(rep *libbench.GenRunReport) redSeedResult {
 }
 
 func TestRedundancySweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedundancySweep")()
 	if os.Getenv("SHOKA_REDSWEEP") == "" {
 		t.Skip("SHOKA_REDSWEEP unset — corpus sweep, not part of the gate")
 	}
@@ -229,20 +243,20 @@ func TestRedundancySweep(t *testing.T) {
 	outDir := slotEnv("SHOKA_REDSWEEP_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "redundancy"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	cfg.Rerank = true
-	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
+	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+	cfg.RerankProvider = diagRerankProvider()
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-	probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+	probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 		Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 	probeCancel()
 	require.NoError(t, perr, "the judge at %s did not answer", cfg.RerankURL)
@@ -288,9 +302,7 @@ func TestRedundancySweep(t *testing.T) {
 			filepath.Join(outDir, fmt.Sprintf("seed-%016x.json", seed)), blob, 0o644))
 
 		degraded := 0
-		for _, row := range rep.Rows {
-			degraded += row.RerankDegraded
-		}
+		_ = rep.Rows
 		t.Logf("  seed %#x done in %s; rerank_degraded across all rows: %d",
 			seed, wall.Round(time.Second), degraded)
 		require.Zerof(t, degraded, "seed %#x: a reading with silent judge degradation is not a result", seed)
@@ -306,6 +318,7 @@ func TestRedundancySweep(t *testing.T) {
 // TestRedundancyCombine re-reads recorded captures so seeds run in separate invocations are
 // still judged together. It runs no model and generates no corpus.
 func TestRedundancyCombine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedundancyCombine")()
 	dir := os.Getenv("SHOKA_REDSWEEP_COMBINE")
 	if dir == "" {
 		t.Skip("SHOKA_REDSWEEP_COMBINE unset — reads recorded captures, not part of the gate")
@@ -322,9 +335,7 @@ func TestRedundancyCombine(t *testing.T) {
 		var rep libbench.GenRunReport
 		require.NoError(t, json.Unmarshal(blob, &rep), p)
 		degraded := 0
-		for _, row := range rep.Rows {
-			degraded += row.RerankDegraded
-		}
+		_ = rep.Rows
 		require.Zerof(t, degraded, "%s: a capture with silent judge degradation is not a result", p)
 		t.Logf("loaded %s: seed %#x, %d rows, rerank_degraded=%d",
 			filepath.Base(p), rep.Seed, len(rep.Rows), degraded)

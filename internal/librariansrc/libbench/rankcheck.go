@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"time"
@@ -36,22 +37,34 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// The two numbers the pass condition is expressed against. Both mirror unexported production
-// constants (pkg/librarian: rerankCandidates, autoReadCount) and are repeated rather than
-// imported because libbench must not depend on them. They are used to REPORT — never to
-// change what is generated or searched.
+// The two numbers the pass condition is expressed against, and as of 2026-08-28 they have
+// different standing from each other. The old comment here said both "mirror unexported
+// production constants (pkg/librarian: rerankCandidates, autoReadCount) and are repeated
+// rather than imported because libbench must not depend on them". Neither half survived:
+// libbench imports pkg/librarian already (librarian.Result is in its signatures), and one of
+// the two production constants no longer exists.
+//
+//   - The AUTO-READ COUNT is librarian.AutoReadPlaces() now. It was exported on 2026-08-26
+//     for exactly this, and its own doc comment says why: "a second spelling of the number
+//     would let the check and the loop disagree about what 'served' means while both stayed
+//     green". This file held that second spelling for two days.
+//   - `rankCandidates` is NOT a mirror of anything any more, and saying it was is worse than
+//     saying nothing. `rerankCandidates = 30` was deleted from production
+//     (pkg/search/rerank.go records the removal: "that is the expression's, and
+//     it is `limit`") — the width is now whatever a caller passes, so there is no declaration
+//     to read. 30 is what this check has always used and what its recorded runs mean; it is
+//     kept, restated as the check's OWN number rather than a copy of a constant that is gone,
+//     and reading the real width instead needs the limit threaded from the caller that sets
+//     it. Named in reports/2026-08-28-every-copy.md as too large for that sweep.
 const (
-	// rankCandidates is the width the librarian asks retrieval for when a reranker is
-	// configured, and therefore the size of the candidate set a document must stay inside.
+	// rankCandidates is the width THIS CHECK measures against: the size of the candidate
+	// set a document must stay inside. It is the check's own number, not a mirror.
 	rankCandidates = 30
-	// rankSeatCut is the auto-read count: the positions from which documents are read
-	// without the model asking.
-	rankSeatCut = 3
 )
 
 // RankLimit and RankSeatCut expose those two numbers to a harness that reports them.
 func RankLimit() int   { return rankCandidates }
-func RankSeatCut() int { return rankSeatCut }
+func RankSeatCut() int { return librarian.AutoReadPlaces() }
 
 // RankCandidate is one returned hit with both retrieval signals, so the fused position can be
 // read against the halves that produced it. A nil signal means the document was not in that
@@ -131,13 +144,21 @@ type RankReport struct {
 	EmbedTexts    int    `json:"embed_texts"`
 	EmbedComputed int    `json:"embed_computed"`
 	ModelIdentity string `json:"model_identity"`
+
+	// IndexBytes is the vector index DB's size on disk once the probe's writes and
+	// embedding have finished — the fourth thing a chunking change trades, beside Rows,
+	// EmbedTexts/EmbedComputed and the wall clocks (open.md item BX). 0 if it could not
+	// be stat'd (the index was never built, e.g. every document failed to embed).
+	IndexBytes int64 `json:"index_bytes"`
 }
 
 // RankOptions are the knobs the probe needs. There is deliberately no Client field: this
 // runner cannot ask a question even by accident.
 type RankOptions struct {
-	Cache        *VectorCache
-	Embedder     llm.Embedder
+	Cache    *VectorCache
+	Embedder llm.Embedder
+	// IndexTimeout bounds the readiness half of the index wait; zero means ctx. See
+	// GenRunOptions.IndexTimeout, and waitIndexBuilt.
 	IndexTimeout time.Duration
 	Progress     func(RankRow)
 	// Variants are the queries to search with, each producing one row per question. Empty
@@ -161,9 +182,6 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 		// measuring half the pipeline.
 		return nil, errors.New("rank probe: needs the vector half configured (cfg.Vector, cfg.EmbedModel)")
 	}
-	if opts.IndexTimeout <= 0 {
-		opts.IndexTimeout = 90 * time.Minute
-	}
 	overall := time.Now()
 
 	ic, err := buildIndexedCorpus(ctx, cfg, corpus, opts.Cache, opts.Embedder, opts.IndexTimeout, nil)
@@ -176,7 +194,7 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 		Seed: corpus.Seed, Spec: corpus.Spec,
 		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
 		Conditions: corpus.Conditions(),
-		Limit:      rankCandidates, SeatCut: rankSeatCut,
+		Limit:      rankCandidates, SeatCut: librarian.AutoReadPlaces(),
 		WriteWall: ic.writeWall, IndexWall: ic.indexWall,
 		EmbedTexts:    ic.cacheHits + ic.cacheMisses,
 		EmbedComputed: ic.cacheMisses,
@@ -209,6 +227,9 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 	}
 	rep.SearchWall = time.Since(searchStart)
 	rep.TotalWall = time.Since(overall)
+	if fi, statErr := os.Stat(ic.store.VectorIndexPath(genRunNS, genRunProject)); statErr == nil {
+		rep.IndexBytes = fi.Size()
+	}
 	return rep, nil
 }
 
@@ -234,9 +255,6 @@ func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQue
 	c := librariansrc.NewCorpus(NewTimedStore(ic.store, corpus.Times()), genRunNS, genRunProject).
 		WithLogger(discardLogger())
 	c.WithVectorSearch(ic.store)
-	// The chunk filter is anchored on the QUESTION, as it is in a real Ask: the librarian's
-	// filter question is the Ask's question, not whatever the model typed into a search.
-	c.WithChunkFilter(embedAdapter{ic.embedder}, q.Text)
 
 	start := time.Now()
 	hits, err := c.Search(ctx, query, rankCandidates)
@@ -289,8 +307,8 @@ func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQue
 // signal get no rank at all (0), because "absent from this half" and "last in this half" are
 // different facts and the whole point of the breakdown is to tell them apart.
 //
-// Ties break on path, which is the tie-break OrderHybrid itself uses, so identical copies are
-// numbered the same way here as they are there.
+// Ties break on path, which is the tie-break the path's own fusion uses (search.rrfBefore),
+// so identical copies are numbered the same way here as they are there.
 func halfRanks(hits []librarian.Hit, sel func(librarian.Hit) *float64) map[string]int {
 	type row struct {
 		path string
@@ -333,6 +351,9 @@ type indexedCorpus struct {
 	dir      string
 	root     string
 	embedder llm.Embedder
+	// built is the embedder THIS corpus constructed from the endpoint, closed with it; see
+	// trialEnv.embedder.
+	built io.Closer
 
 	written     int
 	indexPasses int
@@ -350,6 +371,9 @@ func (ic *indexedCorpus) Close() {
 	}
 	if ic.store != nil {
 		ic.store.Close()
+	}
+	if ic.built != nil {
+		_ = ic.built.Close()
 	}
 	if ic.dir != "" {
 		os.RemoveAll(ic.dir)
@@ -387,13 +411,25 @@ func buildIndexedCorpus(
 	// --- write (once) ---
 	writeStart := time.Now()
 	for _, d := range corpus.Docs {
-		if _, werr := s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), ""); werr != nil {
+		_, werr := s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), "")
+		if errors.Is(werr, storage.ErrWriteDisabled) {
+			// The WAL refuses past its threshold (1000 entries by default), and a
+			// corpus in the thousands — which is what lands exist to provide — fills
+			// it mid-burst. Drain and retry the one refused write; a corpus that
+			// cannot be written is not a smaller corpus.
+			if !s.WaitForWAL(storage.WALDrainCeilingBulk) {
+				ic.Close()
+				return nil, fmt.Errorf("write %s: WAL did not drain", d.Path)
+			}
+			_, werr = s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), "")
+		}
+		if werr != nil {
 			ic.Close()
 			return nil, fmt.Errorf("write %s: %w", d.Path, werr)
 		}
 		ic.written++
 	}
-	if !s.WaitForWAL(20 * time.Minute) {
+	if !s.WaitForWAL(storage.WALDrainCeilingBulk) {
 		ic.Close()
 		return nil, errors.New("WAL drain timed out")
 	}
@@ -405,10 +441,17 @@ func buildIndexedCorpus(
 	}
 	e := embedder
 	if e == nil {
-		built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+		// RequestTimeout passed through, as in buildTrialEnv; see the note there.
+		built, eErr := llm.NewEmbedder(llm.LLMConfig{
+			Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel,
+			RequestTimeout: cfg.RequestTimeout,
+		})
 		if eErr != nil {
 			ic.Close()
 			return nil, fmt.Errorf("new embedder: %w", eErr)
+		}
+		if c, ok := built.(io.Closer); ok {
+			ic.built = c
 		}
 		if _, probeErr := built.Embed(ctx, "probe"); probeErr != nil {
 			ic.Close()
@@ -438,6 +481,7 @@ func buildIndexedCorpus(
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: use, Model: cfg.EmbedModel,
 		Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		MaxInputTokens: cfg.EmbedInputTokens,
 	})
 	// The identity is only derived once the store has the config, and the store needs the
 	// embedder to be configured — so it is supplied here, before any indexing starts. Until it
@@ -446,7 +490,7 @@ func buildIndexedCorpus(
 	caching.SetIdentity(ic.modelIdentity)
 	s.StartVectorWorker(ctx, 0)
 	ic.indexPasses = 1
-	if err := waitIndexed(ctx, s, genRunNS, genRunProject, len(corpus.Docs), indexTimeout); err != nil {
+	if err := waitIndexBuilt(ctx, s, genRunNS, genRunProject, len(corpus.Docs), cfg.RequestTimeout, indexTimeout); err != nil {
 		ic.Close()
 		return nil, err
 	}

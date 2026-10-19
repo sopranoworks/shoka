@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // A dedicated cross-encoder against the 13 recorded phrasings (2026-08-07).
 //
 // 2026-08-04-design-c5-ranking measured reranking as the only intervention that moved
@@ -44,7 +58,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 const (
@@ -151,12 +165,19 @@ type xrerankConfig struct {
 const xrerankStyleQwen3 = "qwen3"
 
 func xrerankConf() xrerankConfig {
+	// Both arms address a configured endpoint. The /v1/rerank arm is the reranker
+	// the DEPLOYMENT configures (librarian.rerank_url / rerank_model). The qwen3
+	// arm drives a completion endpoint on the chat backend's own host, and the
+	// model it drives is deliberately NOT the deployment's — it is the subject of
+	// the comparison — so it is named by SHOKA_XRERANK_MODEL and has no compiled
+	// default: an unset one yields an empty model and the arm fails on its first
+	// call rather than silently measuring a tag that happened to be typed here.
 	style := slotEnv("SHOKA_XRERANK_STYLE", "rerank")
-	url := "http://127.0.0.1:18123/v1/rerank"
-	model := ""
+	url := diagRerankURL()
+	model := diagRerankModel()
 	if style == xrerankStyleQwen3 {
-		url = "http://localhost:11434/api/generate"
-		model = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
+		url = diagOrigin() + "/api/generate"
+		model = ""
 	}
 	return xrerankConfig{
 		url:   slotEnv("SHOKA_XRERANK_URL", url),
@@ -301,7 +322,7 @@ func (c xrerankConfig) score(ctx context.Context, query string, docs []string) (
 	return s, took, 0, err
 }
 
-// scoreRerank mirrors the SHIPPED client's shape (pkg/librarian/crossencoder.go): one
+// scoreRerank mirrors the SHIPPED provider's shape (pkg/librarian/llm/rank_crossencoder.go): one
 // (query, passage) pair per request, sequentially. It changed 2026-08-10 when the
 // shipped client did, because this harness measures the shipped shape and a harness
 // still batching would measure the position artefact the fix removed.
@@ -535,33 +556,11 @@ var xrerankWindowRules = []xrerankWindowRule{
 			"document's best chunk against the QUERY when the corpus determined a different " +
 			"place, which is only an exact hit. Scored <=3 11/13 | WITHOUT 7/8 | WITH 4/5 — " +
 			"every row identical to hit-only on this corpus — at 1.08 windows per candidate " +
-			"and 4.50s per search. Superseded because both its anchors belong to the QUERY " +
-			"while the judge is asked about the QUESTION: on the generated q005 both name " +
-			"the title page and the answer sits at line 98. See " +
-			"reports/2026-08-08-judge-on-more-than-one-window-complete.md and the 2026-08-10 " +
-			"fix-the-two-losses report.",
-	},
-	{
-		name: "hit + best chunk + question chunk",
-		extra: func(h librarian.Hit) []int {
-			var out []int
-			if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
-				out = append(out, *h.ChunkOffset)
-			}
-			if h.QuestionOffset != nil && *h.QuestionOffset != h.Offset {
-				out = append(out, *h.QuestionOffset)
-			}
-			return out
-		},
-		verdict: "SHIPPED (2026-08-10) — mirrors passageLines. Adds the document's best " +
-			"stored chunk against the QUESTION, from vectors the index already holds (one " +
-			"question embedding per Ask, no per-candidate embedding). The judge is asked " +
-			"about the question, so at least one window is anchored by it; a hit with no " +
-			"question anchor keeps the anchors it had. The probe record shows this cannot " +
-			"alone re-rank the generated q005 (the value line scores 2.33 against a " +
-			"near-miss window at 3.07, and dilution costs more) — it is the coherent " +
-			"construction, not a corpus-specific rescue. See the 2026-08-10 " +
-			"fix-the-two-losses report.",
+			"and 4.50s per search. Was superseded 2026-08-10 by a question-chunk third " +
+			"anchor, and is the shipped rule again since the 2026-08 chunk-filter removal " +
+			"took the question anchor with it (its gate was never set in production). See " +
+			"reports/2026-08-08-judge-on-more-than-one-window-complete.md and " +
+			"reports/2026-08-15-chunkfilter-removal.md.",
 	},
 	{
 		name: "hit + best chunk + opening",
@@ -612,6 +611,7 @@ func xrerankSelectedRules() []xrerankWindowRule {
 }
 
 func TestRerankerCompareDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankerCompareDiag")()
 	if os.Getenv("SHOKA_XRERANK") == "" {
 		t.Skip("SHOKA_XRERANK unset — reranker measurement, not part of the gate")
 	}
@@ -619,18 +619,6 @@ func TestRerankerCompareDiag(t *testing.T) {
 	target := slotEnv("SHOKA_XRERANK_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
 	s, corpus, ns, proj := slotDiagCorpus(t)
 	defer s.Close()
-	// The chunk filter carries the QUESTION, and since 2026-08-10 it is also what lets
-	// Search populate each hit's QuestionOffset — the shipped rule's third anchor. The
-	// harness measures the shipped shape, so it wires the filter exactly as production
-	// does; without this the question-chunk rule would silently measure the superseded
-	// two-anchor construction.
-	if xe, xerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-		BaseURL: slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1"),
-		Model:   slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")}); xerr == nil {
-		corpus.WithChunkFilter(replayEmbed{xe}, xrerankQuestion)
-	} else {
-		t.Logf("chunk-filter embedder unavailable (%v): hits carry no question anchor", xerr)
-	}
 	t.Logf("reranker=%q url=%s model=%q | corpus=%s/%s target=%s",
 		conf.label, conf.url, conf.model, ns, proj, target)
 
@@ -812,6 +800,7 @@ func xrerankMeasure(ctx context.Context, t *testing.T, corpus librarian.Corpus,
 // — is a distinct question, and a cross-encoder makes it cheap to ask because it scores
 // (query, passage) pairs and does not care what a passage is a passage OF.
 func TestRerankerChunkLevelDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankerChunkLevelDiag")()
 	if os.Getenv("SHOKA_XRERANK") == "" {
 		t.Skip("SHOKA_XRERANK unset — reranker measurement, not part of the gate")
 	}

@@ -24,6 +24,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,20 +52,24 @@ func (e *runnerEmbedder) vector(text string) []float64 {
 	return v
 }
 
-func (e *runnerEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *runnerEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	e.mu.Lock()
 	e.computed = append(e.computed, text)
 	e.mu.Unlock()
-	return &llm.EmbeddingVector{Model: "runner-test", Dimensions: e.dims, Values: e.vector(text)}, nil
+	return vector.New(e.vector(text))
 }
 
-func (e *runnerEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (e *runnerEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	e.mu.Lock()
 	e.computed = append(e.computed, texts...)
 	e.mu.Unlock()
-	out := make([]*llm.EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	for i, t := range texts {
-		out[i] = &llm.EmbeddingVector{Model: "runner-test", Dimensions: e.dims, Values: e.vector(t)}
+		ev, err := vector.New(e.vector(t))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = ev
 	}
 	return out, nil
 }
@@ -143,6 +149,7 @@ func clientFor(t *testing.T, c *GenCorpus) *answeringClient {
 // trial these counts would be twelve times larger, so they are the property rather than a
 // stand-in for it.
 func TestGenRunner_OneBuildOneIndexHoweverManyTrials(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRunner_OneBuildOneIndexHoweverManyTrials")()
 	spec := runnerSpec(0xB011D0)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -175,6 +182,7 @@ func TestGenRunner_OneBuildOneIndexHoweverManyTrials(t *testing.T) {
 // The rows carry the grade AND the question's varied properties, so a result slices without
 // re-deriving anything from the corpus.
 func TestGenRunner_RowsCarryTheVariedProperties(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRunner_RowsCarryTheVariedProperties")()
 	spec := runnerSpec(0x511CE)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -236,6 +244,7 @@ func TestGenRunner_RowsCarryTheVariedProperties(t *testing.T) {
 // genuinely different cuts of the same trials. What the grades mean is not asked here and
 // could not be answered by a scripted client anyway.
 func TestGenRunner_ResultSlicesByTwoConditionsFromOneCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRunner_ResultSlicesByTwoConditionsFromOneCorpus")()
 	spec := runnerSpec(0x511CE2)
 	spec.Documents = 90
 	spec.Questions = 8
@@ -313,6 +322,7 @@ func runnerConfig() Config {
 // copies a time into Hit.Modified, and that is the only route by which a time reaches
 // DateLabel or HitLater.
 func TestGenTime_LibrarianReadsBackTheChosenTimes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenTime_LibrarianReadsBackTheChosenTimes")()
 	spec := runnerSpec(0x71E5)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -357,6 +367,7 @@ func TestGenTime_LibrarianReadsBackTheChosenTimes(t *testing.T) {
 // survive the round trip. The same-second group is the whole reason the time is a table —
 // git gives one only by accident, and HitLater's tie-break has nothing to break without it.
 func TestGenTime_SameSecondGroupAndMinutesApartPair(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenTime_SameSecondGroupAndMinutesApartPair")()
 	spec := runnerSpec(0x5EC0)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -416,6 +427,7 @@ func TestGenTime_SameSecondGroupAndMinutesApartPair(t *testing.T) {
 // DateLabel reads a zero as "unknown" while HitLater reads it as "older than everything",
 // and inventing that disagreement is worse than not answering.
 func TestGenTime_UnknownPathFallsThrough(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenTime_UnknownPathFallsThrough")()
 	spec := runnerSpec(0xFA11)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -435,6 +447,7 @@ func TestGenTime_UnknownPathFallsThrough(t *testing.T) {
 // otherwise the corpus states the opposite of what the question is for. Generate refuses a
 // corpus that breaks this, so this checks the refusal is doing something.
 func TestGenTime_SupersededIsEarlier(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenTime_SupersededIsEarlier")()
 	for seed := uint64(1); seed <= 12; seed++ {
 		s := runnerSpec(seed)
 		s.SupersededFraction = 1.0
@@ -468,7 +481,7 @@ func writeCorpusForTest(t *testing.T, corpus *GenCorpus) (*storage.FSGitStorage,
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(2*time.Minute), "WAL drain timed out")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain timed out")
 	return s, ns, proj
 }
 
@@ -476,6 +489,7 @@ func writeCorpusForTest(t *testing.T, corpus *GenCorpus) (*storage.FSGitStorage,
 
 // A cached vector must be the SAME vector, and the index it builds the same index.
 func TestVectorCache_CachedIndexIsTheComputedIndex(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorCache_CachedIndexIsTheComputedIndex")()
 	spec := runnerSpec(0xCAC4E)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -510,6 +524,7 @@ func TestVectorCache_CachedIndexIsTheComputedIndex(t *testing.T) {
 
 // The key: anything that would change the vector must MISS.
 func TestVectorCache_KeyMissesOnAnythingThatChangesTheVector(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorCache_KeyMissesOnAnythingThatChangesTheVector")()
 	cache := NewVectorCache()
 	inner := &runnerEmbedder{dims: 4}
 	e := NewCachingEmbedder(inner, cache)
@@ -520,7 +535,7 @@ func TestVectorCache_KeyMissesOnAnythingThatChangesTheVector(t *testing.T) {
 	require.NoError(t, err)
 	v2, err := e.Embed(ctx, "the same text")
 	require.NoError(t, err)
-	assert.Equal(t, v1.Values, v2.Values)
+	assert.Equal(t, v1.Values(), v2.Values())
 	assert.Equal(t, 1, inner.computedCount(), "the second ask was served from the cache")
 
 	_, err = e.Embed(ctx, "a different text")
@@ -538,6 +553,7 @@ func TestVectorCache_KeyMissesOnAnythingThatChangesTheVector(t *testing.T) {
 // With no identity the cache is INERT. A caller that forgets must recompute, never pool two
 // models' vectors under one key.
 func TestVectorCache_FailsClosedWithoutAnIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorCache_FailsClosedWithoutAnIdentity")()
 	cache := NewVectorCache()
 	inner := &runnerEmbedder{dims: 4}
 	e := NewCachingEmbedder(inner, cache)
@@ -556,6 +572,7 @@ func TestVectorCache_FailsClosedWithoutAnIdentity(t *testing.T) {
 
 // A partially-cached batch serves the hits and sends only the misses on, in order.
 func TestVectorCache_PartialBatchKeepsOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorCache_PartialBatchKeepsOrder")()
 	cache := NewVectorCache()
 	inner := &runnerEmbedder{dims: 4}
 	e := NewCachingEmbedder(inner, cache)
@@ -573,7 +590,7 @@ func TestVectorCache_PartialBatchKeepsOrder(t *testing.T) {
 	require.Len(t, all, len(texts))
 	assert.Equal(t, before+2, inner.computedCount(), "only the two new texts were computed")
 	for i, text := range texts {
-		assert.Equal(t, inner.vector(text), all[i].Values,
+		assert.Equal(t, inner.vector(text), all[i].Values(),
 			"entry %d must be the embedding of %q whether it was cached or computed", i, text)
 	}
 }
@@ -581,6 +598,7 @@ func TestVectorCache_PartialBatchKeepsOrder(t *testing.T) {
 // Cases and RunTrial are untouched: the registry is still the fixed set a baseline is
 // diffed against, and no generated machinery joined it.
 func TestGenRunner_CasesRegistryUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRunner_CasesRegistryUnchanged")()
 	for _, name := range []string{
 		"smoke", "synthesis-6doc", "harmony-exercise", "temporal-scale", "temporal-same-day",
 		"nf-scattered-medium", "nf-poor-rank",

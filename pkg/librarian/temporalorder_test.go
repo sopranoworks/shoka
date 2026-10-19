@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +22,7 @@ import (
 // refuses to state.
 
 func TestTemporalRanks_OrdersNewestFirstAndTiesShareARank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_OrdersNewestFirstAndTiesShareARank")()
 	// The measured shape: one day, distinct commit times, plus an older day and an
 	// undated document.
 	hits := []Hit{
@@ -45,6 +47,7 @@ func TestTemporalRanks_OrdersNewestFirstAndTiesShareARank(t *testing.T) {
 // assert an ordering no fact supports, so they share one — and the rank after a tie
 // skips, the way a competition ranking does, so the numbers still count documents.
 func TestTemporalRanks_TiesShareARank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_TiesShareARank")()
 	hits := []Hit{
 		{Path: "a/2026-07-22-one.md"}, // same day, no commit time: unordered
 		{Path: "b/2026-07-22-two.md"},
@@ -58,6 +61,7 @@ func TestTemporalRanks_TiesShareARank(t *testing.T) {
 // The day still dominates the commit time here, exactly as HitLater has it: a
 // freshly-ingested old document does not become the newest.
 func TestTemporalRanks_DayDominatesCommitTime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_DayDominatesCommitTime")()
 	hits := []Hit{
 		{Path: "reports/2026-07-01-old.md", Modified: time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC)},
 		{Path: "reports/2026-07-19-new.md"},
@@ -67,6 +71,7 @@ func TestTemporalRanks_DayDominatesCommitTime(t *testing.T) {
 }
 
 func TestTemporalRanks_NoDatedHits(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_NoDatedHits")()
 	ranks, dated := TemporalRanks([]Hit{{Path: "a.md"}, {Path: "b.md"}})
 	assert.Equal(t, 0, dated)
 	assert.Equal(t, []int{0, 0}, ranks)
@@ -74,6 +79,7 @@ func TestTemporalRanks_NoDatedHits(t *testing.T) {
 }
 
 func TestTemporalOrderLabel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalOrderLabel")()
 	assert.Equal(t, "newest of 10", temporalOrderLabel(1, 10))
 	assert.Equal(t, "2nd newest of 10", temporalOrderLabel(2, 10))
 	assert.Equal(t, "3rd newest of 10", temporalOrderLabel(3, 10))
@@ -87,6 +93,7 @@ func TestTemporalOrderLabel(t *testing.T) {
 }
 
 func TestDateStatusMeta(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDateStatusMeta")()
 	assert.Equal(t, " [dated 2026-07-22, 3rd newest of 10, status: active]",
 		dateStatusMeta("2026-07-22", "3rd newest of 10", "active"))
 	assert.Equal(t, " [dated 2026-07-22, status: active]", dateStatusMeta("2026-07-22", "", "active"))
@@ -122,6 +129,7 @@ func (c *orderedCorpus) Read(ctx context.Context, path string, offset, limit int
 // HitLater has used them as the same-day tie-break since 2026-07-25 — and it is now
 // stated to the reader.
 func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchRendering_StatesTheOrderOfSameDayDocuments")()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "reports"), 0o755))
 	// Every one of them carries the SAME filename date — the condition that made the
@@ -148,7 +156,7 @@ func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
 	}
 
 	c := &orderedCorpus{inner: NewFSCorpus(root), hits: hits}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"bare"}`))
 	require.False(t, res.isError)
 
@@ -181,6 +189,7 @@ func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
 // model is told to read but is not handed. On the measured failure the corrective spent
 // one of its two searches there.
 func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchRendering_OtherResultsCarryThePosition")()
 	root := t.TempDir()
 	var hits []Hit
 	for i := 1; i <= 6; i++ {
@@ -190,16 +199,27 @@ func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
 		hits = append(hits, Hit{Path: name, Snippet: "body"})
 	}
 	c := &orderedCorpus{inner: NewFSCorpus(root), hits: hits}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
 	require.False(t, res.isError)
 	require.Contains(t, res.content, "Other results:")
-	// The recency slot promotes 2026-07-26 into the auto-read set, so the positions
-	// left in the "Other results" block are the ones it did not take — each carrying
-	// the date AND the position, side by side.
+	// Each line carries the date AND the position, side by side. That is the subject
+	// here: the half of the set the model is told to read but is not handed.
+	assert.Contains(t, res.content, "(dated 2026-07-26, newest of 6, offset 0)")
 	assert.Contains(t, res.content, "(dated 2026-07-25, 2nd newest of 6, offset 0)")
 	assert.Contains(t, res.content, "(dated 2026-07-24, 3rd newest of 6, offset 0)")
-	// The ranks describe the set AFTER the slot swap, so the promoted document's
-	// position is stated in the section header and agrees with the rest.
-	assert.Contains(t, res.content, "reports/2026-07-26-doc.md [dated 2026-07-26, newest of 6]")
+	// And the auto-read sections carry it too, in the same words.
+	assert.Contains(t, res.content, "reports/2026-07-23-doc.md [dated 2026-07-23, 4th newest of 6]")
+
+	// This corpus says nothing about which rows to read (librarian.ReadingCorpus), so
+	// the top three are read and no recency place is spent. That is the whole behaviour
+	// for a corpus with no ranking to speak from: the rule that spends such a place needs
+	// what the judge promoted and what the meaning retrieval measured, neither of which a
+	// Hit carries, so it lives in the derivation now (2026-08-22 §2b) and an answer that
+	// does not come from one is read from the top.
+	_, says := interface{}(c).(ReadingCorpus)
+	assert.False(t, says, "the fixture is deliberately not a ReadingCorpus")
 }
+
+// Identify: this stand-in's project holds no documents.
+func (c *orderedCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

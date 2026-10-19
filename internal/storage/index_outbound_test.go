@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -12,6 +13,7 @@ import (
 // from the content it already carries (the same content I2 derives bigrams from),
 // via scanOutboundLinks, so the reverse-link index is incremental-by-construction.
 func TestIndexUpdate_WriteStoresOutboundLinks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_WriteStoresOutboundLinks")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -31,6 +33,7 @@ func TestIndexUpdate_WriteStoresOutboundLinks(t *testing.T) {
 // never treats a non-markdown file as a referrer — matching discoverReferrers'
 // .md-only corpus.
 func TestIndexUpdate_OutboundLinksMarkdownOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_OutboundLinksMarkdownOnly")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -46,6 +49,7 @@ func TestIndexUpdate_OutboundLinksMarkdownOnly(t *testing.T) {
 // (.md-only), so a stale/missing/corrupt index recovers the reverse-link map, not
 // just etags and bigrams.
 func TestIndexSweep_RebuildDerivesOutboundLinks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_RebuildDerivesOutboundLinks")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "[a](target.md)", nil)
@@ -73,6 +77,7 @@ func TestIndexSweep_RebuildDerivesOutboundLinks(t *testing.T) {
 // after writing two referrers and a non-referrer, Referrers(target) is exactly
 // the referrer set, sorted.
 func TestReverseLink_ReferrersThroughStorage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReverseLink_ReferrersThroughStorage")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 

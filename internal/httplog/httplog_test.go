@@ -2,6 +2,7 @@ package httplog
 
 import (
 	"bytes"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ func dbgLogger() (*slog.Logger, *bytes.Buffer) {
 }
 
 func TestMiddleware_GETLogsOpenClose(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_GETLogsOpenClose")()
 	lg, buf := dbgLogger()
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -29,6 +31,7 @@ func TestMiddleware_GETLogsOpenClose(t *testing.T) {
 }
 
 func TestMiddleware_POSTLogsMethodAndSession_NotBody(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_POSTLogsMethodAndSession_NotBody")()
 	lg, buf := dbgLogger()
 	var seen string
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +60,7 @@ func TestMiddleware_POSTLogsMethodAndSession_NotBody(t *testing.T) {
 }
 
 func TestMiddleware_LogsAssignedSessionOnInitialize(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_LogsAssignedSessionOnInitialize")()
 	lg, buf := dbgLogger()
 	// The initialize POST carries no session id; the server assigns it on the
 	// response header (Streamable HTTP), which the middleware surfaces.
@@ -73,6 +77,7 @@ func TestMiddleware_LogsAssignedSessionOnInitialize(t *testing.T) {
 }
 
 func TestMiddleware_LogsDeleteAsTermination(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_LogsDeleteAsTermination")()
 	lg, buf := dbgLogger()
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -92,6 +97,7 @@ func TestMiddleware_LogsDeleteAsTermination(t *testing.T) {
 // session_id). httplog must no longer emit it; see reqtrace's
 // TestMiddleware_StaleSessionRejectNamesSession for the replacement coverage.
 func TestMiddleware_NoLongerEmitsRequestRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_NoLongerEmitsRequestRejected")()
 	lg, buf := dbgLogger()
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session not found", http.StatusNotFound)
@@ -105,6 +111,7 @@ func TestMiddleware_NoLongerEmitsRequestRejected(t *testing.T) {
 }
 
 func TestMiddleware_NeverLogsAuthHeader(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_NeverLogsAuthHeader")()
 	lg, buf := dbgLogger()
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -119,6 +126,7 @@ func TestMiddleware_NeverLogsAuthHeader(t *testing.T) {
 }
 
 func TestMiddleware_PreservesFlusher(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_PreservesFlusher")()
 	lg, _ := dbgLogger()
 	flushed := false
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -137,6 +145,7 @@ func TestMiddleware_PreservesFlusher(t *testing.T) {
 // handler intact and no DEBUG "mcp message received" line may be emitted. This
 // locks in the directive's performance contract (DEBUG-gated full-body reads).
 func TestMiddleware_POST_InfoLevel_BodyNotReadAndNoDebugLine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_POST_InfoLevel_BodyNotReadAndNoDebugLine")()
 	var buf bytes.Buffer
 	lg := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	var seen string
@@ -159,6 +168,7 @@ func TestMiddleware_POST_InfoLevel_BodyNotReadAndNoDebugLine(t *testing.T) {
 
 // A nil logger must be tolerated (best-effort logging must never fail a request).
 func TestMiddleware_NilLoggerDoesNotPanic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_NilLoggerDoesNotPanic")()
 	served := false
 	h := Middleware(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		served = true

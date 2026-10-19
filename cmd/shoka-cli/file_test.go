@@ -1,8 +1,12 @@
 package main
 
-import "testing"
+import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"testing"
+)
 
 func TestResolveDest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveDest")()
 	cases := []struct {
 		name                       string
 		dest, flagNS, flagProj     string

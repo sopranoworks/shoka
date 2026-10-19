@@ -1,6 +1,7 @@
 package librarian
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -8,6 +9,7 @@ import (
 func split(p string) []string { return strings.Split(p, "/") }
 
 func TestIgnoreMatcher_DefaultGitDir(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIgnoreMatcher_DefaultGitDir")()
 	m := NewIgnoreMatcher(nil) // only the default ".git/"
 
 	cases := []struct {
@@ -32,6 +34,7 @@ func TestIgnoreMatcher_DefaultGitDir(t *testing.T) {
 }
 
 func TestIgnoreMatcher_InjectedPatterns(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIgnoreMatcher_InjectedPatterns")()
 	m := NewIgnoreMatcher([]string{
 		".shoka*",      // glob prefix at any depth
 		"node_modules", // basename dir at any depth
@@ -69,6 +72,7 @@ func TestIgnoreMatcher_InjectedPatterns(t *testing.T) {
 }
 
 func TestIgnoreMatcher_Negation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIgnoreMatcher_Negation")()
 	// Last matching pattern wins: ignore all *.lock, then re-include keep.lock.
 	m := NewIgnoreMatcher([]string{"*.lock", "!keep.lock"})
 
@@ -81,6 +85,7 @@ func TestIgnoreMatcher_Negation(t *testing.T) {
 }
 
 func TestIgnoreMatcher_DoubleStar(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIgnoreMatcher_DoubleStar")()
 	m := NewIgnoreMatcher([]string{"a/**/secret"})
 
 	cases := []struct {
@@ -102,6 +107,7 @@ func TestIgnoreMatcher_DoubleStar(t *testing.T) {
 }
 
 func TestIgnoreMatcher_BlankAndComment(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIgnoreMatcher_BlankAndComment")()
 	m := NewIgnoreMatcher([]string{"", "  ", "# a comment", "real.txt"})
 	if !m.Match(split("real.txt"), false) {
 		t.Errorf("real.txt should be ignored")

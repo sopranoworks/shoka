@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The overflow signal seam (2026-08-01). Hermetic: fixtures shaped like the real
@@ -19,6 +20,7 @@ import (
 // would force a silent provider to CLAIM the response was complete, and that claim
 // would be wrong exactly when it matters.
 func TestTristate_UnknownIsNeverNo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTristate_UnknownIsNeverNo")()
 	if Unknown == No || Unknown == Yes {
 		t.Fatal("Unknown must be distinct from both No and Yes")
 	}
@@ -44,6 +46,7 @@ func TestTristate_UnknownIsNeverNo(t *testing.T) {
 // TestOverflow_StringNeverPrintsZeroAsAMeasurement guards the rule that a missing
 // number must not read as a measured zero.
 func TestOverflow_StringNeverPrintsZeroAsAMeasurement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOverflow_StringNeverPrintsZeroAsAMeasurement")()
 	s := Overflow{Truncated: Yes}.String()
 	if !strings.Contains(s, "prompt_tokens=unreported") || !strings.Contains(s, "window_tokens=unreported") {
 		t.Errorf("String() = %q, want unreported for both absent numbers", s)
@@ -59,6 +62,7 @@ func TestOverflow_StringNeverPrintsZeroAsAMeasurement(t *testing.T) {
 // TestTruncatedFromStop covers the three vocabularies in one place: three Go types
 // upstream, three spellings, one conclusion.
 func TestTruncatedFromStop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTruncatedFromStop")()
 	cases := map[string]Tristate{
 		"length":     Yes, // openai + ollama
 		"max_tokens": Yes, // anthropic
@@ -81,6 +85,7 @@ func TestTruncatedFromStop(t *testing.T) {
 // TestOpenAIVerdict decodes a real-shaped ChatCompletion body through the SDK type
 // and asserts the converter reads the right field path.
 func TestOpenAIVerdict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenAIVerdict")()
 	// Shaped like the measured ollama response (§1.1 of the behaviour report),
 	// which is also the hosted OpenAI shape.
 	const truncated = `{"id":"chatcmpl-358","object":"chat.completion","model":"m",
@@ -118,6 +123,7 @@ func TestOpenAIVerdict(t *testing.T) {
 // layer must report only "cut short" and leave WHICH side overflowed to the layer
 // that knows the window.
 func TestLengthStopAloneDoesNotProveContextOverflow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLengthStopAloneDoesNotProveContextOverflow")()
 	// A tiny prompt that hit an output cap: length stop, prompt count nowhere near
 	// any window.
 	const outputCapped = `{"id":"c","object":"chat.completion","model":"m",
@@ -142,6 +148,7 @@ func TestLengthStopAloneDoesNotProveContextOverflow(t *testing.T) {
 // --- §6.6 ClassifyOverflow ---------------------------------------------------
 
 func TestClassifyOverflow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflow")()
 	t.Run("ollama: structured fields, no prose parsing", func(t *testing.T) {
 		// The measured body, verbatim (behaviour report §1.3).
 		err := errors.New(`{"error":"{\"error\":{\"code\":400,` +
@@ -210,6 +217,7 @@ func TestClassifyOverflow(t *testing.T) {
 // TestClassifyOverflowIsNotAHealthFailure pins the separation: an overflow is not a
 // broken backend. The backend answered correctly; the request was too big.
 func TestClassifyOverflowIsNotAHealthFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflowIsNotAHealthFailure")()
 	err := errors.New("prompt is too long: 250000 tokens > 200000 maximum")
 	if _, ok := ClassifyOverflow(err); !ok {
 		t.Fatal("precondition")
@@ -227,6 +235,7 @@ func TestClassifyOverflowIsNotAHealthFailure(t *testing.T) {
 // snapshot lost it precisely when the response was long enough to be worth
 // diagnosing.
 func TestRawSnapshotRetainsUsage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRawSnapshotRetainsUsage")()
 	type usage struct {
 		PromptTokens int `json:"prompt_tokens"`
 	}

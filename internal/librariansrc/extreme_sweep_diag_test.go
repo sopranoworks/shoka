@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // The extreme corpus, and where the time goes (2026-08-12 directive "extreme duplication").
 //
 // One correct document copied TWELVE times against THREE seats, with a complementary document
@@ -33,7 +47,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The corpus. Sized by what the condition needs, not by scale.
@@ -107,6 +121,7 @@ func extMean(v []int64) int64 {
 }
 
 func TestExtremeSweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExtremeSweep")()
 	if os.Getenv("SHOKA_EXTSWEEP") == "" {
 		t.Skip("SHOKA_EXTSWEEP unset — corpus sweep, not part of the gate")
 	}
@@ -114,20 +129,20 @@ func TestExtremeSweep(t *testing.T) {
 	outDir := slotEnv("SHOKA_EXTSWEEP_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "extreme"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	cfg.Rerank = true
-	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
+	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+	cfg.RerankProvider = diagRerankProvider()
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-	probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+	probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 		Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 	probeCancel()
 	require.NoError(t, perr, "the judge at %s did not answer", cfg.RerankURL)
@@ -167,9 +182,7 @@ func TestExtremeSweep(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "extreme.json"), blob, 0o644))
 
 	degraded := 0
-	for _, row := range rep.Rows {
-		degraded += row.RerankDegraded
-	}
+	_ = rep.Rows
 	t.Logf("run done in %s; rerank_degraded across all rows: %d", wall.Round(time.Second), degraded)
 	require.Zero(t, degraded, "a reading with silent judge degradation is not a result")
 

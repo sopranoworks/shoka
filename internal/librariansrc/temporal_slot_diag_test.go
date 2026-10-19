@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What should the recency slot be allowed to promote? (2026-08-06)
 //
 // The 2026-08-06 bisection found the slot is awarded to the newest document in the result
@@ -31,12 +45,18 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
-// slotAutoReadN mirrors pkg/librarian's autoReadCount.
-const slotAutoReadN = 3
+// slotAutoReadN was `const slotAutoReadN = 3`, with the comment "mirrors pkg/librarian's
+// autoReadCount" — a copy that said it was a copy. It is the one declaration now
+// (2026-08-28); librarian.AutoReadPlaces exists so that a check and the loop cannot disagree
+// about how many rows are served.
+var slotAutoReadN = librarian.AutoReadPlaces()
 
 func slotEnv(k, d string) string {
 	if v := os.Getenv(k); v != "" {
@@ -124,11 +144,11 @@ func slotDiagCorpus(t *testing.T) (*storage.FSGitStorage, *librariansrc.Corpus, 
 
 	if os.Getenv("SHOKA_DIAG_NOVEC") == "" {
 		e, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-			BaseURL: slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1"),
-			Model:   slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")})
+			BaseURL: slotEnv("SHOKA_DIAG_BASE", diagBase()),
+			Model:   slotEnv("SHOKA_DIAG_EMBED", diagEmbed())})
 		if eerr == nil {
 			s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e,
-				Model: slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")})
+				Model: slotEnv("SHOKA_DIAG_EMBED", diagEmbed())})
 		} else {
 			t.Logf("embedder unavailable: %v", eerr)
 		}
@@ -146,6 +166,7 @@ var slotQueries = []string{
 }
 
 func TestSlotConstraintDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotConstraintDiag")()
 	if os.Getenv("SHOKA_SLOT_DIAG") == "" {
 		t.Skip("SHOKA_SLOT_DIAG unset — retrieval-only diagnostic, not part of the gate")
 	}
@@ -170,8 +191,8 @@ func TestSlotConstraintDiag(t *testing.T) {
 		{"global(old)", ruleGlobal},
 		{"lexical", ruleLexical},
 		{"production", func(h []librarian.Hit, _ librarian.SearchCoverage, i int) bool {
-			top, measured := librarian.SlotSimilarityTop(h)
-			return librarian.SlotEligible(h[i], top, measured)
+			top, measured := search.SlotSimilarityTop(slotRows(h))
+			return search.SlotEligible(slotRow(h[i]), top, measured)
 		}},
 		{"band.02", ruleBand(0.02)},
 		{"band.05", ruleBand(0.05)},
@@ -193,7 +214,8 @@ func TestSlotConstraintDiag(t *testing.T) {
 			continue
 		}
 		exact := map[string]bool{}
-		if ms, err := s.SearchFiles(ns, proj, q, "content"); err == nil {
+		if res, err := s.SearchFiles(ns, proj, q, "content", "", ""); err == nil {
+			ms := res.Matches
 			for _, m := range ms {
 				exact[m.Path] = true
 			}
@@ -239,6 +261,7 @@ func TestSlotConstraintDiag(t *testing.T) {
 // reproduction pair, under the production code as it stands. It is the before/after
 // instrument for the one pair whose correct outcome is known.
 func TestSlotReproductionDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotReproductionDiag")()
 	if os.Getenv("SHOKA_SLOT_DIAG") == "" {
 		t.Skip("SHOKA_SLOT_DIAG unset — retrieval-only diagnostic, not part of the gate")
 	}
@@ -291,8 +314,8 @@ func TestSlotReproductionDiag(t *testing.T) {
 			{"band.10", ruleBand(0.10)},
 			{"band.15", ruleBand(0.15)},
 			{"production", func(h []librarian.Hit, _ librarian.SearchCoverage, i int) bool {
-				top, measured := librarian.SlotSimilarityTop(h)
-				return librarian.SlotEligible(h[i], top, measured)
+				top, measured := search.SlotSimilarityTop(slotRows(h))
+				return search.SlotEligible(slotRow(h[i]), top, measured)
 			}},
 		} {
 			promoted := promotes(hits, cov, readN, r.ok)
@@ -322,6 +345,7 @@ func TestSlotReproductionDiag(t *testing.T) {
 //	SHOKA_SLOT_ASK=1 SHOKA_DIAG_DATA=/path/to/copy \
 //	  go test ./internal/librariansrc/ -run TestSlotAskDiag -v -count=1 -timeout 40m
 func TestSlotAskDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotAskDiag")()
 	if os.Getenv("SHOKA_SLOT_ASK") == "" {
 		t.Skip("SHOKA_SLOT_ASK unset — behavioural diagnostic, not part of the gate")
 	}
@@ -329,12 +353,12 @@ func TestSlotAskDiag(t *testing.T) {
 	require.NotEmpty(t, dataDir)
 	ns := slotEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "rohrpost-dev")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION",
 		"What format does a rohrpost Order ID have, and does the minter handle collisions?")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
 	defer cancel()
@@ -377,4 +401,15 @@ func TestSlotAskDiag(t *testing.T) {
 		}
 		t.Logf("ANSWER:\n%s", res.Answer)
 	}
+}
+
+// diagQuery names the diagnostic's query text as a Query, vectorless — the same door
+// every production caller of SearchFiles goes through now.
+func diagQuery(tb testing.TB, text string) document.Query {
+	tb.Helper()
+	q, err := document.NewQuery(text, nil)
+	if err != nil {
+		tb.Fatalf("diag query: %v", err)
+	}
+	return q
 }

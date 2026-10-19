@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Where do two "identical" runs first differ? (2026-08-06)
 //
 // 8a241c7 §3.5 ran three trials against one corpus copy with one model and reported one
@@ -38,6 +52,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func sha(b []byte) string {
@@ -114,6 +129,7 @@ func renderHeader(h http.Header) string {
 }
 
 func TestDivergenceDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDivergenceDiag")()
 	if os.Getenv("SHOKA_DIVERGENCE") == "" {
 		t.Skip("SHOKA_DIVERGENCE unset — capture diagnostic, not part of the gate")
 	}
@@ -124,9 +140,9 @@ func TestDivergenceDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "rohrpost-dev")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION",
 		"What format does a rohrpost Order ID have, and does the minter handle collisions?")
 	trials := 6
@@ -135,7 +151,7 @@ func TestDivergenceDiag(t *testing.T) {
 			trials = n
 		}
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
 	defer cancel()

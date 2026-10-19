@@ -1,7 +1,21 @@
 package llm
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
+// forbids raising a gate's budget to find out which.
+//
+// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +41,7 @@ import (
 const anthropicUpstream = "https://api.anthropic.com"
 
 func TestAnthropic_Live(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnthropic_Live")()
 	if os.Getenv("SHOKA_LIVE_ANTHROPIC") == "" {
 		t.Skip("SHOKA_LIVE_ANTHROPIC unset — needs Anthropic credentials, not part of the gate")
 	}

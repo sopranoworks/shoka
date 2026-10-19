@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // The storage-side accessors for the per-project derivative index (the
@@ -54,9 +55,9 @@ func (s *FSGitStorage) indexFor(namespace, projectName string) (*index.Index, er
 		return ix, nil
 	}
 	p := s.indexPath(namespace, projectName)
-	ix, err := index.Open(p)
+	ix, err := index.Open(p, recency.KeyLen)
 	if errors.Is(err, index.ErrNotFound) {
-		ix, err = index.Create(p, namespace, projectName)
+		ix, err = index.Create(p, namespace, projectName, recency.KeyLen)
 	}
 	if err != nil {
 		return nil, err
@@ -75,7 +76,7 @@ func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index 
 	if ix, ok := s.indexes[key]; ok && ix != nil {
 		return ix
 	}
-	ix, err := index.Open(s.indexPath(namespace, projectName))
+	ix, err := index.Open(s.indexPath(namespace, projectName), recency.KeyLen)
 	if err != nil {
 		return nil
 	}
@@ -89,6 +90,14 @@ func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index 
 // new bytes already in scope at the call site — I2 derives the file's full-text
 // bigram set from it here (in addition to the etag), with no change to the three
 // call sites (the signature already carried content from I1, decision 5).
+//
+// The BM25 statistics are derived from the same bytes in the same breath and stored in
+// the same transaction, which is the point of putting them here: the document is already
+// in memory, already tokenised nowhere else, and a search must not have to read it again.
+// A failure here therefore costs the same thing a bigram failure costs — a stale index
+// until the sweep — with one difference worth naming: a stale bigram record makes
+// SearchFiles scan a file it could have skipped, while stale statistics make BM25 miss
+// it. Both are counted in idxUpdateFailedWrite.
 func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []byte, etag string) {
 	ix, err := s.indexFor(namespace, projectName)
 	if err != nil {
@@ -97,11 +106,23 @@ func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []by
 		s.idxUpdateFailedWrite.Add(1)
 		return
 	}
+	// The ordering key the postings are written under is the RECORD's value as it
+	// stands — the instant of the document's last landed commit, or unlanded for one
+	// that has never landed. It cannot be this write's instant: the commit has not
+	// landed yet (the WAL entry was appended a few lines ago and the walworker commits
+	// it asynchronously), and inventing an instant beside the record is exactly the
+	// second spelling the record exists to prevent. The land funnel re-keys from the
+	// record's new value once it has one — see indexOrderApply, which is the second of
+	// the two writes.
+	//
+	// An identical rewrite lands no commit, so the record does not move, so this write
+	// puts the postings back exactly where they were and nothing moves either.
+	lex := lexicalDoc(rel, content, s.resolveAsRecorded(namespace, projectName, rel))
 	if perr := ix.PutRecord(rel, index.IndexRecord{
 		Etag:          etag,
 		Bigrams:       index.Bigrams(string(content)),
 		OutboundLinks: derivedOutboundLinks(rel, content),
-	}); perr != nil {
+	}, lex); perr != nil {
 		s.log().Warn("index update failed for write",
 			"namespace", namespace, "project", projectName, "path", rel, "err", perr)
 		s.idxUpdateFailedWrite.Add(1)

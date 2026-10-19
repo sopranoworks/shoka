@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What is synthesis actually given, and what does it do with it? (2026-08-08)
 //
 // The bare/non-bare question is the case where retrieval is NOT the suspect: the corrective
@@ -35,6 +49,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // theBareQuestion is the question the live server was asked. Overridable, but this is the
@@ -86,6 +101,7 @@ func supersessionRuns() int {
 }
 
 func TestSupersessionContextDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSupersessionContextDiag")()
 	if os.Getenv("SHOKA_SUPER") == "" {
 		t.Skip("SHOKA_SUPER unset — capture diagnostic, not part of the gate")
 	}
@@ -96,14 +112,14 @@ func TestSupersessionContextDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	rerankURL := os.Getenv("SHOKA_DIAG_RERANK_URL")
 	rerankModel := slotEnv("SHOKA_DIAG_RERANK_MODEL", "Felladrin/bge-reranker-v2-m3-Q8_0-GGUF")
 	runs := supersessionRuns()
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
 	defer cancel()
@@ -119,6 +135,9 @@ func TestSupersessionContextDiag(t *testing.T) {
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: embedModel,
 		Provider: "openai", BaseURL: baseURL})
 
+	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go).
+	s.SetRerankJudge(crossEncoderJudge(t, rerankURL, rerankModel))
+
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 
@@ -129,7 +148,6 @@ func TestSupersessionContextDiag(t *testing.T) {
 		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
 		lib := librarian.New(cc, 8)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
 		lib.DeriveWindow(ctx)
 
 		start := time.Now()
@@ -233,6 +251,7 @@ func (p *pinnedCorpus) Read(ctx context.Context, path string, offset, limit int)
 }
 
 func TestSupersessionSynthesisDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSupersessionSynthesisDiag")()
 	if os.Getenv("SHOKA_SUPER_SYNTH") == "" {
 		t.Skip("SHOKA_SUPER_SYNTH unset — capture diagnostic, not part of the gate")
 	}
@@ -243,9 +262,9 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	// The query the free-running loop actually issued on this question, so the pinned
 	// set is the set the product retrieves rather than one chosen to make a point.
@@ -264,7 +283,7 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 		}
 	}
 	runs := supersessionRuns()
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
 	defer cancel()
@@ -295,6 +314,9 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 	}
 	require.True(t, found, "the pinned set must contain the corrective, or this measures nothing")
 
+	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go).
+	s.SetRerankJudge(crossEncoderJudge(t, rerankURL, rerankModel))
+
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 
@@ -302,7 +324,6 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 		cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 		lib := librarian.New(cc, 4)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
 		lib.DeriveWindow(ctx)
 
 		start := time.Now()

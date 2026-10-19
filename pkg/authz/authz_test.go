@@ -1,8 +1,12 @@
 package authz
 
-import "testing"
+import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"testing"
+)
 
 func TestParseScope_SuperUserZeroValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope_SuperUserZeroValue")()
 	for _, s := range []string{"", "  ", "*"} {
 		g := ParseScope(s)
 		if len(g) != 1 || !g[0].Wildcard || g[0].Level != LevelAdmin {
@@ -12,6 +16,7 @@ func TestParseScope_SuperUserZeroValue(t *testing.T) {
 }
 
 func TestParseScope_Forms(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope_Forms")()
 	cases := []struct {
 		in   string
 		want Grant
@@ -33,6 +38,7 @@ func TestParseScope_Forms(t *testing.T) {
 }
 
 func TestParseScope_DuplicateMostPermissive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope_DuplicateMostPermissive")()
 	// Two grants for the same target: the effective level is the strongest (max).
 	g := ParseScope("namespace:foo:r, namespace:foo:admin")
 	if EffectiveLevel(g, "foo", "p") != LevelAdmin {
@@ -42,6 +48,7 @@ func TestParseScope_DuplicateMostPermissive(t *testing.T) {
 }
 
 func TestAuthorize_SuperUserPassesAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_SuperUserPassesAll")()
 	for _, s := range []string{"*", ""} {
 		for _, req := range []Level{LevelRead, LevelWrite, LevelAdmin} {
 			if err := Authorize(s, "anything", "any", req); err != nil {
@@ -56,6 +63,7 @@ func TestAuthorize_SuperUserPassesAll(t *testing.T) {
 }
 
 func TestAuthorize_LevelOrdering(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_LevelOrdering")()
 	scope := "namespace:foo:rw"
 	if err := Authorize(scope, "foo", "p", LevelRead); err != nil {
 		t.Fatalf("rw should satisfy read: %v", err)
@@ -69,6 +77,7 @@ func TestAuthorize_LevelOrdering(t *testing.T) {
 }
 
 func TestAuthorize_NamespaceIsolation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_NamespaceIsolation")()
 	scope := "namespace:foo:r"
 	if err := Authorize(scope, "foo", "p", LevelRead); err != nil {
 		t.Fatalf("read foo should pass: %v", err)
@@ -82,6 +91,7 @@ func TestAuthorize_NamespaceIsolation(t *testing.T) {
 }
 
 func TestAuthorize_GlobalReadSatisfiedByAnyPositiveLevel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_GlobalReadSatisfiedByAnyPositiveLevel")()
 	// A namespace-scoped reader can perform a global READ (max level anywhere ≥ read)
 	// but not a global ADMIN op.
 	scope := "namespace:foo:r"
@@ -94,6 +104,7 @@ func TestAuthorize_GlobalReadSatisfiedByAnyPositiveLevel(t *testing.T) {
 }
 
 func TestAuthorize_ProjectScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_ProjectScope")()
 	scope := "namespace:foo/alpha:rw"
 	if err := Authorize(scope, "foo", "alpha", LevelWrite); err != nil {
 		t.Fatalf("foo/alpha rw should pass foo/alpha write: %v", err)
@@ -104,6 +115,7 @@ func TestAuthorize_ProjectScope(t *testing.T) {
 }
 
 func TestParseScope_ZonePrefix(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope_ZonePrefix")()
 	cases := []struct {
 		in   string
 		want Grant
@@ -130,6 +142,7 @@ func TestParseScope_ZonePrefix(t *testing.T) {
 }
 
 func TestParseScope_MixedZones(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope_MixedZones")()
 	g := ParseScope("namespace:foo:rw,git/namespace:foo:rw,custom/namespace:bar:r")
 	if len(g) != 3 {
 		t.Fatalf("expected 3 grants, got %d: %+v", len(g), g)
@@ -146,6 +159,7 @@ func TestParseScope_MixedZones(t *testing.T) {
 }
 
 func TestAuthorize_ZonedScopesIgnored(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_ZonedScopesIgnored")()
 	// A zoned scope grants nothing from Shoka's perspective.
 	if err := Authorize("git/namespace:foo:admin", "foo", "p", LevelRead); err == nil {
 		t.Fatal("zoned scope must not satisfy Shoka authorization")
@@ -161,6 +175,7 @@ func TestAuthorize_ZonedScopesIgnored(t *testing.T) {
 }
 
 func TestParseScope_ExistingProjectSlashUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseScope_ExistingProjectSlashUnchanged")()
 	// The "/" in namespace:foo/proj:rw must NOT be treated as a zone separator.
 	g := ParseScope("namespace:foo/proj:rw")
 	if len(g) != 1 {

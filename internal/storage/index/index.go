@@ -27,13 +27,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // IndexRecord is the per-file derived record. I1 held only the content etag; I2
@@ -118,11 +119,103 @@ const (
 // and I3 extend IndexRecord additively (zero-valued new fields), so they do not
 // bump this; a bump is reserved for an incompatible on-disk layout change, which
 // — because the store is disposable — simply triggers a rebuild.
-const CurrentSchemaVersion = "1"
+//
+// The BM25 statistics (lexical.go) did NOT bump it when they landed, though they are not
+// an additive field that reads as its zero value: an index written before them holds no
+// postings, and a search trusting that would find nothing where it used to find matches.
+// A version bump would have fixed that by throwing away every project's bigram records
+// too, to re-derive data that is perfectly good. The narrower trigger is to ask the index
+// the question directly — records but no statistics — which storage.reconcileIndex does,
+// and which the term retrieval covers in the meantime by answering from the corpus walk.
+//
+// 2 is a posting's position becoming a LINE (LexTerm.Line). That one IS an incompatible
+// layout change and the narrow trigger cannot see it: a version-1 posting decodes
+// perfectly and yields a byte offset where a line is expected, which resolves against no
+// part and is silently wrong rather than absent. The bigram records are re-derived with
+// it, which is a walk of the project and no embedding; while it runs, exact search reads
+// every file and the lexical half answers from the corpus walk — both correct, both
+// slower, both already the "no index yet" path.
+//
+// 4 is the ordering key inside every posting key (lexical.go): `term \x00 order path`
+// instead of `term \x00 path`, so that a term's documents arrive newest first. A
+// version-3 posting decodes perfectly and yields a PATH with eight bytes of ordering key
+// glued to its front, which resolves to no document and is silently wrong rather than
+// absent — exactly the shape version 2 was bumped for. The bump makes the sweep recreate
+// and rebuild: a walk of the project and a retokenisation, with NO embedding of any kind
+// (reconcileIndex touches the lexical and bigram buckets only; the vector store is a
+// different database and is not opened). While it runs, exact search reads every file and
+// the term retrieval answers from the corpus walk — both correct, both slower, both
+// already the "no index yet" path.
+//
+// 3 was the file_lines bucket: where each document's lines begin, which the substring
+// walk looked a byte position up in instead of counting. It is GONE — the walk reads the
+// document to decide whether it matches at all, so it has the line where it has the
+// match, and there was never a second party to ask. Nothing else read those boundaries,
+// so nothing replaces them.
+//
+// 5 is what the ordering key MEANS, and how wide it is. Until now it was the nine's
+// complement of the date in the document's BASENAME, eight bytes; it is now the nine's
+// complement of the instant the document's commit LANDED, fourteen. A version-4 posting
+// decodes perfectly and yields a path with six stray bytes glued to its front, which
+// resolves to no document — silently wrong rather than absent, exactly the shape versions
+// 2 and 4 were bumped for, and here the width alone guarantees it. The rebuild is the
+// same one those bumps triggered: recreate, walk the project, retokenise, with NO
+// embedding of any kind (reconcileIndex touches the lexical and bigram buckets only; the
+// vector store is a different database and is not opened). While it runs, exact search
+// reads every file and the term retrieval answers from the corpus walk.
+//
+// Its removal alone did not need a bump — a version-3 store's file_lines bucket is simply
+// never opened — and it did not get one. What DOES need one is the posting key below, and
+// the rebuild that triggers drops the dead bucket with everything else (ReplaceAll).
+//
+// 6 is THE TERM ITSELF, and the unit DL is counted in. The tokenizer moved behind
+// internal/lexeme: a run of a script with no spaces used to become overlapping character
+// bigrams and, where the run is written with kana, is now segmented into words; and DL,
+// which used to be a count of letter-and-digit RUNS, is now a count of the terms it is
+// summed against, so that tf and dl are in one unit. A version-5 posting decodes perfectly
+// and yields the OLD terms and the OLD length: a Japanese query for a word finds nothing
+// while that word's bigrams sit in the index under keys nothing will ask for, and avgdl
+// mixes two units across the documents of one corpus. Silently wrong rather than absent,
+// exactly the shape versions 2, 4 and 5 were bumped for — and there is no narrow trigger
+// that could see it, because a store at version 5 is complete and self-consistent and its
+// records are simply about a different question.
+//
+// A SECOND change to the term lands inside this same bump rather than asking for a seventh:
+// a run now ends at a separator and not at a change of script (2026-09-09), so "案A" is one
+// term instead of two and "項目ANを実装" holds "an" as a word instead of losing it. It is the
+// same kind of incompatibility for the same reason — a version-5 posting is about the old
+// terms — and a store that has to be rebuilt for one of them is rebuilt for both. Bumping
+// twice would throw the same records away twice.
+//
+// A THIRD lands in it on the same day and for the same reason: a run is offered to the
+// analyser when it holds any character from a script that does not delimit its words, and
+// no longer only when it holds kana (2026-09-09), so "保持期間" is two words instead of
+// three bigrams and "MCP設定" holds "mcp". A FOURTH, the same day again: what the analyser
+// returns UNKNOWN takes its whole non-delimiting neighbourhood into one bigram stretch
+// rather than only the unknown tokens beside it, so a Chinese compound is its bigrams again
+// instead of single ideographs. A FIFTH narrows that neighbourhood to ONE SCRIPT, so a
+// Japanese sentence holding one unseen loanword keeps its words and its dropped particles.
+// These five are one change to what a term IS, they are uncommitted together, and no store
+// has ever been written at any intermediate state of them — a seventh version would name a
+// shape that never existed on disk.
+//
+// The rebuild is the one those bumps triggered and nothing more: recreate, walk the
+// project, retokenise, with NO embedding of any kind — reconcileIndex touches the lexical
+// and bigram buckets only, and the vector store is a different database that is not opened.
+// The bigram records are re-derived unchanged with the rest (index.Bigrams is the verifier's
+// contiguity feature and this change does not touch it). While the rebuild runs, exact
+// search reads every file and the term retrieval answers from the corpus walk — both
+// correct, both slower, both already the "no index yet" path. An existing store meets the
+// new tokenizer by failing Open with ErrSchemaMismatch, which the caller treats as absent.
+const CurrentSchemaVersion = "6"
 
 const (
 	metaBucket  = "_meta"
 	filesBucket = "files"
+	// deadLinesBucket is the file_lines bucket a store written at schema 3 may still
+	// hold. Nothing reads it; ReplaceAll drops it. It is named here so the one place
+	// that knows the name is the one place that deletes it.
+	deadLinesBucket = "file_lines"
 )
 
 // Errors returned by the package, mirroring the catalog's disposition ladder so
@@ -139,13 +232,19 @@ var (
 type Index struct {
 	db   *bolt.DB
 	path string
+	// orderLen is the width of a posting key's ordering component, RECEIVED from the
+	// caller that derives those keys (storage/recency.KeyLen). This package places
+	// them and is told how many bytes there are; it declares no width of its own,
+	// because a second declaration of the width is a second thing the written key and
+	// the read key can disagree about.
+	orderLen int
 }
 
 // Open opens the index at path. Returns ErrNotFound if the file does not exist,
 // ErrCorrupt if it is not a valid bbolt database, and ErrSchemaMismatch if its
 // schema_version is not CurrentSchemaVersion. The caller treats all three as
 // "absent" and rebuilds.
-func Open(path string) (*Index, error) {
+func Open(path string, orderLen int) (*Index, error) {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNotFound
@@ -163,7 +262,7 @@ func Open(path string) (*Index, error) {
 		}
 		return nil, fmt.Errorf("index: open %s: %w", path, err)
 	}
-	idx := &Index{db: db, path: path}
+	idx := &Index{db: db, path: path, orderLen: orderLen}
 	sv, err := idx.Meta(MetaSchemaVersion)
 	if err != nil {
 		_ = db.Close()
@@ -180,7 +279,7 @@ func Open(path string) (*Index, error) {
 // caller removes (or renames) the existing file first. namespace and projectName
 // populate the meta bucket; created_at is time.Now().UTC(); last_indexed_commit
 // starts "" (nothing indexed yet).
-func Create(path, namespace, projectName string) (*Index, error) {
+func Create(path, namespace, projectName string, orderLen int) (*Index, error) {
 	if _, err := os.Stat(path); err == nil {
 		return nil, fmt.Errorf("index: file already exists: %s", path)
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -193,7 +292,7 @@ func Create(path, namespace, projectName string) (*Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("index: create %s: %w", path, err)
 	}
-	idx := &Index{db: db, path: path}
+	idx := &Index{db: db, path: path, orderLen: orderLen}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	err = db.Update(func(tx *bolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists([]byte(filesBucket)); err != nil {
@@ -236,10 +335,16 @@ func (idx *Index) Close() error {
 // Path returns the index's filesystem path (useful for logging).
 func (idx *Index) Path() string { return idx.path }
 
-// PutRecord inserts or updates the record at a within-project path. The path is
-// normalised to forward-slash form (no leading "/").
-func (idx *Index) PutRecord(p string, rec IndexRecord) error {
-	np := normalizePath(p)
+// PutRecord inserts or updates the record at a within-project path, together with the
+// document's BM25 statistics. The path is normalised to forward-slash form (no leading
+// "/").
+//
+// One transaction for both. The bigram record and the lexical statistics are derived
+// from the same bytes at the same moment, and a crash that left one written and another
+// not would leave a document findable by substring and unfindable by term — so they
+// commit together or not at all.
+func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
+	np := document.NormalizePath(p)
 	if np == "" {
 		return fmt.Errorf("index: cannot put a record at an empty path")
 	}
@@ -252,30 +357,38 @@ func (idx *Index) PutRecord(p string, rec IndexRecord) error {
 		if err != nil {
 			return err
 		}
-		return b.Put([]byte(np), val)
+		if perr := b.Put([]byte(np), val); perr != nil {
+			return perr
+		}
+		return putLex(tx, idx.orderLen, np, lex)
 	})
 }
 
 // DeleteRecord removes the record at a path. Idempotent: removing an absent path
 // is not an error.
 func (idx *Index) DeleteRecord(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
 	return idx.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(filesBucket))
-		if b == nil {
-			return nil
+		if b := tx.Bucket([]byte(filesBucket)); b != nil {
+			if derr := b.Delete([]byte(np)); derr != nil {
+				return derr
+			}
 		}
-		return b.Delete([]byte(np))
+		// The document's postings go with it. A posting left behind would keep the
+		// document scoring for terms it no longer has anywhere — and would keep
+		// inflating those terms' df, which is a corpus-wide error from a single-file
+		// operation.
+		return deleteLex(tx, idx.orderLen, np)
 	})
 }
 
 // GetRecord returns the record at a path, or false if not present.
 func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 	var rec IndexRecord
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return rec, false, nil
 	}
@@ -303,7 +416,7 @@ func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 // rebuild the repair sweep performs from working-tree bytes (I1 build order §3.3,
 // decision 4): the files bucket is dropped and recreated so stale paths cannot
 // survive, then every record is written and the marker advanced — all-or-nothing.
-func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) error {
+func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, commit string) error {
 	return idx.db.Update(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if err := tx.DeleteBucket([]byte(filesBucket)); err != nil {
@@ -315,7 +428,7 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) erro
 			return err
 		}
 		for p, rec := range records {
-			np := normalizePath(p)
+			np := document.NormalizePath(p)
 			if np == "" {
 				continue
 			}
@@ -325,6 +438,20 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) erro
 			}
 			if err := b.Put([]byte(np), val); err != nil {
 				return err
+			}
+		}
+		// The lexical statistics are rebuilt in the same transaction and on the same
+		// terms: both buckets dropped, so no stale posting can survive a rebuild, and
+		// the counters recomputed from the records rather than adjusted.
+		if lerr := replaceAllLex(tx, idx.orderLen, lex); lerr != nil {
+			return lerr
+		}
+		// A store written before the boundaries went holds a file_lines bucket nothing
+		// opens. A wholesale rebuild is the moment to reclaim it: dropped here, never
+		// created again, and absent from every store this build writes.
+		if tx.Bucket([]byte(deadLinesBucket)) != nil {
+			if derr := tx.DeleteBucket([]byte(deadLinesBucket)); derr != nil {
+				return derr
 			}
 		}
 		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
@@ -343,7 +470,7 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) erro
 // inverted bucket, so the write path stays a single record field and ReplaceAll
 // rebuilds the inversion atomically. The fix_links worker is the only consumer.
 func (idx *Index) Referrers(target string) ([]string, error) {
-	nt := normalizePath(target)
+	nt := document.NormalizePath(target)
 	if nt == "" {
 		return nil, nil
 	}
@@ -430,14 +557,8 @@ func (idx *Index) SetMeta(key, value string) error {
 	})
 }
 
-// normalizePath returns the slash-form within-project path with leading/trailing
-// slashes removed and "." / ".." collapsed. "" / "." / "/" all map to "".
-func normalizePath(p string) string {
-	p = filepath.ToSlash(p)
-	p = strings.Trim(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	p = path.Clean(p)
-	return strings.Trim(p, "/")
-}
+// normalizePath is document.NormalizePath, as of 2026-08-28. The rule was declared three
+// times — here, in internal/storage/index and in internal/storage/vectorindex — byte for
+// byte identical and unexported in each, because a path key that differs only in a leading
+// slash is a second entry for one document in all three stores. It is one rule and now one
+// declaration; this stays as a local name so the call sites read as they did.

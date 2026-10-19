@@ -3,6 +3,7 @@ package librarian
 import (
 	"context"
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,6 +53,7 @@ func readJSON(t *testing.T, args readArgs) json.RawMessage {
 // TestReadTool_Security proves the guard refuses every out-of-bounds read and
 // never leaks the secret — the Stage-2 security guarantee, no LLM involved.
 func TestReadTool_Security(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadTool_Security")()
 	root, ignore, secret := fixtureCorpus(t)
 	g := NewGuard(root, ignore)
 	read := readDispatch(g, NewFSCorpus(root), nil)
@@ -86,6 +88,7 @@ func TestReadTool_Security(t *testing.T) {
 // TestReadTool_Ranged covers the offset/limit ranged read (shape for the future
 // 368k single-file backlog).
 func TestReadTool_Ranged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadTool_Ranged")()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "lines.txt"), "L0\nL1\nL2\nL3\nL4")
 	g := NewGuard(root, nil)
@@ -105,6 +108,7 @@ func TestReadTool_Ranged(t *testing.T) {
 // TestListTool_Security proves list omits ignored entries and symlinks, refuses
 // listing outside the root, and never leaks the secret.
 func TestListTool_Security(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListTool_Security")()
 	root, ignore, secret := fixtureCorpus(t)
 	g := NewGuard(root, ignore)
 	list := listDispatch(g, NewFSCorpus(root))
@@ -140,11 +144,12 @@ func TestListTool_Security(t *testing.T) {
 // secret — even though the secret lives in ignored files and an out-of-root
 // symlink target that a naive grep would otherwise find.
 func TestSearchTool_Security(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchTool_Security")()
 	root, ignore, secret := fixtureCorpus(t)
 	// Add an in-root hit that mentions a unique token, on a known line.
 	writeFile(t, filepath.Join(root, "guide", "topic.md"), "intro\nintro\nThe widget config lives here.\n")
 	g := NewGuard(root, ignore)
-	search := searchDispatch(g, NewFSCorpus(root), nil, nil, nil)
+	search := searchDispatch(g, NewFSCorpus(root), nil)
 	ctx := context.Background()
 
 	// A content search finds the in-root file and auto-reads its content.
@@ -175,6 +180,7 @@ func TestSearchTool_Security(t *testing.T) {
 // TestSearchTool_RangedReadFlow proves the search->ranged-read shape: a search
 // hit's offset feeds a bounded read that returns only the passage.
 func TestSearchTool_RangedReadFlow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchTool_RangedReadFlow")()
 	root := t.TempDir()
 	var b strings.Builder
 	for i := 0; i < 500; i++ {
@@ -208,6 +214,7 @@ func TestSearchTool_RangedReadFlow(t *testing.T) {
 // TestSearchTool_AutoRead: search auto-reads the top results and includes file
 // content in the response. The auto-read paths are tracked for source extraction.
 func TestSearchTool_AutoRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchTool_AutoRead")()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "alpha.md"), "# Alpha\nThis document describes alpha features.\n")
 	writeFile(t, filepath.Join(root, "beta.md"), "# Beta\nThis document describes beta features.\n")
@@ -215,7 +222,7 @@ func TestSearchTool_AutoRead(t *testing.T) {
 	writeFile(t, filepath.Join(root, "delta.md"), "# Delta\nThis document describes delta features.\n")
 
 	g := NewGuard(root, nil)
-	search := searchDispatch(g, NewFSCorpus(root), nil, nil, nil)
+	search := searchDispatch(g, NewFSCorpus(root), nil)
 	ctx := context.Background()
 
 	res := search(ctx, json.RawMessage(`{"query":"describes"}`))

@@ -9,6 +9,8 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/shared"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // openaiClient adapts the official openai-go SDK to the neutral Client seam,
@@ -37,6 +39,15 @@ func newOpenAIClient(cfg LLMConfig) Client {
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
+	// The SDK's own two retries are OFF, and the dispatcher's one replaces them
+	// (progress/2026-09-07-the-dispatcher-retries.md §1.2). With them on, a request
+	// that reached this client was one, two or three attempts at the endpoint and
+	// nothing above could tell which: the pool's handle closes Started once, the
+	// worker saw one call and one outcome, and RequestTimeout — documented as the
+	// ceiling on ONE round trip — bounded all three of them together. The retry is
+	// now the pool worker's, where it is one decision for the three roles, visible,
+	// and countable by a pin.
+	opts = append(opts, option.WithMaxRetries(0))
 	return &openaiClient{
 		client:      openai.NewClient(opts...),
 		model:       cfg.Model,
@@ -50,9 +61,13 @@ func newOpenAIClient(cfg LLMConfig) Client {
 // neutral params in and the SDK reply out. It does NOT set tool_choice — ollama
 // does not support it; the loop lets the model choose to call a tool or answer.
 func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
+	maxTokens := o.maxTokens
+	if params.MaxTokens > 0 {
+		maxTokens = int64(params.MaxTokens)
+	}
 	body := openai.ChatCompletionNewParams{
 		Model:               o.model,
-		MaxCompletionTokens: openai.Int(o.maxTokens),
+		MaxCompletionTokens: openai.Int(maxTokens),
 		Temperature:         openai.Float(o.temperature),
 		Messages:            toOpenAIMessages(params.System, params.Messages),
 	}
@@ -152,6 +167,10 @@ func toOpenAITools(tools []ToolDef) []openai.ChatCompletionToolUnionParam {
 type openaiEmbedder struct {
 	client openai.Client
 	model  string
+	// baseURL is retained for the same reason openaiClient retains it: it is where the
+	// endpoint's own metadata is read from when it is asked what input it will take
+	// (statedInputCapacity). An empty value means the SDK's default, hosted OpenAI.
+	baseURL string
 }
 
 func newOpenAIEmbedder(cfg LLMConfig) Embedder {
@@ -159,13 +178,56 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
+	// The SDK's own two retries are OFF, and the dispatcher's one replaces them
+	// (progress/2026-09-07-the-dispatcher-retries.md §1.2). With them on, a request
+	// that reached this client was one, two or three attempts at the endpoint and
+	// nothing above could tell which: the pool's handle closes Started once, the
+	// worker saw one call and one outcome, and RequestTimeout — documented as the
+	// ceiling on ONE round trip — bounded all three of them together. The retry is
+	// now the pool worker's, where it is one decision for the three roles, visible,
+	// and countable by a pin.
+	opts = append(opts, option.WithMaxRetries(0))
 	return &openaiEmbedder{
-		client: openai.NewClient(opts...),
-		model:  cfg.Model,
+		client:  openai.NewClient(opts...),
+		model:   cfg.Model,
+		baseURL: cfg.BaseURL,
 	}
 }
 
-func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVector, error) {
+// statedInputCapacity reads what the endpoint says about the embedding model's input
+// limit, and sends it nothing to embed.
+//
+// It is the SAME field-name walk the chat window uses (blindWindow): the openai style's
+// models path, then each compatible implementation's own documented route. Reading field
+// NAMES rather than branching on the configured provider is the whole design there and it
+// carries over unchanged — an operator may put llama.cpp, ollama, LM Studio, vLLM or a
+// proxy behind one address and this is read correctly or reports nothing.
+//
+// What it deliberately does NOT read is /props. llama.cpp serves an n_ctx there and it is
+// the CHAT model's — measured 2026-09-02 at 32768 against an embedder serving 512, sixty-
+// four times over. A client that read it would have made the bound worse while looking
+// like it was asking the endpoint.
+//
+// It reports InputSourceNone far more often than not: hosted OpenAI's /v1/models carries
+// no window, and neither does llama.cpp's. That is the ordinary answer and the caller has
+// rungs below this one.
+func (e *openaiEmbedder) statedInputCapacity(ctx context.Context) InputCapacity {
+	base := strings.TrimSpace(e.baseURL)
+	if base == "" {
+		base = defaultOpenAIBase
+	}
+	if n := blindWindow(ctx, base, e.model, "/models"); n > 0 {
+		return InputCapacity{Tokens: n, Source: InputSourceAPI}
+	}
+	return InputCapacity{Source: InputSourceNone}
+}
+
+func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	// No ceiling here. `request_timeout` is applied ONCE, where the caller's wait begins
+	// — at submission, in the pool (pool.go, submit) — and it covers the wait at the
+	// door, the queue, this request and the one retry together. Until 2026-09-10 it was
+	// armed here, which left everything before the request unbounded and gave a retried
+	// request a second full ceiling; see LLMConfig.RequestTimeout.
 	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfString: openai.String(text)},
@@ -176,12 +238,11 @@ func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 	if len(resp.Data) == 0 {
 		return nil, fmt.Errorf("embedding response contained no data")
 	}
-	embedding := resp.Data[0].Embedding
-	return &EmbeddingVector{
-		Model:      resp.Model,
-		Dimensions: len(embedding),
-		Values:     embedding,
-	}, nil
+	// The norm is settled HERE, when the embedder answers — and so is the
+	// validation, so a backend that answers successfully and uselessly (empty,
+	// all-zero, non-finite) is an error from this call rather than a stored value
+	// every later reader must guard against.
+	return vector.New(resp.Data[0].Embedding)
 }
 
 // EmbedBatch sends every text in ONE request, which is what the endpoint's array input is
@@ -194,10 +255,12 @@ func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 // authority on which input a vector belongs to; relying on array order instead would be
 // relying on something the contract does not promise, and a silent mis-association would
 // put one document's vector under another document's chunk.
-func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*EmbeddingVector, error) {
+func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
+	// One batch is one request and one submission, so it is bounded exactly as a single
+	// text is: once, in the pool. See Embed.
 	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
@@ -208,7 +271,7 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*Emb
 	if len(resp.Data) != len(texts) {
 		return nil, fmt.Errorf("embedding response carried %d vectors for %d inputs", len(resp.Data), len(texts))
 	}
-	out := make([]*EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	for _, d := range resp.Data {
 		if d.Index < 0 || int(d.Index) >= len(out) {
 			return nil, fmt.Errorf("embedding response index %d is outside the %d inputs sent", d.Index, len(texts))
@@ -216,11 +279,11 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*Emb
 		if out[d.Index] != nil {
 			return nil, fmt.Errorf("embedding response repeated index %d", d.Index)
 		}
-		out[d.Index] = &EmbeddingVector{
-			Model:      resp.Model,
-			Dimensions: len(d.Embedding),
-			Values:     d.Embedding,
+		ev, verr := vector.New(d.Embedding)
+		if verr != nil {
+			return nil, fmt.Errorf("embedding response vector for input %d: %w", d.Index, verr)
 		}
+		out[d.Index] = ev
 	}
 	for i, v := range out {
 		if v == nil {

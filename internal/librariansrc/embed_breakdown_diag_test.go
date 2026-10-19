@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Where do the 808 seconds go? (2026-08-09)
 //
 // 9cfbdc7 measured embedding a 1000-document corpus at 807.9s — 1.2 docs/s, 830ms each,
@@ -45,6 +59,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,14 +92,14 @@ func (c *countingEmbedder) record(d time.Duration, byteCount, textCount int) {
 	c.mu.Unlock()
 }
 
-func (c *countingEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (c *countingEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	start := time.Now()
 	v, err := c.inner.Embed(ctx, text)
 	c.record(time.Since(start), len(text), 1)
 	return v, err
 }
 
-func (c *countingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (c *countingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := c.inner.(llm.BatchEmbedder)
 	if !ok {
 		return nil, fmt.Errorf("wrapped embedder does not batch")
@@ -125,8 +141,8 @@ func (c *countingEmbedder) stat() embreakStat {
 // and the store writes.
 type nullEmbedder struct{ dims int }
 
-func (n nullEmbedder) Embed(context.Context, string) (*llm.EmbeddingVector, error) {
-	return &llm.EmbeddingVector{Model: "null", Dimensions: n.dims, Values: make([]float64, n.dims)}, nil
+func (n nullEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, error) {
+	return vector.New(make([]float64, n.dims))
 }
 
 // embreakRun writes a corpus into a fresh store, indexes it with the given embedder, and
@@ -143,32 +159,32 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute), "WAL drain timed out")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timed out")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Minute)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: model})
 	start := time.Now()
 	s.StartVectorWorker(ctx, 0)
 
+	// One wait, asking the store (WaitVectorReady, 9b0fbc1d): the per-project flag the
+	// sweep sets when this project's index is built, woken by its broadcast — no search,
+	// no interval, nothing sent. The measured quantity is unchanged: this still returns the
+	// wall from "start the worker" to "the index is built", which is what the search-based
+	// wait was standing in for. The two loops it replaced polled the counter and then ran a
+	// hybrid search every 200ms until it stopped reporting Degraded; that door embeds the
+	// query, so the second could have sent 22,500 embedding requests (75min / 200ms) into
+	// the endpoint this build has just saturated. The bound is the deadline this function
+	// already has.
 	deadline := time.Now().Add(75 * time.Minute)
-	for time.Now().Before(deadline) {
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for time.Now().Before(deadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
-		if serr == nil && !res.Degraded {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	wctx, wcancel := context.WithDeadline(ctx, deadline)
+	defer wcancel()
+	_, readyErr := s.WaitVectorReady(wctx, ns, proj)
+	require.NoError(t, readyErr)
 	return time.Since(start), s, func() { cancel(); s.Close() }
 }
 
 func TestEmbedBreakdown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBreakdown")()
 	if os.Getenv("SHOKA_EMBREAK") == "" {
 		t.Skip("SHOKA_EMBREAK unset — embedding-path breakdown, not part of the gate")
 	}
@@ -196,8 +212,8 @@ func TestEmbedBreakdown(t *testing.T) {
 	t.Logf("corpus seed %016x — %d documents, %.2f MiB",
 		corpus.Seed, len(corpus.Docs), float64(corpus.Bytes)/(1<<20))
 
-	base := embreakEnv("SHOKA_EMBREAK_BASE", "http://localhost:11434/v1")
-	model := embreakEnv("SHOKA_EMBREAK_EMBED", "nomic-embed-text")
+	base := embreakEnv("SHOKA_EMBREAK_BASE", diagBase())
+	model := embreakEnv("SHOKA_EMBREAK_EMBED", diagEmbed())
 
 	// --- 1. Everything that is NOT the backend -------------------------------------
 	nullWall, _, closeNull := embreakRun(t, corpus, nullEmbedder{dims: 768}, model)
@@ -253,14 +269,17 @@ func TestEmbedBreakdown(t *testing.T) {
 	t.Logf("  16 per request,  4 in flight     %6.2fs  %5.1f chunks/s", w.Seconds(), float64(len(sample))/w.Seconds())
 }
 
-// embreakChunks re-derives the corpus's chunk texts with the SAME splitter and the SAME
-// derived bound the indexer used, so the backend measurement is on the real payloads.
+// embreakChunks re-derives the corpus's embedded texts with the SAME splitter and the SAME
+// index rule at the SAME derived width the indexer used, so the backend measurement is on
+// the real payloads: since 2026-09-06 what is sent is a chunk's indexes, not the chunk.
 func embreakChunks(corpus *libbench.GenCorpus, s *storage.FSGitStorage) []string {
 	maxBytes := s.VectorStatus().MaxBytes
 	var out []string
 	for _, d := range corpus.Docs {
-		for _, ch := range chunking.SplitHeadings(d.Text(), maxBytes) {
-			out = append(out, ch.Text)
+		for _, ch := range chunking.SplitHeadings(d.Text()) {
+			for _, w := range chunking.Indexes(ch.Text, maxBytes) {
+				out = append(out, ch.Text[w.Off:w.End()])
+			}
 		}
 	}
 	return out
@@ -270,7 +289,11 @@ func embreakChunkCounts(corpus *libbench.GenCorpus, s *storage.FSGitStorage) []i
 	maxBytes := s.VectorStatus().MaxBytes
 	out := make([]int, 0, len(corpus.Docs))
 	for _, d := range corpus.Docs {
-		out = append(out, len(chunking.SplitHeadings(d.Text(), maxBytes)))
+		n := 0
+		for _, ch := range chunking.SplitHeadings(d.Text()) {
+			n += len(chunking.Indexes(ch.Text, maxBytes))
+		}
+		out = append(out, n)
 	}
 	return out
 }
@@ -288,7 +311,7 @@ func embreakPostAll(t *testing.T, base, model string, texts []string, batch, con
 		}
 		groups = append(groups, texts[i:end])
 	}
-	client := &http.Client{Timeout: 20 * time.Minute}
+	client := &http.Client{Timeout: 20 * time.Minute, Transport: testspan.Transport(t, "embed", nil)}
 	var next int
 	var mu sync.Mutex
 	var wg sync.WaitGroup

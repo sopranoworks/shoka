@@ -4,27 +4,34 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 var librarianE2ERan atomic.Bool
 
 // TestLibrarianE2E_MCP exercises the complete MCP round-trip for
 // ask_the_librarian: real HTTP transport, real tool handler, real
-// librariansrc.Corpus over FSGitStorage, real LLM calls to LM Studio.
+// librariansrc.Corpus over FSGitStorage, and real LLM calls to THE BACKEND THE
+// DEPLOYMENT IS CONFIGURED WITH — provider, endpoint and model read from the
+// server's own config file (livecfg), not written down here. It named
+// `qwen3-1.7b` at LM Studio's localhost:1234 until 2026-08-20, which this
+// deployment has never run, so the whole MCP round-trip had been skipping
+// silently.
 //
 // This test uses an in-process MCP server (httptest) with the production
 // AskTheLibrarianHandler wired in — the same handler the real Shoka server
@@ -32,30 +39,71 @@ var librarianE2ERan atomic.Bool
 // and read. The only difference from a full server is config loading /
 // process lifecycle, which the existing live_http_* suite already covers.
 //
-// Skip: LM Studio not reachable, already ran in this process.
+// A precondition it needs and does not have — no config, no model, no local
+// base_url, no credential, an unreachable endpoint, a non-resident model — is a
+// FAILURE, via livegate, not a skip. cmd/gate-reliability drives this test as one
+// of three rows of its sweep, and a skip there is counted as a pass; that is the
+// exact accounting this rule exists to stop. Residency is read before any
+// generation: this test does not load a model.
+//
+// # It is TUNED to the LLM role — 2026-09-04, open.md item C
+//
+// The activation plan called this row GENERAL — model-independent — for as long as the
+// registry has existed, and its leak assertion is one family of chat templates' syntax.
+// Measured against the committed catalogue, three uncatalogued scaffolding spellings
+// (`<start_of_turn>`, `[INST]`/`</s>`, bare `<s>`/`</s>`) are not seen at all, and a fourth
+// is seen only because ChatML happens to spell its markers in the `<|…|>` shape the harmony
+// sweep was anchored on. A row that cannot fail for a model outside the catalogue is not
+// general; it is silent.
+//
+// So it is registered in `internal/librariansrc/testdata/calibration.yaml`, once per model in
+// scope, under the LLM role's `control-token-leak` property — the property whose own text
+// already said this: the PROPERTY carries over to another model, the PATTERNS do not.
+//
+// ~~The consequence is stated rather than escaped: on an arm naming a model nothing has in
+// scope the WHOLE row refuses, its general half with it, which is the bargain every
+// case-graded ladder row already makes.~~
+//
+// # CORRECTED 2026-09-04, the same day, and the sentence above is the damage
+//
+// Stating a cost is not paying it, and the cost was not mine to accept. **This row is the
+// only one of the thirteen whose subject is the TRANSPORT** — real HTTP, the production tool
+// handler, librariansrc.Corpus over FSGitStorage, the structured decode, the sources listing
+// — and none of that is a model's spelling. Refusing the row for the leak line stopped the
+// path's own reachability check running against every model the catalogue does not know,
+// which is a check the phase goal depends on: the MCP round trip is how the path is reached
+// at all.
+//
+// So the row is SPLIT, and the split is where the rung is applied rather than what is
+// registered. The transport runs unconditionally, above the rung; the leak claim runs in a
+// subtest that applies `requireCalibrated` first, so on an uncalibrated arm the round trip
+// completes and NO leak claim is made. The registration is unchanged — the claim is still
+// tuned and still declared once per model — and no fourteenth ladder row was added.
+//
+// **It is not `skip_on_mismatch` returning** (open.md AQ). That field let a row assert TUNED
+// content while exempt from calibration. Here the tuned assertion is exactly what refuses;
+// what still runs is a subject that was never tuned and never claimed to be. And the decision
+// is read from the registry in the BODY, at run time (open.md AT), not from a declaration
+// about the body.
+//
+// Pinned offline by TestTheTransportRunsUncalibratedAndTheLeakClaimDoesNot, which reads this
+// function's syntax tree: no transport call may sit downstream of the rung, and no leak
+// assertion may sit anywhere else.
 func TestLibrarianE2E_MCP(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianE2E_MCP")()
 	if !librarianE2ERan.CompareAndSwap(false, true) {
 		t.Skip("librarian E2E already exercised once in this process")
 	}
 
-	baseURL := "http://localhost:1234/v1"
-	if v := os.Getenv("LIBRARIAN_LMSTUDIO_BASE_URL"); v != "" {
-		baseURL = v
-	}
-	model := "qwen3-1.7b"
-	if v := os.Getenv("LIBRARIAN_LMSTUDIO_MODEL"); v != "" {
-		model = v
-	}
+	const unchecked = "the complete MCP round-trip for ask_the_librarian: HTTP transport, " +
+		"the production tool handler, librariansrc.Corpus over FSGitStorage, and a real LLM call"
 
-	host := strings.TrimPrefix(strings.TrimPrefix(baseURL, "http://"), "https://")
-	if i := strings.LastIndex(host, "/"); i > 0 {
-		host = host[:i]
-	}
-	conn, err := net.DialTimeout("tcp", host, 500*time.Millisecond)
-	if err != nil {
-		t.Skipf("LM Studio not reachable at %s: %v", baseURL, err)
-	}
-	_ = conn.Close()
+	// The REPOSITORY'S OWN test configuration as of 2026-08-28, not `livecfg`'s reading of
+	// the deployment's file: `manifest/never.md` forbids a test to read that file, so from
+	// 2026-08-20 this gate failed on its first rung in every session for a reason that had
+	// nothing to do with the round-trip it measures. Same rungs, same order — see
+	// testconfig_test.go.
+	backend := testConfiguredBackend(t, unchecked)
 
 	// --- Storage + corpus ---
 	s, err := storage.NewFSGitStorage(t.TempDir())
@@ -86,16 +134,15 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 			t.Fatalf("write mixed doc %d: %v", i+1, err)
 		}
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain timeout")
 	}
 
 	// --- LLM + librarian ---
-	t.Setenv("OPENAI_API_KEY", "lm-studio")
 	client, err := llm.NewClient(llm.LLMConfig{
-		Provider: llm.ProviderOpenAI,
-		BaseURL:  baseURL,
-		Model:    model,
+		Provider: backend.Provider,
+		BaseURL:  backend.BaseURL,
+		Model:    backend.Model,
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -131,20 +178,20 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 		},
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "connect:") {
-			t.Skipf("LM Studio went away: %v", err)
-		}
-		t.Fatalf("CallTool ask_the_librarian: %v", err)
+		// The endpoint was reachable before the call, and the model was resident where
+		// the endpoint states residency at all — CORRECTED 2026-09-03 (open.md item M);
+		// this said "and the model resident", which against an endpoint that answers no
+		// residency reading is a check that was never made rather than one that passed. A
+		// backend that disappears during the call is the round-trip failing, and this is
+		// the test whose whole subject is that round-trip.
+		t.Fatalf("E2E FAIL: CallTool ask_the_librarian against the configured backend %q (from %s): %v",
+			backend.Model, backend.Source, err)
 	}
 
 	text := wireText(res)
 	t.Logf("MCP response (IsError=%v): %s", res.IsError, text)
-	t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))
 
 	if res.IsError {
-		if strings.Contains(text, "connection refused") || strings.Contains(text, "connect:") {
-			t.Skipf("LM Studio went away mid-call: %s", text)
-		}
 		t.Fatalf("E2E FAIL: ask_the_librarian returned error: %s", text)
 	}
 
@@ -155,24 +202,81 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 			Path string `json:"path"`
 		} `json:"sources"`
 	}
+	// leakSubject is the text the TUNED half examines, and it is chosen by the same two
+	// branches as before: the decoded answer where the response is JSON, the raw text where
+	// it is not. The plain-text branch used to `return` here; it now falls through, because
+	// what follows is no longer part of the transport.
+	var leakSubject string
 	if err := json.Unmarshal([]byte(text), &output); err != nil {
 		t.Logf("Response is not JSON (raw: %q); checking as plain text", text)
 		if strings.TrimSpace(text) == "" {
 			t.Errorf("E2E FAIL: empty response from MCP")
 		}
-		return
-	}
-
-	if strings.TrimSpace(output.Answer) == "" {
-		t.Errorf("E2E FAIL: empty answer in structured output")
+		leakSubject = text
 	} else {
-		t.Logf("Answer: %q", output.Answer)
+		if strings.TrimSpace(output.Answer) == "" {
+			t.Errorf("E2E FAIL: empty answer in structured output")
+		} else {
+			t.Logf("Answer: %q", output.Answer)
+		}
+		leakSubject = output.Answer
+
+		if len(output.Sources) > 0 {
+			for _, src := range output.Sources {
+				t.Logf("Source: %s", src.Path)
+			}
+		}
 	}
 
-	if len(output.Sources) > 0 {
-		for _, src := range output.Sources {
-			t.Logf("Source: %s", src.Path)
-		}
+	// THE TUNED HALF, and everything above it has already run — 2026-09-04, the split.
+	//
+	// The rung is HERE and not at the top of the body, which is where `00265940` put it and
+	// why that was wrong: a rung at the top refuses the whole row, and everything above this
+	// line is the TRANSPORT — real HTTP, the production tool handler, librariansrc.Corpus
+	// over FSGitStorage, the structured decode, the sources listing. None of that is a
+	// model's spelling and none of it should stop for one.
+	//
+	// Below this line is the one assertion that IS a model's spelling. It runs in a subtest
+	// so `livegate.Unmet` reaches a *testing.T of its own: the leak claim refuses, naming
+	// what went unchecked, and the transport's verdict above is already recorded.
+	t.Run(leakClaimSubtest, func(t *testing.T) {
+		requireCalibrated(t, libbench.RoleLLM, leakClaimUnchecked)
+		assertNoControlTokenLeak(t, leakSubject)
+	})
+}
+
+// leakClaimSubtest names the tuned half, and leakClaimUnchecked says what a refusal costs.
+// The second is NOT the row's `unchecked`: a refusal here leaves the round trip established
+// and the leak claim unmade, and the message a reader gets must say the second thing rather
+// than the first.
+const (
+	leakClaimSubtest   = "the leak claim"
+	leakClaimUnchecked = "that no chat-template control token reached the MCP caller through " +
+		"the decoded structured payload"
+)
+
+// The control-token question is chatleak's. This file carried its own copy of the regexp
+// under the comment "One spelling of what a control token is" — which was true of the
+// sentence and false of the repository: there were three. It asks now.
+
+// assertNoControlTokenLeak is the leak probe, ASSERTED, and asserted on the DECODED
+// answer (the 2026-08-21 "zero or one hundred" directive, § 4).
+//
+// It was `t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))` — a measurement
+// taken and then discarded, so the test passed on a leak it had already detected. The
+// probe was inert a second way as well, which only showed when it was made to fail: it
+// read the raw MCP payload, and that payload is JSON, so a leaked `<|end|>` arrives as
+// `\u003c|end|\u003e` and the substring is never there to find. Checking the raw text
+// for a raw token is a check that cannot fire on the structured path — which is the
+// path every real caller uses.
+//
+// So: decode first, then ask chatleak — the same catalogue the librarian strips by. The
+// plain-text fallback below keeps its own call for the case where the response is not
+// JSON at all.
+func assertNoControlTokenLeak(t *testing.T, answer string) {
+	t.Helper()
+	if chatleak.In(answer).ControlToken() {
+		t.Errorf("E2E FAIL: chat-template control-token markup reached the MCP caller: %q", answer)
 	}
 }
 

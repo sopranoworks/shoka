@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/url"
 	"strings"
@@ -80,6 +81,7 @@ func assertSuccessHeaders(t *testing.T, h *http.Header, where string) {
 // TestTokenSuccessResponse_RFC6749_5_1 asserts the success response shape on both
 // the authorization_code and the refresh_token grants.
 func TestTokenSuccessResponse_RFC6749_5_1(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTokenSuccessResponse_RFC6749_5_1")()
 	h := newTestAS(t)
 
 	tr, hdr := h.issueTokens(t)
@@ -113,6 +115,7 @@ func TestTokenSuccessResponse_RFC6749_5_1(t *testing.T) {
 // (claude.ai docs: "rotate ... return the new refresh token in the same response
 // that invalidates the old one.")
 func TestRefreshRotation_InvalidatesPredecessor_SameResponse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRefreshRotation_InvalidatesPredecessor_SameResponse")()
 	h := newTestAS(t)
 	tr, _ := h.issueTokens(t)
 
@@ -144,6 +147,7 @@ func TestRefreshRotation_InvalidatesPredecessor_SameResponse(t *testing.T) {
 // application/json, Cache-Control: no-store, and a body with a recognised RFC 6749
 // `error` code.
 func TestTokenErrorResponse_RFC6749_5_2(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTokenErrorResponse_RFC6749_5_2")()
 	h := newTestAS(t)
 	rec := h.token(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"bogus-refresh"}}, "application/x-www-form-urlencoded")
 	if rec.Code != http.StatusBadRequest {

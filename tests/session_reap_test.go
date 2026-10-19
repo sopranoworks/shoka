@@ -1,5 +1,17 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// NOT CEILINGS — the sleeps that sit out a session's configured idle window are the SUBJECT:
+// this test proves a session is reaped after `server.mcp.session_timeout`, so it has to wait
+// out the timeout it configured, and the sleep is derived from that config value by the test
+// itself.
+//
+// DERIVED — the `context.WithTimeout` around each MCP call is a HANG bound on a real HTTP
+// round trip to a server in another process, whose slowest measured value on this machine is
+// 35.363ms (2026-09-11, 51 trips). Ten seconds is 283 times it and thirty is 848 times it.
+// Neither has fired in a recorded run.
+
 // Live, wire-level verification of the MCP idle-session reap
 // (server.mcp.session_timeout — the 2026-07-26 reap-idle-mcp-sessions directive).
 //
@@ -25,6 +37,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // writeReapConfig writes a minimal no-auth Shoka config whose plain MCP transport
@@ -122,6 +135,7 @@ func callNoArgTool(ctx context.Context, session *mcp.ClientSession) error {
 }
 
 func TestLiveMCPSessionReap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCPSessionReap")()
 	// A short but load-robust idle timeout. The survive subtest keeps each idle gap
 	// far below this (500ms vs 2.5s → a 2s margin), so only a >2s scheduler stall on
 	// a plain time.Sleep could ever false-reap it — chosen this wide so the test
@@ -223,7 +237,7 @@ func TestLiveMCPSessionReap(t *testing.T) {
 			t.Fatalf("build DELETE probe: %v", err)
 		}
 		req.Header.Set("Mcp-Session-Id", sessionID)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testspan.Client(t, "http").Do(req)
 		if err != nil {
 			t.Fatalf("DELETE probe: %v", err)
 		}

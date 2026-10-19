@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/url"
 	"testing"
@@ -14,6 +15,7 @@ import (
 // These exercise the dynamic-trust path (the production wiring) so the only thing that can grant
 // consent is the store entry — there is no global credential anywhere in the AuthServer.
 func TestStage2e_ConsentRequiresPerDomain_NoGlobalFallback(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStage2e_ConsentRequiresPerDomain_NoGlobalFallback")()
 	t.Run("trusted domain with NO per-domain consent is denied", func(t *testing.T) {
 		h := newTestAS(t)
 		h.useDynamicTrust()

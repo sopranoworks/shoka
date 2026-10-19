@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // recordingClient is a fake llm.Client that records how many times it was called
@@ -36,6 +37,7 @@ func (c *recordingClient) CreateMessage(_ context.Context, _ llm.CreateMessagePa
 // must NOT affect that call — it completes on the client it started with — and the
 // NEXT Ask must use the new client. This is the core guarantee of the live reload.
 func TestLibrarian_SwapDuringInflightAsk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarian_SwapDuringInflightAsk")()
 	root := t.TempDir()
 	a := &recordingClient{name: "A", started: make(chan struct{}, 1), release: make(chan struct{})}
 	b := &recordingClient{name: "B"}
@@ -74,6 +76,7 @@ func TestLibrarian_SwapDuringInflightAsk(t *testing.T) {
 // Asks and SetClients run concurrently. Under -race this fails if the client field
 // is accessed without the lock. It must complete without a panic or data race.
 func TestLibrarian_ConcurrentSwapAndAsk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarian_ConcurrentSwapAndAsk")()
 	root := t.TempDir()
 	clients := []*recordingClient{{name: "0"}, {name: "1"}, {name: "2"}}
 	lib := New(clients[0], 2)

@@ -41,6 +41,15 @@ func newAnthropicClient(cfg LLMConfig) Client {
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
+	// The SDK's own two retries are OFF, and the dispatcher's one replaces them
+	// (progress/2026-09-07-the-dispatcher-retries.md §1.2). With them on, a request
+	// that reached this client was one, two or three attempts at the endpoint and
+	// nothing above could tell which: the pool's handle closes Started once, the
+	// worker saw one call and one outcome, and RequestTimeout — documented as the
+	// ceiling on ONE round trip — bounded all three of them together. The retry is
+	// now the pool worker's, where it is one decision for the three roles, visible,
+	// and countable by a pin.
+	opts = append(opts, option.WithMaxRetries(0))
 	return &anthropicClient{
 		client:      anthropic.NewClient(opts...),
 		model:       anthropic.Model(cfg.Model),
@@ -55,9 +64,13 @@ func newAnthropicClient(cfg LLMConfig) Client {
 // ollama does not support it (design report §3.2); the loop lets the model
 // choose to call a tool or answer.
 func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
+	maxTokens := a.maxTokens
+	if params.MaxTokens > 0 {
+		maxTokens = int64(params.MaxTokens)
+	}
 	body := anthropic.MessageNewParams{
 		Model:       a.model,
-		MaxTokens:   a.maxTokens,
+		MaxTokens:   maxTokens,
 		Temperature: anthropic.Float(a.temperature),
 		Messages:    toSDKMessages(params.Messages),
 	}

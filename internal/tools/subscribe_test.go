@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // ---------------------------------------------------------------------------
@@ -19,6 +20,7 @@ import (
 // ---------------------------------------------------------------------------
 
 func TestParsePattern_ShapeAndConstraints(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParsePattern_ShapeAndConstraints")()
 	tests := []struct {
 		name    string
 		raw     string
@@ -59,6 +61,7 @@ func TestParsePattern_ShapeAndConstraints(t *testing.T) {
 }
 
 func TestPatternMatches(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPatternMatches")()
 	prefix, _ := parsePattern("ns/proj/directives/")
 	glob, _ := parsePattern("ns/proj/directives/2026-*")
 	whole, _ := parsePattern("ns/proj")
@@ -85,6 +88,7 @@ func TestPatternMatches(t *testing.T) {
 }
 
 func TestIsNotifiableKind_SweepDrop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIsNotifiableKind_SweepDrop")()
 	deliver := []string{"file.write", "file.move", "file.delete"}
 	drop := []string{"project.create", "catalog.invariant_violation", "lostfound.moved", "lostfound.disposed", ""}
 	for _, k := range deliver {
@@ -107,6 +111,13 @@ func TestIsNotifiableKind_SweepDrop(t *testing.T) {
 // a write_file call returns the event is already enqueued for matching sessions).
 // ---------------------------------------------------------------------------
 
+// notifyWait is the HANG bound on a notification arriving.
+//
+// DERIVED. Delivery is in-process — the Center dispatches and a per-session drain goroutine
+// writes — so what is being waited for is a goroutine reaching a channel, whose worst
+// measured latency in this repository is testspan.InProcessLatency: 81µs under the race
+// detector. Three seconds is 37,000 times it. It is a HANG bound and has never fired in a
+// recorded run.
 const notifyWait = 3 * time.Second
 
 // notifTestServer is a fully-wired loopback server: real storage + Center, the
@@ -254,6 +265,7 @@ func (nc *notifClient) expectPath(wantPath string) {
 }
 
 func TestMCPNotifications_EndToEnd(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPNotifications_EndToEnd")()
 	ts := newNotifTestServer(t)
 
 	// A is the subscriber under test; B is an external actor (its writes are not
@@ -307,6 +319,7 @@ func TestMCPNotifications_EndToEnd(t *testing.T) {
 // not resolve to a real project (or is malformed) is a subscribe-time error — no
 // silent broadcast.
 func TestMCPNotifications_RejectsUnresolvedAndMalformed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPNotifications_RejectsUnresolvedAndMalformed")()
 	ts := newNotifTestServer(t)
 	a := ts.connect(t, "subscriber-A")
 	a.callExpectError("subscribe", map[string]any{"pattern": "ns/does-not-exist/x"})
@@ -319,6 +332,7 @@ func TestMCPNotifications_RejectsUnresolvedAndMalformed(t *testing.T) {
 // the session disconnects (the Server.Sessions() reaper — the directive's
 // "after ... session close, no further delivery").
 func TestMCPNotifications_ReapOnSessionClose(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPNotifications_ReapOnSessionClose")()
 	ts := newNotifTestServer(t)
 	a := ts.connect(t, "subscriber-A")
 	a.setLevel()
@@ -344,6 +358,9 @@ func TestMCPNotifications_ReapOnSessionClose(t *testing.T) {
 		if n == 0 || time.Now().After(deadline) {
 			break
 		}
+		// DERIVED. The RESOLUTION of the deadline above: 247 times testspan.InProcessLatency
+		// (81µs, the worst goroutine start-to-run measured here under -race), so the poll
+		// cannot spin and cannot miss the reap by more than a hair.
 		time.Sleep(20 * time.Millisecond)
 	}
 	if n != 0 {

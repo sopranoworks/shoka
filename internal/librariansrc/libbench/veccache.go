@@ -30,6 +30,7 @@ import (
 	"sync"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // VectorCache holds embeddings keyed on (model identity, exact text). It is safe for
@@ -37,14 +38,14 @@ import (
 // configuration over the same corpus text pays nothing.
 type VectorCache struct {
 	mu   sync.RWMutex
-	m    map[string]*llm.EmbeddingVector
+	m    map[string]*vector.EvaluationVector
 	hits int
 	miss int
 }
 
 // NewVectorCache returns an empty cache.
 func NewVectorCache() *VectorCache {
-	return &VectorCache{m: map[string]*llm.EmbeddingVector{}}
+	return &VectorCache{m: map[string]*vector.EvaluationVector{}}
 }
 
 func vectorCacheKey(identity, text string) string {
@@ -55,14 +56,14 @@ func vectorCacheKey(identity, text string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (c *VectorCache) get(key string) (*llm.EmbeddingVector, bool) {
+func (c *VectorCache) get(key string) (*vector.EvaluationVector, bool) {
 	c.mu.RLock()
 	v, ok := c.m[key]
 	c.mu.RUnlock()
 	return v, ok
 }
 
-func (c *VectorCache) put(key string, v *llm.EmbeddingVector) {
+func (c *VectorCache) put(key string, v *vector.EvaluationVector) {
 	c.mu.Lock()
 	c.m[key] = v
 	c.mu.Unlock()
@@ -126,7 +127,7 @@ func (e *CachingEmbedder) id() string {
 	return e.identity
 }
 
-func (e *CachingEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *CachingEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	identity := e.id()
 	if identity == "" {
 		return e.inner.Embed(ctx, text)
@@ -148,7 +149,7 @@ func (e *CachingEmbedder) Embed(ctx context.Context, text string) (*llm.Embeddin
 // EmbedBatch serves the hits from the cache and sends only the misses on, preserving the
 // caller's order. A partially-cached batch is the normal case on a second run of a
 // configuration whose corpus changed a little.
-func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	batcher, canBatch := e.inner.(llm.BatchEmbedder)
 	identity := e.id()
 	if identity == "" {
@@ -158,7 +159,7 @@ func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*ll
 		return batcher.EmbedBatch(ctx, texts)
 	}
 
-	out := make([]*llm.EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	var missIdx []int
 	var missTexts []string
 	for i, t := range texts {
@@ -198,6 +199,136 @@ func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*ll
 	}
 	return out, nil
 }
+
+// StatedInputCapacity forwards to inner when it can answer, and reports nothing otherwise —
+// the same forwarding EmbedBatch and Submit do for their own optional capabilities, and for
+// the same reason (open.md item BP): a wrapper exposing only Embed/EmbedBatch would silently
+// drop llm.InputCapacityAsker, and deriveInputBound would fall straight to the blind resting
+// width for every corpus built through this cache, with nothing red to say so.
+func (e *CachingEmbedder) StatedInputCapacity(ctx context.Context) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.StatedInputCapacity(ctx)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+// ProbeInputCapacity forwards for the same reason StatedInputCapacity does.
+func (e *CachingEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.ProbeInputCapacity(ctx, probeBytes)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+// Submit forwards the dispatcher surface (2026-08-30, "dispatch the work") the way
+// EmbedBatch forwards the batch one, and for the same reason: the index build now hands
+// a file's chunks in and goes on to the next file, and it can only do that through a
+// wrapper that offers Submit — a wrapper exposing only Embed and EmbedBatch would put the
+// build back to one request at a time, silently, and every gate that indexes through this
+// cache would measure that build instead of the shipped one.
+//
+// The hits are served from the cache and only the misses are handed in. A submission
+// that is all hits is answered without the endpoint (llm.Resolved); a partial one is a
+// handle over the inner handle that fills the gaps when it is resolved. Behind an inner
+// embedder with no dispatcher the misses are embedded here, synchronously, and the handle
+// returned is already resolved — the same fallback EmbedBatch makes.
+func (e *CachingEmbedder) Submit(ctx context.Context, texts []string) llm.Pending {
+	identity := e.id()
+	dispatcher, canDispatch := e.inner.(llm.Dispatcher)
+	if identity == "" {
+		if canDispatch {
+			return dispatcher.Submit(ctx, texts)
+		}
+		return llm.Resolved(e.EmbedBatch(ctx, texts))
+	}
+	out := make([]*vector.EvaluationVector, len(texts))
+	var missIdx []int
+	var missTexts []string
+	for i, t := range texts {
+		if v, ok := e.cache.get(vectorCacheKey(identity, t)); ok {
+			out[i] = v
+			e.cache.note(true)
+			continue
+		}
+		e.cache.note(false)
+		missIdx = append(missIdx, i)
+		missTexts = append(missTexts, t)
+	}
+	if len(missTexts) == 0 {
+		return llm.Resolved(out, nil)
+	}
+	if !canDispatch {
+		vecs, err := e.embedMisses(ctx, missTexts)
+		if err != nil {
+			return llm.Resolved(nil, err)
+		}
+		for n, i := range missIdx {
+			out[i] = vecs[n]
+			e.cache.put(vectorCacheKey(identity, missTexts[n]), vecs[n])
+		}
+		return llm.Resolved(out, nil)
+	}
+	return &cachedPending{
+		inner: dispatcher.Submit(ctx, missTexts), cache: e.cache, identity: identity,
+		out: out, missIdx: missIdx, missTexts: missTexts,
+	}
+}
+
+// embedMisses embeds the misses through the inner embedder's synchronous surface, in
+// order — the batch one when it has it, one at a time when it does not.
+func (e *CachingEmbedder) embedMisses(ctx context.Context, missTexts []string) ([]*vector.EvaluationVector, error) {
+	if batcher, ok := e.inner.(llm.BatchEmbedder); ok {
+		vecs, err := batcher.EmbedBatch(ctx, missTexts)
+		if err != nil {
+			return nil, err
+		}
+		if len(vecs) != len(missTexts) {
+			return nil, errShortBatch
+		}
+		return vecs, nil
+	}
+	vecs := make([]*vector.EvaluationVector, 0, len(missTexts))
+	for _, t := range missTexts {
+		v, err := e.inner.Embed(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		vecs = append(vecs, v)
+	}
+	return vecs, nil
+}
+
+// cachedPending is a partially-cached submission: the misses are with the inner
+// dispatcher, the hits are already in place, and resolving it joins the two and records
+// the misses in the cache. Done and Started are the inner handle's — the outcome is in
+// when the misses are, and what was sent is what the inner sent.
+type cachedPending struct {
+	inner     llm.Pending
+	cache     *VectorCache
+	identity  string
+	out       []*vector.EvaluationVector
+	missIdx   []int
+	missTexts []string
+}
+
+func (p *cachedPending) Resolve(ctx context.Context) ([]*vector.EvaluationVector, error) {
+	vecs, err := p.inner.Resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(vecs) != len(p.missTexts) {
+		return nil, errShortBatch
+	}
+	out := append([]*vector.EvaluationVector(nil), p.out...)
+	for n, i := range p.missIdx {
+		out[i] = vecs[n]
+		p.cache.put(vectorCacheKey(p.identity, p.missTexts[n]), vecs[n])
+	}
+	return out, nil
+}
+
+func (p *cachedPending) Done() <-chan struct{}    { return p.inner.Done() }
+func (p *cachedPending) Started() <-chan struct{} { return p.inner.Started() }
 
 var (
 	errNoBatch    = embedError("wrapped embedder does not offer batch embedding")

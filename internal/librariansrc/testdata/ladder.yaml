@@ -1,0 +1,210 @@
+# The ladder set: which rows the test configuration activates, and what each of them
+# needs from it.
+#
+# WHAT THIS IS FOR
+#
+# `a9d63410` made a tuned row declare which model it was calibrated against and take that
+# model's name from configuration. It did not change WHERE a row runs. Whether one runs is
+# decided today by the `-run` pattern a caller supplies, and for `internal/librariansrc`
+# that pattern is derived in a shell script (`scripts/ci/go-test.sh`) from FILENAMES. So the
+# answer to "did this session check the model" came from a `grep` over `ls`, and no session
+# could answer "which rows does this configuration activate" without running them.
+#
+# This file is that answer, ahead of the run and offline. Each row states the configuration
+# keys it needs; `libbench.Activates` is the pure function that compares those against the
+# arm in `embedder.yaml`; `TestTheLadderActivationPlan` prints the comparison on every
+# ordinary run of the package.
+#
+# WHY IT IS A SEPARATE FILE FROM calibration.yaml
+#
+# They answer different questions and are allowed to disagree. `calibration.yaml` says WHICH
+# MODEL a tuned test's patterns were chosen against — a fact about the test. This says WHAT
+# THE CONFIGURATION MUST NAME for a row to have anything to ask — a fact about the row's
+# preconditions. A row can be activated and mis-calibrated (the configuration names an
+# endpoint and a model, and it is not the model the patterns are the patterns of), and a row
+# can be calibrated and unactivated (the model matches and the arm names no `rerank_url`).
+# Merging them would make each of those unsayable.
+#
+# `manifest/never.md` forbids a model name in a source file, and nothing here is one: the
+# `needs:` entries are KEY names of the configuration, not values, and no value appears in
+# this file at all.
+#
+# WHAT `needs:` MEANS
+#
+# The configuration keys that must be non-empty before the row has a subject. It is NOT the
+# whole ladder — dial, residency, credential and calibration are rungs the row walks at run
+# time and cannot be predicted from a file. It is the half that CAN be: a row whose
+# `rerank_url` is empty has nothing to ask however reachable the endpoint is.
+#
+# Every entry here is checked against the row's own source by
+# `TestEveryLadderRowEnforcesWhatItDeclaresItNeeds`, so this file describes the rows rather
+# than standing beside them as a second implementation. Nothing here decides anything a row
+# was not already deciding for itself; what is new is that the decision can be read without
+# running it.
+#
+# WHAT `head:` MEANS
+#
+# The ladder head the row walks — the function that resolves the test configuration and
+# applies the reachability rungs. Three packages have one, all reading the same file:
+# `internal/librariansrc/testconfig_test.go`, `tests/testconfig_test.go` and
+# `pkg/librarian/testconfig_test.go`. A row whose head is `testEmbedderBackend` contacts the
+# EMBEDDING endpoint only and never a chat model, which is why its `needs:` holds no `model`.
+#
+# THE THIRTEEN ARE `manifest/always-hold.md` §4'S THIRTEEN
+#
+# Same set, same order, and the `answers:` field is that table's right-hand column in short
+# form. Nothing is added to the ladder here and nothing is taken off it. A row that is on
+# that table and not in this file — or in this file and not on that table — is what
+# `TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists` fails on.
+
+rows:
+  - row: TestLibrarianGate_ProductionPath
+    case: mmlu-recall
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/librarian_gate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model, embed_model]
+    answers: >-
+      whether the configured model, given the needle, writes the date, and whether its own
+      raw output is free of control tokens. It needs embed_model because the case is graded
+      over the PRODUCTION corpus — vector index plus chunk filter — and there is nothing to
+      build that with otherwise.
+
+  - row: TestLibrarianGate_SynthesisCases
+    case: mmlu-multifact
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/librarian_gate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model, embed_model]
+    answers: >-
+      whether it combines two changelog entries into one account, in prose: the reversal and
+      what was reversed, its date, the failure mode, the re-implementation by name and the
+      date attached to it.
+
+  - row: TestLibrarianGate_SynthesisCases
+    case: mmlu-confusion
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/librarian_gate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model, embed_model]
+    answers: >-
+      whether it DECLINES the decoy it was served, and names the language in its language
+      sense together with the version.
+
+  - row: TestLibrarianGate_SynthesisCases
+    case: mmlu-compound
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/librarian_gate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model, embed_model]
+    answers: >-
+      whether it reports three statuses drawn from three documents, in prose, each attached
+      to the thing it is the status of.
+
+  - row: TestLibrarianGate_LiveBackend
+    case: smoke
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/librarian_livegate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model]
+    answers: >-
+      whether the configured model answers at all, on the degrade route, and emits no control
+      token of its own. It declares NO embed_model on purpose: it configures no embedder so
+      that every search inside it takes the term derivation, which is the route a deployment
+      whose embedder is gone actually runs.
+
+  - row: TestLibrarianGate_TemporalSameDay
+    case: temporal-same-day
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/librarian_livegate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model]
+    answers: >-
+      what the answer says about the two same-day documents it was given — that it states the
+      current value bare, does not carry the stale one, and discloses the change.
+
+  - row: TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/rerank_arith_gate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model, cross_encoder_url]
+    answers: >-
+      that the configured cross-encoder, over HTTP, returns one score per passage in passage
+      order, and that those verdicts reach the order out of the door unmangled. It is the ONE
+      row whose activation turns on the cross_encoder block's rerank_url (the entry's own
+      rerank_* keys name the shipped ranker, systemone), and an empty key is a real shipped
+      configuration rather than a broken one — so an unactivated run here says the deployment
+      configures no judge, not that the judge is wrong.
+
+  - row: TestSearch_SemanticMatch_Integration
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/vector_search_livegate_test.go
+    head: testEmbedderBackend
+    needs: [base_url, embed_model]
+    answers: >-
+      that a real embedder makes a document reachable from a query sharing none of its words
+      — the meaning. Its head is the EMBEDDER's ladder, so it asks nothing of a chat model
+      and declares no model.
+
+  - row: TestLibrarianGate_SubjectReachOnTheFusedRoute
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/reach_fused_livegate_test.go
+    head: testEmbedderBackend
+    needs: [base_url, embed_model]
+    answers: >-
+      whether every rubric element's subject reaches the answerer on the FUSED route — the
+      derivation production takes — over both corpora and every phrasing. It contacts the
+      embedding endpoint only.
+
+  - row: TestLibrarianGate_AnUnanswerableQuestionIsDeclined
+    case: nf-adjacent-cluster
+    module: root
+    package: internal/librariansrc
+    file: internal/librariansrc/notfound_livegate_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model]
+    answers: >-
+      whether the configured MODEL, given a corpus that does not hold the answer, reaches the
+      refusal — under the queries a model actually writes, which is the half no stand-in can
+      stand in for.
+
+  - row: TestLibrarianE2E_MCP
+    module: root
+    package: tests
+    file: tests/librarian_e2e_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model]
+    answers: >-
+      that the whole stack answers over MCP against a live model — real HTTP transport, the
+      production tool handler, librariansrc.Corpus over FSGitStorage.
+
+  - row: TestAsk_ConfiguredBackendEndToEnd
+    module: pkg
+    package: pkg/librarian
+    file: pkg/librarian/librarian_configured_backend_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model]
+    answers: >-
+      that the configured backend chooses to call a tool at all — the test's own MODEL:
+      assertion. Its three WIRING: ones are off the ladder, in
+      TestGate_NoSuccessfulCallEscapedTheGuard.
+
+  - row: TestAsk_ConfiguredBackendWireCapture
+    module: pkg
+    package: pkg/librarian
+    file: pkg/librarian/librarian_wirecapture_test.go
+    head: testConfiguredBackend
+    needs: [base_url, model]
+    answers: >-
+      that the configured backend ACCEPTS the shapes Shoka sends — a 200 rather than a 400,
+      off the real wire. The request-SHAPE half is off the ladder, in
+      TestGate_TheBytesThisLoopSendsAreWellFormed.

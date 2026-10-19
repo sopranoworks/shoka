@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +11,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // bigDoc builds a document whose answer sits far from the top, so an offset of 0
@@ -30,24 +30,31 @@ func bigDoc(needle string, needleLine int) string {
 	return strings.Join(lines, "\n")
 }
 
-// TestVectorHit_OffsetReachesTheMatchedPassage is directive §3.1: for a semantic
+// TestSemanticHit_OffsetReachesTheMatchedPassage is directive §3.1: for a semantic
 // hit, the offset the search tool returns must point at the matched passage, and
 // read(path, offset, limit) with that offset must return content containing the
 // match. That is the promise three pieces of model-facing text already make.
-func TestVectorHit_OffsetReachesTheMatchedPassage(t *testing.T) {
+//
+// The position comes from the ANSWER now. It used to be read here — this adapter took a
+// vector result's line span and sliced the document itself — and what that meant was
+// two places deciding what an offset is. The promise is unchanged and so is what it is
+// asserted against: read at the hit's own offset must land on the hit's own match.
+func TestSemanticHit_OffsetReachesTheMatchedPassage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSemanticHit_OffsetReachesTheMatchedPassage")()
 	const needle = "The Handler is launched with a fixed command and no per-Order parameter."
 	const needleLine = 400
 
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "big.md", bigDoc(needle, needleLine))
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
-	// The index located the chunk containing the needle.
-	vec := &fakeVectorSearcher{results: []storage.VectorSearchResult{
-		{Path: "big.md", Similarity: 0.9, StartLine: needleLine, EndLine: needleLine + 1},
-	}}
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
+	// The path located the chunk containing the needle and says so in its row.
+	hs := &fakeAnswerer{res: answered(storage.SearchMatch{
+		Path: "big.md", Match: "semantic", Similarity: sim(0.9),
+		Offset: needleLine, Snippet: needle,
+	})}
+	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 
 	hits, err := corpus.Search(context.Background(), "no fulltext overlap whatsoever zzz", 10)
 	require.NoError(t, err)
@@ -77,14 +84,15 @@ func TestVectorHit_OffsetReachesTheMatchedPassage(t *testing.T) {
 			"pass for the wrong reason")
 }
 
-// TestVectorHit_LineBasesAgree pins the unit check directive §2.2 demanded, so a
+// TestLineBasesAgree pins the unit check directive §2.2 demanded, so a
 // future change to either base fails here rather than silently sending the model
 // one line away from every answer.
-func TestVectorHit_LineBasesAgree(t *testing.T) {
+func TestLineBasesAgree(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLineBasesAgree")()
 	const doc = "line0\nline1\nline2\nline3"
 
 	// chunking.Chunk.StartLine is 0-based inclusive...
-	chunks := chunking.SplitParagraphs(doc, 1, 1<<20)
+	chunks := chunking.SplitHeadings(doc)
 	require.NotEmpty(t, chunks)
 	assert.Equal(t, 0, chunks[0].StartLine, "chunking must stay 0-based")
 
@@ -94,32 +102,16 @@ func TestVectorHit_LineBasesAgree(t *testing.T) {
 		"offset N must yield line N; any other base is an off-by-one on every hit")
 }
 
-// TestVectorHit_NoSpan_KeepsTheHonestZero: a result the index could not place must
-// not be given an invented position. Every existing fake in this package returns a
-// zero span, which is exactly this case.
-func TestVectorHit_NoSpan_KeepsTheHonestZero(t *testing.T) {
-	s := newStore(t)
-	project(t, s, "ns", "proj")
-	write(t, s, "ns", "proj", "b.md", "content with no keyword overlap at all")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
-
-	vec := &fakeVectorSearcher{results: []storage.VectorSearchResult{
-		{Path: "b.md", Similarity: 0.8}, // no StartLine/EndLine
-	}}
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
-
-	hits, err := corpus.Search(context.Background(), "zzz no overlap", 10)
-	require.NoError(t, err)
-	require.Len(t, hits, 1)
-	assert.Equal(t, 0, hits[0].Offset)
-	assert.Equal(t, "(semantic match)", hits[0].Snippet,
-		"without a span there is nothing truthful to say about position")
-}
-
-// TestVectorHit_BothPathsMeanTheSameThing is directive §3.4: a mixed result set
-// must not carry two meanings for Offset. Both hits are resolved by reading at
-// their own offset, and both must land on their own match.
-func TestVectorHit_BothPathsMeanTheSameThing(t *testing.T) {
+// TestBothKindsOfHitMeanTheSameThing is directive §3.4: a mixed result set must not
+// carry two meanings for Offset. Both hits are resolved by reading at their own offset,
+// and both must land on their own match.
+//
+// The case a semantic hit the answer could not place (no span, no words) keeps the
+// honest zero rather than an invented position is pinned on the same material by
+// TestSearch_HybridSemanticHitWithNoSpan_KeepsTheHonestZero; the test that held it
+// against this adapter's own span reading went with that reading.
+func TestBothKindsOfHitMeanTheSameThing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBothKindsOfHitMeanTheSameThing")()
 	const ftNeedle = "unmistakableKeyword appears here"
 	const vecNeedle = "the semantically located passage"
 	const ftLine, vecLine = 120, 200
@@ -128,12 +120,14 @@ func TestVectorHit_BothPathsMeanTheSameThing(t *testing.T) {
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "ft.md", bigDoc(ftNeedle, ftLine))
 	write(t, s, "ns", "proj", "vec.md", bigDoc(vecNeedle, vecLine))
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
-	vec := &fakeVectorSearcher{results: []storage.VectorSearchResult{
-		{Path: "vec.md", Similarity: 0.9, StartLine: vecLine, EndLine: vecLine + 1},
-	}}
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
+	hs := &fakeAnswerer{res: answered(
+		storage.SearchMatch{Path: "vec.md", Match: "semantic", Similarity: sim(0.9),
+			Offset: vecLine, Snippet: vecNeedle},
+		storage.SearchMatch{Path: "ft.md", Match: "exact", Offset: ftLine, Snippet: ftNeedle},
+	)}
+	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 
 	hits, err := corpus.Search(context.Background(), "unmistakableKeyword", 10)
 	require.NoError(t, err)

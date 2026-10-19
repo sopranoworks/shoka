@@ -13,11 +13,13 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/ui"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAuth_DraftsEndpoint_RequiresTokenAndOrigin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuth_DraftsEndpoint_RequiresTokenAndOrigin")()
 	tempDir, err := os.MkdirTemp("", "shoka-auth-drafts-*")
 	require.NoError(t, err)
 	defer os.RemoveAll(tempDir)
@@ -60,6 +62,7 @@ func TestAuth_DraftsEndpoint_RequiresTokenAndOrigin(t *testing.T) {
 }
 
 func TestAuth_UIEndpoint_RequiresTokenAndOrigin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuth_UIEndpoint_RequiresTokenAndOrigin")()
 	tempDir, err := os.MkdirTemp("", "shoka-auth-ui-*")
 	require.NoError(t, err)
 	defer os.RemoveAll(tempDir)
@@ -99,6 +102,7 @@ func TestAuth_UIEndpoint_RequiresTokenAndOrigin(t *testing.T) {
 }
 
 func TestAuth_MCPEndpoint_RequiresToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuth_MCPEndpoint_RequiresToken")()
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})
 	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.0"}, nil)
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return mcpSrv }, nil)
@@ -119,7 +123,7 @@ func TestAuth_MCPEndpoint_RequiresToken(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer secret")
-	resp2, err := http.DefaultClient.Do(req)
+	resp2, err := testspan.Client(t, "http").Do(req)
 	require.NoError(t, err)
 	defer resp2.Body.Close()
 	assert.NotEqual(t, http.StatusUnauthorized, resp2.StatusCode)
@@ -127,6 +131,7 @@ func TestAuth_MCPEndpoint_RequiresToken(t *testing.T) {
 
 // Disabled auth must preserve current behaviour: no token, any origin works.
 func TestAuth_Disabled_AllowsConnections(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuth_Disabled_AllowsConnections")()
 	tempDir, err := os.MkdirTemp("", "shoka-auth-off-*")
 	require.NoError(t, err)
 	defer os.RemoveAll(tempDir)

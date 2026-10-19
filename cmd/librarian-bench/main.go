@@ -30,6 +30,16 @@ func run() int {
 	outPath := flag.String("out", "", "write the full JSON report to this path")
 	failOnRegression := flag.Bool("fail-on-regression", false, "exit non-zero if any cell regresses vs the baseline")
 	listCases := flag.Bool("list-cases", false, "print the available case names and exit")
+	// §10 of principles/gate-test-acceptance.md: a question that failed is recorded so
+	// subsequent runs ask it again. The directory holds libbench's testdata/, and the
+	// default is the package's own so a run from the repository root records into the
+	// file the suite loads.
+	regressionDir := flag.String("regressions", "internal/librariansrc/libbench",
+		"directory holding "+libbench.RegressionFile+"; a question that fails is recorded there and "+
+			"loaded as an additional test case on subsequent runs. Empty disables recording.")
+	recordedOn := flag.String("regression-date", "", "the date to stamp on a newly recorded failure "+
+		"(YYYY-MM-DD). Required when -regressions is set: a clock reading is not a fact this "+
+		"program knows better than its operator.")
 	ack := flag.Bool("i-understand-this-hits-a-live-backend", false, "required: this launches real inference against a live backend")
 	flag.Parse()
 
@@ -60,12 +70,6 @@ func run() int {
 		return 1
 	}
 
-	// Local backends read a bearer token from the env; supply a placeholder so the
-	// SDK request is well-formed (never a real secret in the bench path).
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		_ = os.Setenv("OPENAI_API_KEY", "bench")
-	}
-
 	ctx := context.Background()
 
 	// Refusal 2: model-presence preflight — never pulls.
@@ -73,9 +77,35 @@ func run() int {
 		return code
 	}
 
+	// Refusal 3: no bearer token. The SDK reads it from the environment, Shoka
+	// never handles one, and this bench no longer INVENTS one — it used to set
+	// OPENAI_API_KEY="bench" over whatever the operator had exported, which is a
+	// value written into source that reaches a live request.
+	//
+	// It sits AFTER the presence preflight deliberately: the preflight only lists a
+	// backend's models, which needs no token, and the absent-model refusal (exit 3)
+	// is the more specific answer when both are true. Exit 4 is its own code so a
+	// caller can tell the two apart.
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		fmt.Fprintln(os.Stderr, "refusing to run: OPENAI_API_KEY is unset.")
+		fmt.Fprintln(os.Stderr, "the SDK reads the key from the environment; export a real key, or the placeholder your local backend ignores.")
+		return 4
+	}
+
 	// Probe the effective context window once per distinct model, and stamp it onto
 	// every config that uses that model.
 	probeEffectiveCtx(ctx, configs)
+
+	// The regression file's date is the operator's, and it is demanded here rather than
+	// at flag time so that the refusals above — an absent model, a missing token — keep
+	// their own exit codes and are reported for what they are.
+	if *regressionDir != "" && strings.TrimSpace(*recordedOn) == "" {
+		fmt.Fprintln(os.Stderr, "-regression-date is required when -regressions is set: a recorded "+
+			"failure carries the day it was seen, and a clock reading is not a fact this program "+
+			"knows better than its operator. Pass -regression-date=YYYY-MM-DD, or -regressions= to "+
+			"run without recording.")
+		return 1
+	}
 
 	// Run the matrix (model-outer ordering comes from LoadConfigs/Axes.Expand).
 	var records []libbench.TrialRecord
@@ -85,6 +115,33 @@ func run() int {
 				fmt.Fprintf(os.Stderr, "run: %s × %s trial %d/%d\n", cfg.Name, c.Name(), i+1, *trials)
 				rec := libbench.RunTrial(ctx, cfg, c)
 				rec.Trial = i
+				// State the fixture this trial actually ran on, per trial: how many
+				// documents were written and a hash over their contents. A result whose
+				// corpus is not stated is not interpretable, and until the 2026-08-21
+				// directive the mixed corpus could come back 20 documents short without
+				// anything saying so.
+				fmt.Fprintf(os.Stderr, "    %s excluded=%v\n", rec.Corpus, rec.Excluded)
+				// The question this trial asked, and the seed it was drawn with, so the
+				// run says what it asked rather than what the case is called.
+				fmt.Fprintf(os.Stderr, "    asked %q (seed %d from %s)\n",
+					rec.Question, rec.QuestionSeed, rec.QuestionSeedFrom)
+				// A question that failed becomes a permanent member of its case's
+				// family. Only a trial that RAN counts: an excluded trial says nothing
+				// about the question, and recording it would fill the file with the
+				// backend's bad afternoons.
+				if *regressionDir != "" && !rec.Excluded && !rec.Grade.Correct {
+					f := libbench.FailedQuestion{
+						Case: c.Name(), Question: rec.Question, Seed: rec.QuestionSeed,
+						FirstSeen: *recordedOn, Failed: libbench.FailedElements(rec.Grade),
+					}
+					added, rErr := libbench.RecordRegression(*regressionDir, f)
+					switch {
+					case rErr != nil:
+						fmt.Fprintln(os.Stderr, "    regression file:", rErr)
+					case added:
+						fmt.Fprintf(os.Stderr, "    RECORDED as a regression test case: %v\n", f.Failed)
+					}
+				}
 				records = append(records, rec)
 			}
 		}
@@ -142,6 +199,13 @@ func resolveCases(csv string) ([]libbench.Case, error) {
 // preflight confirms every distinct chat model (and any embed model) is already
 // present on its backend. It NEVER pulls; an absent model is a loud refusal (3).
 func preflight(ctx context.Context, configs []libbench.Config) int {
+	// DERIVED. This asks each backend to LIST what it already holds — a catalogue read, not
+	// a generation — so it is bounded by the round trip and not by a model. The slowest HTTP
+	// round trip ever measured against a live Shoka server on this machine is 35.363ms
+	// (2026-09-11, 51 trips); ten seconds is 283 times it, and it is deliberately far below
+	// one model round trip's own ceiling (pkg/librarian/livecfg's DefaultRequestTimeout,
+	// 90s) because a backend that cannot answer a list in ten seconds will not answer a
+	// question in ninety, and the refusal should be loud and early.
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -185,6 +249,12 @@ func preflight(ctx context.Context, configs []libbench.Config) int {
 // probeEffectiveCtx measures the effective context window once per distinct model
 // and records it on every config that uses that model.
 func probeEffectiveCtx(ctx context.Context, configs []libbench.Config) {
+	// DERIVED from the per-request ceiling. Probing an effective context window sends real
+	// prompts to a real model, so each probe is bounded by what one model round trip is
+	// bounded by: `librarian.request_timeout`, resolved to pkg/librarian/livecfg's
+	// DefaultRequestTimeout (90s). Sixty seconds is two thirds of one ceiling, which is
+	// deliberate — the probe is a preflight and must not be able to spend longer than a real
+	// question would before it gives up and leaves the window unmeasured.
 	pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 

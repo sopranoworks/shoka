@@ -24,6 +24,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // evictionQueries are the queries the two 2026-08-07 cold batches actually issued, taken
@@ -48,10 +50,10 @@ func oldRulePromotes(hits []librarian.Hit, readN int) (promoted, topBest int) {
 			topBest = i
 		}
 	}
-	top, measured := librarian.SlotSimilarityTop(hits)
+	top, measured := search.SlotSimilarityTop(slotRows(hits))
 	promoted = -1
 	for i := readN; i < len(hits); i++ {
-		if !librarian.SlotEligible(hits[i], top, measured) {
+		if !search.SlotEligible(slotRow(hits[i]), top, measured) {
 			continue
 		}
 		if promoted < 0 || librarian.HitLater(hits[i], hits[promoted]) {
@@ -72,6 +74,7 @@ func simOf(h librarian.Hit) string {
 }
 
 func TestSlotEvictionDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotEvictionDiag")()
 	if os.Getenv("SHOKA_EVICT") == "" {
 		t.Skip("SHOKA_EVICT unset — retrieval diagnostic, not part of the gate")
 	}
@@ -124,7 +127,7 @@ func TestSlotEvictionDiag(t *testing.T) {
 			containsPath(seatSet(hits, readN, oldSeat, promoted), theCorrective))
 
 		// AFTER: the shipped chooser — the temporally oldest, never index 0.
-		newSeat := librarian.SlotEvictee(hits, readN)
+		newSeat := search.SlotEvictee(readN, slotLater(hits))
 		t.Logf("  AFTER   evicts seat %d = rank %d (%s, %s); that hit IS the newest inside the top %d: %v",
 			newSeat+1, newSeat+1, librarian.DateLabel(hits[newSeat]), hits[newSeat].Path,
 			readN, topBest == newSeat)
@@ -139,6 +142,7 @@ func TestSlotEvictionDiag(t *testing.T) {
 // on-query/off-query counts cannot move and are reported by TestSlotConstraintDiag; what
 // moves is how often the promotion throws out the newest hit inside the top N.
 func TestSlotEvictionCountsDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotEvictionCountsDiag")()
 	if os.Getenv("SHOKA_EVICT") == "" {
 		t.Skip("SHOKA_EVICT unset — retrieval diagnostic, not part of the gate")
 	}
@@ -159,7 +163,7 @@ func TestSlotEvictionCountsDiag(t *testing.T) {
 			continue
 		}
 		fired++
-		oldSeat, newSeat := readN-1, librarian.SlotEvictee(hits, readN)
+		oldSeat, newSeat := readN-1, search.SlotEvictee(readN, slotLater(hits))
 		if topBest == oldSeat {
 			oldEvictsNewest++
 		}

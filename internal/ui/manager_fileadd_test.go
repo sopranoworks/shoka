@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -20,6 +21,7 @@ func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 // SHARED ingest helper — including genuinely non-UTF-8 bytes a plain utf8 save
 // would mangle at the JSON layer. This is the drag-and-drop ADD happy path.
 func TestWSUI_SaveBase64_AllowlistedWritesByteFaithful(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveBase64_AllowlistedWritesByteFaithful")()
 	conn, s, _, _ := versioningFixture(t)
 	raw := []byte{0xff, 0xfe, 0x00, 0xe9, 0x41} // not valid UTF-8
 	resp := roundTrip(t, conn, SaveFile,
@@ -41,6 +43,7 @@ func TestWSUI_SaveBase64_AllowlistedWritesByteFaithful(t *testing.T) {
 // is written — the same closed allowlist write_file enforces, via the one shared
 // helper (no duplicate allowlist).
 func TestWSUI_SaveBase64_DisallowedFormatRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveBase64_DisallowedFormatRejected")()
 	conn, s, _, _ := versioningFixture(t)
 	for _, path := range []string{"image.png", "notes.txt", "Makefile"} {
 		resp := roundTrip(t, conn, SaveFile,
@@ -60,6 +63,7 @@ func TestWSUI_SaveBase64_DisallowedFormatRejected(t *testing.T) {
 // NOT clobber) — mirroring move_file. Re-sending with that etag as if_match
 // confirms the overwrite and succeeds.
 func TestWSUI_SaveBase64_NoSilentOverwrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveBase64_NoSilentOverwrite")()
 	conn, s, _, _ := versioningFixture(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "exists.md", "original\n", nil); err != nil {
 		t.Fatal(err)
@@ -97,6 +101,7 @@ func TestWSUI_SaveBase64_NoSilentOverwrite(t *testing.T) {
 // collision) creates it directly — the no-silent-overwrite guard only fires on an
 // existing destination.
 func TestWSUI_SaveBase64_NewPathNoConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveBase64_NewPathNoConflict")()
 	conn, s, _, _ := versioningFixture(t)
 	resp := roundTrip(t, conn, SaveFile,
 		`{"namespace":"ns","projectName":"proj","path":"brand-new.md","content":"`+b64([]byte("# new\n"))+`","content_encoding":"base64"}`)
@@ -113,6 +118,7 @@ func TestWSUI_SaveBase64_NewPathNoConflict(t *testing.T) {
 // message type, so base64 changes nothing about authorization: a read-only
 // principal is denied; a write principal passes.
 func TestWSUI_SaveBase64_RidesLevelWriteGate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SaveBase64_RidesLevelWriteGate")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {
 		t.Fatal(err)

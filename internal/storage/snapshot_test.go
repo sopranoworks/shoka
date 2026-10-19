@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,6 +68,7 @@ func snapshotBytes(t *testing.T, s *FSGitStorage, ns, proj string) []byte {
 // TestSnapshotProject_RoundTrip — the archive's paths/bytes/modes exactly match
 // the committed HEAD tree, including nested directories.
 func TestSnapshotProject_RoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProject_RoundTrip")()
 	s := newTestStorage(t)
 	files := map[string]string{
 		"a.md":           "# A\n\nalpha\n",
@@ -106,6 +108,7 @@ func TestSnapshotProject_RoundTrip(t *testing.T) {
 // committed (e.g. a .DS_Store) is absent: the archive is the HEAD tree, not the
 // live filesystem.
 func TestSnapshotProject_ExcludesUncommitted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProject_ExcludesUncommitted")()
 	s := newTestStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "tracked.md", "x\n", nil); err != nil {
 		t.Fatal(err)
@@ -132,6 +135,7 @@ func TestSnapshotProject_ExcludesUncommitted(t *testing.T) {
 // TestSnapshotProject_ReflectsHeadAfterDrain — after writing a new version and
 // draining, the archive carries the new content (HEAD is current post-drain).
 func TestSnapshotProject_ReflectsHeadAfterDrain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProject_ReflectsHeadAfterDrain")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "", "ns", "proj", "f.md", "v1\n", nil); err != nil {
@@ -154,6 +158,7 @@ func TestSnapshotProject_ReflectsHeadAfterDrain(t *testing.T) {
 // TestSnapshotProject_EmptyProject — a project with no committed files yields a
 // valid empty archive (no entries), no error, no panic.
 func TestSnapshotProject_EmptyProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProject_EmptyProject")()
 	s := newTestStorage(t)
 	entries := readArchive(t, snapshotBytes(t, s, "ns", "proj"))
 	if len(entries) != 0 {
@@ -164,6 +169,7 @@ func TestSnapshotProject_EmptyProject(t *testing.T) {
 // TestSnapshotProject_CtxCancel — an already-cancelled context aborts cleanly
 // with the context error, no panic, no false success.
 func TestSnapshotProject_CtxCancel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProject_CtxCancel")()
 	s := newTestStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "f.md", "x\n", nil); err != nil {
 		t.Fatal(err)
@@ -185,6 +191,7 @@ func TestSnapshotProject_CtxCancel(t *testing.T) {
 // BOTH the writer and the snapshotter run to completion — neither blocks the
 // other. Real post-conditions (B-29), no sleeps.
 func TestSnapshotProject_ConcurrentWithWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProject_ConcurrentWithWrites")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "", "ns", "proj", "keep.md", "k\n", nil); err != nil {

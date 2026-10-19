@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +65,7 @@ func writeCorpus(t *testing.T, s *FSGitStorage, files map[string]string) {
 // fast path == fallback full scan, for every query, including matches, order, and
 // snippets.
 func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_FastPathIdenticalToFallback")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, fulltextCorpus)
@@ -74,7 +76,7 @@ func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
 	// Pass 1: healthy index → fast path.
 	healthy := make(map[string][]SearchMatch, len(fulltextQueries))
 	for _, qq := range fulltextQueries {
-		got, err := s.SearchFiles("ns", "proj", qq.q, qq.in)
+		got, err := exactSearch(s, "ns", "proj", textQuery(t, qq.q), qq.in)
 		require.NoError(t, err, "healthy search %q/%s", qq.q, qq.in)
 		healthy[qq.q+"/"+qq.in] = got
 	}
@@ -85,7 +87,7 @@ func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
 
 	// Pass 2: fallback → must match pass 1 exactly.
 	for _, qq := range fulltextQueries {
-		fallback, err := s.SearchFiles("ns", "proj", qq.q, qq.in)
+		fallback, err := exactSearch(s, "ns", "proj", textQuery(t, qq.q), qq.in)
 		require.NoError(t, err, "fallback search %q/%s", qq.q, qq.in)
 		assert.Equal(t, healthy[qq.q+"/"+qq.in], fallback,
 			"fast path and fallback must be identical for %q/%s", qq.q, qq.in)
@@ -97,6 +99,7 @@ func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
 // (a failed best-effort update, while IndexHealthy is still true) is still read and
 // matched, because an absent record falls through to the truth scan.
 func TestSearchFiles_FastPathFindsUnindexedFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_FastPathFindsUnindexedFile")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, map[string]string{"tracked.md": "alpha needle here", "ghost.md": "beta needle there"})
@@ -110,7 +113,7 @@ func TestSearchFiles_FastPathFindsUnindexedFile(t *testing.T) {
 	require.NoError(t, ix.DeleteRecord("ghost.md"))
 	require.True(t, s.IndexHealthy("ns", "proj"), "deleting a record does not change marker/HEAD → still healthy")
 
-	got, err := s.SearchFiles("ns", "proj", "needle", "content")
+	got, err := exactSearch(s, "ns", "proj", textQuery(t, "needle"), "content")
 	require.NoError(t, err)
 	paths := map[string]bool{}
 	for _, m := range got {
@@ -123,6 +126,7 @@ func TestSearchFiles_FastPathFindsUnindexedFile(t *testing.T) {
 // TestSearchFiles_DegradesToFallbackWhenIndexCorrupt proves a corrupt index never
 // breaks search: it degrades to the full scan and returns the correct matches.
 func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_DegradesToFallbackWhenIndexCorrupt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, map[string]string{"a.md": "findme please"})
@@ -133,7 +137,7 @@ func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
 	require.NoError(t, os.WriteFile(s.indexPath("ns", "proj"), []byte("not a bbolt db"), 0o600))
 	require.False(t, s.IndexHealthy("ns", "proj"), "corrupt store → not healthy")
 
-	got, err := s.SearchFiles("ns", "proj", "findme", "content")
+	got, err := exactSearch(s, "ns", "proj", textQuery(t, "findme"), "content")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "a.md", got[0].Path)
@@ -144,6 +148,7 @@ func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
 // fallback (and the index corpus) skip .tmp-write-* staging files, so a
 // half-written staging file is never a search hit on either path.
 func TestSearchFiles_SkipsTransientStagingFiles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_SkipsTransientStagingFiles")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, map[string]string{"real.md": "the keyword is here"})
@@ -152,7 +157,7 @@ func TestSearchFiles_SkipsTransientStagingFiles(t *testing.T) {
 	staging := filepath.Join(dir, "ns", "proj", ".tmp-write-12345")
 	require.NoError(t, os.WriteFile(staging, []byte("the keyword leaked"), 0o600))
 
-	got, err := s.SearchFiles("ns", "proj", "keyword", "content")
+	got, err := exactSearch(s, "ns", "proj", textQuery(t, "keyword"), "content")
 	require.NoError(t, err)
 	for _, m := range got {
 		assert.NotContains(t, m.Path, ".tmp-write-", "a transient staging file must never be a search hit")

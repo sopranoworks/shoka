@@ -12,9 +12,22 @@ related:
 # Shoka MCP Interface Contract v1
 
 This is the single source of truth for Shoka's MCP interface. A client can build
-against Shoka using only this document. Every claim is sourced to code
-(`file:line`). Where code and an older directive disagreed, **the code wins**;
-such cases are flagged inline.
+against Shoka using only this document.
+
+**How claims are sourced.** Every claim is sourced to code by **file and symbol** —
+`internal/storage/storage.go` (`CommitInfo`) — and never by line number. A line
+number into a maintained file stops resolving the moment the file is maintained:
+of the eighteen line-number citations audited on 2026-08-19, one still resolved.
+A symbol moves with the code it names. In the other direction, code cites this
+document by **clause anchor** (`docs/contracts/mcp-v1.md#clause-search-limit`),
+never by line number, because inserting a clause renumbers every clause below it.
+Both directions are enforced by `internal/archlint`
+(`TestContractCitationsResolve`), which fails on a citation naming a file, a
+symbol or an anchor that does not exist, and on either line-number form
+reappearing.
+
+Where code and an older directive disagreed, **the code wins**; such cases are
+flagged inline.
 
 ---
 
@@ -29,9 +42,12 @@ such cases are flagged inline.
 > declared, not a current guarantee.
 
 - This document describes **Shoka MCP v1**, derived from the codebase reachable
-  from `master`, updated for the 2026-05-30 storage redesign (file system as
+  from `main` (the repository's default branch; there is no `master` ref),
+  updated for the 2026-05-30 storage redesign (file system as
   ground truth, git as a background audit log; `etag`/`if_match` replace
   `version`/`expected_version`).
+<a id="clause-stability"></a>
+
 - **Stable** (changing them is a breaking change requiring a v2 contract):
   - tool names,
   - argument field names and their required/optional status,
@@ -53,15 +69,16 @@ such cases are flagged inline.
 
 - **Protocol:** MCP over **Streamable HTTP**, spec `2025-03-26` (refined
   `2025-06-18`). SSE (the older `2024-11-05` HTTP+SSE transport) has been
-  **removed**; there is no SSE endpoint. (Source: `cmd/shoka/main.go:103-105` —
-  `mcp.NewStreamableHTTPHandler(...)`, SDK `go-sdk@v1.6.0/mcp/streamable.go:194`.)
+  **removed**; there is no SSE endpoint. (Source: `pkg/mcpserve/mcpserve.go`
+  (`NewHandler`), which calls `mcp.NewStreamableHTTPHandler` and is the only
+  MCP handler Shoka constructs; SDK `go-sdk@v1.6.0/mcp/streamable.go`.)
 - **Endpoint:** Shoka opens up to **two** MCP listeners, selected by config
   presence: the **plain** transport `server.mcp.plain.listen` and the **OAuth**
   transport `server.mcp.oauth.listen` (at least one must be set; see § 3). Each
   serves the same MCP server over its own handler. The handler is the listener's
   root handler and is **path-agnostic**, but the canonical, documented endpoint
   path on either port is **`/mcp`**. (Source: `cmd/shoka/main.go` MCP transport
-  wiring; `internal/config/config.go:84-127`.) A client registers it with:
+  wiring; `internal/config/config.go` (`MCPConfig`).) A client registers it with:
 
   ```
   claude mcp add --transport http shoka http://localhost:<port>/mcp
@@ -81,7 +98,9 @@ such cases are flagged inline.
 - **Session identity (`Mcp-Session-Id`):** on the `initialize` response the
   server assigns a session id in the **`Mcp-Session-Id`** response header. The
   client MUST echo that header on **every** subsequent request. (Spec: [§
-  Transports][st]; SDK `streamable.go:289`, `streamable.go:1257`.)
+  Transports][st]; SDK `go-sdk@v1.6.0/mcp/streamable.go:289`, `:1257`. Line numbers
+  into the SDK are into a **pinned** version and do not drift with this repository's
+  maintenance; they are the one place this document uses them.)
 - **Stale-session recovery — `404 Not Found`:** if a request presents an
   `Mcp-Session-Id` the server does not recognise — most importantly **after the
   Shoka process restarts**, since sessions are in-memory — the server responds
@@ -113,7 +132,8 @@ such cases are flagged inline.
 
 [st]: https://modelcontextprotocol.io/specification/2025-03-26/basic/transports
 
-(Source: `cmd/shoka/main.go:103-121`; SDK `go-sdk@v1.6.0/mcp/streamable.go`.)
+(Source: `pkg/mcpserve/mcpserve.go` (`NewHandler`); SDK
+`go-sdk@v1.6.0/mcp/streamable.go`.)
 
 ---
 
@@ -121,13 +141,15 @@ such cases are flagged inline.
 
 **MCP authentication is decided per transport — by which port a request arrives
 on**, not by a single global switch. The two MCP transports (§ 2) have distinct,
-non-mixable auth models (Source: `internal/config/config.go:84-127`;
-`cmd/shoka/main.go` per-port authenticator construction; `internal/auth/auth.go`):
+non-mixable auth models (Source: `internal/config/config.go` (`MCPConfig`);
+`cmd/shoka/main.go` per-port authenticator construction; `pkg/auth/auth.go`
+(`Authenticator`) — note the package lives in the `pkg` module, not `internal/`):
 
 - **Plain transport (`server.mcp.plain`)** — the normal/internal port:
   - **`bearer_auth: false` (default):** no authentication; every request reaches
     the MCP handler. Intended for loopback/internal use behind the network
-    boundary. (Source: `internal/config/config.go:95-99`; `internal/auth/auth.go`
+    boundary. (Source: `internal/config/config.go` (`PlainTransportConfig`);
+    `pkg/auth/auth.go`
     disabled authenticator.)
   - **`bearer_auth: true`:** the port requires `Authorization: Bearer <token>` on
     every request, validated in **constant time** against the **`server.auth.tokens`**
@@ -136,7 +158,7 @@ non-mixable auth models (Source: `internal/config/config.go:84-127`;
     with `WWW-Authenticate: Bearer` and body `unauthorized`. The credential must
     be present on **every** request of the session (each POST to `/mcp`, the
     optional GET stream, and the DELETE that ends it). (Source:
-    `internal/auth/auth.go` header-only `Middleware` vs. query-allowing
+    `pkg/auth/auth.go` header-only `Middleware` vs. query-allowing
     `MiddlewareAllowQueryToken`; this was finding **F1**, fixed.)
   - The plain port is **never** OAuth: no discovery/AS surface, no token-store
     enforcement.
@@ -148,7 +170,7 @@ non-mixable auth models (Source: `internal/config/config.go:84-127`;
 is the static-bearer source the plain port validates against when its `bearer_auth`
 is on, and `server.auth.{enabled,allowed_origins}` govern the Web UI / non-MCP
 endpoints (`/ws/ui`, `/drafts`, `/api`) — token + WebSocket-origin policy.
-(Source: `internal/config/config.go:57-70`.)
+(Source: `internal/config/config.go` (`AuthConfig`).)
 
 ### 3.1 OAuth 2.1 authorization server (the OAuth transport)
 
@@ -166,7 +188,7 @@ of being handed a static one.
 - **Flow:** OAuth 2.1 **authorization-code** with **PKCE (`S256`) mandatory**;
   the `/token` exchange returns an access token and a **rotating** refresh token,
   and binds the audience to this server's MCP resource per RFC 8707. (Source:
-  `internal/oauth/server.go:134-227,338-408,433-439`.)
+  `pkg/oauth/server.go` (`AuthServer`, `NewAuthServer`).)
 - **Discovery — by role, not by address:** the server publishes an RFC 9728
   **Protected Resource Metadata** document and an RFC 8414 **Authorization Server
   Metadata** document; the latter advertises the authorization and token endpoints
@@ -176,8 +198,9 @@ of being handed a static one.
   the `401`'s `WWW-Authenticate: Bearer` challenge carries the **`resource_metadata`**
   parameter (RFC 9728 § 5.1) pointing the client at the metadata document. A client
   discovers every endpoint from these documents — **the contract names the documents
-  by role and never a literal URL.** (Source: `internal/oauth/discovery.go:27-97`;
-  `internal/auth/auth.go:43-49,141-152`.)
+  by role and never a literal URL.** (Source: `pkg/oauth/discovery.go`
+  (`ProtectedResourceMetadataHandler`, `AuthorizationServerMetadataHandler`);
+  `pkg/auth/auth.go` (`Authenticator`).)
 - **Client identity — three registration paths, selected by `registration_mode`:**
   **CIMD** (default) — the client's `client_id` **is an https URL to its own
   client-metadata document**, which the server fetches and trusts only when the
@@ -189,8 +212,8 @@ of being handed a static one.
   **"domain" entry in the dynamic domain store**, managed by the operator in the
   **web UI** (Settings → OAuth) — **default-deny** (no entries ⇒ no CIMD/DCR client
   may connect). Trust is no longer a config field (B-71 Stage 2e); the store is the
-  sole runtime source. (Source: `internal/oauth/cimd.go` `Verifier.SetTrustedSource`,
-  `internal/oauth/discovery.go` `registration_mode`; `internal/storage/oauthstore`
+  sole runtime source. (Source: `pkg/oauth/cimd.go` (`Verifier`),
+  `pkg/oauth/discovery.go` (`DiscoveryConfig`); `pkg/oauthstore`
   `TrustedDomain`; `internal/ui/manager.go` domain ops.)
 - **A DCR registration is always PUBLIC — a confidential request is downgraded, never
   refused.** `/register` issues **no `client_secret`** and answers
@@ -210,8 +233,8 @@ of being handed a static one.
   or a client with **no domain entry** (and not a confidential client, below),
   **cannot be approved** — there is **no global consent fallback** (B-71 Stage 2e retired
   the `consent_credential` config key). The consent value is stored hashed and never
-  returned. (Source: `internal/oauth/server.go` `authorizeConsent`;
-  `internal/storage/oauthstore` `VerifyConsent`.)
+  returned. (Source: `pkg/oauth/server.go` (`AuthServer`);
+  `pkg/oauthstore` (`Store`).)
 - **Confidential pre-issued clients (Client ID + Secret) — B-71 Stage 3:** the operator
   may **pre-issue a Client ID + Secret** from the web UI (super-user only) for a Claude.ai
   custom connector. The secret is **shown once** and stored **hashed** (never retrievable);
@@ -221,8 +244,8 @@ of being handed a static one.
   **secret at `/token`**, verified (`client_secret_basic` / `client_secret_post`,
   constant-time) **in addition to the mandatory PKCE**. `token_endpoint_auth_methods_supported`
   advertises these methods alongside `none`. Confidential auth is **additive** — the public
-  CIMD/DCR/self (PKCE-only) path is unchanged. (Source: `internal/oauth/server.go`
-  `grantAuthorizationCode`; `internal/storage/oauthstore` confidential entry;
+  CIMD/DCR/self (PKCE-only) path is unchanged. (Source: `pkg/oauth/server.go`
+  (`AuthServer`); `pkg/oauthstore` (`Store`) confidential entry;
   `internal/ui/manager.go` `CLIENT_*` ops.)
 - **Enablement prerequisites (operator-supplied, names only):** the OAuth
   transport activates by **setting `server.mcp.oauth.listen`** (there is no
@@ -243,13 +266,13 @@ of being handed a static one.
     then present it as `Authorization: Bearer <access token>` on every MCP request.
     A request without a valid OAuth access token — including one carrying a static
     `server.auth.tokens` bearer — is refused with `401` and the `resource_metadata`
-    challenge. (Source: `internal/auth/auth.go:109-122`; per-port authenticators in
+    challenge. (Source: `pkg/auth/auth.go` (`Authenticator`); per-port authenticators in
     `cmd/shoka/main.go`.)
   - **On the plain port** — no OAuth: `bearer_auth: false` ⇒ no auth;
     `bearer_auth: true` ⇒ `Authorization: Bearer <static token>` (validated against
     `server.auth.tokens`) on every request, per § 3. The OAuth token check is never
-    installed on this port. (Source: `internal/auth/auth.go:85-122`;
-    `internal/config/config.go:95-99`.)
+    installed on this port. (Source: `pkg/auth/auth.go` (`Authenticator`);
+    `internal/config/config.go` (`PlainTransportConfig`).)
 
 ---
 
@@ -284,11 +307,12 @@ behind registration again. The former conditional `translate_file` tool was
 Apply to every tool unless noted:
 
 - **`namespace`** — optional on every tool; defaults to `"default"` when absent or
-  empty. (Source: handlers, e.g. `internal/tools/file.go:36-38`; storage
-  `internal/storage/fs_git.go:78-81`.)
+  empty. (Source: every handler applies it, e.g. `internal/tools/file.go`
+  (`ReadFileHandler`); storage resolves the path at
+  `internal/storage/fs_git.go` (`getProjectPath`).)
 - **`namespace` / `project_name` validation** — must match `^[A-Za-z0-9_-]+$`
   (alphanumeric, hyphen, underscore). Invalid names return a tool error. (Source:
-  `internal/utils`/`IsValidName`; e.g. `internal/tools/file.go:40-45`.)
+  `internal/utils` (`IsValidName`), called by every handler.)
 - **`if_match`** (`write_file`/`delete_file`/`append_to_file`/`patch_file`/
   `move_file`) — optional; when omitted, the optimistic-concurrency check is
   skipped. When present, the file's current `etag` must equal it or the call is
@@ -313,7 +337,7 @@ Apply to every tool unless noted:
 
 ### 4.1 `get_server_info`
 - **Purpose:** report the server's configured public URLs and storage location.
-- **Input:** none. (Source: `internal/tools/info.go:10-11`.)
+- **Input:** none. (Source: `internal/tools/info.go` (`GetServerInfoInput`).)
 - **Output:** `external_url`, `http_listen`, `mcp_listen`, `storage_base_dir`
   (all strings), plus the write-ahead-log status: `wal_pending` (int — entries
   awaiting a background git commit), `wal_write_disabled` (bool — true when the
@@ -332,6 +356,10 @@ Apply to every tool unless noted:
   is present in **both** modes. Sorted ascending (namespace, then name).
   - `list_projects()` → e.g. `["rohrpost/rohrpost-dev", "shoka/maintenance"]`
   - `list_projects(namespace="shoka")` → e.g. `["shoka/maintenance"]`
+- **Filtered to the caller's read scope.** A project the caller has no `LevelRead`
+  grant for is not listed. An empty array therefore means "no project you may read",
+  which is not the same as "no project exists" — see § 8 on per-namespace ACLs.
+  (Source: `internal/tools/project.go` (`ListProjectsHandler`).)
 - **Side effects:** none. Read-only: no lock, no git access.
 
   > **Shape note (2026-05-30, B-22 / B-13):** entries are the prefixed
@@ -348,8 +376,8 @@ Apply to every tool unless noted:
 - **Output:** `message` (string).
 - **Side effects:** `git init` the project directory (no commit is produced);
   emits a **`project_created`** webhook (no `commit_hash`). Creating an existing
-  project is a no-op success. (Source: `internal/tools/project.go:15-53`;
-  `internal/storage/fs_git.go:91-118`.)
+  project is a no-op success. (Source: `internal/tools/project.go`
+  (`CreateProjectHandler`); `internal/storage/fs_git.go` (`CreateProject`).)
 
 ### 4.4 `list_files`
 - **Purpose:** list files (non-recursive) in a project path, optionally with
@@ -360,9 +388,12 @@ Apply to every tool unless noted:
   (object: entry → RFC3339 timestamp; **always present**, keyed by every entry in
   `files`, directories included); `summaries` (object: file →
   `{frontmatter, heading, etag, modified_at}`) present only when
-  `include_summaries`. `.git`, `.drafts`, and `.shoka` are never listed. **No
-  status filtering** — every file is returned regardless of frontmatter `status`.
-  (Source: `internal/tools/project.go`.)
+  `include_summaries`. `.git`, `.drafts` and `.shoka` are never listed — **not**
+  by a name filter, but because the listing is served from the **catalog** of
+  managed files, so nothing outside the managed set can appear at all. **No status
+  filtering** — every file is returned regardless of frontmatter `status`.
+  (Source: `internal/tools/project.go` (`ListFilesHandler`);
+  `internal/storage/fs_git.go` (`ListFiles`).)
   > `modified_at` is the **file-system mtime** (`os.Stat().ModTime()`) in RFC3339
   > **nanosecond** precision, UTC. It reflects the **working tree**, not the git
   > audit log, so it is available immediately after a write. It shares its source,
@@ -453,10 +484,19 @@ Apply to every tool unless noted:
 - **Input:** `namespace` (opt), `project_name` (**required**), `path` (opt — empty
   = whole-project history), `limit` (int, opt, default `10`), `since` (string,
   opt — an RFC3339 timestamp or a commit hash; **exclusive**).
-- **Output:** `history` — array of `{hash, author, date, message}` (`date` is
-  RFC3339). When `since` is set, results are filtered to commits after that point
-  then truncated to `limit`. (Source: `internal/tools/file.go:172-253`;
-  `internal/storage/storage.go:6-11` (`CommitInfo`); `internal/storage/fs_git.go:376-428`.)
+- **Output:** `history` — array of
+  `{hash, author, date, message, committer, commitDate}` (`date` and `commitDate`
+  are RFC3339). `author`/`date` are the authorship pair and `committer`/`commitDate`
+  the commit pair; for a commit Shoka itself made they are the same, and they differ
+  for history written by any other means. When `since` is set, results are filtered
+  to commits after that point then truncated to `limit`.
+  > **Key style:** `commitDate` is camelCase where most of the MCP surface is
+  > snake_case (`current_etag`, `links_rewritten`, `modified_at`); `get_diff`'s
+  > `fromHash`/`toHash`/`oldStart` share the camelCase style. It is documented as
+  > it is emitted, not as it ought to be spelled — renaming it is a breaking change
+  > under § 1 and is not made here.
+  (Source: `internal/storage/storage.go` (`CommitInfo`) — the emitted struct;
+  `internal/tools/file.go` (`GetHistoryHandler`).)
 - **Side effects:** none.
 
 ### 4.10 `read_summary`
@@ -481,8 +521,8 @@ Apply to every tool unless noted:
 - **Input:** `namespace` (opt), `project_name` (**required**), `since` (string,
   **required** — RFC3339 timestamp or commit hash, exclusive).
 - **Output:** `changes` — array of `{path, hash, kind}` where `kind` is one of
-  `added`, `modified`, `deleted`. (Source: `internal/tools/discovery.go:12-50`;
-  `internal/storage/discovery.go:19-23`.)
+  `added`, `modified`, `deleted`. (Source: `internal/tools/discovery.go`
+  (`ListFilesSinceHandler`); `internal/storage/discovery.go` (`FileChange`).)
 - **Side effects:** none.
 
 ### 4.12 `search_files`
@@ -490,42 +530,315 @@ Apply to every tool unless noted:
   (default) is case-insensitive **substring** search; `hybrid` additionally ranks
   by term overlap and by meaning. Reaches retired/`failed` documents (no status
   filtering) — see `docs/conventions/failure-records.md`.
+<a id="clause-search-limit"></a>
+
 - **Input:** `namespace` (opt), `project_name` (**required**), `query` (string,
   **required**), `search_in` (string, opt — `filename` | `content` | `both`;
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
-  never the substring matches).
-- **Output (`mode: "exact"`):** `matches` — array of `{path, snippet}` (`snippet`
-  omitted for filename-only matches; content snippets are bounded, ≤100
-  runes/side). **Unchanged, byte for byte, since v1**: the substring semantics,
-  the walk order, and the absence of every field below are all part of this
-  contract. No embedding call is made.
-- **Output (`mode: "hybrid"`):** the same `matches`, each additionally carrying up
-  to three orthogonal signals, plus `degraded` and `notice`:
+  never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
+  **There is no `band`** — a request naming one is refused, and the reason is under
+  [`ask_the_librarian`](#clause-ask-band), which is the tool that carries it.
+
+- **`from` / `to` — the date range.** They narrow the search to the documents whose
+  **time** falls in `[from, to]`, inclusive, and a document's time is resolved in two
+  steps:
+  1. **the date in its filename**, when the name carries one (a leading `YYYY-MM-DD`,
+     `YYYY_MM_DD`, `YYYY.MM.DD` or `YYYYMMDD`, or the first bounded hyphenated date later
+     in the basename) — what the document says it is about;
+  2. **the day its last commit landed** (UTC), when the name carries no date.
+
+  So `2026-08-19-note.md` is in a 2026-08-19 range whenever it was committed, and
+  `notes.md` is in the range its last commit landed in. Either end may be omitted, which
+  leaves that end open; omitting both searches the whole project. Both modes accept them,
+  and every part of a `hybrid` answer is narrowed alike — substring, term and semantic.
+  - **A document with neither is outside every range** — no date in its name and no
+    landed commit, which in practice is a file written milliseconds ago whose commit has
+    not landed yet. With no range given it is searched as it always was, and it is
+    retrieved FIRST, because a document that has just arrived is the newest thing in the
+    project.
+  - Where results are ordered by recency and two documents cannot be separated by step 1
+    — the same day in both names, or no date in either — the **landed instant** breaks
+    the tie, to the second.
+  - A malformed date (not `YYYY-MM-DD`, an impossible month/day, a year outside
+    0001–9999) or a `from` later than `to` is an **error**, never silently ignored.
+  - The range bounds what is **walked**, not what is returned: documents outside it are
+    never read (`exact`) and their postings are never decoded (`hybrid`).
+<a id="clause-search-exact-output"></a>
+
+- **Output (`mode: "exact"`):** `matches` — array of `{path, snippet, offset}`:
+  - `path` — always present.
+  - `snippet` — omitted for a **filename-only** match: the query's words are in the
+    name and not in the text, so there is no excerpt and no position. Content
+    snippets are bounded, ≤100 runes/side.
+  - `offset` — the 0-based line the snippet starts at, omitted when `0` (which is
+    also what a filename-only match carries).
+
+  The response may additionally carry `truncated` (when the answer stopped short —
+  see below) and `notice` (when the answer is **empty** and an embedding backend is
+  configured, hinting at `mode:"hybrid"`). **This mode still makes no embedding
+  call**, `notice` included: whether a backend is configured is a configuration
+  check, not a network call.
+
+  **What is unchanged since v1** is the substring **semantics** and the **walk
+  order** — the same walk, bounded by the same ceiling, in both modes. The wire
+  bytes are not. This mode has gained `offset` (2026-06-21), `notice` (2026-07-26)
+  and `truncated` (2026-08-19) since this contract was written, so `truncated` is
+  the **third** field added to it, not the first, and a complete answer does not
+  serialize exactly as it did at v1.
+
+  **`match` is omitted in this mode, and only in this mode.** The derivation's rows
+  carry provenance; `internal/storage/discovery.go` (`ExactRows`) drops it at the
+  boundary, and `internal/tools/exact_json_test.go`
+  (`TestExactModeJSONIsUnchanged`) compares the bytes.
+  > **Standing of this clause (recorded 2026-08-20).** Nothing reads the absence.
+  > The one client that parses the shape ignores unknown properties; `ExactRows`
+  > exists only to keep this clause and has no other caller; its guard exists only
+  > to guard it. The clause's only dependants are its own mechanism and its own
+  > test. The guard's golden was authored on **2026-08-19** from the behaviour of
+  > that day: it detects change from that date forward and is **not** a record of
+  > the v1 wire bytes. The clause is kept and stated with its standing rather than
+  > removed, and the guard stands.
+- **Output (`mode: "hybrid"`):** the same `matches` rows, each additionally
+  carrying provenance (`match`), up to two orthogonal scores (`similarity`,
+  `lexical`), a second position (`chunk_offset`) and where within that part the
+  passage that scored it begins (`window_offset`), plus the answer-level
+  `degraded` and `notice` — and, when the semantic index does not hold every
+  document of the project, `unindexed`:
   - `match` — provenance: `"exact"` (contained the query as a substring),
     `"semantic"` (surfaced by vector similarity), `"lexical"` (surfaced by term
     overlap alone), or `"both"` (substring **and** a top semantic hit).
-  - `similarity` — the file's real cosine to the query, in ~0..1, computed for
+  - <a id="clause-search-similarity"></a>
+    `similarity` — the file's real cosine to the query, in ~0..1, computed for
     **every** result including substring matches. Never a fake `1.0`. Absent
     (null) when the file has no stored vector, which is not the same as `0.0`.
-  - `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so
+  - `chunk_offset` — the 0-based start line of the file's **best part** against the
+    query: the same part whose cosine is reported in `similarity`. For a `semantic`
+    or `lexical` hit it equals `offset`; only an `exact` hit makes the two differ,
+    because there `offset` is the literal substring's own line and the best part was
+    never consulted. Absent when no part position was determined (nothing embedded,
+    or the store was unreadable) — which is **not** the same as line `0`, an
+    ordinary and common part start.
+  - <a id="clause-search-window-offset"></a>
+    `window_offset` — where, **within the best part**, the passage that produced
+    `similarity` begins: a 0-based **byte** offset from the part's own start. A part
+    the embedder takes whole is embedded as one window and carries `0`. A part the
+    embedder would not take whole is embedded as **overlapping windows** of its text
+    — the chunk stays one row, one `chunk_offset`, one `similarity` — and its
+    `similarity` is the **best** of its windows; this names the window that won. It
+    is decided where the question meets the chunk and carried, never re-derived by a
+    consumer. **Present exactly when `chunk_offset` is**, and absent — not `0` —
+    when no part was measured. Its scale is bytes of the document's own text, the
+    same unit `read_file` returns. **The `snippet` of a `semantic` or `lexical` row
+    begins here** (since 2026-09-06): it is the passage that scored, grown one
+    index at a time toward whichever neighbouring index scored higher against the
+    query — across chunk boundaries for Markdown, never past the ends of a chunk
+    the document's own structure closes (a JSON member, a YAML element), never
+    into text the query was not measured against — to the same rune cap as before.
+    An `exact` row's `snippet` is still the substring's own context.
+    (Source: `pkg/document/chunk.go` (`Meets`, `WindowOffset`);
+    `pkg/document/excerpt.go` (`Excerpt`);
+    `pkg/search/answer.go` (`rows`).)
+  - <a id="clause-search-lexical"></a>
+    `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so
     comparable only against other `lexical` values for the same query. Absent when
     no query term occurs in the file. This is what makes a multi-word query work:
     substring search asks whether the file contains the query as one literal
     phrase, which for a multi-word query is almost always false.
-  - **Ordering** is reciprocal-rank fusion of the similarity ranking and the
-    lexical ranking (results with neither signal come last, in walk order). Two
-    signals agreeing outranks one signal alone, and a raw BM25 score never
-    dominates a cosine merely by being a larger number — they are combined by
-    rank, not by value.
-  - **Substring matches are never dropped**, so hybrid recall is a strict superset
-    of exact recall.
-  - `degraded: true` + `notice` when the embedding backend is unconfigured or
-    unreachable, or the index is still building. **Term scoring still runs** — a
-    degraded hybrid search returns substring and term matches, ranked, rather than
-    failing or falling back to substring alone.
-  (Source: `internal/tools/discovery.go`; `internal/storage/discovery.go`,
-  `hybrid_search.go`, `lexical.go`.)
+  - <a id="clause-search-resembles"></a>
+    `resembles` — how alike this row is to an **earlier row of the same answer**:
+    `{path, similarity}`, where `similarity` is the largest cosine between this
+    row's best passage and the best passage of any row **above** it, and `path`
+    names the row that cosine was measured against. The passages compared are the
+    ones whose cosines the rows already report in `similarity`, so the value is a
+    statement about what a reader would actually be shown — and about **this
+    answer's rows only**, never about the corpus. Twenty rows that are twenty
+    restatements of one document all point backward at it; twenty distinct rows
+    carry only the answer's topical background.
+    - It is a **fact, not a judgement**: no threshold makes a row "redundant",
+      nothing is dropped, reordered or retried because of it. Its scale is the
+      **embedder's**, not comparable across embedders or deployments, and this
+      contract deliberately states no floor, bar or typical value for it. Read
+      it as contrast **within** one answer — this row's value and pointer
+      against the same answer's other rows — never against an absolute bar.
+      What survives a change of embedder is exactly that reading: which rows
+      restate which. The named `path` is scale-free.
+    - **Absent** when no earlier row could be measured against this one: the
+      **first row** of every answer, **every row of a degraded answer** (that
+      route computes no cosines), and any row whose document has **no stored
+      vector**. Absence means "not measured", which is **not** a resemblance of
+      `0.0` — that would be a measurement.
+    - `mode:"exact"` never carries it (that mode never embeds, so nothing is
+      measurable), which keeps the exact-mode output shape unchanged.
+    - The web UI's search (the `SEARCH_RESULT` frame) carries the same rows;
+      today that frame is `mode:"exact"`-only, so the field is absent there, and
+      the web client does **not** render it — stated plainly rather than left as
+      a wired field nobody shows.
+    (Source: `pkg/search/spread.go` (`resemblance`);
+    `pkg/search/answer.go` (`MakeResult`).)
+  - **Ordering** has **three tiers**, in this order:
+    1. **ranked** — the rows reciprocal-rank fusion of the similarity ranking and
+       the lexical ranking placed, in RRF order. Two signals agreeing outranks one
+       signal alone, and a raw BM25 score never dominates a cosine merely by being
+       a larger number: they are combined by rank, not by value.
+    2. **scored but unranked** — rows carrying a score that neither retrieval
+       ranked (a substring match's cosine, typically), ordered **by path**.
+    3. **unscored** — rows with neither signal, last, in walk order.
+
+    When **no row carries a lexical signal at all** there is nothing to fuse, and
+    the scored rows are ordered by **similarity alone** rather than by RRF.
+    (Source: `pkg/search/answer.go` (`orderByRanking`).)
+  - <a id="clause-search-superset"></a>
+    **Substring matches are never dropped by `limit`**, so hybrid recall is a strict
+    superset of exact recall: `limit` bounds the non-substring additions only, and the
+    substring half of a `hybrid` answer is the same walk with the same ceiling
+    `mode: "exact"` has. What both modes now have is that ceiling — see `truncated`.
+    > **This is a promise, not merely a consequence.** Half of it is architecture:
+    > both modes raise the same substring derivation with the same single exported
+    > ceiling (`pkg/search/field.go` (`PhraseSeats`)), so there are not
+    > two numbers that could drift apart. The other half is one conditional:
+    > `pkg/search/candidates.go` (`arranged`) counts a row against
+    > `limit` only when the row is not `exempt`, and a row the substring walk found
+    > is exempt — nothing structural stops that condition being deleted. A statement
+    > a client may rely on, half of which is held by a single condition, is a
+    > promise and is worded as one; the guard is
+    > `TestTheLimitDoesNotBoundTheSubstringHalf`.
+  - `degraded: true` + `notice`. There are **four** causes, each with its own
+    notice text:
+
+    | cause | `notice` |
+    |---|---|
+    | the semantic index could not be read | `Semantic search index could not be read; returning exact and term matches only.` |
+    | no embedding backend is configured | `Semantic search is not configured; returning exact and term matches only.` |
+    | the backend is unreachable | `Semantic search backend is unavailable; returning exact and term matches only.` |
+    | the index is still building | `Semantic index is still building; results are partial.` |
+
+    **Term scoring still runs** — a degraded hybrid search returns substring and
+    term matches, ranked, rather than failing or falling back to substring alone.
+    The first three degrade *instead of* the meaning retrieval, so their rows carry
+    no `similarity`; the fourth is set **after** a successful meaning retrieval, so
+    a still-building answer's rows **do** carry `similarity`.
+    (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`).)
+<a id="clause-search-empty-hybrid"></a>
+
+  - `notice` is also present when `matches` is **empty** and the answer is not
+    `degraded`, stating that no document contains any of the query's words and none
+    resembled it — `degraded` stays `false`, because both derivations ran.
+
+    | cause | `notice` |
+    |---|---|
+    | both derivations ran and neither returned a row | `No document contains any of the query's words, and none resembled the query closely enough to return.` |
+
+    It is not a verdict: not *searched and not found*, and no statement about what the
+    project contains. `mode:"exact"` has carried its own empty-answer notice since
+    2026-07-26 and is untouched by this clause.
+    (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`,
+    `emptyHybridNotice`).)
+<a id="clause-search-unindexed"></a>
+
+- **`unindexed` (hybrid only).** How many of the project's documents the **semantic
+  index does not hold**, as of the index build that last finished. It is a fact about
+  the CORPUS the search ran over, not about the answer: the rows are what they always
+  were, ranked over the documents the index has.
+  - **Absent** means one of two things, and they are distinguishable: the index holds
+    every document of the project, or **its first build has not finished** — and that
+    second case is already `degraded: true` with the *still building* notice. A client
+    reading `unindexed` absent together with `degraded` absent is being told the index
+    is whole.
+  - **It is not `degraded`, deliberately.** `degraded` means a **derivation did not
+    run**, and the notices say so — every one of them ends *"returning exact and term
+    matches only"*, which is false of an answer whose term and meaning halves both ran
+    and fused over an index that is merely short. So a short index is reported beside
+    `degraded` and never inside it; an answer can carry both (the backend was
+    unreachable **and** the index is short) or either alone.
+  - **What a client can do with it.** A document the index does not hold can still be
+    found by `mode:"exact"` and by the term half — it is absent from the **meaning**
+    half alone, so a query whose answer depends on meaning is answering over fewer
+    documents than the project has. Whether that matters is the client's judgement:
+    this clause states the count and stops. There is **no threshold** here, and no
+    statement about which documents they are.
+  - **Why a document is missing** is not in the answer, because a search is not where
+    that is known. It is the embedding backend refusing a document's text, and it is
+    reported where an operator reads it (a `WARN` naming the path and the endpoint's
+    own words).
+  (Source: `internal/storage/vector_worker.go` (`reconcileProjectVectors`,
+  `unindexedIn`); `internal/storage/vector_store.go` (`VectorUnindexed`,
+  `concludeVectorPass`); `internal/storage/hybrid_search.go` (`HybridSearchResult`);
+  `internal/tools/discovery.go` (`SearchFilesHandler`).)
+<a id="clause-search-spread"></a>
+
+- **`spread` (hybrid only).** One figure for the whole answer: the **standard
+  deviation of the `resembles` values its rows carry**, over this one answer.
+  Standard deviation rather than variance, deliberately: it reads on the values'
+  own scale — the same scale `similarity` and `resembles.similarity` report —
+  where a variance reads in that scale's square, and only one of the pair is
+  carried because each is a monotone function of the other.
+  - **Why a client is given it.** A corpus cannot be held at once or scored in
+    full: the ranked halves keep a bounded number of seats, and everything
+    below the cut is unseen. An answer is therefore the best of what was
+    **kept** — which can be the best of the wrong **neighbourhood**. That local
+    optimum is what the seats buy, and the rows cannot show whether it
+    happened: an answer drawn from one cluster and an answer drawn from across
+    the corpus are each a list of paths and values, and read alike. The spread
+    of the carried values is the fact that says which this answer is — values
+    that do not spread mean the selection did not leave one neighbourhood;
+    values that spread mean it did. What a client does with that — put a
+    different question, other words, another range, another angle — is the
+    client's, and the bar for deciding is the client's too: this clause states
+    the fact and stops.
+  - It is a **fact, not a judgement**: nothing is dropped, reordered or retried
+    because of it, and this contract states **no floor, no bar and no typical
+    value** for it. Its scale is the **embedder's**, like the values it
+    summarizes, so it is not comparable across embedders or deployments; a
+    caller reads it beside the same answer's rows and against its own
+    deployment's answers, which is where a calibration can be honest.
+  - **Absent** when the answer carries no `resembles` values at all — a
+    **one-row answer**, **every degraded answer**, an answer whose rows have
+    **no stored vectors**. Absence means "not measured", with exactly the
+    meaning `resembles` absence has — it is **not** a spread of `0.0`, which
+    would be a measurement (of an answer whose carried values are all alike).
+  - `mode:"exact"` never carries it (that mode never embeds, so no row carries
+    a value to measure), which keeps the exact-mode output shape unchanged.
+  - The web UI's `SEARCH_RESULT` frame carries the field structurally; that
+    frame's route is `mode:"exact"`-only today, so it is absent there, and the
+    web client does **not** render it — stated plainly rather than left as a
+    wired field nobody shows.
+  (Source: `pkg/search/spread.go` (`spreadOf`);
+  `pkg/search/answer.go` (`MakeResult`);
+  `internal/tools/discovery.go` (`SearchFilesHandler`).)
+<a id="clause-search-truncated"></a>
+
+- **`truncated` (both modes).** A boolean, **absent when false**. `true` means a
+  candidate **ranked outside** and did not get a seat: the search **stopped** rather
+  than **ended**, there was more out of reach of this answer, and narrowing the
+  question brings it within reach.
+  - **Where the seats are.** A corpus cannot be held at once or scored in full, so
+    every derivation ranks and seats. The substring walk carries at most 200 matches
+    in either mode; past that the walk stops. In `hybrid` the two ranked derivations
+    — the meaning ranking and the term ranking — each hold a bounded number of seats
+    set from the caller's `limit`, and what falls outside those is the same fact under
+    another name. The mark reports **all** of them, and does not say which: a client
+    acts on it the same way whichever seats overflowed.
+  - **Filling is not overflowing.** Seats that are exactly full refused nobody, and
+    that is not the mark. The mark is written where a candidate arrives and finds them
+    taken.
+  - It is deliberately a boolean and not a count. Counting what was passed over means
+    walking exactly what the ceiling exists to avoid walking, so the field carries the
+    one fact that costs nothing to know.
+  - Absent/`false` is the strong statement: nothing ranked outside anything, so the
+    answer holds **every** match there is.
+  - Read it beside `spread`. Rows that are alike **and** an overflow means the seats
+    may have gone to restatements of one thing and what was wanted never got near
+    them; rows alike with no overflow means the corpus holds no more; rows that
+    spread means the question landed.
+  - The two moves that shrink an answer are **adding a query term** (`hybrid` ranks by
+    BM25, so a document carrying every term outranks documents carrying one) and
+    **narrowing `from`/`to`**.
+  (Source: `internal/tools/discovery.go` (`SearchFilesHandler`);
+  `internal/storage/discovery.go` (`SearchFiles`);
+  `internal/storage/hybrid_search.go` (`SearchFilesHybrid`);
+  `pkg/search/candidates.go` (`C.admit`, `C.Then`);
+  `pkg/search/rrf.go` (`C.RRF`).)
 - **Side effects:** none. `hybrid` embeds the query **once**; `exact` never
   embeds.
 
@@ -970,14 +1283,141 @@ Apply to every tool unless noted:
   conditional-registration pattern). If the tool is not in the session's tool list,
   the server has no LLM configured.
 - **Input:** `namespace` (opt), `project_name` (**required**), `question`
-  (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval).
-- **Output:** `answer` (string), `sources` (array of `{path, snippet?}` — the
-  documents the answer drew on).
+  (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval),
+  `band` (string, opt — `strong` | `normal` (default) | `loose`).
+<a id="clause-ask-band"></a>
+
+- **`band` — how far from the question a document may sit and still be gathered for
+  the answer.** Three values and no number: the caller says which, the product maps it,
+  and the ranking's own seats bound what any of them admits.
+  - **`normal`** is what a request that names no band gets. It is the floor the vector
+    half always had, now the caller's default rather than the product's constant.
+  - **`strong`** narrows. Fewer documents is acceptable — that is the point of asking
+    for it.
+  - **`loose`** is as loose as it can be: every document the index holds and the scan
+    could measure is a candidate, and the seats are what stop it flooding. So an ask at
+    `loose` gathers documents an ask at `strong` does not, and never the reverse.
+  - **Any other value is an error**, never silently the default.
+  - **It bounds GATHERING, not the answer.** What it changes is which documents reach
+    the judge and, through it, the model — never how the answer is written, what is
+    cited, or how `sources`, `citations` and `unindexed` are computed. A narrower band
+    can leave the corpus without the material a question needs, and the honest outcome
+    of that is `searched_and_not_found`, not a worse answer presented as a good one.
+  - **Why this tool carries it and `search_files` does not.** `search_files` returns
+    rows: its caller sees each row's score and provenance and decides for itself what to
+    open, so a floor there only removes material that caller could have judged. This
+    tool's reader never sees a row — candidates go to the judge, the judge's order goes
+    to a model, and prose comes back — so nothing downstream can tell that a weak
+    candidate was in the set, or that a good one was left out. That asymmetry is the
+    whole reason the parameter exists, and it exists at one door.
+  - **Why three values and not a number.** Vector search gathers candidates; it does
+    not choose the answer. The ranked halves already bound what reaches the judge, so a
+    cosine threshold in front of them costs the judge nothing and removes material it
+    could have ordered — and a precise threshold is unobtainable in principle, because
+    where the borderline falls depends on the dataset. A coarse band is the whole of
+    what the quantity can honestly carry; this contract states **no number** for any of
+    the three, and a numeric override, a fourth band or a per-embedder table would each
+    be the precision the decision rejects. The product holds no cosine threshold of its
+    own (the former `librarian.classifier.min_similarity` configuration key is removed).
+  (Source: `pkg/search/band.go` (`Band`, `ParseBand`, `Floor`);
+  `pkg/search/question.go` (`AtBand`); `internal/storage/corpus.go`
+  (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
+  `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
+  (`AskTheLibrarianInput`).)
+- **Output:** eight fields — two always present, six `omitempty` and present only
+  when they apply:
+  - `answer` (string) — the synthesized answer.
+  - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
+  - `citations` (array of `{path, status, cited?, candidates?, fabricated?, referenced?}`, `status` ∈
+    `admitted | present_not_read | absent | ambiguous | unresolved`) — every document path the answer
+    *names*, checked against what retrieval actually admitted. `absent` marks a
+    path the answer named that is not in the project; `fabricated` (bool, omitted
+    when false) marks the narrower and more serious case — the answer *offered*
+    that path as a source in its own voice. Naming an absent path is ordinary,
+    because a document may itself mention a file that moved, was deleted, or
+    lives elsewhere, and an answer reproducing that sentence is reporting what it
+    read; `referenced` (bool, omitted when false) marks an `absent` path that
+    occurs, as a token, in the text of a document the run read — a reference the
+    material itself makes, which is never `fabricated` and is not annotated, in
+    whatever voice the answer used it. Only a `fabricated` path is annotated in `answer`. A calling agent that
+    branches on "did this answer invent a source" reads `fabricated`, not
+    `status`. `path` is the **document** the answer named, not the spelling it
+    used: a leading `/` and a `./` are removed and the path is cleaned, so
+    `/README.md`, `./README.md` and `README.md` are one citation of one document.
+    Resolution against the **project** is exact — a basename or tail is never
+    matched there, so a path naming a real document under the wrong directory is
+    `absent`, and a bare name that several documents share resolves to none of
+    them (below). The
+    `answer` text always keeps the spelling the model wrote.
+    A name that stands at no path of the project is resolved against the project's
+    documents by the tail of their whole path: exactly one document ending with it
+    makes the citation that document (`path` is its path, `cited` is what the answer
+    wrote, `status` is `admitted` if the run read it, `present_not_read` if not);
+    more than one makes it `ambiguous`, with `candidates` listing them sorted —
+    except that when the run read exactly one of them, that one is the citation
+    (`admitted`), and when it read several, `candidates` lists only the ones it read;
+    none leaves it `absent`. Which documents a name identifies is the store's own
+    answer, from its catalog, unbounded; the citation check asks per name and does not
+    receive the project's document list. When several end with the name the store
+    narrows by what the answer and the run hold (the paths the run read, then the
+    directory of a path the answer named in full), and the above applies to what
+    remains. If the question cannot be answered in full the status is
+    `unresolved`, never `absent`, and never `fabricated`. A real document is therefore never reported `absent`. The
+    cost: a name such as `notes.md` identifies `release-notes.md` when that is the
+    only document ending so.
+  - `kind` (string) — the classification when the call did not produce a clean
+    answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
+    empty_answer`.
+  - `detail` (string) — a short, secret-free explanation of `kind`; never carries
+    an API key.
+  - `retryable` (bool) — `true` only for a transient failure (`unreachable`).
+  - `searched_and_not_found` (bool) — `true` when retrieval ran, returned nothing to
+    answer from, and `answer` is Shoka's statement of what was searched rather than a
+    synthesis. It said "`true` when retrieval ran and the corpus genuinely does not
+    answer the question" until 2026-09-09; that was a claim about the corpus's
+    contents, which nothing in this design is entitled to make, and the predicate that
+    made it is deleted.
+<a id="clause-ask-unindexed"></a>
+
+  - `unindexed` (int, omitted when zero) — **how many of the project's documents
+    the semantic index did not hold** when this answer was synthesized. It is the
+    same count `search_files` reports as [`unindexed`](#clause-search-unindexed),
+    read from the search this tool ran and carried out; nothing here recounts it.
+    - **It is a fact about the CORPUS the answer was made from**, not about the
+      answer: the synthesis is what it always was, over the documents the meaning
+      half held. What it tells a caller is that the retrieval which chose the
+      documents the model read chose from fewer than the project has.
+    - **A reader of this tool is owed it more than a reader of `search_files`
+      is**, and that is why the field exists here at all: this tool never returns
+      the corpus — that is its purpose — so a caller cannot notice a missing
+      document the way a caller reading rows can. The absence is invisible to them
+      by design.
+    - **Absent means nothing to report**, and the two cases are not distinguished:
+      the index holds every document, or no build has concluded, or the deployment
+      has no semantic half. Absent is never a statement that the index is whole.
+    - **It does not weaken `searched_and_not_found`, and is not folded into it.**
+      That flag is not a verdict about the corpus: it says retrieval returned nothing
+      to answer from. A short index cannot weaken a statement about what came back,
+      and the two are reported side by side for a caller to read both.
+    - **Which documents are missing is not in the answer**, for the reason
+      [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
+      known. It is the embedding backend refusing a document, reported where an
+      operator reads (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
+
+  The last five exist so a calling agent can **branch** rather than parse prose: a
+  `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,
+  and an `unindexed` answer can be re-asked of the term half through `search_files`
+  in `exact` mode. (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`,
+  `AskTheLibrarianCitation`); `pkg/librarian/librarian.go` (`Trace`);
+  `pkg/librarian/corpus.go` (`IndexShortfall`);
+  `internal/librariansrc/corpus.go` (`Corpus.UnindexedOfLastSearch`).)
 - **What it is (and is not):** the answer is **synthesized from retrieved
   documents**; retrieval is relevance-ordered with a bounded recency preference. It
   is a fast **reader** of the corpus, **not** an authority on current state — treat
   it as a starting point and verify specifics against the cited `sources`. Detail:
-  `design/2026-07-25-embedding-and-semantic-search-findings.md`.
+  `design/2026-07-25-embedding-and-semantic-search-findings.md` **in the Shoka
+  `shoka/maintenance` project** (`shoka/maintenance/design/…`), not a path in this
+  repository.
 - **Permission:** **read** (`LevelRead`) on the target namespace/project; the inner
   read/list/search tools it uses are in-process, not separately MCP-exposed.
 - **Side effects:** none on storage (read-only consultation). (Source:
@@ -1021,10 +1461,12 @@ Apply to every tool unless noted:
 
 ## 6. Webhooks
 
-Configured via `webhooks` in config (Source: `internal/config/config.go:32-39,55`).
-Emitted at the storage layer, so **every** write path (MCP tools and the web UI)
-triggers them. (Source: `internal/storage/fs_git.go:27-51,110-116,194-201,325-332`;
-`cmd/shoka/main.go:47-57`.)
+Configured via `webhooks` in config (Source: `internal/config/config.go`
+(`WebhookConfig`)). Emitted at the storage layer, so **every** write path (MCP
+tools and the web UI) triggers them. (Source: `internal/storage/commit.go` and the
+project-lifecycle files, which raise the change; `cmd/shoka/webhookevent.go`
+(`webhookEventFor`), which is the whole of the bridge from a storage change to a
+delivered body.)
 
 - **HTTP method/target:** `POST` to each subscribed `url`.
 - **Headers:**
@@ -1033,17 +1475,37 @@ triggers them. (Source: `internal/storage/fs_git.go:27-51,110-116,194-201,325-33
     hook has a `secret`.
   - Go HTTP client defaults: `User-Agent: Go-http-client/1.1`,
     `Accept-Encoding: gzip`, `Content-Length`.
-- **Body schemas** (Source: `internal/webhooks/webhooks.go:26-33`):
-  - `file_written` / `file_deleted`:
+- **Body schema** (Source: `internal/webhooks/webhooks.go` (`Event`) — the
+  delivered struct; `cmd/shoka/webhookevent.go` (`webhookEventFor`) — what is
+  copied into it). One struct serves every event; `path`, `commit_hash`,
+  `old_namespace` and `old_project` are `omitempty` and appear only where they
+  apply. `event`, `namespace`, `project` and `timestamp` are always present.
+  - File events (`file_written` / `file_deleted` / `file_moved`):
     ```json
     {"event":"file_written","namespace":"…","project":"…","path":"…","commit_hash":"…","timestamp":"<RFC3339Nano>"}
     ```
-  - `project_created` (**no `path`, no `commit_hash`**):
+  - Project lifecycle (**no `path`, no `commit_hash`**):
     ```json
     {"event":"project_created","namespace":"…","project":"…","timestamp":"<RFC3339Nano>"}
     ```
-- **Event types (exactly three):** `file_written`, `file_deleted`,
-  `project_created`. A hook receives only the events listed in its `events`.
+  - Relocation (`project_moved` / `project_renamed` / `namespace_renamed`) — carries
+    where it moved **from**:
+    ```json
+    {"event":"project_moved","namespace":"…","project":"…","old_namespace":"…","old_project":"…","timestamp":"<RFC3339Nano>"}
+    ```
+- **Event types (exactly eight):** `file_written`, `file_deleted`, `file_moved`,
+  `project_created`, `project_deleted`, `project_moved`, `project_renamed`,
+  `namespace_renamed`. A hook receives only the events listed in its `events`.
+
+  | event | raised at |
+  |---|---|
+  | `file_written`, `file_deleted`, `file_moved` | `internal/storage/commit.go` |
+  | `project_created` | `internal/storage/fs_git.go` |
+  | `project_deleted` | `internal/storage/projectlifecycle.go` |
+  | `project_moved` | `internal/storage/projectmove.go` |
+  | `project_renamed`, `namespace_renamed` | `internal/storage/projectrename.go` |
+
+  `file_moved` is the event § 4.13 names; this list is the one to read against it.
 - **HMAC recipe:** `X-Shoka-Signature =
   lowercasehex(HMAC_SHA256(key=<hook secret>, msg=<exact raw request body bytes>))`.
   No canonicalization — sign/verify the exact bytes. Shell:
@@ -1051,7 +1513,8 @@ triggers them. (Source: `internal/storage/fs_git.go:27-51,110-116,194-201,325-33
 - **Delivery semantics:** asynchronous and best-effort; the originating MCP call
   never blocks on or fails because of delivery. **2 attempts**, **200 ms** backoff
   (doubling), failures are logged and never propagated. In-flight deliveries are
-  drained on graceful shutdown. (Source: `internal/webhooks/webhooks.go:62-123`.)
+  drained on graceful shutdown. (Source: `internal/webhooks/webhooks.go`
+  (`Notifier`).)
 
 ---
 
@@ -1064,8 +1527,18 @@ storage redesign).
 
 - Files live at **`<base_dir>/<namespace>/<project>/<path>`**. Each project is its
   own Git repository (`git.PlainInit`).
-- **Reads** (`read_file`, `list_files`, `read_summary`, `search_files`) are served
-  straight from the working tree — no lock, no git on the path.
+- **Reads** (`read_file`, `list_files`, `read_summary`, `search_files`) take **no
+  lock and put no git on the path**. They are not all served from the working tree:
+  - `read_file` / `read_summary` read the working tree directly.
+  - `list_files` is served from the **catalog** (`internal/storage/fs_git.go`
+    (`ListFiles`)), which is why untracked working-tree noise never appears in a
+    listing.
+  - `search_files` consults the **derivative content index** when it is healthy
+    (`internal/storage/discovery.go` (`SearchFiles`)) and, in `hybrid` mode,
+    additionally the **vector store** (`internal/storage/corpus.go`).
+
+  So a read can fail on a derivative being unreadable, not only on the file — which
+  is what `degraded`/`notice` (§ 4.12) report for `search_files`.
 - **Writes/deletes** update the working tree atomically and append to a
   **write-ahead log** at `<base_dir>/.shoka/wal/`, then return. A background worker
   pool commits each WAL entry to git asynchronously (`Update <path>` /
@@ -1079,8 +1552,12 @@ storage redesign).
 - **Per-project state:** a project is `healthy`, `corrupted` (working tree drifted
   from git HEAD outside the write path), or `dangerous` (`.git` unreadable).
   `corrupted`/`dangerous` projects refuse writes (`reason: "corrupted" |
-  "dangerous"`); `dangerous` also refuses reads. Recovery is an operator action
-  (Web UI or the `shoka project recover` CLI), not an MCP tool.
+  "dangerous"`); `dangerous` also refuses reads. **Recovery is available over MCP**:
+  `recover_project` (§ 4.16) for a project and `namespace_recover` (§ 4.32) for a
+  namespace, both non-destructive. The Web UI offers the same operation. There is
+  no `shoka project recover` CLI command — `shoka-cli` dispatches `auth`,
+  `projects`, `file`, `skill`, `workspace`, `init`, `version` and `help`
+  (`cmd/shoka-cli/main.go` (`run`)), and `projects` has no `recover` subcommand.
 - **History is preserved indefinitely.** Past content of deleted or overwritten
   files is retrievable with `read_file_at_version` against a commit from
   `get_history`.
@@ -1095,15 +1572,19 @@ behaviour** to the MCP protocol — it is a separate, out-of-band scrape surface
   (the pprof endpoint, `--profile-addr`, follows the same defaults). It is
   pull-based Prometheus text exposition over a private registry (no default
   Go/process collectors), so scraping it is opt-in and not exposed publicly.
-- **Coverage — 33 metric families across five subsystem groups:** **storage/WAL**
+- **Coverage — 38 metric families across seven subsystem groups:** **storage/WAL**
   (WAL depth/bytes/age, write-disabled state, background-commit counts, file-lock
   leases, per-project state, catalog and quarantine counters), the derivative
   **index** (index health, repair-sweep rebuilds, content-search fast-path
-  outcomes, fix-links rewrites/conflicts), **lost+found** (sweep passes, per-file
-  dispose/move actions, skipped-project states), **OAuth** (active connections,
-  tokens issued, revocations — present only when OAuth is enabled), and **notify**
-  (slow-subscriber drops). The **live endpoint is the source of truth** for the
-  exact family list; this contract names the groups, not all 33 families.
+  outcomes, lazy rescans, fix-links rewrites/conflicts), **lost+found** (sweep
+  passes, per-file dispose/move actions, skipped-project states), **OAuth** (active
+  connections, tokens issued, revocations — present only when OAuth is enabled),
+  **notify** (slow-subscriber drops), the **vector** pipeline
+  (`shoka_vector_embeds_total`, `shoka_vector_sweep_runs_total`,
+  `shoka_vector_worker_state`), and **subsystem health**
+  (`shoka_subsystem_health`, `shoka_subsystem_errors_total`). The **live endpoint
+  is the source of truth** for the exact family list; this contract names the
+  groups, and the count is advisory — nothing enforces either.
 - **Privacy guarantee (contract-level):** **no metric label carries a secret,
   token, id, path, or domain.** Labels are bounded enums (e.g. `result`, `reason`,
   `operation`, `outcome`, `action`, `state`, `source`) and per-project dimensions
@@ -1113,8 +1594,8 @@ behaviour** to the MCP protocol — it is a separate, out-of-band scrape surface
   reach a label by construction). Scraping `/metrics` therefore cannot leak
   document content, identities, or credentials.
 
-(Source: `internal/metrics/metrics.go:56-84,145-360`; `internal/config/config.go:186-191`;
-`cmd/shoka/main.go:269-274,524-543`.)
+(Source: `internal/metrics/metrics.go` (`Handler`, `Source`);
+`internal/config/config.go` (`MetricsConfig`).)
 
 ---
 
@@ -1125,22 +1606,43 @@ behaviour** to the MCP protocol — it is a separate, out-of-band scrape surface
 - **MCP resource subscriptions / server push** are not implemented. Use **webhooks**
   for change notification. (No resources/subscriptions are registered in
   `cmd/shoka/main.go`.)
-- **Diffing arbitrary commits** is not a tool. Fetch two versions with
-  `read_file_at_version` and diff client-side.
-- **No multi-tenancy beyond namespaces**, and **no per-namespace ACLs**.
-  Authentication is a single shared Bearer-token set (§ 3); it does not scope
-  access per namespace.
+- **Diffing arbitrary commits** is not a tool as a general facility. `get_diff`
+  (§ 4.22) does diff two arbitrary commits, but for **one path** at a time; there is
+  no whole-tree diff. For anything wider, fetch versions with `read_file_at_version`
+  and diff client-side.
+- **The web UI's WebSocket payload** (`/ws/ui`, `/drafts/`) is **not** part of this
+  contract. Its frames carry fields with no clause here (`SEARCH_RESULT`'s rows, the
+  `SEARCH_FILES` request's `search_in`/`from`/`to`), and they are versioned with the
+  web client rather than with the MCP surface. A client that is not the bundled web
+  UI should use MCP.
+- **No multi-tenancy beyond namespaces.** A namespace is a directory boundary, not
+  a tenant with its own quota, billing, storage backend or lifecycle.
+  > **Per-namespace ACLs *do* exist**, and this bullet used to deny them.
+  > `pkg/authz` (`Grant`, `Level`, `EffectiveLevel`) carries per-namespace and
+  > per-project grants at `LevelRead`/`LevelWrite`/`LevelAdmin`, with a wildcard
+  > super-user (`pkg/authz` (`IsSuperUser`)); enforcement is `internal/tools`
+  > (`AuthzMiddleware`). Scopes ride the OAuth token, the web user record and the
+  > static-bearer principal alike. Ten clauses of § 4 depend on them — § 4.20,
+  > § 4.21, § 4.25, § 4.26, § 4.27, § 4.28, § 4.30, § 4.31, § 4.32 and § 4.2's
+  > read-scope filtering — so the denial contradicted the document it was in.
+  > Authentication is also not "a single shared Bearer-token set": § 3 describes
+  > two transports, one of them a full OAuth 2.1 authorization server.
 
 ---
 
 ## Sources
 
-- **Source files:** `cmd/shoka/main.go:75-216` (transport, tool registration,
-  auth/webhook wiring); `internal/auth/auth.go:39-89`; `internal/config/config.go:11-56`;
+- **Source files:** `cmd/shoka/main.go` (transport, tool registration, auth and
+  webhook wiring); `pkg/mcpserve/mcpserve.go` (`NewHandler`);
+  `pkg/auth/auth.go` (`Authenticator`, `Principal`);
+  `pkg/authz/authz.go` (`Grant`, `Level`, `EffectiveLevel`);
+  `internal/config/config.go` (`Config`);
   `internal/storage/fs_git.go` (storage, locking, commits, events);
-  `internal/storage/storage.go:6-11` (`CommitInfo`);
-  `internal/storage/discovery.go:19-31` (`FileChange`, `SearchMatch`);
-  `internal/webhooks/webhooks.go:26-123`; `internal/tools/*.go` (per-tool schemas).
+  `internal/storage/storage.go` (`CommitInfo`, `FileDiff`);
+  `internal/storage/discovery.go` (`FileChange`, `SearchMatch`);
+  `internal/webhooks/webhooks.go` (`Event`, `Notifier`);
+  `cmd/shoka/webhookevent.go` (`webhookEventFor`);
+  `internal/tools/` (per-tool schemas).
 - **Conventions:** `docs/conventions/frontmatter.md`,
   `docs/conventions/document-lifecycle.md`, `docs/conventions/failure-records.md`.
 

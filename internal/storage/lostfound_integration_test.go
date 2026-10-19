@@ -1,5 +1,17 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"os"
@@ -8,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/notify"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestLostFoundWorker_EndToEnd exercises the full worker path through the real
@@ -15,6 +28,7 @@ import (
 // deleted, an unknown file is preserved in lost+found, a tracked file is
 // untouched, and both worker events reach a subscriber.
 func TestLostFoundWorker_EndToEnd(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLostFoundWorker_EndToEnd")()
 	s, c := newWorkerStorage(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -37,8 +51,12 @@ func TestLostFoundWorker_EndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Subscribe before starting the worker; collect worker events.
-	events := make(chan notify.Event, 64)
+	// Subscribe before starting the worker; collect worker events. The depth is
+	// notify.ChanBuffer — the same bound a real subscriber gets, so this test drops where the
+	// product drops. It was a literal 64 until 2026-08-28, and it is the copy the sweep for
+	// copies missed: internal/archlint's TestTheNotifyDeliveryDepthIsDeclaredOnce found it on
+	// its first run, after two other spellings had already been counted and unified.
+	events := make(chan notify.Event, notify.ChanBuffer)
 	unsub := c.Subscribe(func(e notify.Event) {
 		switch e.Kind {
 		case "lostfound.moved", "lostfound.disposed":

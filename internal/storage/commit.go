@@ -108,7 +108,10 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 		return nil
 	}
 
-	now := time.Now()
+	// Not time.Now directly: this instant becomes the document's ordering key, and a
+	// harness that needs its fixture's recency structure determined installs a clock
+	// (SetCommitClock). Production leaves it nil and this IS time.Now.
+	now := s.commitNow()
 	// Intentional commit author (the 2026-06-01 identity-config directive):
 	// agent-as-author, owning user as committer, all three layers (user/agent/
 	// worker) in canonical Shoka-* trailers. Older entries (no identity) fall back
@@ -167,6 +170,19 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 	// delete path (single delete + move-source) and nets out re-creates; a failure
 	// is logged + counted but never fails the commit (the bounded repair is the net).
 	s.deletedLogApply(e, commitHash.String(), now)
+
+	// Record the landed commit's instant per live path (the 2026-08-15
+	// record-the-commit-time directive) — the same funnel, the same now, the
+	// same best-effort discipline as the deleted-log hook above. This is what
+	// lets a search read the recency signal instead of walking history for it.
+	s.commitTimesApply(e, now)
+
+	// Move the document's postings to the ordering key the record now carries — the
+	// SECOND of the two writes of that key (the first was indexPut's, at the write
+	// API, before this commit existed). It runs strictly after commitTimesApply
+	// because it reads what commitTimesApply wrote: the key is the record's value,
+	// and nothing here derives an instant of its own.
+	s.indexOrderApply(e)
 
 	s.emit(ChangeEvent{
 		Event:      event,

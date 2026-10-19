@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // "Does this passage ANSWER the question?" — measured, not designed around (2026-08-08).
 //
 // Every previous attempt asked for a RANKING, and a ranking always exists: the cross-encoder
@@ -40,6 +54,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // ansJudgeCandidates is how many of the ranked candidates the judgement is asked of.
@@ -84,8 +99,8 @@ type ansJudge struct {
 
 func newAnsJudge() *ansJudge {
 	return &ansJudge{
-		url:   slotEnv("SHOKA_ANSJUDGE_BASE", "http://localhost:11434/v1/chat/completions"),
-		model: slotEnv("SHOKA_ANSJUDGE_MODEL", "gpt-oss:20b"),
+		url:   slotEnv("SHOKA_ANSJUDGE_BASE", diagBase()+"/chat/completions"),
+		model: slotEnv("SHOKA_ANSJUDGE_MODEL", diagModel()),
 	}
 }
 
@@ -212,7 +227,7 @@ func ansAsk(t *testing.T, j *ansJudge, s *storage.FSGitStorage, ns, proj, questi
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	res, err := s.SearchFilesHybrid(ctx, ns, proj, question, "both", 10)
+	res, err := s.SearchFilesHybrid(ctx, ns, proj, question, "both", 10, "", "")
 	require.NoError(t, err)
 	n := ansJudgeCandidates
 	if n > len(res.Matches) {
@@ -262,6 +277,7 @@ func ansSummarise(verdicts []string) (yes, no int) {
 }
 
 func TestAnswersItDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnswersItDiag")()
 	if os.Getenv("SHOKA_ANSJUDGE") == "" {
 		t.Skip("SHOKA_ANSJUDGE unset — judgement measurement, not part of the gate")
 	}
@@ -345,13 +361,13 @@ func TestAnswersItDiag(t *testing.T) {
 	// not the ones production would select — which would measure the candidate set rather
 	// than the judgement.
 	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-		BaseURL: slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", "http://localhost:11434/v1"),
-		Model:   slotEnv("SHOKA_ANSJUDGE_EMBED", "nomic-embed-text")})
+		BaseURL: slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", diagBase()),
+		Model:   slotEnv("SHOKA_ANSJUDGE_EMBED", diagEmbed())})
 	require.NoError(t, eerr)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb,
-		Model:    slotEnv("SHOKA_ANSJUDGE_EMBED", "nomic-embed-text"),
+		Model:    slotEnv("SHOKA_ANSJUDGE_EMBED", diagEmbed()),
 		Provider: "openai",
-		BaseURL:  slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", "http://localhost:11434/v1")})
+		BaseURL:  slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", diagBase())})
 	warm, warmCancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer warmCancel()
 	s.StartVectorWorker(warm, 30*time.Second)

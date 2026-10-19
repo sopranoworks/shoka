@@ -1,12 +1,15 @@
 package wal
 
 import (
+	"encoding/base64"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"strings"
 	"testing"
 )
 
 func TestWAL_MoveEntryRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_MoveEntryRoundTrip")()
 	dir, err := os.MkdirTemp("", "wal-move-*")
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +63,7 @@ func TestWAL_MoveEntryRoundTrip(t *testing.T) {
 // exactly like the primary content: a tampered aux content (without an updated
 // version) fails the read and the entry is quarantined.
 func TestWAL_CorruptAuxIsQuarantined(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_CorruptAuxIsQuarantined")()
 	dir, err := os.MkdirTemp("", "wal-aux-corrupt-*")
 	if err != nil {
 		t.Fatal(err)
@@ -85,12 +89,25 @@ func TestWAL_CorruptAuxIsQuarantined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// "orig" base64 is "b3JpZw=="; replace with "evil" base64 "ZXZpbA==" (same len).
+	// The anchor is derived from the SAME encoder the writer uses (wireAux.ContentB64,
+	// wal.go:439) rather than written down as the literal "b3JpZw==", so a change to
+	// the representation moves the anchor with it instead of silently unanchoring the
+	// test. If the anchor is still not found, the aux payload is no longer stored as
+	// the base64 of its own bytes: this test would then be tampering with nothing, so
+	// it FAILS. It was a t.Skip from 2026-06-03 to 2026-08-21 — and the layout never
+	// changed in that window, so the skip never once fired: `git log -S wireAux --
+	// internal/storage/wal/` names exactly one commit, d0d33f5, which added the aux
+	// wire shape and this test together. A run that cannot find its anchor has not
+	// tested tamper detection, whenever it happens.
+	anchor := base64.StdEncoding.EncodeToString([]byte("orig"))
+	evil := base64.StdEncoding.EncodeToString([]byte("evil"))
 	s := string(data)
-	if !strings.Contains(s, "b3JpZw==") {
-		t.Skip("base64 layout changed; tamper anchor not found")
+	if !strings.Contains(s, anchor) {
+		t.Fatalf("tamper anchor %q not found in the on-disk entry: the aux payload is no longer stored "+
+			"as the base64 of its bytes, so nothing was tampered and aux integrity went UNTESTED\nentry: %s",
+			anchor, s)
 	}
-	tampered := strings.Replace(s, "b3JpZw==", "ZXZpbA==", 1)
+	tampered := strings.Replace(s, anchor, evil, 1)
 	if err := os.WriteFile(path, []byte(tampered), 0o644); err != nil {
 		t.Fatal(err)
 	}

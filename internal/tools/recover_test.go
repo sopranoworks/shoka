@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 type fakeRecoverer struct {
@@ -22,6 +23,7 @@ func (f *fakeRecoverer) ResyncToHead(namespace, projectName string) (storage.Pro
 }
 
 func TestRecoverProjectHandler_HealthyRecovers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoverProjectHandler_HealthyRecovers")()
 	f := &fakeRecoverer{state: storage.StateHealthy}
 	_, out, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{Namespace: "ns", ProjectName: "proj"})
 	if err != nil {
@@ -36,6 +38,7 @@ func TestRecoverProjectHandler_HealthyRecovers(t *testing.T) {
 }
 
 func TestRecoverProjectHandler_DefaultsNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoverProjectHandler_DefaultsNamespace")()
 	f := &fakeRecoverer{state: storage.StateHealthy}
 	if _, _, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{ProjectName: "proj"}); err != nil {
 		t.Fatal(err)
@@ -46,6 +49,7 @@ func TestRecoverProjectHandler_DefaultsNamespace(t *testing.T) {
 }
 
 func TestRecoverProjectHandler_GenuineDriftStaysCorrupted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoverProjectHandler_GenuineDriftStaysCorrupted")()
 	f := &fakeRecoverer{state: storage.StateCorrupted}
 	_, out, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{Namespace: "ns", ProjectName: "proj"})
 	if err != nil {
@@ -60,6 +64,7 @@ func TestRecoverProjectHandler_GenuineDriftStaysCorrupted(t *testing.T) {
 }
 
 func TestRecoverProjectHandler_MissingProjectIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoverProjectHandler_MissingProjectIsError")()
 	f := &fakeRecoverer{state: storage.StateHealthy}
 	res, _, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{})
 	if err != nil {
@@ -71,6 +76,7 @@ func TestRecoverProjectHandler_MissingProjectIsError(t *testing.T) {
 }
 
 func TestRecoverProjectHandler_SurfacesError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoverProjectHandler_SurfacesError")()
 	f := &fakeRecoverer{state: storage.StateHealthy, err: errors.New("boom")}
 	res, _, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{Namespace: "ns", ProjectName: "proj"})
 	if err != nil {

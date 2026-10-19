@@ -307,6 +307,12 @@ func fnv32a(s string) uint32 {
 }
 
 func (m *Manager) reaper() {
+	// CONFIGURED: `filelock.reaper_interval`, resolved to one second by
+	// internal/config's applyDefaults when absent. The default is argued there rather
+	// than here, and it is the RESOLUTION of lease expiry: a lease that has expired is
+	// still held until the reaper next looks, so the interval is the worst-case error on
+	// `filelock.max_lease_duration` (five minutes by default) — one second is a
+	// three-hundredth of it.
 	ticker := time.NewTicker(m.reaperInterval)
 	defer ticker.Stop()
 	for {

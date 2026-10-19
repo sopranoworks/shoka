@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -21,6 +22,31 @@ const (
 	HealthAuthFailed    HealthKind = "auth_failed"     // missing/invalid env API key
 	HealthUnreachable   HealthKind = "unreachable"     // endpoint down / network / 5xx
 	HealthMisconfigured HealthKind = "misconfigured"   // provider/model unset or other bad request
+
+	// HealthCancelled is the one value in this type that is NOT a verdict about the
+	// backend. The caller's own context was cancelled — an agent gave up, an MCP
+	// client disconnected, a UI's user navigated away — and the call ended before
+	// anything was learned. See IsBackendVerdict.
+	//
+	// It is separated from HealthUnreachable because those two say opposite things
+	// about the evidence. "unreachable" is a measurement: something was tried and the
+	// endpoint did not serve it, so retrying is sound advice and the status card is
+	// entitled to record it. A cancellation measures nothing. Reporting it as
+	// unreachable told the party that had just decided to stop that the backend was
+	// down and it should try again, and wrote that verdict onto a status card for a
+	// backend nothing had shown to be unwell.
+	//
+	// A DEADLINE is deliberately not this kind. A deadline that expired is consistent
+	// with a backend too slow to serve the request in the time it was given — the work
+	// may well succeed with more of it — so it stays a measurement, stays
+	// "unreachable", and stays retryable.
+	//
+	// EXCEPT a deadline, or any error, that ended a request BEFORE IT WAS SENT: one
+	// abandoned while it waited in the role's pool (pool.go), or one whose client was
+	// retired by a reload while it was queued. Nothing reached the endpoint, so nothing
+	// was measured about it, whichever context error the pool's error wraps. Since
+	// 2026-09-07 those are this kind too.
+	HealthCancelled HealthKind = "cancelled"
 )
 
 // HealthResult is the outcome of a one-call health-check. Detail is a short,
@@ -29,6 +55,17 @@ type HealthResult struct {
 	Kind   HealthKind
 	Detail string
 }
+
+// IsBackendVerdict reports whether this result is evidence ABOUT THE BACKEND, and
+// so whether it may be recorded as the backend's health.
+//
+// Every kind but HealthCancelled is such evidence: a call was made and the endpoint
+// answered, refused, mis-answered or did not answer in the time allowed. A
+// cancellation is the caller's decision and carries no information about the
+// backend at all, so a health card that recorded it would be stating a fact it does
+// not have. Callers that report call outcomes to a status snapshot must consult
+// this first; see internal/tools/librarian.go (`backendErrResult`).
+func (r HealthResult) IsBackendVerdict() bool { return r.Kind != HealthCancelled }
 
 // CheckHealth makes ONE minimal LLM call (no tools) to verify the config end to
 // end: provider + model + the env API key + endpoint reachability. It catches
@@ -80,14 +117,58 @@ func CheckEmbedHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	if err != nil {
 		return HealthResult{Kind: HealthMisconfigured, Detail: clip(err.Error())}
 	}
+	// This embedder lives for one probe. Its queue's goroutines do not, unless it is
+	// closed, and a health check runs on every reload.
+	if c, ok := embedder.(io.Closer); ok {
+		defer c.Close()
+	}
 	vec, err := embedder.Embed(ctx, "ping")
 	if err != nil {
 		return classifyError(err)
 	}
-	if vec == nil || len(vec.Values) == 0 {
-		// A 200 that carries no vector is not usable — treat it as a bad response
-		// rather than reporting ready and failing on every real embed later.
+	if vec == nil || vec.Width() == 0 {
+		// A 200 that carries no vector is not usable. The constructor inside Embed
+		// refuses an empty or unusable vector already, so this branch is a backstop
+		// for an Embedder implementation that returns (nil, nil).
 		return HealthResult{Kind: HealthMisconfigured, Detail: "the embedding endpoint returned an empty vector"}
+	}
+	return HealthResult{Kind: HealthReady}
+}
+
+// CheckRankHealth is CheckHealth for a RANKING SERVICE (one of RankProviders' wires): it
+// makes ONE minimal RERANK call — a single query against a single passage — to verify the
+// ranking config end to end (provider + model/project + the env credential + endpoint
+// reachability). It goes through the SAME ranking pool every real ranking does
+// (NewRanker), so a probe is a request like any other, and it reuses CheckHealth's
+// error→kind classification — classifyError already reads *RankError and
+// *MissingCredentialError — so the same taxonomy applies to every role. It never returns
+// the key or any secret.
+//
+// It is not the probe for a CHAT-wire judge (RanksWithOwnModels): that judge sends no
+// ranking request at all, so there is nothing here to send it. Its own probe is
+// CheckHealth against its resolved writer configuration, made by the caller that holds
+// it (internal/libconfig, Owner.CheckRankBackend) — handing that provider name here is a
+// configuration error, reported without a call.
+func CheckRankHealth(ctx context.Context, cfg LLMConfig) HealthResult {
+	if RanksWithOwnModels(strings.TrimSpace(cfg.Provider)) {
+		return HealthResult{Kind: HealthMisconfigured,
+			Detail: "this provider is a chat wire, not a ranking service; it is probed against the chat role's own check"}
+	}
+	ranker, err := NewRanker(cfg)
+	if err != nil {
+		return HealthResult{Kind: HealthMisconfigured, Detail: clip(err.Error())}
+	}
+	// This ranker lives for one probe, like CheckEmbedHealth's embedder: its door onto the
+	// ranking pool closes when the probe returns, and a health check runs on every reload.
+	if c, ok := ranker.(io.Closer); ok {
+		defer c.Close()
+	}
+	scores, err := ranker.Rerank(ctx, "ping", []string{"ping"})
+	if err != nil {
+		return classifyError(err)
+	}
+	if len(scores) != 1 {
+		return HealthResult{Kind: HealthMisconfigured, Detail: "the ranking endpoint returned an unexpected number of scores"}
 	}
 	return HealthResult{Kind: HealthReady}
 }
@@ -156,6 +237,40 @@ func missingKeyDetail(envs []string) string {
 // included: it lives only in the Authorization header, which none of these fields
 // expose. result() guarantees Detail is never empty on a non-ready kind.
 func classifyError(err error) HealthResult {
+	// A request the pool HELD is answered before everything, including the caller's own
+	// cancellation, and this is the one place in this function where the caller's own
+	// context does not win.
+	//
+	// It is deliberate. A held request never left, so it looks like a cancellation and
+	// used to be classified as one — right for a queue that was merely full, wrong here:
+	// the reason it never left is that the PROBE measured the endpoint not serving, and
+	// that measurement is a fact about the backend whichever way this caller's own wait
+	// ended. The caller is entitled to it, the status card is entitled to it, and calling
+	// it "cancelled" would throw away the only thing that was learned.
+	var hb *held
+	if errors.As(err, &hb) {
+		return result(HealthUnreachable, clip(hb.Error()))
+	}
+	// The caller's own cancellation is answered BEFORE any SDK error is unwrapped,
+	// because it is not a classification of a response — there is no response. It is
+	// checked with errors.Is so it is found however deep the SDK, the http transport
+	// and the librarian's loop wrapped it (the loop wraps with %w, and net/http
+	// returns a *url.Error whose Err is the context error).
+	//
+	// context.Canceled ONLY. context.DeadlineExceeded falls through to the transport
+	// arm below and stays HealthUnreachable: see HealthCancelled for why the two are
+	// not the same case.
+	if errors.Is(err, context.Canceled) {
+		return result(HealthCancelled, clip(err.Error()))
+	}
+	// A request the pool never sent — abandoned while queued, or queued through a
+	// client that was then retired — is answered before the transport arm too, and by
+	// TYPE rather than by the context error it wraps: a queued deadline wraps
+	// DeadlineExceeded, and the arm below would call that unreachable.
+	var u *unsent
+	if errors.As(err, &u) {
+		return result(HealthCancelled, clip(err.Error()))
+	}
 	var aerr *anthropic.Error
 	if errors.As(err, &aerr) {
 		kind := classifyStatus(aerr.StatusCode, aerr.RawJSON())
@@ -184,6 +299,18 @@ func classifyError(err error) HealthResult {
 			kind = HealthAuthFailed
 		}
 		return result(kind, detailFromGemini(&gerr))
+	}
+	// The ranking role's own errors (rankhttp.go). A service's status is a value here,
+	// which is what lets a 401 from a reranker be read as auth_failed and a 503 as
+	// unreachable rather than both being text; a credential that was never there is
+	// auth_failed with the variable's NAME, no request having been made.
+	var rerr *RankError
+	if errors.As(err, &rerr) {
+		return result(classifyStatus(rerr.StatusCode, rerr.Problem+" "+rerr.Body), clip(rerr.Error()))
+	}
+	var merr *MissingCredentialError
+	if errors.As(err, &merr) {
+		return result(HealthAuthFailed, clip(merr.Error()))
 	}
 	// No HTTP status reached us: a dial/timeout/DNS or a local SDK error (e.g. a
 	// missing key surfaced without a round-trip). Surface its raw text verbatim.

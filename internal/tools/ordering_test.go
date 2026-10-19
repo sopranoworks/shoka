@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // orderTestIn/Out are trivial object schemas for stub tools — the ordering test
@@ -18,6 +19,7 @@ type orderTestOut struct{}
 // no tool is dropped, the non-core tail keeps its (alphabetical) order, and both
 // a core and a non-core tool still dispatch through tools/call. (B-49 fix-1.)
 func TestCoreFirstToolsMiddleware_listOrderAndDispatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoreFirstToolsMiddleware_listOrderAndDispatch")()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0"}, nil)
 	srv.AddReceivingMiddleware(CoreFirstToolsMiddleware())
 
@@ -130,6 +132,7 @@ func TestCoreFirstToolsMiddleware_listOrderAndDispatch(t *testing.T) {
 // TestCoreFirstToolsMiddleware_nonListMethodUntouched ensures the middleware only
 // reorders tools/list and passes every other method through unchanged.
 func TestCoreFirstToolsMiddleware_nonListMethodUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoreFirstToolsMiddleware_nonListMethodUntouched")()
 	mw := CoreFirstToolsMiddleware()
 	var sawMethod string
 	next := func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,6 +16,7 @@ import (
 // fixlinks_test.go and is unchanged.
 
 func TestIndexSweepRuns_CountsPassesNotRebuilds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweepRuns_CountsPassesNotRebuilds")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
@@ -37,6 +39,7 @@ func TestIndexSweepRuns_CountsPassesNotRebuilds(t *testing.T) {
 }
 
 func TestSearchFastpathStats_CountsContentQueriesByOutcome(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFastpathStats_CountsContentQueriesByOutcome")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "alpha beta", nil)
@@ -46,21 +49,21 @@ func TestSearchFastpathStats_CountsContentQueriesByOutcome(t *testing.T) {
 	require.True(t, s.IndexHealthy("ns", "proj"))
 
 	// Content search, healthy index, multi-rune query (has a bigram) -> fastpath.
-	_, err = s.SearchFiles("ns", "proj", "alpha", "content")
+	_, err = exactSearch(s, "ns", "proj", textQuery(t, "alpha"), "content")
 	require.NoError(t, err)
 	fp, fb := s.SearchFastpathStats()
 	assert.Equal(t, int64(1), fp)
 	assert.Equal(t, int64(0), fb)
 
 	// Filename-only search never reaches the engage/fallback decision -> neither.
-	_, err = s.SearchFiles("ns", "proj", "a", "filename")
+	_, err = exactSearch(s, "ns", "proj", textQuery(t, "a"), "filename")
 	require.NoError(t, err)
 	fp, fb = s.SearchFastpathStats()
 	assert.Equal(t, int64(1), fp)
 	assert.Equal(t, int64(0), fb)
 
 	// Content search with a 1-rune query (no bigram) cannot engage -> fallback.
-	_, err = s.SearchFiles("ns", "proj", "a", "content")
+	_, err = exactSearch(s, "ns", "proj", textQuery(t, "a"), "content")
 	require.NoError(t, err)
 	fp, fb = s.SearchFastpathStats()
 	assert.Equal(t, int64(1), fp)
@@ -72,7 +75,7 @@ func TestSearchFastpathStats_CountsContentQueriesByOutcome(t *testing.T) {
 	require.NoError(t, err)
 	drain(t, s)
 	require.False(t, s.IndexHealthy("ns", "proj"))
-	_, err = s.SearchFiles("ns", "proj", "gamma", "content")
+	_, err = exactSearch(s, "ns", "proj", textQuery(t, "gamma"), "content")
 	require.NoError(t, err)
 	fp, fb = s.SearchFastpathStats()
 	assert.Equal(t, int64(1), fp)
@@ -80,6 +83,7 @@ func TestSearchFastpathStats_CountsContentQueriesByOutcome(t *testing.T) {
 }
 
 func TestFixLinksKickStats_EnqueuedAndDropped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinksKickStats_EnqueuedAndDropped")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "src.md", "body", nil)
@@ -106,6 +110,7 @@ func TestFixLinksKickStats_EnqueuedAndDropped(t *testing.T) {
 }
 
 func TestFixLinksRepairStats_RewritesAndIndexLookup(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinksRepairStats_RewritesAndIndexLookup")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "see [t](old.md)", nil)
@@ -127,6 +132,7 @@ func TestFixLinksRepairStats_RewritesAndIndexLookup(t *testing.T) {
 }
 
 func TestFixLinksRepairStats_TruthscanLookupWhenUnhealthy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinksRepairStats_TruthscanLookupWhenUnhealthy")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "see [t](old.md)", nil)
@@ -152,6 +158,7 @@ func TestFixLinksRepairStats_TruthscanLookupWhenUnhealthy(t *testing.T) {
 }
 
 func TestIndexHealthStates_ReflectsPerProjectHealth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexHealthStates_ReflectsPerProjectHealth")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)

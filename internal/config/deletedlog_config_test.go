@@ -3,6 +3,7 @@ package config
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -11,6 +12,7 @@ import (
 // strict KnownFields(true) decode, taking the defaults (enabled true, repair_depth
 // 50, max_entries 1000). There is no interval field.
 func TestDeletedLog_DefaultsWhenBlockAbsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_DefaultsWhenBlockAbsent")()
 	cfg, err := Load(writeConfig(t, minimalServerStorage))
 	require.NoError(t, err)
 	assert.True(t, cfg.Storage.DeletedLog.IsEnabled())
@@ -20,6 +22,7 @@ func TestDeletedLog_DefaultsWhenBlockAbsent(t *testing.T) {
 
 // Explicit values are honoured, including enabled:false and an explicit 0 cap.
 func TestDeletedLog_ExplicitValues(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_ExplicitValues")()
 	body := minimalServerStorage + `  deleted_log:
     enabled: false
     repair_depth: 25
@@ -34,6 +37,7 @@ func TestDeletedLog_ExplicitValues(t *testing.T) {
 
 // An unknown field under deleted_log fails strict decode (the format guard).
 func TestDeletedLog_UnknownFieldRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_UnknownFieldRejected")()
 	body := minimalServerStorage + `  deleted_log:
     interval: 5m
 `

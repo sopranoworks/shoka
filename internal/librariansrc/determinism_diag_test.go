@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Determinism harness for the 2026-08-04 "answer every time" directive. It runs
 // ask_the_librarian once against a corpus copy with EVERY outgoing HTTP request
 // and response body captured verbatim, and writes them to a directory so two runs
@@ -27,6 +41,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func denv(key, def string) string {
@@ -37,6 +52,7 @@ func denv(key, def string) string {
 }
 
 func TestDeterminismCapture(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeterminismCapture")()
 	base := os.Getenv("SHOKA_DET_CORPUS")
 	outDir := os.Getenv("SHOKA_DET_OUT")
 	if base == "" || outDir == "" {
@@ -44,9 +60,9 @@ func TestDeterminismCapture(t *testing.T) {
 	}
 	ns := denv("SHOKA_DET_NS", "rohrpost")
 	proj := denv("SHOKA_DET_PROJECT", "rohrpost-dev")
-	baseURL := denv("SHOKA_DET_BASE_URL", "http://localhost:11434/v1")
-	model := denv("SHOKA_DET_MODEL", "gpt-oss:20b")
-	embedModel := denv("SHOKA_DET_EMBED_MODEL", "nomic-embed-text")
+	baseURL := denv("SHOKA_DET_BASE_URL", diagBase())
+	model := denv("SHOKA_DET_MODEL", diagModel())
+	embedModel := denv("SHOKA_DET_EMBED_MODEL", diagEmbed())
 	question := denv("SHOKA_DET_QUESTION",
 		"Is the Handler agent selectable per Order, or is it a single fixed configuration?")
 	maxSteps := 8
@@ -54,7 +70,7 @@ func TestDeterminismCapture(t *testing.T) {
 		_, _ = fmt.Sscanf(v, "%d", &maxSteps)
 	}
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -70,7 +86,6 @@ func TestDeterminismCapture(t *testing.T) {
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: embedModel, Provider: "openai", BaseURL: baseURL})
 
 	corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
-	corpus.WithChunkFilter(detEmbed{embedder}, question)
 
 	cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 	lib := librarian.New(cc, maxSteps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -86,7 +101,10 @@ func TestDeterminismCapture(t *testing.T) {
 			lib.SetContextWindow(tok, model)
 		}
 	}
-	lib.SetRerank(os.Getenv("SHOKA_DET_RERANK") == "1")
+	// The judge is the STORE's, exactly as the server installs it.
+	if os.Getenv("SHOKA_DET_RERANK") == "1" {
+		s.SetRerankJudge(crossEncoderJudge(t, os.Getenv("SHOKA_DET_RERANK_URL"), os.Getenv("SHOKA_DET_RERANK_MODEL")))
+	}
 	lib.DeriveWindow(ctx)
 
 	root, err := s.ProjectPath(ns, proj)
@@ -130,14 +148,4 @@ func TestDeterminismCapture(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "calls.txt"), []byte(strings.Join(calls, "\n")), 0o644))
 	t.Log(summary)
-}
-
-type detEmbed struct{ e llm.Embedder }
-
-func (a detEmbed) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	v, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return v.Values, nil
 }

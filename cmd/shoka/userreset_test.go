@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -83,6 +84,7 @@ func reopenStore(t *testing.T, cfg *config.Config) *userstore.Store {
 // TestRunUserReset_ResetsPasswordAndDropsSessions: the startup-mode reset re-hashes the
 // password (new verifies, OLD does not) and drops the user's sessions.
 func TestRunUserReset_ResetsPasswordAndDropsSessions(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunUserReset_ResetsPasswordAndDropsSessions")()
 	dir := t.TempDir()
 	cfg := resetTestStore(t, dir, "k", "admin@example.com", "oldpassword1")
 
@@ -110,6 +112,7 @@ func TestRunUserReset_ResetsPasswordAndDropsSessions(t *testing.T) {
 // TestRunUserReset_PolicyEnforced: a too-short new password is rejected and the stored
 // hash is unchanged.
 func TestRunUserReset_PolicyEnforced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunUserReset_PolicyEnforced")()
 	dir := t.TempDir()
 	cfg := resetTestStore(t, dir, "k", "admin@example.com", "oldpassword1")
 
@@ -126,6 +129,7 @@ func TestRunUserReset_PolicyEnforced(t *testing.T) {
 
 // TestRunUserReset_ClearTOTP: --clear-2fa removes an enrolled TOTP secret.
 func TestRunUserReset_ClearTOTP(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunUserReset_ClearTOTP")()
 	dir := t.TempDir()
 	key, _ := userstore.ResolveTOTPKey("k", filepath.Join(dir, "userstore.key"))
 	s, err := userstore.Open(filepath.Join(dir, "users.db"), key)
@@ -157,6 +161,7 @@ func TestRunUserReset_ClearTOTP(t *testing.T) {
 // RED proof: removing the bolt.ErrTimeout handling surfaces the raw "timeout" error
 // instead of this operator instruction.
 func TestRunUserReset_LockedStore_StopServerFirst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRunUserReset_LockedStore_StopServerFirst")()
 	dir := t.TempDir()
 	cfg := resetTestStore(t, dir, "k", "admin@example.com", "oldpassword1")
 

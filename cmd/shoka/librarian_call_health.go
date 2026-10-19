@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sopranoworks/shoka/internal/libstatus"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -15,26 +15,29 @@ import (
 const callHealthDebounce = 5 * time.Second
 
 // callHealthReporter feeds the classification of REAL ask_the_librarian calls into
-// the status checker, so the Settings card stops showing a stale "Ready" once calls
-// start failing — and recovers once they succeed again. This is NOT a health poll:
-// it never originates a request, it only records the outcome of traffic that was
-// already happening (operator ruling: no periodic polling).
+// the librarian configuration's owner, so the Settings card stops showing a stale
+// "Ready" once calls start failing — and recovers once they succeed again. This is NOT
+// a health poll: it never originates a request, it only records the outcome of traffic
+// that was already happening (operator ruling: no periodic polling).
+//
+// It reports an observation and holds no configuration: which configuration the result
+// was observed against is the owner's question, and it is the one the owner has.
 type callHealthReporter struct {
-	checker *libstatus.Checker
+	owner *libconfig.Owner
 
 	mu   sync.Mutex
 	last time.Time
 	now  func() time.Time // injectable for tests
 }
 
-func newCallHealthReporter(checker *libstatus.Checker) *callHealthReporter {
-	return &callHealthReporter{checker: checker, now: time.Now}
+func newCallHealthReporter(owner *libconfig.Owner) *callHealthReporter {
+	return &callHealthReporter{owner: owner, now: time.Now}
 }
 
 // ReportCallHealth records the observed result unless the debounce window is still
 // open. Safe for concurrent use.
 func (r *callHealthReporter) ReportCallHealth(res llm.HealthResult) {
-	if r == nil || r.checker == nil {
+	if r == nil || r.owner == nil {
 		return
 	}
 	r.mu.Lock()
@@ -45,5 +48,5 @@ func (r *callHealthReporter) ReportCallHealth(res llm.HealthResult) {
 	}
 	r.last = now
 	r.mu.Unlock()
-	r.checker.ApplyResult(res)
+	r.owner.RecordHealth(res)
 }

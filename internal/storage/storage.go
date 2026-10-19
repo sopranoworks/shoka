@@ -211,8 +211,11 @@ type StorageService interface {
 	// timestamp or a commit hash, exclusive), each with its change kind.
 	ListFilesSince(namespace, projectName, since string) ([]FileChange, error)
 
-	// SearchFiles returns files matching query by filename, content, or both.
-	SearchFiles(namespace, projectName, query, searchIn string) ([]SearchMatch, error)
+	// SearchFiles is mode:"exact" — the substring derivation, raised and derived by
+	// the same path the hybrid door uses. It takes the request's own strings, as
+	// SearchFilesHybrid does, because the door is where a request becomes a question
+	// and both doors raise it through search.Ask.
+	SearchFiles(namespace, projectName, query, searchIn, from, to string) (Answer, error)
 
 	// VectorConfigured reports whether semantic (vector) search is active, i.e.
 	// whether SearchFilesHybrid can run rather than degrade to exact-only.
@@ -221,5 +224,5 @@ type StorageService interface {
 	// SearchFilesHybrid augments SearchFiles with semantically similar files from
 	// the vector index (see the method doc). It degrades to exact-only (never
 	// errors) when the embedding backend / classifier is unavailable.
-	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error)
+	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error)
 }

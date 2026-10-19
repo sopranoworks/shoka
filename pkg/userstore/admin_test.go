@@ -1,6 +1,7 @@
 package userstore
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -14,6 +15,7 @@ func seedAdmin(t *testing.T, s *Store) {
 }
 
 func TestListUsers_NoSecretsSorted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListUsers_NoSecretsSorted")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	ph, _ := HashPassword("pw")
@@ -37,6 +39,7 @@ func TestListUsers_NoSecretsSorted(t *testing.T) {
 }
 
 func TestUpdateUserScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestUpdateUserScope")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	ph, _ := HashPassword("pw")
@@ -57,6 +60,7 @@ func TestUpdateUserScope(t *testing.T) {
 // TestSetUserDisabled: disabling sets the flag AND drops the user's live sessions
 // (immediate lockout); re-enabling clears the flag; an unknown user is ErrNotFound.
 func TestSetUserDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSetUserDisabled")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	ph, _ := HashPassword("pw")
@@ -87,6 +91,7 @@ func TestSetUserDisabled(t *testing.T) {
 }
 
 func TestRemoveUser_DropsSessions(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRemoveUser_DropsSessions")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	ph, _ := HashPassword("pw")
@@ -108,6 +113,7 @@ func TestRemoveUser_DropsSessions(t *testing.T) {
 }
 
 func TestInvite_Lifecycle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInvite_Lifecycle")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	now := time.Now()
@@ -152,6 +158,7 @@ func TestInvite_Lifecycle(t *testing.T) {
 }
 
 func TestInvite_ExpiredAndRevoked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInvite_ExpiredAndRevoked")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	now := time.Now()
@@ -174,6 +181,7 @@ func TestInvite_ExpiredAndRevoked(t *testing.T) {
 }
 
 func TestInvite_DuplicateEmailRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInvite_DuplicateEmailRefused")()
 	s := openTestStore(t)
 	seedAdmin(t, s)
 	now := time.Now()

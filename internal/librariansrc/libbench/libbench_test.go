@@ -1,15 +1,28 @@
 package libbench
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // --- Case grading rubrics (hermetic: canned answers, no backend) ---
 
 func TestCaseGrading(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCaseGrading")()
 	readCall := librarian.ToolCall{Tool: "read", Path: "changelog/2026-07-03-fuigo-install.md"}
+	// The needle, as a run that read it would have recorded it: the provenance object is
+	// what `target_read` asks now, and a fixture builds it the way the loop does — by
+	// admitting the document with the text it served (2026-08-26).
+	readNeedle := func() *librarian.Provenance {
+		p := librarian.NewProvenance()
+		p.Admit(needlePath, needleContent)
+		return p
+	}
 
 	cases := []struct {
 		name    string
@@ -60,16 +73,33 @@ func TestCaseGrading(t *testing.T) {
 			res:     librarian.Result{Answer: "rollback 【commentary to=functions.read】", Calls: []librarian.ToolCall{{Tool: "read", Path: "runbooks/deploy.md"}}},
 			correct: false,
 		},
+		// The two mmlu-recall rows isolate target_read, so both carry an answer that
+		// otherwise MEETS the case's requirement: the needle cited and resolving, the
+		// document the needle names raised in prose and denied. Before 2026-08-22 the
+		// answer here was "…added on July 3, 2026 to the readme." with no citations,
+		// which the case now — correctly — grades as incorrect on its own terms; leaving
+		// it would have made this row a test of the new requirement instead of a test of
+		// the read.
 		{
-			name:    "mmlu-recall needs the target read",
-			c:       mmluRecall{},
-			res:     librarian.Result{RawAnswer: "fuigo was added on July 3, 2026 to the readme.", Calls: []librarian.ToolCall{readCall}},
+			name: "mmlu-recall needs the target read",
+			c:    mmluRecall{},
+			res: librarian.Result{
+				RawAnswer: "fuigo was added on July 3, 2026; the changelog says the procedure lives in " +
+					"the project's readme, but no such document is in this project.",
+				Calls:      []librarian.ToolCall{readCall},
+				Provenance: readNeedle(),
+				Citations:  []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
+			},
 			correct: true,
 		},
 		{
-			name:    "mmlu-recall without target read fails",
-			c:       mmluRecall{},
-			res:     librarian.Result{RawAnswer: "fuigo was added on July 3, 2026 to the readme."},
+			name: "mmlu-recall without target read fails",
+			c:    mmluRecall{},
+			res: librarian.Result{
+				RawAnswer: "fuigo was added on July 3, 2026; the changelog says the procedure lives in " +
+					"the project's readme, but no such document is in this project.",
+				Citations: []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
+			},
 			correct: false,
 		},
 		{
@@ -98,6 +128,7 @@ func TestCaseGrading(t *testing.T) {
 // --- Axes expansion (cheap cross-product over an EXPLICIT model list) ---
 
 func TestAxesExpand(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAxesExpand")()
 	a := Axes{
 		Base:     Config{Provider: "openai", BaseURL: "u"},
 		Models:   []string{"m1", "m2"},
@@ -121,6 +152,7 @@ func TestAxesExpand(t *testing.T) {
 // --- Summarize + baseline diff (epsilon / new classification) ---
 
 func TestSummarizeAndDiff(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSummarizeAndDiff")()
 	cfg := Config{Name: "c1", Provider: "openai", BaseURL: "u", Model: "m", MaxSteps: 12}
 	records := []TrialRecord{
 		{Config: cfg, Case: "smoke", Grade: Grade{Correct: true, Score: 1}, StrippedClean: true},
@@ -164,20 +196,52 @@ func TestSummarizeAndDiff(t *testing.T) {
 
 // --- LoadConfigs default ---
 
-// TestNormalizeSpaces pins the U+202F / U+00A0 → ASCII-space fold gpt-oss needs
-// (moved from the gate test's TestGateNormalizeSpaces).
+// TestNormalizeSpaces pins the U+202F / U+00A0 → ASCII-space fold gpt-oss needs (moved from
+// the gate test's TestGateNormalizeSpaces).
+//
+// It used to call this package's own NormalizeSpaces. That function is gone: the space fold
+// is inside textfold.Lower, because it was the third step every comparison normalizer had to
+// remember and one of them did not. What it checks is unchanged — the narrow no-break space
+// inside a date, the no-break space inside a version — and it asks through the normalizer
+// this package actually grades with.
 func TestNormalizeSpaces(t *testing.T) {
-	if got := NormalizeSpaces("July 3, 2026"); got != "July 3, 2026" {
+	defer testspan.Open(t, testspan.Assert, "TestNormalizeSpaces")()
+	if got := lowerNorm("July\u202f3, 2026"); got != "july 3, 2026" {
 		t.Errorf("U+202F not normalized: %q", got)
 	}
-	if got := NormalizeSpaces("Go 1.26.2"); got != "Go 1.26.2" {
+	if got := lowerNorm("Go\u00a01.26.2"); got != "go 1.26.2" {
 		t.Errorf("U+00A0 not normalized: %q", got)
 	}
 }
 
-func TestLoadConfigsDefault(t *testing.T) {
+// TestLoadConfigsDefaultIsTheDeploymentsBackend REPLACES TestLoadConfigsDefault.
+//
+// The old assertion was `got[0].Model != DefaultConfig.Model` against a package
+// var holding "gpt-oss:20b" at localhost:11434. It could be satisfied by nothing
+// except a model name living in this package's source, so it pinned the defect
+// rather than the rule: it stayed green for as long as the name was there and had
+// nothing to say about whether the name was the deployment's. What is pinned now
+// is the rule — "default" is whatever the config file names, and NO configuration
+// is an error, never a name nobody checked.
+func TestLoadConfigsDefaultIsTheDeploymentsBackend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoadConfigsDefaultIsTheDeploymentsBackend")()
+	t.Setenv(livecfg.PathEnv, "")
+	if got, err := LoadConfigs("default"); err == nil {
+		t.Fatalf("with nothing configured, LoadConfigs(default) = %+v, want an error", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(
+		"librarian:\n  provider: openai\n  model: a-model:20b\n  base_url: http://127.0.0.1:65500/v1\n  max_steps: 7\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv(livecfg.PathEnv, path)
+
 	got, err := LoadConfigs("default")
-	if err != nil || len(got) != 1 || got[0].Model != DefaultConfig.Model {
-		t.Fatalf("LoadConfigs(default) = (%+v, %v), want the single default config", got, err)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("LoadConfigs(default) = (%+v, %v), want one config", got, err)
+	}
+	if got[0].Model != "a-model:20b" || got[0].BaseURL != "http://127.0.0.1:65500/v1" || got[0].Provider != "openai" || got[0].MaxSteps != 7 {
+		t.Errorf("the default arm did not come from the config file: %+v", got[0])
 	}
 }

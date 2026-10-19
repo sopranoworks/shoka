@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
+import type { ShellConfig } from '@shoka/web-core'
 
 export type RailView = 'explorer' | 'search' | 'history' | 'settings'
 
@@ -171,6 +172,34 @@ export function useRailSelect(
     onSelect,
     disabledItems: onProjectRoute ? NONE_DISABLED : NO_PROJECT_DISABLED,
   }
+}
+
+// useRailControls is useRailSelect at the type the shell declares.
+//
+// @shoka/web-core's ShellConfig speaks in `string`: it renders whatever rail items it
+// is given and does not know that Shoka's are four. A narrower function is not a valid
+// substitute for a wider one — the shell may hand back any string, and a parameter
+// that accepts only four values cannot promise to handle that — so useRailSelect is
+// not assignable to the field directly. Narrowing HERE, at the single boundary where
+// the shell hands a rail id back, keeps every other caller in this app typed to
+// RailView; widening useRailSelect itself would have removed the check everywhere to
+// satisfy one assignment.
+//
+// This was a type error from 2026-06-25 (the web-core extraction) until 2026-08-21,
+// unseen because nothing in the repository ran `tsc`. The CI workflow does.
+export const useRailControls: ShellConfig['useRailControls'] = (
+  rail,
+  sidebarOpen,
+  setRail,
+  setSidebarOpen,
+) => {
+  const { onSelect, disabledItems } = useRailSelect(
+    rail as RailView,
+    sidebarOpen,
+    setRail as (v: RailView) => void,
+    setSidebarOpen,
+  )
+  return { onSelect: (v: string) => onSelect(v as RailView), disabledItems }
 }
 
 // Selecting a project (or switching projects) defaults the rail to Explorer (the

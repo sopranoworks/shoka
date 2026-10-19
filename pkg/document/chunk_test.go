@@ -1,0 +1,127 @@
+package document
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
+)
+
+// The chunk-level tests moved here with the type; their bodies are the ranking
+// package's, unedited. The set-level halves of what they used to sit beside —
+// admission refusing the zero chunk, conversion resolving positions — stayed in
+// ranking, where the sets are.
+
+// mustVec settles a test vector's norm, panicking on a fixture that cannot build its
+// own inputs; a test that means to exercise a REFUSAL calls vector.New directly.
+func mustVec(v []float64) *vector.EvaluationVector {
+	e, err := vector.New(v)
+	if err != nil {
+		panic(err)
+	}
+	return e
+}
+
+// chunkOf is a RESOLVED chunk — part `ordinal`, at its start — carrying NO vector,
+// with the errors turned into a panic, for tests that supply literal paths and
+// literal ordinals. A genuine rejection here would be a bug in the fixture, and a
+// panic is the right report for one.
+func chunkOf(path string, ordinal int) Chunk {
+	part, err := NewPart(ordinal)
+	if err != nil {
+		panic(err)
+	}
+	ch, err := NewChunk(NewFileRef(path), part, 0, "")
+	if err != nil {
+		panic(err)
+	}
+	return ch
+}
+
+// provisionalOf is the other state: a LINE in a document with no partition and no
+// vector, which is what the lexical half produces and what the conversion resolves.
+func provisionalOf(path string, at int) Chunk {
+	ch, err := NewChunk(NewFileRef(path), Part{}, at, "")
+	if err != nil {
+		panic(err)
+	}
+	return ch
+}
+
+// TestNewChunkIsTheOnlyWayToNameAPosition covers the constructor for both states: it
+// produces a chunk exactly when its arguments name something, and the zero value — which
+// is not a chunk — when they do not.
+func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewChunkIsTheOnlyWayToNameAPosition")()
+	part, err := NewPart(7)
+	require.NoError(t, err)
+
+	resolved, err := NewChunk(NewFileRef("notes/api.md"), part, 812, "")
+	require.NoError(t, err)
+	require.Equal(t, NewFileRef("notes/api.md"), resolved.File())
+	require.True(t, resolved.Resolved())
+	require.Equal(t, 7, resolved.Part().Ordinal())
+	require.Equal(t, 812, resolved.Span().StartLine, "the position, and there is only the one")
+	require.Equal(t, "notes/api.md", resolved.Key(), "the key is the path, derived and not stored twice")
+
+	provisional, err := NewChunk(NewFileRef("notes/api.md"), Part{}, 812, "")
+	require.NoError(t, err)
+	require.False(t, provisional.Resolved(), "no partition was known")
+	require.False(t, provisional.Part().Known())
+	require.Equal(t, 812, provisional.Span().StartLine,
+		"the same position, and it reads the same way in both states")
+
+	first, err := NewChunk(NewFileRef("a.md"), part, 0, "")
+	require.NoError(t, err)
+	require.Equal(t, 0, first.Span().StartLine,
+		"line 0 is the start of the document and a perfectly good answer; what it must not also mean is 'unset'")
+
+	_, err = NewChunk(NewFileRef(""), part, 3, "")
+	require.ErrorIs(t, err, ErrUnnamedChunk, "a position in no document is not a position")
+	_, err = NewChunk(NewFileRef("a.md"), part, -1, "")
+	require.ErrorIs(t, err, ErrNegativeOffset)
+	_, err = NewPart(-1)
+	require.ErrorIs(t, err, ErrNegativeOrdinal, "parts are 0-based positions in document order")
+}
+
+// TestProvisionalIsLegibleFromTheValue is §1's requirement stated as behaviour: telling a
+// resolved chunk from an unresolved one takes no convention — no sentinel ordinal, no
+// negative to test for, no doc comment the reader has to have read.
+//
+// The unknown part is a VALUE, not an absence: Part{} is the only Part another package can
+// build, and it is what every provisional chunk holds.
+func TestProvisionalIsLegibleFromTheValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvisionalIsLegibleFromTheValue")()
+	prov := provisionalOf("a.md", 12)
+	res := chunkOf("a.md", 4)
+
+	require.False(t, prov.Resolved())
+	require.True(t, res.Resolved())
+
+	// Part 0 and "no partition" are different values, which is the confusion the type
+	// exists to end.
+	zeroPart, err := NewPart(0)
+	require.NoError(t, err)
+	require.True(t, zeroPart.Known())
+	require.Equal(t, 0, zeroPart.Ordinal())
+	require.False(t, Part{}.Known())
+	require.Equal(t, 0, Part{}.Ordinal(), "reads 0, which is why Known is the question asked first")
+	require.NotEqual(t, zeroPart, Part{})
+}
+
+// TestTheVectorIsSharedNotCopied is the promise every re-emission depends on,
+// asserted at the seam this package controls: a chunk takes the *EvaluationVector it
+// is given, and the vector's own backing array is the producer's — pkg/vector's
+// same-named test pins the constructor half, and this pins the carry.
+func TestTheVectorIsSharedNotCopied(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheVectorIsSharedNotCopied")()
+	v := []float64{1, 2, 3}
+	ev := mustVec(v)
+	ch, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: ev}}, "", false)
+	require.NoError(t, err)
+	require.Same(t, ev, ch.Vector(), "NewStoredChunk takes the vector; it does not copy it")
+	require.Same(t, &v[0], &ch.Vector().Values()[0],
+		"and the values are the caller's own array, end to end")
+}

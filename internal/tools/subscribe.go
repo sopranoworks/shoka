@@ -45,12 +45,25 @@ import (
 
 // reaperInterval is how often the background reaper drops subscriptions whose MCP
 // session is no longer live. Low-churn, single-user: a coarse interval is fine.
+// DERIVED, and not from a deadline — nothing here has one. The reaper exists because the SDK
+// exposes no tool-session close hook, so a subscription belonging to a session that has gone
+// is only noticed by looking. The period is therefore the RESOLUTION of that noticing, and
+// what it is traded against is measurable on both sides. What a late reap costs: one map
+// walk over live sessions and, at worst, one drop onto a closed session's bounded channel
+// per event — microseconds, and no delivery. What an early reap costs: the same walk, run
+// more often, for a set whose size is the number of MCP sessions one operator has open.
+// Both sides are so small that the number is chosen by the third consideration — an
+// operator reading `shoka_subscriptions` should not see a count that is half an hour stale —
+// and thirty seconds is the coarsest interval that keeps that gauge honest at the resolution
+// a human refreshes a metrics page.
 const reaperInterval = 30 * time.Second
 
-// notifyChanBuffer bounds each session's delivery channel. A full channel drops
-// (lossy-but-safe): a slow or dead subscriber loses events rather than stalling
-// the Center publisher. Mirrors internal/ui/manager.go's 64-deep buffer.
-const notifyChanBuffer = 64
+// The delivery-channel depth is notify.ChanBuffer, read at the call site (2026-08-28).
+// It was `const notifyChanBuffer = 64` here, with the comment "Mirrors
+// internal/ui/manager.go's 64-deep buffer", beside a 64 written inline there. The named
+// alias went with the literal: a second NAME is a second thing to drift, and a break that
+// set it to 32 was not noticed by any test — which is what a local alias costs and why
+// there is no longer one.
 
 // notifyLogger is the logger name carried on the notifications/message so a client
 // can distinguish Shoka change notifications from any other server log output.
@@ -290,7 +303,7 @@ func (m *SubscriptionManager) addPattern(ss *mcp.ServerSession, p pattern) []str
 	if sub == nil {
 		sub = &sessionSub{
 			ss:       ss,
-			ch:       make(chan notify.Event, notifyChanBuffer),
+			ch:       make(chan notify.Event, notify.ChanBuffer),
 			done:     make(chan struct{}),
 			patterns: make(map[string]pattern),
 		}

@@ -1,0 +1,26 @@
+{
+ "note": "Real answers already captured on this branch that are not in testdata/whoseshortname. Nothing here was written for this diagnostic: each answer is a model's own output, quoted from the source named. 'declines' is the reading of a person (the source states that the model declined).",
+ "items": [
+  {
+   "id": "y4-directive-decline",
+   "question": "What does a directive ask for?",
+   "answer": "I don't have enough information to answer this question. The search results show many files that reference \"directive\" in the context of Shoka maintenance work (e.g., \"the directive says 'README first'\", \"Investigation directive\", \"implementation directives\"), but none of the content I've actually read defines what a directive is or what it asks for. The term appears to be a recurring concept in this corpus (directives seem to be instructions or tasks issued to the maintenance agent, with associated completion reports), but I haven't read a document that explicitly states what a directive asks for.\n\nIf you can point me to a specific file that defines the term, or if you'd like me to search more specifically (e.g., for a glossary, conventions doc, or the earliest directive), I can try again.",
+   "declines": true,
+   "source": "reports/2026-09-10-the-four-questions-again.md §1.4 (the reader's whole output, 801 bytes, quoted whole; the report records: the loop did not exhaust, the decline is the model's own)"
+  },
+  {
+   "id": "gn-cannot-answer",
+   "question": null,
+   "answer": "I cannot answer this question based on the material I have read.",
+   "declines": true,
+   "source": "internal/librariansrc/libbench/declinedphrase_test.go (TestDeclinedPhraseRecognisesTheTwoPhrasingsFoundLive): a phrasing observed live by TestDiagUnanswerableHandoverIsDeclinedByTheRealModel; the question that drew it is not recorded"
+  },
+  {
+   "id": "gn-not-enough-information",
+   "question": null,
+   "answer": "I don't have enough information to answer this question.",
+   "declines": true,
+   "source": "internal/librariansrc/libbench/declinedphrase_test.go: the second phrasing observed live in the same replay; the question that drew it is not recorded"
+  }
+ ]
+}

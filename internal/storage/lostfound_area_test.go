@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/notify"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 var fixedTS = time.Date(2026, 6, 2, 11, 55, 50, 0, time.UTC)
 
 func TestMoveToLostFound_PreservesContentOutsideRepo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveToLostFound_PreservesContentOutsideRepo")()
 	s := newIdentityStorage(t)
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")
 	src := filepath.Join(projectPath, "mystery.md")
@@ -48,6 +50,7 @@ func TestMoveToLostFound_PreservesContentOutsideRepo(t *testing.T) {
 }
 
 func TestMoveToLostFound_NestedPathPreserved(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveToLostFound_NestedPathPreserved")()
 	s := newIdentityStorage(t)
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")
 	if err := os.MkdirAll(filepath.Join(projectPath, "sub", "dir"), 0o755); err != nil {
@@ -71,6 +74,7 @@ func TestMoveToLostFound_NestedPathPreserved(t *testing.T) {
 }
 
 func TestMoveToLostFound_CollisionDisambiguated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveToLostFound_CollisionDisambiguated")()
 	s := newIdentityStorage(t)
 	projectPath := filepath.Join(s.baseDir, "ns", "proj")
 
@@ -109,6 +113,7 @@ func TestMoveToLostFound_CollisionDisambiguated(t *testing.T) {
 // because the lost+found area lives under the namespace root, outside any repo.
 // This is exactly D3's case: a WAL entry for a repo-less project.
 func TestDepositBytes_RepoAbsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDepositBytes_RepoAbsent")()
 	s := newIdentityStorage(t) // creates ns/proj; "ghost" below is never created
 	ghostDir := filepath.Join(s.baseDir, "ns", "ghost")
 	if _, err := os.Stat(ghostDir); !os.IsNotExist(err) {
@@ -144,6 +149,7 @@ func TestDepositBytes_RepoAbsent(t *testing.T) {
 }
 
 func TestDepositBytes_CollisionDisambiguated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDepositBytes_CollisionDisambiguated")()
 	s := newIdentityStorage(t)
 	dest1, err := s.depositBytes("ns", "proj", "a.md", []byte("first"), fixedTS)
 	if err != nil {
@@ -169,6 +175,7 @@ func TestDepositBytes_CollisionDisambiguated(t *testing.T) {
 // TestDepositTree_MovesTreeAndSiblingAtomic moves a whole repo-less tree plus a
 // sibling file into one <ts> dir (D4's leftover <project>/ tree + its <project>.db).
 func TestDepositTree_MovesTreeAndSiblingAtomic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDepositTree_MovesTreeAndSiblingAtomic")()
 	s := newIdentityStorage(t)
 	nsRoot := filepath.Join(s.baseDir, "ns")
 
@@ -215,6 +222,7 @@ func TestDepositTree_MovesTreeAndSiblingAtomic(t *testing.T) {
 }
 
 func TestDepositTree_CollisionDisambiguated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDepositTree_CollisionDisambiguated")()
 	s := newIdentityStorage(t)
 	nsRoot := filepath.Join(s.baseDir, "ns")
 
@@ -254,6 +262,7 @@ func TestDepositTree_CollisionDisambiguated(t *testing.T) {
 // TestNotifyQuarantined_FixedShape asserts the new kind reuses the fixed 5-field
 // Event shape with no SourcePath — no wire-shape change.
 func TestNotifyQuarantined_FixedShape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyQuarantined_FixedShape")()
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
 

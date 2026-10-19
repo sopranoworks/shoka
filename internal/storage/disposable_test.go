@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,6 +33,7 @@ func isDisposable(t *testing.T, s *FSGitStorage, ns, proj, path string) bool {
 }
 
 func TestDisposable_MissingFilesMatchNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisposable_MissingFilesMatchNothing")()
 	s := newIdentityStorage(t)
 	// No shoka.disposable files at any level: nothing is disposable, no error.
 	if isDisposable(t, s, "ns", "proj", ".DS_Store") {
@@ -40,6 +42,7 @@ func TestDisposable_MissingFilesMatchNothing(t *testing.T) {
 }
 
 func TestDisposable_ShokaWidePatternMatches(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisposable_ShokaWidePatternMatches")()
 	s := newIdentityStorage(t)
 	writeDisposable(t, filepath.Join(s.baseDir, "shoka.disposable"), ".DS_Store", "Thumbs.db")
 	if !isDisposable(t, s, "ns", "proj", ".DS_Store") {
@@ -51,6 +54,7 @@ func TestDisposable_ShokaWidePatternMatches(t *testing.T) {
 }
 
 func TestDisposable_CommentsAndBlankLinesIgnored(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisposable_CommentsAndBlankLinesIgnored")()
 	s := newIdentityStorage(t)
 	writeDisposable(t, filepath.Join(s.baseDir, "shoka.disposable"),
 		"# OS junk", "", "   ", ".DS_Store")
@@ -60,6 +64,7 @@ func TestDisposable_CommentsAndBlankLinesIgnored(t *testing.T) {
 }
 
 func TestDisposable_NamespaceLevelApplies(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisposable_NamespaceLevelApplies")()
 	s := newIdentityStorage(t)
 	writeDisposable(t, filepath.Join(s.baseDir, "ns", "shoka.disposable"), "*.tmp")
 	if !isDisposable(t, s, "ns", "proj", "scratch.tmp") {
@@ -68,6 +73,7 @@ func TestDisposable_NamespaceLevelApplies(t *testing.T) {
 }
 
 func TestDisposable_ProjectNegationOverridesWide(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisposable_ProjectNegationOverridesWide")()
 	s := newIdentityStorage(t)
 	// Shoka-wide disposes all *.log; project re-includes keep.log via !negation.
 	writeDisposable(t, filepath.Join(s.baseDir, "shoka.disposable"), "*.log")

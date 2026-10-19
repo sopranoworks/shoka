@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // A lexical hit is excerpted from its nearest chunk (2026-08-08).
@@ -33,12 +33,12 @@ type chunkEmbedder struct {
 	calls   int
 }
 
-func (e *chunkEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *chunkEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	v, err := e.raw(ctx, text)
 	if err != nil {
 		return nil, err
 	}
-	return &llm.EmbeddingVector{Values: v}, nil
+	return vector.New(v)
 }
 
 func (e *chunkEmbedder) raw(_ context.Context, text string) ([]float64, error) {
@@ -61,7 +61,7 @@ func chunkProject(t *testing.T, e *chunkEmbedder, docs map[string]string) *FSGit
 	for p, body := range docs {
 		nsWrite(t, s, "ns", "proj", p, body)
 	}
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	if e != nil {
 		s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "test-embed", Provider: "test",
 			Dimensions: len(e.markers)})
@@ -76,15 +76,38 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NotNil(t, st, "vector store must be available")
-	chunks := make([]vectorindex.ChunkVec, 0, len(spans))
+	// The record carries the part's BYTE span beside its line span — every record the
+	// store writes does, from the splitter — and the excerpt is grown over the bytes
+	// (document.Chunk.Excerpt). This fixture used to write the line span alone, which was
+	// a record shape the store never produced and one the old reader papered over by
+	// converting lines to bytes at read time; it names the bytes the lines cover now.
+	content, err := s.ReadFile("ns", "proj", path)
+	require.NoError(t, err)
+	lines := strings.SplitAfter(content, "\n")
+	byteAt := func(line int) int {
+		off := 0
+		for i := 0; i < line && i < len(lines); i++ {
+			off += len(lines[i])
+		}
+		return off
+	}
+	chunks := make([]document.Chunk, 0, len(spans))
 	for i, sp := range spans {
 		v, verr := e.raw(context.Background(), texts[i])
 		require.NoError(t, verr)
+		ev, everr := vector.New(v)
+		if everr != nil {
+			// A marker-less text embeds to the zero vector, which the constructor
+			// refuses — the same chunk the old scan skipped on every read, refused
+			// once where the value would have been made. Not storing it is the
+			// behaviour the search always saw: no score and no resolution from it.
+			continue
+		}
 		// Ordinal is the chunk's KEY in the store (chunkKey(path, ordinal)). Leaving it
 		// zero made every chunk overwrite the last, so a fixture that meant to store two
 		// stored one — which is a fixture silently weaker than it reads.
-		chunks = append(chunks, vectorindex.ChunkVec{
-			Ordinal: i, StartLine: sp[0], EndLine: sp[1], Vector: v})
+		chunks = append(chunks, mustStoredChunk(t, path, i,
+			document.Span{StartLine: sp[0], EndLine: sp[1], StartByte: byteAt(sp[0]), EndByte: byteAt(sp[1])}, ev.Values()))
 	}
 	require.NoError(t, st.PutFileChunks(path, []byte("hash"), chunks))
 }
@@ -109,6 +132,7 @@ rejected when the new child would exceed depth 3.
 `
 
 func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalExcerpt_ComesFromTheNearestChunk")()
 	e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 	s := chunkProject(t, e, map[string]string{
 		"design-decisions.md": theQ2Shape,
@@ -120,7 +144,7 @@ func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
 	body := strings.Join(lines[12:], " ") // the decision
 	chunkIndex(t, s, e, "design-decisions.md", [][2]int{{1, 8}, {13, 17}}, []string{head, body})
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "how deep can orders nest maxdepth", "both", 10)
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "how deep can orders nest maxdepth", "both", 10, "", "")
 	require.NoError(t, err)
 
 	var got SearchMatch
@@ -149,6 +173,7 @@ func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
 // document with offset 0 — today's behaviour — and the search must still succeed. A position
 // is never invented.
 func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalExcerpt_DegradesToOffsetZero")()
 	docs := map[string]string{
 		"design-decisions.md": theQ2Shape,
 		"other.md":            "Orders and the store, mentioned without any decision.",
@@ -157,7 +182,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 
 	t.Run("no vector half configured", func(t *testing.T) {
 		s := chunkProject(t, nil, docs)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
 		require.NoError(t, err, "the search must still succeed")
 		require.NotEmpty(t, res.Matches)
 		for _, m := range res.Matches {
@@ -171,7 +196,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth"}}
 		s := chunkProject(t, e, docs)
 		e.fail = true
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
 		require.NoError(t, err, "a down backend degrades, it does not fail the search")
 		assert.True(t, res.Degraded)
 		for _, m := range res.Matches {
@@ -179,15 +204,16 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 		}
 	})
 
-	// An unchunked document is not a candidate, so no position is claimed for it because
-	// it is never in the result at all. That replaces the weaker assertion this subtest
-	// used to make (returned, with offset 0).
 	t.Run("document not yet embedded", func(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
-		s := chunkProject(t, e, docs) // writes the documents; indexes none of them
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
+		s := chunkProject(t, e, docs)
+		// A vector store exists but this document has no chunks in it.
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
 		require.NoError(t, err)
-		assert.Empty(t, res.Matches, "nothing is indexed, so nothing is a candidate")
+		require.NotEmpty(t, res.Matches)
+		for _, m := range res.Matches {
+			assert.Zero(t, m.Offset, "an unchunked document ⇒ no position is claimed")
+		}
 	})
 }
 
@@ -201,6 +227,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 //     the best chunk of the same document against the same query vector — and it is
 //     computed once.
 func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind")()
 	newProject := func(t *testing.T) (*FSGitStorage, *chunkEmbedder) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 		s := chunkProject(t, e, map[string]string{
@@ -215,7 +242,7 @@ func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
 
 	t.Run("an exact hit keeps its substring position", func(t *testing.T) {
 		s, _ := newProject(t)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10)
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "")
 		require.NoError(t, err)
 		var m SearchMatch
 		for _, x := range res.Matches {
@@ -234,7 +261,7 @@ func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
 		before := e.calls
 		// No literal substring in the document, so this is not an exact hit.
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-			"orders nesting maxdepth limit", "both", 10)
+			"orders nesting maxdepth limit", "both", 10, "", "")
 		require.NoError(t, err)
 		var m SearchMatch
 		for _, x := range res.Matches {

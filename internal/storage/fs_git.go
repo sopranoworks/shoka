@@ -28,6 +28,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
 	"github.com/sopranoworks/shoka/pkg/reposcaffold"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // FSGitStorage implements StorageService with the file system as the ground
@@ -76,6 +77,22 @@ type FSGitStorage struct {
 	dlMu           sync.Mutex
 	deletedLogs    map[string]*deletedlog.Store
 	dlUpdateFailed atomic.Int64
+
+	// Commit-times record (the 2026-08-15 record-the-commit-time directive):
+	// the per-live-path landed-commit instant kept in the catalog's
+	// _commit_times bucket by the commit-land funnel. ctUpdateFailed counts
+	// best-effort hook failures (the dlUpdateFailed precedent): a failure
+	// never fails the commit; the path's record stays at its previous value
+	// until the next landed commit stamps it or a catalog rebuild forces the
+	// backfill. ctBackfillMu serialises the once-per-project history backfill.
+	ctUpdateFailed atomic.Int64
+	// ctRecordReads counts step 2 of the rule for a document's time: every read of
+	// the commit-time record made because a document's NAME could not answer. A
+	// corpus whose documents all carry distinct dates in their names searches with
+	// this unmoved; one whose names say nothing pays one read per document per
+	// search, and no more, because a reference carries what was resolved for it.
+	ctRecordReads atomic.Int64
+	ctBackfillMu  keyedMutex
 
 	// Deleted-log tunables (from Options.DeletedLog / config storage.deleted_log).
 	// There is deliberately NO interval: repair is lazy on two triggers (log absent;
@@ -181,15 +198,65 @@ type FSGitStorage struct {
 	vecDimOnce      sync.Once
 	vecResolvedDims int
 
+	// rerankJ is the optional judge that gets the last word on a hybrid ranking
+	// (see SetRerankJudge). It is guarded by vecMu because it is part of the same
+	// retrieval configuration and is swapped by the same live-reload path that
+	// swaps vecConfig, and it is NIL by default: with nothing configured the
+	// ranking is the fusion's, exactly as it was before the stage existed.
+	rerankJ search.Judge
+
 	// Derived vector settings, recomputed on SetVectorConfig (guarded by vecMu):
-	// vecMaxBytes is the chunk-size bound derived from the configured embedder;
-	// vecMinSim is the per-embedder similarity floor; vecReady flags per-project
-	// chunk-index completion for the migration-degrade path; vecIdentityWarned
-	// makes the unknown-identity warning fire once.
+	// vecMaxBytes is the request width derived from the configured embedder — what one
+	// embedding request carries, not a chunk bound (a chunk is unbounded since
+	// 2026-09-06 and is embedded as several indexes when wider);
+	// vecPass holds what the last CONCLUDED sweep pass found for each project — that it concluded, which is the
+	// migration-degrade path's readiness, and how many of the project's documents the
+	// index does not hold; vecIdentityWarned makes the unknown-identity warning fire
+	// once.
 	vecMaxBytes       int
-	vecMinSim         float64
-	vecReady          map[string]bool
+	vecPass           map[string]vecPassResult
 	vecIdentityWarned atomic.Bool
+	// vecWriteHeldLogged makes processVectorItem's "the write path met a held endpoint"
+	// warning fire once per hold episode rather than once per queued file (open.md item
+	// DL): set when a file is skipped because the pool reports the endpoint holding,
+	// cleared the next time a file is NOT skipped for that reason, so a later episode
+	// warns again. Read and written only from the single vector-worker goroutine.
+	vecWriteHeldLogged bool
+	// vecEndpoint is WHICH endpoint the current bound was derived against — the subset
+	// of the build conditions that describes the backend rather than the process. It is
+	// what a limit the endpoint states is remembered under and looked up by
+	// (statedbound.go), so a number one server said is never handed to another.
+	vecEndpoint endpointIdentity
+	// vecVerdict holds, per project, the content hash of every document the ENDPOINT
+	// gave a verdict on — it answered, and its answer was about that document rather
+	// than a failure to serve it (llm.Served). A document in here is not handed in
+	// again until its content changes, so a pass stops paying the narrowing's four
+	// requests per unembeddable file every five minutes and pays them once per version
+	// of the file (progress/2026-09-08-what-the-sweep-stops-on.md §5.2).
+	//
+	// It is guarded by vecStoreMu, with vecStores and vecPass, because what invalidates
+	// it is what invalidates the store: every discard — a changed build condition
+	// (storedBuildConditions.firstDiff), an unreadable store, a model mismatch — goes
+	// through removeVectorFile, and a model change on reload goes through
+	// discardAllVectorStores. Both drop this with the handle.
+	//
+	// It is in memory and not in the store's own file, and that is a decision with a
+	// cost: a restart forgets it and the first pass after one pays each refusal again.
+	// What it buys is the case the record exists for — a project NO document of which
+	// can be embedded has no store to write into (and no resolved dimensions to create
+	// one with), so a record living in the store would be unavailable exactly where the
+	// repetition is worst. A restart is not every five minutes.
+	//
+	// DECIDED, 2026-09-12 (open.md item DQ): the cost is accepted rather than moved. A
+	// home that survives a restart, is per-project, is discarded by whatever discards
+	// the store, AND exists for a project with no store is a fourth requirement neither
+	// in-memory nor the store's own file meets today — the store's file fails exactly
+	// the "no store to write into" case this exists for, and nothing else in the tree
+	// is both per-project and restart-durable without being the store. A restart is
+	// not every five minutes; paying the narrowing once per restart for the documents
+	// that were already unembeddable is the honest form of this record's tradeoff, not
+	// a gap to be engineered around with a fourth requirement satisfied by nothing.
+	vecVerdict map[string]map[string]string
 	// vecCond is the current BuildConditions (Dimensions may be 0 until resolved);
 	// vecExtraMeta is its non-Create-owned meta keys, written to a store on Create.
 	vecCond      BuildConditions
@@ -199,6 +266,14 @@ type FSGitStorage struct {
 	// background vectorization.
 	vecQueue         chan vectorWorkItem
 	vecWorkerStarted atomic.Bool
+
+	// vecProbedConfig is the last *VectorIndexConfig probeConfigOnce ran the
+	// silent-truncation check (item AD) for, by pointer identity — guarded by vecMu.
+	// Read and set only from the vector worker's own goroutine (reconcileProjectVectors,
+	// processVectorItem), never from SetVectorConfig's own caller: a first attempt ran
+	// the probe from an unawaited goroutine there and raced the worker's concurrent use
+	// of the SAME embedder instance.
+	vecProbedConfig *VectorIndexConfig
 
 	// Vector index observability counters.
 	vecEnqueued           atomic.Int64
@@ -275,6 +350,25 @@ type FSGitStorage struct {
 	movingMu sync.Mutex
 	moving   map[string]bool
 	movingNs map[string]bool
+
+	// commitClock is what the commit funnel reads for the instant it stamps on a
+	// commit and records as the document's ordering key. Nil — the only value
+	// production ever has — means time.Now.
+	//
+	// It exists because that instant REACHES A RANKING DECISION and nothing else can
+	// pin it (the 2026-08-21 "zero or one hundred" directive, § 1). A document's
+	// ordering key is this value truncated to the second (recency.At), and the
+	// librarian's same-day tie-break compares the same record, so which of two
+	// documents is "newer" is decided by where a second boundary happened to fall
+	// while the corpus was being written. For the product that is correct and is the
+	// feature: a document's recency IS when its commit landed. For a FIXTURE it means
+	// the corpus's recency structure is drawn fresh on every build, and a bench that
+	// cannot fix its fixture's document times cannot be compared with itself.
+	//
+	// Read under clockMu because the funnel runs on the WAL worker's goroutines while
+	// a harness installs the clock from the test's.
+	clockMu     sync.RWMutex
+	commitClock func() time.Time
 
 	// identityDefaults is the configured single-user identity + agent fallback
 	// used to author commits (the 2026-06-01 identity-config directive). The
@@ -373,14 +467,22 @@ func deletedLogDefaults(o DeletedLogOptions) (enabled bool, repairDepth, maxEntr
 // ChangeEvent describes a successful mutation, delivered to a registered handler
 // after the background git commit lands.
 type ChangeEvent struct {
-	Event      string // file_written | file_deleted | project_created | project_deleted | project_moved
+	// Event is one of eight, and the list is the webhook contract's event types:
+	// file_written | file_deleted | file_moved | project_created | project_deleted |
+	// project_moved | project_renamed | namespace_renamed.
+	Event      string
 	Namespace  string
 	Project    string
 	Path       string
 	CommitHash string
 	Timestamp  time.Time
-	// OldNamespace/OldProject are set only for project_moved (B-28 project move): the
-	// source the project moved FROM (Namespace/Project hold the new location).
+	// OldNamespace/OldProject are where the thing was BEFORE, for the three events that
+	// relocate one: project_moved sets both, project_renamed sets both (the namespace
+	// is unchanged and stated anyway, because "from" is an address and not a delta),
+	// and namespace_renamed sets OldNamespace alone. Namespace/Project hold the new
+	// location in every case. They reach the delivered webhook body — see
+	// webhookEventFor in cmd/shoka — because where something was is the one question
+	// a relocation event exists to answer.
 	OldNamespace string
 	OldProject   string
 }
@@ -426,6 +528,53 @@ func (e *VersionConflictError) Error() string {
 // SetChangeHandler registers a handler invoked after successful writes, deletes,
 // and project creation.
 func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
+
+// SetRerankJudge installs (or, with nil, removes) the judge that gets the last word
+// on a hybrid ranking. It is the LAST stage of the ranking — each half, then MMR,
+// then RRF, then this — because a reranker modifies a settled candidate list rather
+// than selecting one, and it is the only stage that costs a model round-trip.
+//
+// cmd/shoka installs one here at startup, from librarian.rerank_url (3ac3707,
+// cmd/shoka/main.go). It is installed on the STORE and not on any one tool, because
+// re-ranking is a stage of the ranking rather than something a caller does with a
+// result: search_files in hybrid mode and ask_the_librarian rank the same corpus
+// through the same judge and cannot be made to rank it differently. The librarian
+// used to own a cross-encoder and rerank its own hits after receiving them; it does
+// not, and pkg/librarian is now only the client.
+//
+// It is ABSENT by default, and absent means absent: a deployment that names no
+// rerank_provider and no rerank_url has no judge, the owner installs nil, and
+// search.rerank returns the fused order untouched. That is the shipped behaviour and a
+// supported configuration, not a degraded one.
+//
+// Any llm.Ranker satisfies search.Judge; the interface is declared in
+// pkg/search because the dependency cannot run the other way (Anchor 4,
+// internal/archlint/pkg_module_boundary_test.go).
+func (s *FSGitStorage) SetRerankJudge(j search.Judge) {
+	s.vecMu.Lock()
+	s.rerankJ = j
+	s.vecMu.Unlock()
+}
+
+// rerankJudge reads the installed judge, or nil.
+func (s *FSGitStorage) rerankJudge() search.Judge {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	return s.rerankJ
+}
+
+// RerankJudgeInstalled reports whether a judge is installed. It ANSWERS; it does not hand
+// the judge out.
+//
+// It exists because "did the reload install one" is a question about this store, and the
+// store is the only thing that can answer it — the alternative was for a caller to hold
+// the judge and compare it to nil, which is exactly the shape internal/libconfig and
+// internal/archlint's Anchor-7 rules exist to remove. A bool crosses; a judge does not.
+func (s *FSGitStorage) RerankJudgeInstalled() bool {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	return s.rerankJ != nil
+}
 
 // SetLogger attaches a structured logger.
 func (s *FSGitStorage) SetLogger(l *slog.Logger) { s.logger = l }
@@ -499,7 +648,8 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		indexes:          make(map[string]*index.Index),
 		deletedLogs:      make(map[string]*deletedlog.Store),
 		vecStores:        make(map[string]*vectorindex.Store),
-		vecReady:         make(map[string]bool),
+		vecPass:          make(map[string]vecPassResult),
+		vecVerdict:       make(map[string]map[string]string),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
 		vecProgressCh:    make(chan struct{}),
 		fixLinksKicks:    make(chan fixLinksKick, fixLinksKickBuffer),
@@ -1197,64 +1347,9 @@ func (s *FSGitStorage) GetHistory(namespace, projectName, path string, limit int
 	return history, nil
 }
 
-// LastCommitTimes returns, for each requested path, the committer time of the most
-// recent commit that CHANGED that path — i.e. its last-modified time. It walks the
-// history once in committer-time order (newest first) and records the first commit
-// touching each wanted path, stopping early once all are found; paths with no commit
-// (e.g. a write still pending in the WAL) are simply absent from the result. This is
-// the librarian's recency signal for prefix-less documents (those without a
-// YYYY-MM-DD filename prefix); the librarian prefers the filename date when present.
-func (s *FSGitStorage) LastCommitTimes(namespace, projectName string, paths []string) (map[string]time.Time, error) {
-	out := make(map[string]time.Time, len(paths))
-	if len(paths) == 0 {
-		return out, nil
-	}
-	projectPath, err := s.getProjectPath(namespace, projectName)
-	if err != nil {
-		return nil, err
-	}
-	r, err := git.PlainOpen(projectPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open git repository: %w", err)
-	}
-	if _, err := r.Head(); err != nil {
-		return out, nil // no commits yet — not an error
-	}
-	want := make(map[string]struct{}, len(paths))
-	for _, p := range paths {
-		want[filepath.ToSlash(p)] = struct{}{}
-	}
-	cIter, err := r.Log(&git.LogOptions{Order: git.LogOrderCommitterTime})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get git log: %w", err)
-	}
-	defer cIter.Close()
-	for len(out) < len(want) {
-		c, err := cIter.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to get next commit: %w", err)
-		}
-		// Stats() diffs this commit against its first parent (all files, as added, for
-		// the root commit), so it reports the paths this commit actually CHANGED.
-		stats, serr := c.Stats()
-		if serr != nil {
-			continue // a commit we cannot stat is skipped, not fatal
-		}
-		for _, st := range stats {
-			p := filepath.ToSlash(st.Name)
-			if _, ok := want[p]; !ok {
-				continue
-			}
-			if _, seen := out[p]; !seen {
-				out[p] = c.Committer.When // newest-first walk ⇒ first sighting is the latest
-			}
-		}
-	}
-	return out, nil
-}
+// LastCommitTimes lives in commit_times.go: it answers from the catalog's
+// per-path commit-times record (backfilled from git once per project), with
+// the original history walk kept as the fallback.
 
 // ReadFileAtVersion reads the content of a file at a specific Git commit hash.
 // This is the "past access" API; it is git-backed and isolated from the write
@@ -1381,6 +1476,6 @@ func (s *FSGitStorage) WaitForWAL(timeout time.Duration) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(walPollInterval)
 	}
 }

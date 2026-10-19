@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 // tracked change but NOT the .DS_Store. This reproduces the real contamination
 // shape (tracked file changed + untracked junk present) against a fresh project.
 func TestRepairTrackedChanges_DoesNotAdoptUntracked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRepairTrackedChanges_DoesNotAdoptUntracked")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 
@@ -109,6 +111,7 @@ func TestRepairTrackedChanges_DoesNotAdoptUntracked(t *testing.T) {
 // discards tracked changes and removes untracked files (the .DS_Store is deleted,
 // not committed) — the inverse of contamination, and permitted.
 func TestRestoreToLatest_RemovesUntracked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreToLatest_RemovesUntracked")()
 	s := newIdentityStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "", "ns", "proj", "keep.md", "v1", nil); err != nil {

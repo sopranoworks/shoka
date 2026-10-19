@@ -1,0 +1,168 @@
+name: ci
+
+# What this is, and what it was not.
+#
+# Until 2026-08-21 `.github/workflows/` held exactly one file — release.yml, which
+# fires on a `v*` tag and builds packages. Nothing in this repository has ever RUN
+# A TEST on a runner. The Go suite, the two modules' vet, the web unit tests and the
+# Playwright suite were all things a human ran here, on a machine that happens to
+# have a GPU, a configured LLM and a local Shoka deployment on it — none of which a
+# runner has. So "CI is green" was not a statement anyone could make, and a merge
+# could not be checked by anything but a person remembering to check it.
+#
+# This workflow is that statement. It runs the same set scripts/ci/go-test.sh runs
+# here, so the two cannot drift.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26.2'   # keep in sync with go.mod (release.yml pins it too)
+  NODE_VERSION: '22.13.1'
+
+jobs:
+  go:
+    name: go (build, vet, gofmt, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # THE OPERATOR DECLARATION, and the reason it is a declaration rather than an
+      # exclusion.
+      #
+      # Eight gates in this tree ask a real model on a real endpoint: they resolve the
+      # backend THE DEPLOYMENT is configured with (pkg/librarian/livecfg, out of the file
+      # named by SHOKA_CONFIG) and then talk to it. A GitHub runner has no config file,
+      # no credential, no endpoint and no resident model, so those gates cannot run here
+      # and no amount of arranging will make them.
+      #
+      # The rule in pkg/librarian/livegate is that a gate which cannot run FAILS, unless
+      # an OPERATOR declared the opt-out before the run. This file IS that declaration:
+      # written by a person, in the repository, reviewable in a diff, applying to a host
+      # that is known not to have a backend. It is the case the mechanism was built for.
+      # What the tree forbids — and what livegate's own doc comment forbids — is a
+      # PROCESS setting this for itself, which would be a program arranging its own
+      # excuse. Nothing in the tree writes it; a tree-wide test
+      # (TestTheOptOutIsReadAndNeverWritten) holds that.
+      #
+      # The alternative was to drop the packages that contain live gates from the list.
+      # That was rejected for two reasons. A declared skip PRINTS what went unchecked —
+      # "missing: ... NOT CHECKED: ..." — into the run log, where a reader can size the
+      # gap; an excluded package prints nothing at all and reads exactly like a package
+      # with no tests. And the exclusion is far too coarse: pkg/librarian, tests/ and
+      # internal/librariansrc hold hundreds of offline tests each, and dropping the
+      # packages to avoid eight gates would throw those away as well.
+      SHOKA_GATE_ALLOW_SKIP: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            pkg/go.sum
+            build/frontend/go.sum
+
+      # server/embed.go embeds server/dist, which is gitignored and generated. Without
+      # this step every `go build`, `go vet` and `go test` in the root module fails at
+      # the embed, so it comes first — it is a precondition of compiling at all, not a
+      # frontend concern. (release.yml runs the same command for the same reason.)
+      - name: Build the embedded frontend (server/dist/)
+        run: go run ./build/frontend
+
+      - name: gofmt
+        run: |
+          # The toolchain's own gofmt, not whatever /usr/bin/gofmt happens to be.
+          out=$("$(go env GOROOT)/bin/gofmt" -l $(git ls-files '*.go'))
+          if [ -n "$out" ]; then
+            echo "not gofmt-clean:"; echo "$out"; exit 1
+          fi
+          echo "gofmt: clean"
+
+      - name: go build (both modules)
+        run: |
+          go build ./...
+          go build -C pkg ./...
+
+      - name: go vet (both modules)
+        run: |
+          go vet ./...
+          go vet -C pkg ./...
+
+      # The same script a human runs here. It builds the list with `go list` and holds
+      # internal/librariansrc to a -run pattern derived from the tree; see its comments.
+      #
+      # -v, and it is not decoration. The whole reason the declaration above beats an
+      # exclusion is that a declared skip PRINTS what went unchecked — and `go test`
+      # prints a skip's message only under -v. Without it the eight live gates would
+      # vanish into a green package line and the log would say exactly as much as an
+      # exclusion says, which is nothing. It also puts every test's name and result in
+      # the log, which is what makes a green readable rather than merely reported.
+      - name: go test
+        run: scripts/ci/go-test.sh -count=1 -v
+
+  web:
+    name: web (typecheck, unit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      # The workspace root installs web/ too. @shoka/web-core is a file: dependency on
+      # a tarball committed at web/vendor/, so this needs no registry credential and no
+      # access to any other repository — which is the settled, permanent arrangement,
+      # not a stopgap.
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  e2e:
+    name: e2e (Playwright, in Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # web/scripts/e2e-docker.sh runs the suite inside the official Playwright image,
+      # building and starting a REAL Shoka binary inside the container and driving it
+      # over container-localhost. It needs: docker (present on ubuntu-latest), a Go
+      # toolchain on the host (it bind-mounts GOROOT and the module cache into the
+      # container), and node to resolve the image tag from @playwright/test's version.
+      # It needs no LLM, no credential and no host ports — the run is self-contained.
+      #
+      # --reporter=list so that every spec's NAME and result is in the log. The default
+      # here is already list, but a green package line that names nothing is how the web
+      # repairs came to be reported without ever being shown, so it is stated.
+      - name: Playwright
+        working-directory: web
+        run: npm run build:nocheck && ./scripts/e2e-docker.sh --reporter=list
+      - name: Archive Playwright failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failures
+          path: |
+            web/playwright-failures/
+            web/test-results/
+          if-no-files-found: ignore

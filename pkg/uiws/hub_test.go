@@ -1,5 +1,16 @@
 package uiws
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — waitForClients polls for two seconds at two-millisecond resolution. Both numbers
+// come from testspan.InProcessLatency, the worst goroutine start-to-run measured in this
+// repository (81µs under -race): the deadline is 24,600 times it, which makes it a HANG
+// bound rather than a budget, and the poll interval is 24 times it, which is small enough
+// that the deadline is the number that matters and large enough not to spin.
+//
+// NOT A CEILING — expectNoFrame's read window is how long the test is willing to say a frame
+// did NOT arrive. That number is the subject, not a bound on it.
+
 import (
 	"encoding/json"
 	"net"
@@ -12,6 +23,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // notifyPayload is a representative NOTIFY payload: a `kind` discriminator plus a
@@ -28,6 +40,7 @@ type notifyPayload struct {
 // @shoka/web-core keys on (wsClient.ts dispatches the frame on type === "NOTIFY").
 // A change here silently breaks the shared frontend across every backend.
 func TestMsgNotifyWireString(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMsgNotifyWireString")()
 	if MsgNotify != "NOTIFY" {
 		t.Fatalf("MsgNotify = %q, want \"NOTIFY\" (the wire string web-core dispatches on)", MsgNotify)
 	}
@@ -37,6 +50,7 @@ func TestMsgNotifyWireString(t *testing.T) {
 // {"type":"NOTIFY","payload":{…}} envelope web-core parses, and parses back to the
 // same payload — the envelope's serialize/parse contract, discriminator included.
 func TestNotifyEnvelopeRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyEnvelopeRoundTrip")()
 	payload := notifyPayload{Kind: "file.write", Target: "ns/proj", Path: "a/b.md"}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -71,6 +85,7 @@ func TestNotifyEnvelopeRoundTrip(t *testing.T) {
 // deregisters, Remove of an absent client is a safe no-op. Len needs no live
 // connection, so bare Clients suffice here.
 func TestHubAddRemoveLen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHubAddRemoveLen")()
 	h := NewHub()
 	if h.Len() != 0 {
 		t.Fatalf("fresh hub Len = %d, want 0", h.Len())
@@ -169,6 +184,7 @@ func expectNoFrame(t *testing.T, conn *websocket.Conn, within time.Duration) {
 // leak GitCote's PR_STATE_CHANGED had before its CanRead retrofit — the promoted
 // default must not reproduce it.
 func TestHubBroadcastToAuthorizedScopesByCanRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHubBroadcastToAuthorizedScopesByCanRead")()
 	hub := NewHub()
 	srv := hubServer(t, hub)
 
@@ -194,6 +210,7 @@ func TestHubBroadcastToAuthorizedScopesByCanRead(t *testing.T) {
 // TestHubBroadcastReachesAll asserts the unscoped Broadcast delivers to every
 // connection regardless of scope — the exceptional global-frame path.
 func TestHubBroadcastReachesAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHubBroadcastReachesAll")()
 	hub := NewHub()
 	srv := hubServer(t, hub)
 

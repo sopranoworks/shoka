@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What does each mechanism actually buy? (2026-08-09)
 //
 // Every mechanism in the retrieval path was justified on ONE corpus. This measures them by
@@ -42,7 +56,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,8 +69,7 @@ type ablationArm struct {
 func ablationArms() map[string]ablationArm {
 	return map[string]ablationArm{
 		"baseline": {"baseline", func(c *libbench.Config) {
-			c.Rerank = false
-			c.RerankURL = ""
+			c.RerankURL = "" // no judge is the whole of "reranker off" now
 		}},
 		// The default names the ENDPOINT PATH, not the server root. The 2026-08-10 replay
 		// found the previous default ("http://localhost:11444") 404-ing on every call:
@@ -65,25 +78,24 @@ func ablationArms() map[string]ablationArm {
 		// cross-encoder's doing. The probe in the loop below is what makes that
 		// impossible to repeat.
 		"rerank": {"rerank", func(c *libbench.Config) {
-			c.Rerank = true
 			if c.RerankURL == "" {
-				c.RerankURL = "http://localhost:11444/v1/rerank"
+				c.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
+				c.RerankProvider = diagRerankProvider()
 			}
 		}},
 		"nonotfound": {"nonotfound", func(c *libbench.Config) {
-			c.Rerank = false
-			c.RerankURL = ""
+			c.RerankURL = ""     // no judge is the whole of "reranker off" now
 			c.NotFoundOff = true // §1.5: the search-exhaustion refusal, removed
 		}},
 		"novector": {"novector", func(c *libbench.Config) {
-			c.Rerank = false
-			c.RerankURL = ""
+			c.RerankURL = "" // no judge is the whole of "reranker off" now
 			c.Vector = false // no embeddings in the search path at all
 		}},
 	}
 }
 
 func TestAblationLive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAblationLive")()
 	list := os.Getenv("SHOKA_ABLATE")
 	if list == "" {
 		t.Skip("SHOKA_ABLATE unset — mechanism ablation, not part of the gate")
@@ -117,7 +129,7 @@ func TestAblationLive(t *testing.T) {
 	spec.Seed = seed
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "ablate")
+		diagKey(t)
 	}
 	// Shared across every arm: identical chunk text embeds once, and the arms after the
 	// first pay inference only.
@@ -125,9 +137,9 @@ func TestAblationLive(t *testing.T) {
 	outDir := ablStr("SHOKA_ABLATE_OUT", "")
 
 	for _, arm := range arms {
-		cfg := libbench.DefaultConfig
+		cfg := defaultBenchConfig(t)
 		cfg.Vector = true
-		cfg.EmbedModel = ablStr("SHOKA_ABLATE_EMBED", "nomic-embed-text")
+		cfg.EmbedModel = ablStr("SHOKA_ABLATE_EMBED", diagEmbed())
 		arm.mutate(&cfg)
 		cfg.Name = arm.name
 		// Every arm asks from the same canonical backend state. Without this, a
@@ -143,7 +155,7 @@ func TestAblationLive(t *testing.T) {
 		// what happened to every ablation before 2026-08-10.
 		if cfg.RerankURL != "" {
 			probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-			probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+			probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 				Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 			probeCancel()
 			require.NoError(t, perr, "arm %s: reranker at %s did not answer — nothing is substituted for it",
@@ -202,21 +214,14 @@ func TestAblationLive(t *testing.T) {
 				fmt.Sprintf("%s/%016x-%s.json", outDir, rep.Seed, arm.name), blob, 0o600))
 		}
 
-		// The measurement-side complement of the probe: the judge must have been
-		// CONSULTED, and never have degraded. In production a degrade costs one query
-		// its reranking and is rightly silent; in a measurement it silently swaps the
-		// arm for baseline, so here it is a failure.
-		calls, degraded := 0, 0
-		for _, row := range rep.Rows {
-			calls += row.RerankCalls
-			degraded += row.RerankDegraded
-		}
-		if cfg.RerankURL != "" {
-			require.Positive(t, calls, "arm %s: the reranker was never consulted", arm.name)
-			require.Zero(t, degraded,
-				"arm %s: %d of %d rerank attempts degraded — this arm did not measure the reranker",
-				arm.name, degraded, calls)
-		}
+		// The measurement-side complement of the probe used to be here: the judge must
+		// have been CONSULTED and never have degraded, read off the trace's per-row
+		// counters. Those counters were the LIBRARIAN's, and the librarian no longer
+		// reranks — the judge is a stage of the search derivation now
+		// (pkg/search.C.rerank) and what it did is in the door's log
+		// (search.RerankOutcome), not in a row. The probe above still proves the
+		// endpoint answers; what an arm cannot re-derive from a recording, it does not
+		// claim.
 
 		c := rep.Classify()
 		ac, at, dec, nf, exc := rep.Summary()

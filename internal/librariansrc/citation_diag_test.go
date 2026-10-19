@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Do the recorded fabrications still reach a caller? (2026-08-07)
 //
 // TestCitationLiveDiag asks a configurable question against a COPY of a corpus and prints
@@ -32,6 +46,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // requireBackend fails LOUDLY, naming what was configured, rather than skipping. A
@@ -60,6 +75,7 @@ func requireBackend(t *testing.T, baseURL, model string) {
 }
 
 func TestCitationLiveDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitationLiveDiag")()
 	if os.Getenv("SHOKA_CITEDIAG") == "" {
 		t.Skip("SHOKA_CITEDIAG unset — citation diagnostic, not part of the gate")
 	}
@@ -68,9 +84,9 @@ func TestCitationLiveDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "shoka")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "maintenance")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION",
 		"When the verbatim HTTP debug output is turned on, are secrets like tokens "+
 			"hidden before they are written to the log?")
@@ -81,7 +97,7 @@ func TestCitationLiveDiag(t *testing.T) {
 		}
 	}
 	requireBackend(t, baseURL, model)
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
 	defer cancel()
@@ -147,6 +163,7 @@ var quotedLiteral = regexp.MustCompile("(?s)```[a-zA-Z]*\\n(.*?)```|`([^`\\n]+)`
 //
 // Hermetic: it reads the corpus copy and nothing else, and needs no model.
 func TestLiteralCheckFalsePositiveDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiteralCheckFalsePositiveDiag")()
 	if os.Getenv("SHOKA_CITEDIAG") == "" {
 		t.Skip("SHOKA_CITEDIAG unset — measurement, not part of the gate")
 	}

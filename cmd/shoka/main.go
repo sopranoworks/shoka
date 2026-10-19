@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,7 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/drafts"
 	"github.com/sopranoworks/shoka/internal/httplog"
 	"github.com/sopranoworks/shoka/internal/identity"
-	"github.com/sopranoworks/shoka/internal/libstatus"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/internal/metrics"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/scopeclean"
@@ -42,7 +43,6 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authapi"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/mcpserve"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
@@ -149,7 +149,7 @@ func main() {
 	// profiling rates are enabled only when the flag is set, so production runs
 	// pay nothing. (Used by cmd/stress for the storage write-path investigation.)
 	if *profileAddr != "" {
-		startProfileServer(ctx, *profileAddr, logger)
+		startProfileServer(ctx, *profileAddr, logger, cfg.Server.ShutdownGrace.Std())
 	}
 
 	// In-process notification center: records recent storage activity for
@@ -196,6 +196,15 @@ func main() {
 	}
 	s.SetLogger(logger)
 	defer s.Close()
+
+	// The ranking's judge is installed by the librarian configuration's owner, below,
+	// along with everything else that configuration determines.
+	//
+	// It stood here — one call, at startup, with a `judge != nil` beside it reporting
+	// whether one was configured. Both were wrong for the same reason: this server
+	// reloads its librarian configuration without restarting, so a fact stated once at
+	// wiring time is a fact a reload can silently falsify, and an install that happens
+	// once at wiring time is an install a reload does not repeat. See internal/libconfig.
 
 	// Blocking startup gate (catalog directive §6): drain the WAL, then open or
 	// rebuild every project's catalog and compute its drift state. This MUST
@@ -248,14 +257,7 @@ func main() {
 	notifier := webhooks.New(toWebhookConfigs(cfg.Webhooks))
 	notifier.SetLogger(logger)
 	s.SetChangeHandler(func(ev storage.ChangeEvent) {
-		notifier.Emit(webhooks.Event{
-			Event:      ev.Event,
-			Namespace:  ev.Namespace,
-			Project:    ev.Project,
-			Path:       ev.Path,
-			CommitHash: ev.CommitHash,
-			Timestamp:  ev.Timestamp,
-		})
+		notifier.Emit(webhookEventFor(ev))
 	})
 
 	dm, err := drafts.NewManager(cfg.Storage.BaseDir)
@@ -273,25 +275,25 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to open librarian settings store: %v", err)
 	}
-	uim.SetUISettings(libSettings)
+	// The owner of the librarian's configuration and of everything derived from it: the
+	// chat loop's client and budget, the ranking judge, the classifier's embedder. It is
+	// built here because the persisted overrides are needed before any LLM wiring reads
+	// the config, and the chat loop is handed to it (Attach) once the MCP registration
+	// has built it.
+	// Three destinations and nothing else: WHICH librarian (attached below, once the MCP
+	// registration has built it), WHICH store, WHICH settings file. It used to be handed
+	// the three constructors as well, which meant building a client, an embedder and a
+	// judge still lived here and the owner called out to it.
+	libOwner := libconfig.New(*configPath, nil, s, libSettings, logger)
 
-	// Apply persisted overrides to the config before any LLM wiring.
-	if ps := libSettings.Get(); cfg.Librarian.IsConfigured() {
-		if ps.MaxSteps != nil {
-			cfg.Librarian.MaxSteps = *ps.MaxSteps
-		}
-		if ps.BaseURL != nil {
-			cfg.Librarian.BaseURL = *ps.BaseURL
-		}
+	// The web UI's saved values win over the file's. This is the ONE statement of that
+	// rule; it was written out three times, in three different words, in this function
+	// and in the two UI write paths.
+	if cfg.Librarian.IsConfigured() {
+		resolved := libOwner.Resolve(cfg)
+		cfg.Librarian.MaxSteps = resolved.MaxSteps
+		cfg.Librarian.BaseURL = resolved.BaseURL
 	}
-
-	// ask_the_librarian setup validation (B-73): a cached health checker shared by
-	// the startup check and the WebUI status (with manual refresh). When the LLM is
-	// configured, run ONE minimal health-check at startup — non-blocking (in a
-	// goroutine) so a slow/unreachable endpoint never delays serving — and log the
-	// outcome. The WebUI reads the cached snapshot; a refresh re-runs the check.
-	libHealth := libstatus.New(llmConfig(cfg))
-	uim.SetLibrarianStatus(libHealth)
 
 	// Migration (warn-then-require): a configured librarian block with NO explicit
 	// `librarian.enabled` still runs, but says so loudly. Presence-implies-enabled
@@ -308,30 +310,13 @@ func main() {
 	// is bound (the Web/MCP/metrics binds all happen further down). A declared
 	// capability that cannot be used aborts the start with a non-zero exit and a
 	// message naming the cause, rather than serving in a broken state.
-	if err := verifyDeclaredCapabilities(ctx, declaredProbes(cfg),
+	if err := verifyDeclaredCapabilities(ctx, declaredProbes(cfg, libOwner),
 		cfg.Librarian.StartupProbeTimeout.Std(), logger, sleepCtx); err != nil {
 		// stderr as well as the log: the operator watching a start must see this
 		// even when logs go to a file. Nothing has been bound at this point.
 		fmt.Fprintln(os.Stderr, "fatal:", err)
 		logger.Error("startup aborted: a declared capability is not usable", "error", err.Error())
 		os.Exit(1)
-	}
-
-	// Seed the status card from the startup check. For a DECLARED librarian the
-	// probe above already passed, so this records "ready" without a second call;
-	// for the inferred (migration) case it keeps today's non-blocking probe so a
-	// slow/unreachable endpoint never delays serving.
-	if cfg.Librarian.LibrarianDeclared() && cfg.Librarian.LibrarianActive() {
-		libHealth.Apply(llmConfig(cfg), llm.HealthResult{Kind: llm.HealthReady})
-	} else if cfg.Librarian.LibrarianInferred() {
-		go func() {
-			snap := libHealth.Refresh(ctx)
-			if snap.Kind == string(llm.HealthReady) {
-				logger.Info("librarian: ready", "provider", snap.Provider, "model", snap.Model)
-			} else {
-				logger.Warn("librarian: not ready", "kind", snap.Kind, "provider", snap.Provider, "model", snap.Model, "detail", snap.Detail)
-			}
-		}()
 	}
 
 	// E2E port reporting (nil in production): when SHOKA_E2E_PORTS_FILE is set, each
@@ -572,48 +557,40 @@ func main() {
 	if cfg.Metrics.Addr != "" {
 		// The subsystem-health adapter joins as a third extra (2026-07-30): it reads
 		// only cached status, so a scrape originates no backend call.
-		extras := []any{uim, newSubsystemHealthAdapter(cfg, libHealth, s)}
+		extras := []any{uim, newSubsystemHealthAdapter(libOwner)}
 		if oauthStore != nil {
 			extras = append(extras, oauthStore)
 		}
-		startMetricsServer(ctx, cfg.Metrics.Addr, s, logger, extras...)
+		startMetricsServer(ctx, cfg.Metrics.Addr, cfg.Server.ShutdownGrace.Std(), s, logger, extras...)
 	}
 
-	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libHealth))
+	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libOwner))
 
-	// Wire the librarian config-reload action (B-73 Option 2): a super-user Web-UI
-	// op re-reads the config FILE, connection-tests the new llm block, and on
-	// success swaps the live LLM client (a new model/provider) WITHOUT a restart.
-	// Persistence is the operator's edit to the authoritative YAML — Shoka never
-	// writes config. Only available when the librarian was registered at startup
-	// (the MCP tool cannot be added live). The closure lives here so internal/config
-	// never crosses into internal/ui; the manager only calls the callback.
+	// The chat loop, once the MCP registration has built it, goes to its owner — and
+	// then the whole configuration is installed, exactly once, through the one call that
+	// installs it. This nil check is about CONSTRUCTION (was a loop built at all), never
+	// about configuration: whether a librarian, a judge or a classifier is configured is
+	// the owner's answer, read from the configuration it holds.
 	if librarianInst != nil {
-		uim.SetLibrarianReloader(newLibrarianReloader(*configPath, librarianInst, libHealth, libSettings, reloadDeps{
-			loadConfig:         config.Load,
-			checkHealth:        llm.CheckHealth,
-			newClient:          llm.NewClient,
-			onClassifierReload: classifierReloadHook(s, logger, llm.NewEmbedder),
-		}))
+		libOwner.Attach(librarianInst)
 	}
+	libOwner.Apply(ctx, cfg)
 
-	if librarianInst != nil {
-		uim.SetMaxStepsGetSet(librarianInst)
-		uim.SetLibrarianBaseURLSetter(newLibrarianBaseURLSetter(
-			*configPath, librarianInst, libHealth, libSettings,
-			reloadDeps{
-				loadConfig:  config.Load,
-				checkHealth: llm.CheckHealth,
-				newClient:   llm.NewClient,
-			},
-		))
-	}
+	// What the startup probe already established about the backend goes to the owner,
+	// which is where "is it usable, and how do we know" is answered. For a DECLARED
+	// librarian the probe above passed, so nothing is asked twice; the legacy inferred
+	// case keeps its non-blocking probe.
+	libOwner.SeedStartupHealth(ctx, cfg)
 
-	// Classifier status for the Settings → Librarian UI. Sourced from the LIVE
-	// vector-index config in storage (not the startup cfg), so a "Reload from config
-	// file" that changes the classifier endpoint is reflected here — see
-	// classifierStatusProvider.
-	uim.SetClassifierStatus(classifierStatusProvider(s))
+	// The web UI's librarian surface: status, refresh, reload from the config file, the
+	// endpoint override and the step budget. ONE collaborator, wired UNCONDITIONALLY.
+	//
+	// It used to be four, inside `if librarianInst != nil` — so a server with the chat
+	// tool switched off could not reconfigure its ranking judge or its classifier from
+	// the UI at all, though those capabilities are independent of the chat tool
+	// everywhere else and all four combinations are documented as expressible. The
+	// reload's meaning with the chat tool off is the owner's to state, and it states it.
+	uim.SetLibrarian(libOwner)
 
 	// WebUI multi-user login (B-28 stage 1): a server-level user/session store
 	// (go-git-free bbolt sibling of oauth.db) backing the /auth/* login surface. It
@@ -713,7 +690,7 @@ func main() {
 		// Web already bound above (before the WebAuthn engine); serve on it. Its
 		// port was reported via portRep.onBound at bind time, so it is not
 		// re-reported here.
-		return serveListener(ctx, "Web", webLn, cfg.Server.HTTP.TLS, tracedWeb, logger)
+		return serveListener(ctx, "Web", webLn, cfg.Server.HTTP.TLS, tracedWeb, logger, cfg.Server.ShutdownGrace.Std())
 	})
 
 	// MCP transports (B-50 phase 2): open up to two MCP listeners over ONE shared
@@ -791,7 +768,7 @@ func main() {
 		plainHandler := tracedHandler(logger, "mcp-plain", dumpHTTP,
 			httplog.Middleware(logger)(plainAuth.Middleware(reqtrace.Route("mcp-dispatch", newMCPHandler()))))
 		g.Go(func() error {
-			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger, portRep.onBound)
+			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger, portRep.onBound, cfg.Server.ShutdownGrace.Std())
 		})
 	}
 
@@ -812,7 +789,7 @@ func main() {
 		oauthHandler := tracedHandler(logger, "mcp-oauth", dumpHTTP,
 			httplog.Middleware(logger)(oauth.ListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth, "mcp-dispatch")))
 		g.Go(func() error {
-			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger, portRep.onBound)
+			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger, portRep.onBound, cfg.Server.ShutdownGrace.Std())
 		})
 	}
 
@@ -894,15 +871,11 @@ func toWebhookConfigs(in []config.WebhookConfig) []webhooks.Config {
 
 // llmConfig maps the Shoka config's llm block to the pkg/librarian/llm seam
 // config (the API key is not carried — the SDK reads it from the environment).
-func llmConfig(cfg *config.Config) llm.LLMConfig {
-	return llm.LLMConfig{
-		Provider:    cfg.Librarian.Provider,
-		BaseURL:     cfg.Librarian.BaseURL,
-		Model:       cfg.Librarian.Model,
-		MaxSteps:    cfg.Librarian.MaxSteps,
-		Temperature: cfg.Librarian.Temperature,
-	}
-}
+// llmConfig stood here and is gone (2026-08-28). It was a fourth derivation of the
+// librarian's LLM configuration — the file's values, without the web UI's persisted
+// overrides folded in — read by the status card and by the startup capability probe. Both
+// ask internal/libconfig.Owner.Resolve now, which is the one statement of what a librarian
+// block means.
 
 // setupMCPServer builds the MCP server and returns it together with the
 // ask_the_librarian Librarian (nil when the LLM is not configured at startup).
@@ -1113,61 +1086,29 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	//   librarian off + classifier off → neither; hybrid degrades to exact
 	var lib *librarian.Librarian
 	if cfg.Librarian.LibrarianActive() {
-		llmClient, err := llm.NewClient(llmConfig(cfg))
-		if err != nil {
-			// Config was validated at load (known provider), so this should not
-			// happen; log and skip registration rather than crash serving.
-			logger.Error("ask_the_librarian: cannot build LLM client; tool not registered", "error", err)
-		} else {
-			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).
-				WithLogger(logger).
-				WithFingerprint(cfg.Librarian.ContextTokens, librarian.Fingerprint{
-					Provider: cfg.Librarian.Provider,
-					BaseURL:  cfg.Librarian.BaseURL,
-					Model:    cfg.Librarian.Model,
-				})
-			lib.SetRerank(cfg.Librarian.Rerank)
-			// Absent means absent: with no rerank_url configured this returns nil and
-			// the librarian is byte-for-byte the one that shipped before it existed.
-			lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(
-				cfg.Librarian.RerankURL, cfg.Librarian.RerankModel))
-			// Derive the real window once at startup. Until it completes the budget is
-			// this backend kind's floor, which is the safe direction: too small
-			// degrades an answer, too large overflows the window.
-			lib.DeriveWindow(ctx)
-			mcp.AddTool(mcpServer, &mcp.Tool{
-				Name:        "ask_the_librarian",
-				Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
-			}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib, callHealth)))
-		}
+		// CONSTRUCTED here, CONFIGURED by its owner — and construction is now all it
+		// is. The client, the step budget, the fingerprint, the context window and the
+		// window derivation were all applied here as well: a second place that
+		// installed part of what a librarian configuration determines, and one the
+		// UI's base-URL change never reached. Every one of them is
+		// internal/libconfig.Owner.Apply's, which the caller runs on the loop this
+		// returns, before any listener is bound.
+		//
+		// So nothing here builds an llm.Client. A provider this server cannot build a
+		// client for is rejected by config validation at load; if one ever reached
+		// here it would be reported by the owner, in the one place that reports what a
+		// configuration installed, rather than by a log line beside a tool that was
+		// then silently not registered.
+		lib = librarian.New(nil, 0).WithLogger(logger)
+		mcp.AddTool(mcpServer, &mcp.Tool{
+			Name:        "ask_the_librarian",
+			Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
+		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib, callHealth)))
 	}
 
-	if cfg.Librarian.Classifier.Enabled {
-		cc := cfg.Librarian.Classifier
-		provider := cc.ResolvedProvider(cfg.Librarian.Provider)
-		baseURL := cc.ResolvedBaseURL(cfg.Librarian.BaseURL)
-		vecEmbedder, vecErr := llm.NewEmbedder(llm.LLMConfig{
-			Provider: provider,
-			BaseURL:  baseURL,
-			Model:    cc.EmbeddingModel,
-		})
-		if vecErr != nil {
-			logger.Error("classifier: cannot build embedder", "error", vecErr)
-		} else {
-			s.SetVectorConfig(&storage.VectorIndexConfig{
-				Embedder:       vecEmbedder,
-				Model:          cc.EmbeddingModel,
-				Provider:       provider,
-				BaseURL:        baseURL,
-				MaxInputTokens: cc.MaxInputTokens,
-				MinSimilarity:  cc.MinSimilarity,
-				EndpointKind:   cc.EndpointKind,
-				ModelIdentity:  cc.ModelIdentity,
-			})
-			s.StartVectorWorker(ctx, 5*time.Minute)
-			logger.Info("classifier: vector index active", "provider", provider, "model", cc.EmbeddingModel)
-		}
-	}
+	// The classifier's embedder and vector index were installed here, and again in the
+	// reload hook, with the two blocks kept in step by hand. Both are
+	// internal/libconfig.Owner.Apply's now.
 
 	// Wire the reaper to the live session set and start it (drops subscriptions for
 	// disconnected sessions; the SDK exposes no tool-session close hook).
@@ -1329,7 +1270,7 @@ func isLoopbackHost(host string) bool {
 // localhost with a WARN) so profiling is never reachable off-box. Block and
 // mutex profiling are enabled here — and only here — so they cost nothing when
 // the --profile-addr flag is absent. The server shuts down when ctx is done.
-func startProfileServer(ctx context.Context, addr string, logger *slog.Logger) {
+func startProfileServer(ctx context.Context, addr string, logger *slog.Logger, grace time.Duration) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		logger.Error("invalid --profile-addr; pprof endpoint not started", "addr", addr, "error", err)
@@ -1352,13 +1293,12 @@ func startProfileServer(ctx context.Context, addr string, logger *slog.Logger) {
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 
 	srv := &http.Server{Addr: addr, Handler: mux}
+	unstarted := trackUnstarted(srv)
 	logger.Info("pprof profiling endpoint enabled", "addr", addr)
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		_ = stopGracefully(srv, unstarted, "pprof", grace, logger)
 	}()
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -1373,7 +1313,7 @@ func startProfileServer(ctx context.Context, addr string, logger *slog.Logger) {
 // metrics.addr config is non-empty. The server shuts down when ctx is done. The
 // variadic extras are optional bridge sources (e.g. the UI manager for the
 // notify-drop counter) passed through to metrics.Handler; a nil extra is safe.
-func startMetricsServer(ctx context.Context, addr string, src metrics.Source, logger *slog.Logger, extras ...any) {
+func startMetricsServer(ctx context.Context, addr string, grace time.Duration, src metrics.Source, logger *slog.Logger, extras ...any) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		logger.Error("invalid metrics.addr; metrics endpoint not started", "addr", addr, "error", err)
@@ -1388,19 +1328,104 @@ func startMetricsServer(ctx context.Context, addr string, src metrics.Source, lo
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics.Handler(src, extras...))
 	srv := &http.Server{Addr: addr, Handler: mux}
+	unstarted := trackUnstarted(srv)
 	logger.Info("metrics endpoint enabled", "addr", addr)
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		_ = stopGracefully(srv, unstarted, "metrics", grace, logger)
 	}()
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("metrics server error", "error", err)
 		}
 	}()
+}
+
+// unstartedConns tracks the connections a server has ACCEPTED but which have not begun a
+// request, so that a shutdown can close them itself instead of waiting on them.
+//
+// WHY IT HAS TO. net/http will not close such a connection for five seconds.
+// Server.Shutdown polls closeIdleConns, which treats a connection in StateNew as idle only
+// once it is more than five seconds old (net/http/server.go, "Issue 22682"). Until then a
+// socket that was accepted and has sent no byte keeps the whole server non-quiescent.
+//
+// MEASURED, 2026-09-11, and this is why the type exists. Every live MCP test that paid a
+// five-second shutdown was blocked by exactly one such connection: six of six failing
+// shutdowns in a reproduction run, each stuck on a single conn in state `new` whose last
+// request was the empty string, closed at age 5.007s. Its origin was named from the client
+// side — Go's own http.Transport had dialed it speculatively for a request that a freed
+// connection served first, so it entered the client's idle pool having written nothing.
+// Nothing is wrong with that client; every keep-alive client does it. The server must not
+// spend its shutdown budget on it.
+type unstartedConns struct {
+	mu sync.Mutex
+	m  map[net.Conn]struct{}
+}
+
+// trackUnstarted installs the ConnState hook. It must be called before the server serves.
+func trackUnstarted(srv *http.Server) *unstartedConns {
+	u := &unstartedConns{m: make(map[net.Conn]struct{})}
+	srv.ConnState = func(c net.Conn, st http.ConnState) {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if st == http.StateNew {
+			u.m[c] = struct{}{}
+			return
+		}
+		delete(u.m, c)
+	}
+	return u
+}
+
+// closeAll closes every connection that has not begun a request and returns how many.
+//
+// A connection with no request on it has no request to preserve, so closing it is exactly
+// the policy Shutdown already applies to an idle one. The race with a request arriving in
+// the same instant is the ordinary shutdown race: net/http closes idle connections out from
+// under a request the client is about to send too, and http.Transport retries an idempotent
+// request on a connection that closed before it was written.
+func (u *unstartedConns) closeAll() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	n := len(u.m)
+	for c := range u.m {
+		_ = c.Close()
+	}
+	clear(u.m)
+	return n
+}
+
+// stopGracefully is what every Shoka HTTP listener does when the stop signal arrives:
+// close the connections that never spoke, give the requests that ARE running the grace,
+// and end whatever is still running when it expires.
+//
+// CONFIGURED. The grace is `server.shutdown_grace`, whose default is derived where the
+// constant lives (internal/config's defaultShutdownGrace: four times the slowest request
+// ever measured against a live Shoka server, rounded up to the next whole second). Every
+// listener in this binary — Web, both MCP transports, pprof and metrics — takes it from
+// that one key, so there is no second number to keep in step. The two seconds the pprof and
+// metrics servers used to spend here were a third and fourth figure with no argument at
+// all, and a debug listener is not a different promise from a serving one.
+func stopGracefully(srv *http.Server, unstarted *unstartedConns, name string, grace time.Duration, logger *slog.Logger) error {
+	closed := unstarted.closeAll()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	err := srv.Shutdown(shutdownCtx)
+	if err != nil {
+		// The grace is spent and something is STILL running. End it deliberately rather
+		// than leaving it to the process exit: Shutdown having returned, the only thing
+		// left holding a connection is a handler that is still writing — a streaming
+		// response. The SDK offers no exported way to end an MCP session from outside
+		// (mcp.StreamableHTTPHandler.closeAll is unexported), so the HTTP layer is where a
+		// stream gets closed, and it gets closed here.
+		logger.Warn("shutdown grace expired; closing what is left",
+			"name", name, "grace", grace, "error", err)
+		_ = srv.Close()
+	}
+	logger.Info("server stopped", "name", name,
+		"unstarted_connections_closed", closed, "graceful", err == nil)
+	return err
 }
 
 // tracedHandler applies the outermost reqtrace layer (B-53) to a listener's
@@ -1437,8 +1462,9 @@ func bindListener(name, listen string, onBound func(name string, addr net.Addr))
 // serveListener serves handler on an already-bound listener until ctx is
 // cancelled (graceful shutdown) or Serve returns a non-close error. Behaviour is
 // identical to the pre-split runServer's serve half.
-func serveListener(ctx context.Context, name string, ln net.Listener, tls config.TLSConfig, handler http.Handler, logger *slog.Logger) error {
+func serveListener(ctx context.Context, name string, ln net.Listener, tls config.TLSConfig, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
 	srv := &http.Server{Handler: handler}
+	unstarted := trackUnstarted(srv)
 
 	errChan := make(chan error, 1)
 	go func() {
@@ -1458,9 +1484,7 @@ func serveListener(ctx context.Context, name string, ln net.Listener, tls config
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down server", "name", name)
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		return stopGracefully(srv, unstarted, name, grace, logger)
 	case err := <-errChan:
 		return err
 	}
@@ -1470,10 +1494,15 @@ func serveListener(ctx context.Context, name string, ln net.Listener, tls config
 // not need their bound port before construction of other components (the MCP
 // transports). The Web listener instead binds early via bindListener and serves
 // via serveListener, so its bound origin can feed the WebAuthn config.
-func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr)) error {
+func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr), grace time.Duration) error {
 	ln, err := bindListener(name, settings.Listen, onBound)
 	if err != nil {
 		return err
 	}
-	return serveListener(ctx, name, ln, settings.TLS, handler, logger)
+	return serveListener(ctx, name, ln, settings.TLS, handler, logger, grace)
 }
+
+// maxStepsOwner stood here and is gone (2026-08-28). It adapted the owner to a web-UI
+// interface that asked for a getter and a void setter, so the manager overlaid the number
+// onto a snapshot it had read from a different collaborator. The owner answers the whole
+// card now, and internal/ui asks one thing.

@@ -22,6 +22,7 @@ package archlint
 // until someone next ran GOWORK=off or attempted the extraction.
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -112,6 +113,7 @@ func scanRootModuleImports(t *testing.T, walkRoot, modRoot string) (violations [
 // gate — before it can fail the far less obvious way, which is `go build` inside
 // pkg/ with GOWORK=off, or a consumer's `go mod tidy`.
 func TestPkgModuleImportsNothingFromRootModule(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPkgModuleImportsNothingFromRootModule")()
 	root := moduleRoot(t)
 	pkgDir := filepath.Join(root, "pkg")
 	violations, scanned := scanRootModuleImports(t, pkgDir, root)
@@ -144,6 +146,7 @@ func TestPkgModuleImportsNothingFromRootModule(t *testing.T) {
 // beside it. A green Anchor-4 rule would be meaningless if the detector could not
 // tell the two apart.
 func TestPkgBoundaryScannerDetectsViolation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPkgBoundaryScannerDetectsViolation")()
 	root := moduleRoot(t)
 	fixture := filepath.Join(root, "internal", "archlint", "testdata", "badpkgimport")
 	violations, scanned := scanRootModuleImports(t, fixture, root)
@@ -165,6 +168,7 @@ func TestPkgBoundaryScannerDetectsViolation(t *testing.T) {
 // under it (a hypothetical sibling module "…/pkgtools"), which must be treated as a
 // root-module path, not waved through.
 func TestCrossesModuleBoundaryClassification(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossesModuleBoundaryClassification")()
 	cases := map[string]bool{
 		"github.com/sopranoworks/shoka/pkg/auth":         false,
 		"github.com/sopranoworks/shoka/pkg":              false,

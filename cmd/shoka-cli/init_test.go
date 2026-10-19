@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/clientconfig"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // initTestEnv isolates the config dir, the cache dir, and the working dir so init's
@@ -42,6 +43,7 @@ func initTestEnv(t *testing.T) (work, tokenFile, repo string) {
 // TestInitRunsAllPhasesInOrder: a fresh init configures the connection, installs the
 // wired skill pair, and writes the workspace assignment.
 func TestInitRunsAllPhasesInOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInitRunsAllPhasesInOrder")()
 	work, tokenFile, repo := initTestEnv(t)
 
 	err := cmdInit([]string{
@@ -80,6 +82,7 @@ func TestInitRunsAllPhasesInOrder(t *testing.T) {
 // the assignment already established skips both phases — crucially without a token
 // file, proving the config phase does NOT block on stdin when already configured.
 func TestInitIdempotentReRun(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInitIdempotentReRun")()
 	work, tokenFile, repo := initTestEnv(t)
 
 	base := []string{
@@ -107,6 +110,7 @@ func TestInitIdempotentReRun(t *testing.T) {
 // TestInitReconfigureForcesWorkspace: --reconfigure overwrites the established
 // assignment (and re-auths, so a token file is supplied).
 func TestInitReconfigureForcesWorkspace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInitReconfigureForcesWorkspace")()
 	work, tokenFile, repo := initTestEnv(t)
 
 	base := []string{
@@ -136,6 +140,7 @@ func TestInitReconfigureForcesWorkspace(t *testing.T) {
 // TestInitSkipFlags: --no-setup-config and --no-install-skill skip those phases;
 // only the workspace assignment is written.
 func TestInitSkipFlags(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInitSkipFlags")()
 	work, _, _ := initTestEnv(t)
 
 	if err := cmdInit([]string{

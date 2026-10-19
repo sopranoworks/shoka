@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,7 @@ func docHandler(t *testing.T, doc ClientMetadata) http.Handler {
 }
 
 func TestVerify_RejectsNonHTTPS(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_RejectsNonHTTPS")()
 	v := NewVerifier([]string{"trusted.example"})
 	if _, err := v.Verify(context.Background(), "http://trusted.example/meta"); err != ErrClientIDNotHTTPS {
 		t.Fatalf("want ErrClientIDNotHTTPS, got %v", err)
@@ -38,6 +40,7 @@ func TestVerify_RejectsNonHTTPS(t *testing.T) {
 }
 
 func TestVerify_RejectsUntrustedDomain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_RejectsUntrustedDomain")()
 	v := NewVerifier([]string{"trusted.example"})
 	if _, err := v.Verify(context.Background(), "https://evil.example/meta"); err != ErrUntrustedDomain {
 		t.Fatalf("want ErrUntrustedDomain, got %v", err)
@@ -45,6 +48,7 @@ func TestVerify_RejectsUntrustedDomain(t *testing.T) {
 }
 
 func TestVerify_EmptyAllowlistDeniesAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_EmptyAllowlistDeniesAll")()
 	v := NewVerifier(nil)
 	if _, err := v.Verify(context.Background(), "https://anything.example/meta"); err != ErrUntrustedDomain {
 		t.Fatalf("default-deny: want ErrUntrustedDomain, got %v", err)
@@ -52,6 +56,7 @@ func TestVerify_EmptyAllowlistDeniesAll(t *testing.T) {
 }
 
 func TestVerify_HappyPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_HappyPath")()
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(nil)
 	defer srv.Close()
@@ -75,6 +80,7 @@ func TestVerify_HappyPath(t *testing.T) {
 }
 
 func TestVerify_ClientIDMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_ClientIDMismatch")()
 	srv := httptest.NewTLSServer(nil)
 	defer srv.Close()
 	clientID := srv.URL + "/client-meta"
@@ -90,6 +96,7 @@ func TestVerify_ClientIDMismatch(t *testing.T) {
 }
 
 func TestVerify_NoRedirectURIs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_NoRedirectURIs")()
 	srv := httptest.NewTLSServer(nil)
 	defer srv.Close()
 	clientID := srv.URL + "/client-meta"
@@ -102,6 +109,7 @@ func TestVerify_NoRedirectURIs(t *testing.T) {
 }
 
 func TestVerify_RejectsRedirect(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_RejectsRedirect")()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://elsewhere.example/", http.StatusFound)
 	}))
@@ -115,6 +123,7 @@ func TestVerify_RejectsRedirect(t *testing.T) {
 }
 
 func TestVerify_TooLarge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_TooLarge")()
 	big := strings.Repeat("x", (64<<10)+1024)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -133,6 +142,7 @@ func TestVerify_TooLarge(t *testing.T) {
 // the in-process server) is still blocked — the IP guard fires independent of the
 // domain allowlist.
 func TestVerify_SSRFBlocksLoopback(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerify_SSRFBlocksLoopback")()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -148,6 +158,7 @@ func TestVerify_SSRFBlocksLoopback(t *testing.T) {
 }
 
 func TestBlockedIP_Table(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlockedIP_Table")()
 	cases := []struct {
 		ip      string
 		blocked bool
@@ -174,6 +185,7 @@ func TestBlockedIP_Table(t *testing.T) {
 }
 
 func TestRedirectURIAllowed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedirectURIAllowed")()
 	cases := []struct {
 		name       string
 		presented  string
@@ -202,6 +214,7 @@ func TestRedirectURIAllowed(t *testing.T) {
 // same exact-or-subdomain semantics. RED-shape: a deny-all source (e.g. the seed was skipped)
 // trusts nothing — the regression the seed prevents.
 func TestDomainTrusted_DynamicSource(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDomainTrusted_DynamicSource")()
 	v := NewVerifier([]string{"static.example"})
 	if !v.DomainTrusted("static.example") {
 		t.Fatal("static list must trust static.example before a source is set")

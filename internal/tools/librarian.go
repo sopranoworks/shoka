@@ -12,22 +12,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/utils"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
-
-// classifierEmbedAdapter adapts librarian.Classifier to librariansrc.ChunkEmbedder.
-type classifierEmbedAdapter struct {
-	c librarian.Classifier
-}
-
-func (a classifierEmbedAdapter) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	vec, err := a.c.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return vec.Values, nil
-}
-
-var _ librariansrc.ChunkEmbedder = classifierEmbedAdapter{}
 
 // librarianIgnore is the visible-surface ignore set the librarian is given for a
 // Shoka project, on top of the guard's always-on ".git/". It hides Shoka's own
@@ -40,19 +26,31 @@ type AskTheLibrarianInput struct {
 	ProjectName string `json:"project_name" jsonschema:"required, the name of the project to consult"`
 	Question    string `json:"question" jsonschema:"required, the natural-language question to answer from the project's documents"`
 	ScopeHint   string `json:"scope_hint,omitempty" jsonschema:"optional, a sub-path or topic to focus the search on"`
+	// Band is the caller's choice of how wide the librarian gathers before its judge
+	// orders and its model reads — see the clause named below, and
+	// storage.SearchFilesForAnswer for why this tool is the one that carries it.
+	Band string `json:"band,omitempty" jsonschema:"optional, one of 'strong', 'normal' (default) or 'loose': how far from the question a document may sit and still be gathered for the answer. 'strong' narrows the material the librarian reads; 'loose' lets it consider every document the index holds, bounded by the ranking's own seats; anything else is an error"`
 }
 
-type AskTheLibrarianSource struct {
-	Path    string `json:"path"`
-	Snippet string `json:"snippet,omitempty"`
-}
+// AskTheLibrarianSource is one document the librarian read into this answer.
+//
+// It is an ALIAS for librarian.Document, and the alias is the point — the same one
+// storage.SearchMatch makes on the row side. This layer used to declare its own struct and
+// fill it field by field from the librarian's call trace, which is a second derivation of
+// where an answer came from and a second thing to drift; there is one object now and it is
+// passed. An alias is the same type, not a conversion, so the compiler stops a divergence
+// rather than a test catching one. The wire shape is unchanged (2026-08-26).
+type AskTheLibrarianSource = librarian.Document
 
 // AskTheLibrarianCitation is one path the answer text cites, plus what checking it
 // against the project established. See AskTheLibrarianOutput.Citations.
-type AskTheLibrarianCitation struct {
-	Path   string `json:"path"`
-	Status string `json:"status"` // admitted | present_not_read | absent
-}
+//
+// An ALIAS for librarian.Citation, for the same reason and on the same terms: the verdict
+// is reached where the corpus and the transcript are, and this layer carries it rather than
+// re-typing it. `status` is one of admitted | present_not_read | absent | ambiguous; the
+// alias is also why the `fabricated` field added on 2026-08-26 reached this surface without
+// anything here being edited to carry it.
+type AskTheLibrarianCitation = librarian.Citation
 
 // kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
 // backend-health classification: the backend answered, but with nothing usable.
@@ -65,9 +63,11 @@ type AskTheLibrarianOutput struct {
 	// calling agent's context is not filled (B-73).
 	Answer string `json:"answer"`
 
-	// Sources are the documents the librarian ACTUALLY READ, taken from its call
-	// trace. Every entry is true by construction — the loop opened the file — so this
-	// list never needs checking and never carries an unverified path.
+	// Sources are the documents the librarian ACTUALLY READ, as the librarian's own
+	// provenance object recorded them while it served them. Every entry is true by
+	// construction — the loop opened the file — so this list never needs checking and
+	// never carries an unverified path. Distinct: a document read twice is one source,
+	// which is the object's rule and no longer this layer's opinion.
 	Sources []AskTheLibrarianSource `json:"sources,omitempty"`
 
 	// Citations are the paths written into the ANSWER TEXT, each with the result of
@@ -79,7 +79,23 @@ type AskTheLibrarianOutput struct {
 	// Status is one of:
 	//   admitted         — the document was read into this answer's transcript
 	//   present_not_read — the document is in the project, but was not read here
-	//   absent           — no such document in the project; the answer text marks it
+	//   absent           — no such document in the project
+	//   ambiguous        — the name stands at no path, and several documents of the
+	//                      project end with it (Candidates lists them; the ones the
+	//                      run read, when it read more than one)
+	//   unresolved       — the name stands at no path and the corpus could
+	//                      not answer in full which documents it identifies, so the
+	//                      name is not judged
+	//
+	// A name that stands at no path and ends exactly one document of the project is
+	// that document: Path is its path, Cited is what the answer wrote, and Status is
+	// admitted if the run read it and present_not_read if not.
+	//
+	// Fabricated is the narrower fact and the one to branch on: the answer OFFERED
+	// this path as a source in its own voice and the project holds no such document.
+	// Only a fabricated path is marked in the answer text. An `absent` path that is
+	// not fabricated is a name the answer carried out of a document it read and
+	// quoted — ordinary, and not a claim the answer made (2026-08-26).
 	//
 	// Empty when the answer cites nothing, or when nothing was read and so the corpus
 	// has taught no extension to recognise a citation by. Empty therefore means "no
@@ -96,7 +112,13 @@ type AskTheLibrarianOutput struct {
 	// this field because the field's purpose is to let an agent branch, and this is
 	// a distinct branch — but it must never be fed to the health card, since the
 	// backend is healthy in that case.
-	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured|empty_answer
+	//
+	// One value IS from the taxonomy and is still not a verdict about the backend:
+	// "cancelled" (2026-08-21), for a call whose own CALLER gave up. It is
+	// non-retryable — the caller that stopped is the one being advised — and it is
+	// withheld from the health card by the same rule, for the same reason. See
+	// pkg/librarian/llm/health.go (`HealthCancelled`).
+	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured|cancelled|empty_answer
 	Detail    string `json:"detail,omitempty"`    // short, secret-free explanation (never the API key)
 	Retryable bool   `json:"retryable,omitempty"` // true only for a transient (unreachable) failure
 
@@ -113,6 +135,29 @@ type AskTheLibrarianOutput struct {
 	// It is a separate field rather than something to infer from the answer text so
 	// an agent can branch without parsing prose.
 	SearchedAndNotFound bool `json:"searched_and_not_found,omitempty"`
+
+	// Unindexed is how many of the project's documents the SEMANTIC INDEX did not hold
+	// when this answer was synthesised — the corpus behind the answer was short by this
+	// many, as of the index build that last finished. It is the same fact `search_files`
+	// reports (docs/contracts/mcp-v1.md, clause-search-unindexed), carried the last
+	// boundary out: through the adapter, the loop and librarian.Trace.Unindexed.
+	//
+	// **A reader of this tool is owed it more than a reader of `search_files` is, and
+	// that is the argument for the field.** The whole point of this tool is that the
+	// corpus never comes back — the internal model reads it and only prose returns — so
+	// a caller cannot notice a missing document the way a caller looking at rows can.
+	// The absence is invisible to them by design, and nothing but this could tell them.
+	//
+	// It is a STRUCTURED field and not a sentence appended to the answer, for the reason
+	// SearchedAndNotFound is one: an agent branches on it without parsing prose. And
+	// there is a second reason here — Answer is the model's own text, and Shoka adding a
+	// sentence to it would make this server a co-author of an answer it did not write,
+	// under every consumer that reads, grades or cites that text.
+	//
+	// Omitted when zero, and zero says NOTHING: the index holds every document, or no
+	// sweep pass has concluded, or the deployment has no semantic half at all. A caller
+	// reading it absent is not being told the index is whole.
+	Unindexed int `json:"unindexed,omitempty"`
 }
 
 // CallHealthReporter receives the classification of a REAL call's outcome so the
@@ -128,6 +173,11 @@ type CallHealthReporter interface {
 // unreachable backend is transient; a wrong model, a bad key or a malformed
 // request will fail identically on every retry, so those are reported as
 // non-retryable and the agent should fall back or abort instead of spinning.
+//
+// A cancellation is not retryable, and that is a statement about WHO is being
+// advised rather than about whether the work could succeed: the caller chose to
+// stop, and telling it to try again answers a question it did not ask, on evidence
+// nothing gathered.
 func retryableKind(k llm.HealthKind) bool { return k == llm.HealthUnreachable }
 
 // AskTheLibrarianHandler answers a natural-language question over a Shoka project
@@ -151,7 +201,12 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 		// compatibility; the structured fields let an agent decide what to do.
 		backendErrResult := func(err error) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 			res := llm.ClassifyError(err)
-			if health != nil {
+			// A result that is not a verdict about the backend never reaches the health
+			// card. The one such result is a caller's own cancellation: the party that
+			// stopped is this call's caller, and nothing was learned about the endpoint,
+			// so recording it would mark a backend unwell on no evidence. See
+			// pkg/librarian/llm/health.go (`HealthCancelled`, `IsBackendVerdict`).
+			if health != nil && res.IsBackendVerdict() {
 				health.ReportCallHealth(res)
 			}
 			// A runtime backend failure was previously logged NOWHERE — only the
@@ -187,18 +242,26 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			return errResult(fmt.Sprintf("invalid project: %v", err))
 		}
 
+		// The band, read before anything is asked of the corpus: a value that is none of
+		// the three is a malformed request and is refused HERE, at the door, rather than
+		// deep in a search whose error would reach the caller dressed as a librarian
+		// failure. Empty is BandNormal, which is what a request that names no band gets
+		// (docs/contracts/mcp-v1.md#clause-ask-band).
+		band, err := search.ParseBand(input.Band)
+		if err != nil {
+			return errResult(fmt.Sprintf("invalid band: %v", err))
+		}
+
 		question := input.Question
 		if h := strings.TrimSpace(input.ScopeHint); h != "" {
 			question = fmt.Sprintf("Focus on: %s\n\n%s", h, question)
 		}
 
 		corpus := librariansrc.NewCorpus(s, input.Namespace, input.ProjectName).
-			WithLogger(s.Logger())
+			WithLogger(s.Logger()).
+			WithBand(band)
 		if s.VectorConfigured() {
 			corpus.WithVectorSearch(s)
-		}
-		if cl := lib.Classifier(); cl != nil {
-			corpus.WithChunkFilter(classifierEmbedAdapter{cl}, question)
 		}
 		res, err := lib.Ask(ctx, librarian.Request{
 			Question:       question,
@@ -206,31 +269,17 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			IgnorePatterns: librarianIgnore,
 			Corpus:         corpus,
 		})
-		// Surface the files the librarian actually read as sources (read-only trace).
-		// Built before the error branches because an empty synthesis still has them:
-		// retrieval succeeded and only the answer is missing, so the caller is told
-		// what WAS read rather than being handed a bare failure.
-		sourcesOf := func(res librarian.Result) []AskTheLibrarianSource {
-			var sources []AskTheLibrarianSource
-			seen := map[string]bool{}
-			for _, c := range res.Calls {
-				if c.Tool == "read" && !c.Refused && c.Path != "" && !seen[c.Path] {
-					seen[c.Path] = true
-					sources = append(sources, AskTheLibrarianSource{Path: c.Path})
-				}
-			}
-			return sources
-		}
-		// The citation verdicts travel verbatim from the librarian, which is the only
-		// layer that knows what was admitted and can ask the corpus. Nothing is
-		// re-derived here — a second derivation is a second thing to drift.
-		citationsOf := func(res librarian.Result) []AskTheLibrarianCitation {
-			var out []AskTheLibrarianCitation
-			for _, c := range res.Citations {
-				out = append(out, AskTheLibrarianCitation{Path: c.Path, Status: string(c.Status)})
-			}
-			return out
-		}
+		// The files the librarian actually read are the provenance object's, and this
+		// layer READS it (2026-08-26). It used to walk Result.Calls and build its own
+		// list — one of four places that did, and the four disagreed about whether a
+		// document read twice is one source or two. The object answers that once, where
+		// the serving happens, and it is still available on an empty synthesis for the
+		// reason this list was always built early: retrieval succeeded and only the
+		// answer is missing, so the caller is told what WAS read rather than handed a
+		// bare failure.
+		//
+		// The citation verdicts travel verbatim for the same reason: the librarian is
+		// the only layer that knows what was admitted and can ask the corpus.
 
 		// An empty synthesis is NOT a backend failure: the backend answered, it just
 		// answered with nothing. Classifying it through llm.ClassifyError would
@@ -247,7 +296,7 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 					"budget_exhausted", res.Trace.BudgetExhausted,
 					"forced_final", res.Trace.ForcedFinal,
 					"max_context_chars", res.Trace.MaxContextChars,
-					"sources", len(sourcesOf(res)))
+					"sources", len(res.Provenance.Documents()))
 			}
 			return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: "librarian failed: empty_answer: " +
@@ -255,7 +304,7 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 						"or fewer documents"}},
 					IsError: true,
 				}, AskTheLibrarianOutput{
-					Sources:   sourcesOf(res),
+					Sources:   res.Provenance.Documents(),
 					Kind:      kindEmptyAnswer,
 					Detail:    "the corpus was read but the model returned no answer",
 					Retryable: true,
@@ -277,14 +326,20 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 					"namespace", input.Namespace, "project", input.ProjectName,
 					"steps", res.Trace.Steps,
 					"tool_calls", len(res.Calls),
-					"sources", len(sourcesOf(res)))
+					// What the searching ran over. This is not weakened by a short index
+					// — it says retrieval returned nothing to answer from, which is a
+					// fact about what came back — but an operator reading "did not find"
+					// over a short project wants to know it was short.
+					"unindexed", res.Trace.Unindexed,
+					"sources", len(res.Provenance.Documents()))
 			}
 		}
 		return nil, AskTheLibrarianOutput{
 			Answer:              res.Answer,
-			Sources:             sourcesOf(res),
-			Citations:           citationsOf(res),
+			Sources:             res.Provenance.Documents(),
+			Citations:           res.Citations,
 			SearchedAndNotFound: res.Trace.SearchExhausted,
+			Unindexed:           res.Trace.Unindexed,
 		}, nil
 	}
 }

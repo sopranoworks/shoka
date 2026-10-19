@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"log/slog"
 	"net/http"
@@ -37,6 +38,7 @@ func messageFrame(t *testing.T, id int, body string) []byte {
 }
 
 func TestRespRecorder_ForwardsBytesUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_ForwardsBytesUnchanged")()
 	under := httptest.NewRecorder()
 	w := newTestRecorder(under, io.Discard, "text/event-stream")
 	frame := []byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n")
@@ -53,6 +55,7 @@ func TestRespRecorder_ForwardsBytesUnchanged(t *testing.T) {
 }
 
 func TestRespRecorder_EventStreamMessageRedacted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_EventStreamMessageRedacted")()
 	const body = "SECRET-BODY-on-the-wire-987"
 	frame := messageFrame(t, 4, body)
 
@@ -78,6 +81,7 @@ func TestRespRecorder_EventStreamMessageRedacted(t *testing.T) {
 // The SDK answers a POST with application/json when JSONResponse mode is on; the
 // recorder buffers the body and logs it from finish().
 func TestRespRecorder_JSONResponseRedacted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_JSONResponseRedacted")()
 	const body = "SECRET-JSON-BODY-555"
 	mirror, _ := json.Marshal(map[string]any{"content": body, "version": "vh2"})
 	resp, _ := json.Marshal(map[string]any{
@@ -109,6 +113,7 @@ func TestRespRecorder_JSONResponseRedacted(t *testing.T) {
 }
 
 func TestRespRecorder_MultipleFramesInOneWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_MultipleFramesInOneWrite")()
 	var sink bytes.Buffer
 	w := newTestRecorder(httptest.NewRecorder(), &sink, "text/event-stream")
 	w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n"))
@@ -119,6 +124,7 @@ func TestRespRecorder_MultipleFramesInOneWrite(t *testing.T) {
 }
 
 func TestRespRecorder_FrameSplitAcrossWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_FrameSplitAcrossWrites")()
 	var sink bytes.Buffer
 	w := newTestRecorder(httptest.NewRecorder(), &sink, "text/event-stream")
 	w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"resu"))
@@ -132,6 +138,7 @@ func TestRespRecorder_FrameSplitAcrossWrites(t *testing.T) {
 }
 
 func TestRespRecorder_PreservesFlusherViaResponseController(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_PreservesFlusherViaResponseController")()
 	under := httptest.NewRecorder()
 	w := newTestRecorder(under, io.Discard, "text/event-stream")
 	if err := http.NewResponseController(w).Flush(); err != nil {
@@ -142,6 +149,7 @@ func TestRespRecorder_PreservesFlusherViaResponseController(t *testing.T) {
 // A server->client notification frame (no result/error) is not a response; its
 // payload must never be logged raw, only its event name and size.
 func TestRespRecorder_NonResponseFrameNotLeaked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_NonResponseFrameNotLeaked")()
 	var sink bytes.Buffer
 	under := httptest.NewRecorder()
 	w := newTestRecorder(under, &sink, "text/event-stream")
@@ -160,6 +168,7 @@ func TestRespRecorder_NonResponseFrameNotLeaked(t *testing.T) {
 }
 
 func TestParseSSEFrame(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseSSEFrame")()
 	ev, data := parseSSEFrame([]byte("event: message\nid: 1_2\ndata: {\"a\":1}"))
 	if ev != "message" || data != `{"a":1}` {
 		t.Errorf("got (%q,%q)", ev, data)

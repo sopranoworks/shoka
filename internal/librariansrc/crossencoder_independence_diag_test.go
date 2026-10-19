@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does this cross-encoder score a pair independently of the batch? (2026-08-08)
 //
 // A cross-encoder is a fixed function of one (query, passage) pair: the batch dimension
@@ -40,9 +54,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // ceIndepReply is the /v1/rerank response shape, kept minimal on purpose: the probe reads
@@ -98,6 +111,7 @@ func ceIndepPost(ctx context.Context, url, model, query string, docs []string, t
 }
 
 func TestCrossEncoderIndependence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoderIndependence")()
 	if os.Getenv("SHOKA_CEINDEP") == "" {
 		t.Skip("SHOKA_CEINDEP unset — endpoint probe, not part of the gate")
 	}
@@ -212,12 +226,13 @@ func TestCrossEncoderIndependence(t *testing.T) {
 //
 // INERT unless SHOKA_CEINDEP is set; same environment as the probe.
 func TestCrossEncoderClientPositionIndependence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoderClientPositionIndependence")()
 	if os.Getenv("SHOKA_CEINDEP") == "" {
 		t.Skip("SHOKA_CEINDEP unset — endpoint probe, not part of the gate")
 	}
 	url := os.Getenv("SHOKA_CEINDEP_URL")
 	require.NotEmpty(t, url, "SHOKA_CEINDEP_URL must address the cross-encoder")
-	ce := librarian.NewHTTPCrossEncoder(url, os.Getenv("SHOKA_CEINDEP_MODEL"))
+	ce := crossEncoderService(t, url, os.Getenv("SHOKA_CEINDEP_MODEL"))
 	require.NotNil(t, ce)
 	question := slotEnv("SHOKA_CEINDEP_QUESTION",
 		"Is the Handler agent selectable per Order, or is it a single fixed configuration?")

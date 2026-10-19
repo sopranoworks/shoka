@@ -1,12 +1,14 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 )
 
 // Part A (2026-06-18 origin marker): a deleted-log created by a real op:"delete" carries the
 // origin marker, and the marker is RETAINED across a revive that empties the deleted set.
 func TestDeletedLog_OriginMarker_SetOnDeleteRetainedOnRevive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLog_OriginMarker_SetOnDeleteRetainedOnRevive")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "p"); err != nil {
 		t.Fatal(err)

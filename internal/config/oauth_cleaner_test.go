@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -12,6 +13,7 @@ import (
 // TTL defaults are finite & GitHub-informed with a no-indefinite floor.
 
 func TestOAuthCleanerConfig_Defaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthCleanerConfig_Defaults")()
 	c := baseValidConfig()
 	c.applyDefaults()
 
@@ -24,6 +26,7 @@ func TestOAuthCleanerConfig_Defaults(t *testing.T) {
 }
 
 func TestOAuthCleanerConfig_ExplicitDisableKept(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthCleanerConfig_ExplicitDisableKept")()
 	c := baseValidConfig()
 	off := false
 	c.Storage.OAuthCleaner.Enabled = &off
@@ -41,6 +44,7 @@ func TestOAuthCleanerConfig_ExplicitDisableKept(t *testing.T) {
 // the finite GitHub-informed defaults (access 1h, refresh 90d, code 1m) — never the old
 // un-reviewed 30d, never 0/infinite.
 func TestOAuthTokenTTLDefaults_Finite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthTokenTTLDefaults_Finite")()
 	c := baseValidConfig()
 	c.applyDefaults()
 	oc := c.Server.MCP.OAuth
@@ -55,6 +59,7 @@ func TestOAuthTokenTTLDefaults_Finite(t *testing.T) {
 // RED proof: remove the `<= 0` floor in applyDefaults and a 0/negative TTL is left as-is
 // (assert.Equal to the finite default then fails).
 func TestOAuthTokenTTL_NoIndefiniteFloor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthTokenTTL_NoIndefiniteFloor")()
 	for _, tc := range []struct {
 		name string
 		set  Duration
@@ -84,6 +89,7 @@ func TestOAuthTokenTTL_NoIndefiniteFloor(t *testing.T) {
 // so strict-KnownFields load REJECTS a config still carrying it (the B-71 Stage 5 breaking
 // config change). A config without it loads and the cleaner runs grace-free.
 func TestOAuthCleaner_GraceKeyRemoved(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthCleaner_GraceKeyRemoved")()
 	withGrace := minimalServerStorage + `  oauth_cleaner:
     grace: 24h
 `

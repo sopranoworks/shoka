@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newIdentityStorage(t *testing.T) *FSGitStorage {
@@ -55,6 +56,7 @@ func headCommit(t *testing.T, s *FSGitStorage) *object.Commit {
 }
 
 func TestCommitIdentity_DefaultAgent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitIdentity_DefaultAgent")()
 	s := newIdentityStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "a.md", "# A", nil); err != nil {
 		t.Fatal(err)
@@ -83,6 +85,7 @@ func TestCommitIdentity_DefaultAgent(t *testing.T) {
 }
 
 func TestCommitIdentity_DeclaredAgentAndWorker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitIdentity_DeclaredAgentAndWorker")()
 	s := newIdentityStorage(t)
 	ctx := identity.WithAgent(context.Background(), identity.Agent{Name: "claude-code", Worker: "w-42"})
 	if _, err := s.Write(ctx, "", "ns", "proj", "b.md", "# B", nil); err != nil {
@@ -110,6 +113,7 @@ func TestCommitIdentity_DeclaredAgentAndWorker(t *testing.T) {
 // (default) agent layer. Contrast with TestCommitIdentity_DefaultAgent, where the
 // same write without WithUser is agent-authored.
 func TestCommitIdentity_WithUserMakesUserAuthor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitIdentity_WithUserMakesUserAuthor")()
 	s := newIdentityStorage(t)
 	ctx := identity.WithUser(context.Background(), identity.User{})
 	if _, err := s.Write(ctx, "", "ns", "proj", "web.md", "# Web", nil); err != nil {
@@ -138,6 +142,7 @@ func TestCommitIdentity_WithUserMakesUserAuthor(t *testing.T) {
 // where the web path makes the user the Author. The principal also lands in the
 // Shoka-User trailer; the agent layer stays in Shoka-Agent.
 func TestCommitIdentity_WithCommitterKeepsAgentAuthor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitIdentity_WithCommitterKeepsAgentAuthor")()
 	s := newIdentityStorage(t)
 	ctx := identity.WithAgent(context.Background(), identity.Agent{Name: "claude-code"})
 	ctx = identity.WithCommitter(ctx, identity.User{Name: "Alice", Email: "alice@example.test"})
@@ -164,6 +169,7 @@ func TestCommitIdentity_WithCommitterKeepsAgentAuthor(t *testing.T) {
 // An entry written before identity fields existed (empty identity) still gets an
 // intentional author from the configured default — not a zero/environmental one.
 func TestCommitIdentity_OlderEntryFallsBackToDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitIdentity_OlderEntryFallsBackToDefault")()
 	s := newIdentityStorage(t)
 	if _, err := s.wal.Append(wal.Entry{
 		Namespace: "ns",

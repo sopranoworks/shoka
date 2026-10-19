@@ -9,10 +9,12 @@ import (
 	"github.com/pquerna/otp/totp"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
 func TestWSUI_AccountTOTPEnroll_ReturnsSecret(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountTOTPEnroll_ReturnsSecret")()
 	m, us := accountTestManager(t)
 	m.SetRPName("Test RP")
 	ph, _ := userstore.HashPassword("hunter2hunter2")
@@ -40,6 +42,7 @@ func TestWSUI_AccountTOTPEnroll_ReturnsSecret(t *testing.T) {
 }
 
 func TestWSUI_AccountTOTPVerify_EnrollsAndPersists(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountTOTPVerify_EnrollsAndPersists")()
 	m, us := accountTestManager(t)
 	m.SetRPName("Test RP")
 	ph, _ := userstore.HashPassword("hunter2hunter2")
@@ -73,6 +76,7 @@ func TestWSUI_AccountTOTPVerify_EnrollsAndPersists(t *testing.T) {
 }
 
 func TestWSUI_AccountTOTPVerify_WrongCodeRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountTOTPVerify_WrongCodeRejected")()
 	m, us := accountTestManager(t)
 	m.SetRPName("Test RP")
 	ph, _ := userstore.HashPassword("hunter2hunter2")
@@ -102,6 +106,7 @@ func TestWSUI_AccountTOTPVerify_WrongCodeRejected(t *testing.T) {
 }
 
 func TestWSUI_AccountTOTPDisable_ClearsSecret(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountTOTPDisable_ClearsSecret")()
 	m, us := accountTestManager(t)
 	m.SetRPName("Test RP")
 	ph, _ := userstore.HashPassword("hunter2hunter2")
@@ -144,8 +149,8 @@ func testTOTPCode(t *testing.T, secret string) string {
 	t.Helper()
 	code, err := totp.GenerateCodeCustom(secret, time.Now(), totp.ValidateOpts{
 		Period:    30,
-		Skew:     1,
-		Digits:   otp.DigitsSix,
+		Skew:      1,
+		Digits:    otp.DigitsSix,
 		Algorithm: otp.AlgorithmSHA1,
 	})
 	if err != nil {

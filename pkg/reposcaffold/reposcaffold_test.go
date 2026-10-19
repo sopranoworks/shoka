@@ -8,9 +8,11 @@ import (
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/pkg/reposcaffold"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestIsValidName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIsValidName")()
 	cases := []struct {
 		name string
 		in   string
@@ -52,6 +54,7 @@ func repeat(s string, n int) string {
 }
 
 func TestProjectPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProjectPath")()
 	base := "/base"
 	t.Run("joins", func(t *testing.T) {
 		got, err := reposcaffold.ProjectPath(base, "ns", "proj")
@@ -89,6 +92,7 @@ func TestProjectPath(t *testing.T) {
 }
 
 func TestCreateDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateDefault")()
 	base := t.TempDir()
 	res, err := reposcaffold.Create(base, "ns", "proj", reposcaffold.Options{})
 	if err != nil {
@@ -122,6 +126,7 @@ func TestCreateDefault(t *testing.T) {
 }
 
 func TestCreateIdempotent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateIdempotent")()
 	base := t.TempDir()
 	if _, err := reposcaffold.Create(base, "ns", "proj", reposcaffold.Options{}); err != nil {
 		t.Fatal(err)
@@ -136,6 +141,7 @@ func TestCreateIdempotent(t *testing.T) {
 }
 
 func TestCreateBare(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateBare")()
 	base := t.TempDir()
 	res, err := reposcaffold.Create(base, "ns", "bareproj", reposcaffold.Options{Bare: true})
 	if err != nil {
@@ -157,6 +163,7 @@ func TestCreateBare(t *testing.T) {
 // Options{Bare: true, DefaultBranch: "main"} — a bare repo (no .git/ subdir)
 // with HEAD repointed to refs/heads/main.
 func TestCreateBareWithDefaultBranch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateBareWithDefaultBranch")()
 	base := t.TempDir()
 	res, err := reposcaffold.Create(base, "ns", "served", reposcaffold.Options{
 		Bare:          true,
@@ -185,6 +192,7 @@ func TestCreateBareWithDefaultBranch(t *testing.T) {
 // TestCreateNonBareWithDefaultBranch keeps DefaultBranch coverage on the
 // non-bare path too (the option is independent of Bare).
 func TestCreateNonBareWithDefaultBranch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateNonBareWithDefaultBranch")()
 	base := t.TempDir()
 	res, err := reposcaffold.Create(base, "ns", "wt", reposcaffold.Options{DefaultBranch: "trunk"})
 	if err != nil {
@@ -206,6 +214,7 @@ func TestCreateNonBareWithDefaultBranch(t *testing.T) {
 // TestHasGitRepoBareAndNonBare is the §2 core: HasGitRepo must detect BOTH
 // layouts and reject a garbage dir and a half-initialized one.
 func TestHasGitRepoBareAndNonBare(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHasGitRepoBareAndNonBare")()
 	base := t.TempDir()
 
 	nonbare, err := reposcaffold.Create(base, "ns", "wt", reposcaffold.Options{})
@@ -250,6 +259,7 @@ func TestHasGitRepoBareAndNonBare(t *testing.T) {
 }
 
 func TestCreateInvalidName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateInvalidName")()
 	base := t.TempDir()
 	if _, err := reposcaffold.Create(base, "ns", "bad/name", reposcaffold.Options{}); err == nil {
 		t.Fatal("expected error for invalid project name")
@@ -261,6 +271,7 @@ func TestCreateInvalidName(t *testing.T) {
 }
 
 func TestListProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListProjects")()
 	base := t.TempDir()
 	// A non-bare and a BARE project (created in non-lexicographic order to prove
 	// sorting). ListProjects must include the bare one — the bug this fixes was
@@ -301,6 +312,7 @@ func TestListProjects(t *testing.T) {
 }
 
 func TestListProjectsMissingNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListProjectsMissingNamespace")()
 	base := t.TempDir()
 	got, err := reposcaffold.ListProjects(base, "nope")
 	if err != nil {
@@ -312,6 +324,7 @@ func TestListProjectsMissingNamespace(t *testing.T) {
 }
 
 func TestListProjectsInvalidNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListProjectsInvalidNamespace")()
 	base := t.TempDir()
 	if _, err := reposcaffold.ListProjects(base, "bad/ns"); err == nil {
 		t.Fatal("expected error for invalid namespace")

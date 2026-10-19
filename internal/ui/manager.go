@@ -19,7 +19,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
@@ -106,9 +105,9 @@ const (
 	// runtime state, so it is super-user-gated (stricter than the admin reads
 	// above). Returns a LibrarianStatus payload: the new snapshot on success, or
 	// the attempted config + the typed failure detail (old client kept) on failure.
-	MsgReloadLibrarianConfig    MessageType = "RELOAD_LIBRARIAN_CONFIG"
-	MsgSetLibrarianMaxSteps    MessageType = "SET_LIBRARIAN_MAX_STEPS"
-	MsgSetLibrarianBaseURL     MessageType = "SET_LIBRARIAN_BASE_URL"
+	MsgReloadLibrarianConfig MessageType = "RELOAD_LIBRARIAN_CONFIG"
+	MsgSetLibrarianMaxSteps  MessageType = "SET_LIBRARIAN_MAX_STEPS"
+	MsgSetLibrarianBaseURL   MessageType = "SET_LIBRARIAN_BASE_URL"
 	// MsgServerNetworkInfo returns the server's network endpoints (listen addresses,
 	// external URLs, protocols, status). Read-level, global — any authenticated user
 	// may see how to connect.
@@ -182,6 +181,13 @@ type SearchFilesPayload struct {
 	ProjectName string `json:"projectName"`
 	Query       string `json:"query"`
 	SearchIn    string `json:"search_in,omitempty"`
+	// From and To narrow the search to the documents whose day falls in [from, to], as
+	// YYYY-MM-DD. A document's day is the date in its FILENAME when it carries one, and
+	// the day its last commit landed (UTC) when it does not. Either end may be absent,
+	// which leaves that end open; a document with neither is outside every range. An
+	// unparseable or crossed range is refused rather than ignored.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 }
 
 // MoveFilePayload is the MOVE_FILE request body. IfMatch validates the target's etag
@@ -238,6 +244,16 @@ type RecoverAckPayload struct {
 // {path, snippet}. The slice is always non-nil so the client receives [] on no match.
 type SearchResultPayload struct {
 	Matches []storage.SearchMatch `json:"matches"`
+	// Truncated is true when more documents matched than the answer holds — the
+	// search STOPPED rather than ENDED. Omitted when false, so a complete result
+	// serializes exactly as it did before this field existed.
+	Truncated bool `json:"truncated,omitempty"`
+	// Spread is the answer's own figure — the standard deviation of the
+	// `resembles` values its rows carry (docs/contracts/mcp-v1.md#clause-search-spread).
+	// Carried structurally so this payload is the answer, but this frame's route is
+	// mode:"exact", which measures no cosines: the field is honestly absent here
+	// today, and the web client does not render it.
+	Spread *float64 `json:"spread,omitempty"`
 }
 
 type FileNode struct {
@@ -264,26 +280,22 @@ type Manager struct {
 	storage storage.StorageService
 	drafts  *drafts.Manager
 	notify  *notify.Center
-	// librarianStatus holds the cached ask_the_librarian health (B-73); nil when
-	// the librarian is not wired (e.g. the LLM is not configured). The handlers
-	// treat nil as "unconfigured".
-	librarianStatus *libstatus.Checker
-	// librarianReload performs an llm-block-only config reload (re-read the file,
-	// connection-test, swap the live client on success) and returns the resulting
-	// snapshot. nil when the librarian was not registered at startup (the MCP tool
-	// cannot be added live, so a reload cannot enable a never-configured librarian).
-	// Wired at cmd/shoka so internal/config never crosses into internal/ui.
-	librarianReload  func(context.Context) libstatus.Snapshot
-	// classifierStatusFn returns the current classifier status for the UI. nil when
-	// the classifier was never configured. Wired at cmd/shoka.
-	classifierStatusFn  func() *libstatus.ClassifierStatus
-	maxStepsGetSet       MaxStepsGetSet
-	uiSettings           *uisettings.Store
-	librarianSetBaseURL  func(context.Context, string) libstatus.Snapshot
-	networkInfoProvider  func() []NetworkElement
-	originChecker    func(*http.Request) bool
-	upgrader        websocket.Upgrader
-	notifyDrops     atomic.Int64
+	// librarian is the librarian's configuration and its health, asked rather than
+	// assembled. It is ONE collaborator because the librarian is one subsystem: it was
+	// four (a status checker, a reload closure, a base-URL closure, a classifier-status
+	// closure) plus a step-budget getter/setter, each nil-checked at its own handler,
+	// which is a subsystem that can be half-wired — three set and one nil — and a status
+	// card assembled from three sources that could disagree.
+	//
+	// nil is still a state: the manager is embedded by programs with no librarian at all
+	// (see unwiredLibrarian). That is the same optional-collaborator shape
+	// networkInfoProvider has for the network subsystem, one field for one subsystem, and
+	// it is asked in exactly one place.
+	librarian           Librarian
+	networkInfoProvider func() []NetworkElement
+	originChecker       func(*http.Request) bool
+	upgrader            websocket.Upgrader
+	notifyDrops         atomic.Int64
 	// connSeq assigns each connection a unique sender id ("ws-<seq>"). Atomic so
 	// concurrent upgrades never collide on an id.
 	connSeq atomic.Uint64
@@ -403,9 +415,9 @@ var wsLevels = map[MessageType]uiws.Op{
 	// the handler exposes no secret). Refresh makes one real API call, so it is
 	// gated the same as the read.
 	MsgLibrarianStatus:        {Level: authz.LevelAdmin, Global: true},
-	MsgRefreshLibrarianStatus:  {Level: authz.LevelAdmin, Global: true},
-	MsgSetLibrarianMaxSteps:    {Level: authz.LevelAdmin, Global: true},
-	MsgSetLibrarianBaseURL:     {Level: authz.LevelAdmin, Global: true},
+	MsgRefreshLibrarianStatus: {Level: authz.LevelAdmin, Global: true},
+	MsgSetLibrarianMaxSteps:   {Level: authz.LevelAdmin, Global: true},
+	MsgSetLibrarianBaseURL:    {Level: authz.LevelAdmin, Global: true},
 
 	MsgServerNetworkInfo: {Level: authz.LevelRead, Global: true},
 }
@@ -460,7 +472,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// center excludes this connection from events it originated (2026-06-01
 	// sender-exclusion directive): a write made on this connection is not echoed
 	// back to it as if a second actor had made it.
-	events := make(chan notify.Event, 64)
+	events := make(chan notify.Event, notify.ChanBuffer)
 	unsubscribe := m.notify.SubscribeAs(client.ID, func(e notify.Event) {
 		// Delivery-time authorization filter: a connection must not receive a
 		// NOTIFY for a namespace its session scope cannot read — an unsolicited
@@ -875,39 +887,57 @@ func (m *Manager) handleNamespaceHealth(client *uiws.Client) {
 	client.SendResponse(MsgNamespaceHealth, filterHealthByAdminScope(hr.CheckAllHealth(), client.Scope()))
 }
 
-// SetLibrarianStatus wires the cached ask_the_librarian health checker (B-73).
-// Called once at startup from cmd/shoka; nil leaves the status "unconfigured".
-func (m *Manager) SetLibrarianStatus(c *libstatus.Checker) { m.librarianStatus = c }
-
-// SetLibrarianReloader wires the llm-block-only config-reload action (B-73).
-// Called once at startup from cmd/shoka with a closure that re-reads the config
-// file, connection-tests the new llm block, and swaps the live client on success.
-// nil (the default) leaves reload unavailable — the handler reports that.
-func (m *Manager) SetLibrarianReloader(f func(context.Context) libstatus.Snapshot) {
-	m.librarianReload = f
+// Librarian is what the UI asks about the librarian's configuration. It is satisfied by
+// internal/libconfig.Owner, which holds that configuration and applies it; the manager
+// neither derives one nor decides anything about it.
+//
+// Every method answers with a whole snapshot — the configuration in force, its last health
+// observation and the classifier's live state — because the card is one thing. The manager
+// used to build it from three collaborators and overlay a fourth's step budget onto it.
+type Librarian interface {
+	// Status is the cached view: no call is originated.
+	Status() libstatus.Snapshot
+	// RefreshStatus re-checks the backend — one real (tiny) call, never the API key.
+	RefreshStatus(context.Context) libstatus.Snapshot
+	// Reload re-reads the config FILE and installs it.
+	Reload(context.Context) libstatus.Snapshot
+	// SetBaseURL persists the operator's endpoint override and installs it.
+	SetBaseURL(context.Context, string) libstatus.Snapshot
+	// SetMaxSteps persists and installs the tool-call loop budget.
+	SetMaxSteps(int) libstatus.Snapshot
 }
 
-// MaxStepsGetSet reads and writes the librarian's tool-call loop budget.
-type MaxStepsGetSet interface {
-	MaxSteps() int
-	SetMaxSteps(int)
+// SetLibrarian wires the librarian's configuration owner. Called once at startup from
+// cmd/shoka. Leaving it unset leaves every librarian answer "unconfigured".
+func (m *Manager) SetLibrarian(l Librarian) { m.librarian = l }
+
+// unwiredLibrarian answers for a server that has no librarian at all — the manager is
+// embedded by programs that do not build one. It is a stand-in rather than a nil check at
+// each handler: the handlers then have no branch on the librarian's presence, which is
+// what made four of them able to disagree.
+type unwiredLibrarian struct{}
+
+func (unwiredLibrarian) unconfigured() libstatus.Snapshot {
+	return libstatus.Snapshot{
+		Kind:   "unconfigured",
+		Detail: "the librarian was not configured at startup; add an llm block and restart to enable it",
+	}
 }
 
-// SetMaxStepsGetSet wires the live max-steps getter/setter for the Settings UI.
-func (m *Manager) SetMaxStepsGetSet(gs MaxStepsGetSet) { m.maxStepsGetSet = gs }
-
-// SetUISettings wires the persistent settings store for WebUI-set overrides.
-func (m *Manager) SetUISettings(s *uisettings.Store) { m.uiSettings = s }
-
-// SetLibrarianBaseURLSetter wires the base-URL change action: persist + recreate
-// the LLM client + health-check. Wired from cmd/shoka.
-func (m *Manager) SetLibrarianBaseURLSetter(f func(context.Context, string) libstatus.Snapshot) {
-	m.librarianSetBaseURL = f
+func (u unwiredLibrarian) Status() libstatus.Snapshot                       { return u.unconfigured() }
+func (u unwiredLibrarian) RefreshStatus(context.Context) libstatus.Snapshot { return u.unconfigured() }
+func (u unwiredLibrarian) Reload(context.Context) libstatus.Snapshot        { return u.unconfigured() }
+func (u unwiredLibrarian) SetBaseURL(context.Context, string) libstatus.Snapshot {
+	return u.unconfigured()
 }
+func (u unwiredLibrarian) SetMaxSteps(int) libstatus.Snapshot { return u.unconfigured() }
 
-// SetClassifierStatus wires the classifier status provider for the Settings UI.
-func (m *Manager) SetClassifierStatus(f func() *libstatus.ClassifierStatus) {
-	m.classifierStatusFn = f
+// lib is the ONE place the manager asks whether it has a librarian.
+func (m *Manager) lib() Librarian {
+	if m.librarian == nil {
+		return unwiredLibrarian{}
+	}
+	return m.librarian
 }
 
 // SetNetworkInfoProvider wires the server network endpoint provider. Called once
@@ -930,49 +960,39 @@ func (m *Manager) handleServerNetworkInfo(client *uiws.Client) {
 	}{Elements: elements})
 }
 
-// handleReloadLibrarianConfig re-reads the config file and, on a passing
-// connection test, swaps the librarian's LLM client live (super-user only). On
-// failure the previous client is kept and the typed detail is returned. One real
-// (tiny) API call per invocation — never the API key.
-func (m *Manager) handleReloadLibrarianConfig(client *uiws.Client) {
-	if m.librarianReload == nil {
-		snap := libstatus.Snapshot{
-			Kind:   "unconfigured",
-			Detail: "the librarian was not configured at startup; add an llm block and restart to enable it",
-		}
-		snap.Classifier = m.classifierStatus()
-		client.SendResponse(MsgLibrarianStatus, snap)
-		return
-	}
+// librarianCall is the shape of all five librarian handlers: ask the owner, send what it
+// answers. The 30-second bound is the UI's, not the owner's — a websocket handler must not
+// wait forever on a backend, and the owner's own request timeout is the configuration's.
+//
+// DERIVED from what is on the other end of the websocket: a person watching a status panel.
+// The ask behind it is a status snapshot, not a generation — the owner answers it from state
+// it already holds, and the slowest HTTP round trip ever measured against a live Shoka
+// server on this machine is 35.363ms (2026-09-11, 51 trips). Thirty seconds is 848 times
+// that, so it can only be reached by a backend that has stopped, and it is deliberately
+// well under the librarian's own 90-second request ceiling (internal/config's
+// defaultLibrarianRequestTimeout): a browser panel that has shown a spinner for half a
+// minute has already told the operator what it needs to, and waiting out the full
+// generation ceiling would tell them nothing more.
+func (m *Manager) librarianCall(client *uiws.Client, ask func(context.Context) libstatus.Snapshot) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	snap := m.librarianReload(ctx)
-	snap.Classifier = m.classifierStatus()
-	client.SendResponse(MsgLibrarianStatus, snap)
+	client.SendResponse(MsgLibrarianStatus, ask(ctx))
+}
+
+// handleReloadLibrarianConfig re-reads the config file and installs it (super-user only).
+// One real (tiny) API call per invocation — never the API key. What a failed connection
+// test leaves in force is the owner's decision, and the snapshot says which it took.
+func (m *Manager) handleReloadLibrarianConfig(client *uiws.Client) {
+	m.librarianCall(client, m.lib().Reload)
 }
 
 // handleLibrarianStatus returns the cached librarian health snapshot — a cheap
 // read, NOT a fresh API call (the WebUI shows the last cached result on load).
 func (m *Manager) handleLibrarianStatus(client *uiws.Client) {
-	if m.librarianStatus == nil {
-		snap := libstatus.Snapshot{Kind: "unconfigured"}
-		snap.Classifier = m.classifierStatus()
-		client.SendResponse(MsgLibrarianStatus, snap)
-		return
-	}
-	snap := m.librarianStatus.Get()
-	if m.maxStepsGetSet != nil {
-		snap.MaxSteps = m.maxStepsGetSet.MaxSteps()
-	}
-	snap.Classifier = m.classifierStatus()
-	client.SendResponse(MsgLibrarianStatus, snap)
+	client.SendResponse(MsgLibrarianStatus, m.lib().Status())
 }
 
 func (m *Manager) handleSetLibrarianMaxSteps(client *uiws.Client, payload json.RawMessage) {
-	if m.maxStepsGetSet == nil {
-		client.SendError("librarian not configured")
-		return
-	}
 	var req struct {
 		MaxSteps int `json:"maxSteps"`
 	}
@@ -984,28 +1004,13 @@ func (m *Manager) handleSetLibrarianMaxSteps(client *uiws.Client, payload json.R
 		client.SendError("maxSteps must be between 1 and 20")
 		return
 	}
-	m.maxStepsGetSet.SetMaxSteps(req.MaxSteps)
-	if m.uiSettings != nil {
-		_ = m.uiSettings.SetMaxSteps(req.MaxSteps)
-	}
-	if m.librarianStatus != nil {
-		snap := m.librarianStatus.Get()
-		snap.MaxSteps = req.MaxSteps
-		snap.Classifier = m.classifierStatus()
-		client.SendResponse(MsgLibrarianStatus, snap)
-		return
-	}
-	client.SendResponse(MsgLibrarianStatus, libstatus.Snapshot{
-		Kind:     "unconfigured",
-		MaxSteps: req.MaxSteps,
-	})
+	// One writer. The owner persists the value as well as installing it, and answers
+	// with the whole card: this used to persist it a second time here, and then overlay
+	// the number onto a snapshot read from a different collaborator.
+	client.SendResponse(MsgLibrarianStatus, m.lib().SetMaxSteps(req.MaxSteps))
 }
 
 func (m *Manager) handleSetLibrarianBaseURL(client *uiws.Client, payload json.RawMessage) {
-	if m.librarianSetBaseURL == nil {
-		client.SendError("librarian not configured")
-		return
-	}
 	var req struct {
 		BaseURL string `json:"baseUrl"`
 	}
@@ -1013,38 +1018,16 @@ func (m *Manager) handleSetLibrarianBaseURL(client *uiws.Client, payload json.Ra
 		client.SendError("invalid payload")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	snap := m.librarianSetBaseURL(ctx, req.BaseURL)
-	if m.maxStepsGetSet != nil {
-		snap.MaxSteps = m.maxStepsGetSet.MaxSteps()
-	}
-	snap.Classifier = m.classifierStatus()
-	client.SendResponse(MsgLibrarianStatus, snap)
-}
-
-func (m *Manager) classifierStatus() *libstatus.ClassifierStatus {
-	if m.classifierStatusFn == nil {
-		return nil
-	}
-	return m.classifierStatusFn()
+	m.librarianCall(client, func(ctx context.Context) libstatus.Snapshot {
+		return m.lib().SetBaseURL(ctx, req.BaseURL)
+	})
 }
 
 // handleRefreshLibrarianStatus re-runs the one-call health-check on demand (the
 // operator's manual refresh) and returns the fresh snapshot. One real (tiny) API
 // call per click — never the API key.
 func (m *Manager) handleRefreshLibrarianStatus(client *uiws.Client) {
-	if m.librarianStatus == nil {
-		snap := libstatus.Snapshot{Kind: "unconfigured"}
-		snap.Classifier = m.classifierStatus()
-		client.SendResponse(MsgLibrarianStatus, snap)
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	snap := m.librarianStatus.Refresh(ctx)
-	snap.Classifier = m.classifierStatus()
-	client.SendResponse(MsgLibrarianStatus, snap)
+	m.librarianCall(client, m.lib().RefreshStatus)
 }
 
 // filterHealthByAdminScope narrows a health report to what the principal may see: a
@@ -1218,16 +1201,20 @@ func (m *Manager) handleSearchFiles(client *uiws.Client, payload json.RawMessage
 		return
 	}
 
-	matches, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, p.Query, p.SearchIn)
+	// The request's own strings go to the door, which is where a request becomes a
+	// question: the phrase, the side of the document and the range are all validated
+	// by search.Ask, in one place, rather than half here and half there.
+	res, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, p.Query, p.SearchIn, p.From, p.To)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to search files: %v", err))
 		return
 	}
-	if matches == nil {
-		matches = []storage.SearchMatch{}
-	}
+	// This frame is mode:"exact", so it carries what exact mode has always carried:
+	// storage.ExactRows is where the provenance the derivation attached is dropped,
+	// and it is also what makes the wire shape a list rather than a null.
+	matches := storage.ExactRows(res.Matches)
 
-	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches})
+	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches, Truncated: res.Truncated, Spread: res.Spread})
 }
 
 // handleMoveFile renames/moves a file via storage.Move. Like SAVE_FILE it is the

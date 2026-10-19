@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func getJSON(t *testing.T, h http.Handler, target string) (int, string, map[string]any) {
@@ -27,6 +28,7 @@ func getJSON(t *testing.T, h http.Handler, target string) (int, string, map[stri
 const extURL = "https://public.example"
 
 func TestPRMResourceExactMatchAndASSelf(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPRMResourceExactMatchAndASSelf")()
 	h := ProtectedResourceMetadataHandler(DiscoveryConfig{ExternalURL: extURL})
 	code, ctype, m := getJSON(t, h, "/.well-known/oauth-protected-resource/mcp")
 	if code != http.StatusOK {
@@ -46,6 +48,7 @@ func TestPRMResourceExactMatchAndASSelf(t *testing.T) {
 }
 
 func TestASMetadataFields(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASMetadataFields")()
 	h := AuthorizationServerMetadataHandler(DiscoveryConfig{ExternalURL: extURL})
 	code, _, m := getJSON(t, h, "/.well-known/oauth-authorization-server")
 	if code != http.StatusOK {
@@ -98,6 +101,7 @@ func assertCommonASFields(t *testing.T, m map[string]any) {
 // and POSTs to /register. (While the CIMD signal is present Claude skips DCR — that is
 // why the two cannot coexist.)
 func TestASMetadataFields_DCRMode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASMetadataFields_DCRMode")()
 	h := AuthorizationServerMetadataHandler(DiscoveryConfig{ExternalURL: extURL, RegistrationMode: RegistrationModeDCR})
 	code, _, m := getJSON(t, h, "/.well-known/oauth-authorization-server")
 	if code != http.StatusOK {
@@ -113,6 +117,7 @@ func TestASMetadataFields_DCRMode(t *testing.T) {
 }
 
 func TestForwardedHeadersDriveMetadataWhenNoExternalURL(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestForwardedHeadersDriveMetadataWhenNoExternalURL")()
 	h := ProtectedResourceMetadataHandler(DiscoveryConfig{ExternalURL: ""})
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil)
@@ -131,6 +136,7 @@ func TestForwardedHeadersDriveMetadataWhenNoExternalURL(t *testing.T) {
 // credential while the MCP path returns 401 — and the catch-all behaviour for the
 // MCP path is unchanged.
 func TestRegisterDiscoveryReachableWithoutAuthCatchAllStillEnforced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegisterDiscoveryReachableWithoutAuthCatchAllStillEnforced")()
 	mux := http.NewServeMux()
 	RegisterDiscovery(mux, DiscoveryConfig{ExternalURL: extURL})
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})

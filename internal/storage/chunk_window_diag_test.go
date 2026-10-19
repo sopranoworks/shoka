@@ -1,5 +1,19 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Which chunk does a hit point at, and where does the statement sit? (2026-08-08)
 //
 // c59fe0d made a lexical hit excerpt from its nearest chunk. 5ce0601 §5 then measured the
@@ -25,6 +39,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func chunkEnv(key, def string) string {
@@ -35,6 +50,7 @@ func chunkEnv(key, def string) string {
 }
 
 func TestChunkWindowDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChunkWindowDiag")()
 	if os.Getenv("SHOKA_CHUNKWIN") == "" {
 		t.Skip("SHOKA_CHUNKWIN unset — retrieval diagnostic, not part of the gate")
 	}
@@ -42,8 +58,8 @@ func TestChunkWindowDiag(t *testing.T) {
 	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
 	ns := chunkEnv("SHOKA_CHUNKWIN_NS", "gitcote")
 	proj := chunkEnv("SHOKA_CHUNKWIN_PROJ", "development")
-	baseURL := chunkEnv("SHOKA_CHUNKWIN_BASE", "http://localhost:11434/v1")
-	embedModel := chunkEnv("SHOKA_CHUNKWIN_EMBED", "nomic-embed-text")
+	baseURL := chunkEnv("SHOKA_CHUNKWIN_BASE", diagBase())
+	embedModel := chunkEnv("SHOKA_CHUNKWIN_EMBED", diagEmbed())
 	queries := strings.Split(chunkEnv("SHOKA_CHUNKWIN_QUERY", "GitCote bare|CreateRepo bare"), "|")
 	// Passages whose position matters: the statement of the current value, and the
 	// superseded one. Given as substrings so nothing about this corpus is compiled in.
@@ -57,7 +73,7 @@ func TestChunkWindowDiag(t *testing.T) {
 			detail[p] = true
 		}
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -77,7 +93,7 @@ func TestChunkWindowDiag(t *testing.T) {
 	for _, q := range queries {
 		qv, qerr := emb.Embed(ctx, q)
 		require.NoError(t, qerr)
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", 10)
+		res, serr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", 10, "", "")
 		require.NoError(t, serr)
 		t.Logf("\n================ query %q — %d matches ================", q, len(res.Matches))
 		for i, m := range res.Matches {
@@ -99,18 +115,18 @@ func TestChunkWindowDiag(t *testing.T) {
 			}
 			bestIdx, bestSim := -1, 0.0
 			for ci, c := range chunks {
-				sim := cosineSimilarity(qv.Values, c.Vector)
+				sim := diagCosine(qv.Values(), c.Vector().Values())
 				if bestIdx < 0 || sim > bestSim {
 					bestIdx, bestSim = ci, sim
 				}
 			}
 			for ci, c := range chunks {
-				sim := cosineSimilarity(qv.Values, c.Vector)
+				sim := diagCosine(qv.Values(), c.Vector().Values())
 				mark := "  "
 				if ci == bestIdx {
 					mark = "->"
 				}
-				t.Logf("       %s chunk %2d lines %4d-%-4d sim=%.4f", mark, ci, c.StartLine, c.EndLine, sim)
+				t.Logf("       %s chunk %2d lines %4d-%-4d sim=%.4f", mark, ci, c.Span().StartLine, c.Span().EndLine, sim)
 			}
 			for _, mk := range marks {
 				if mk == "" {

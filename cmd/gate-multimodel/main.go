@@ -5,33 +5,53 @@
 // records pass/fail, and unloads. Outputs a summary table.
 package main
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, counted in ceilings. One model round trip is capped
+// by `librarian.request_timeout`, resolved to pkg/librarian/livecfg's DefaultRequestTimeout
+// (90 s — derived from the caller's patience, not the model's speed). This gate's budget is
+// a small multiple of that: a run that has spent several consecutive full ceilings is not a
+// slow model but one that has stopped answering, and manifest/never.md's *Stopping* forbids
+// raising a gate's budget to find out which.
+
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
-const (
-	lmsBaseURL   = "http://localhost:1234"
-	openaiBase   = lmsBaseURL + "/v1"
-	gateQuestion = "When was the build tool's setup procedure added to the project documentation?"
-)
+const gateQuestion = "When was the build tool's setup procedure added to the project documentation?"
 
-var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
+// lmsBaseURL addresses the LM Studio server this program DRIVES. As in
+// gate-reliability it is a flag and is deliberately not read from the deployment's
+// librarian config: this program exists to load and sweep models OTHER than the
+// configured one, so the deployment's backend is not its subject.
+var lmsBaseURL = flag.String("lms", "http://localhost:1234", "LM Studio REST address (this program drives its load/unload API)")
+
+func openaiBase() string { return *lmsBaseURL + "/v1" }
+
+// The control-token question is chatleak's. This file declared its own copy of the
+// regexp — a third one, after loop.go's and libbench's — and it survived the 2026-08-28
+// sweep that removed the second, because that sweep looked in the packages it was already
+// editing. It is asked, not spelled, now.
 
 // lmsModel is a model entry from the LM Studio /api/v1/models response.
 type lmsModel struct {
@@ -68,7 +88,21 @@ func (r gateResult) pass() bool {
 }
 
 func main() {
-	models, err := listModels()
+	flag.Parse()
+	// open.md item GJ: listModels/loadModel/unloadModel talk to LM Studio's control API
+	// with no context at all — not bounded by a duration (a models/load legitimately
+	// takes minutes, and no number here is derived from anything measured) but at least
+	// reachable by an operator's own interrupt, which nothing reached before this ctx
+	// existed. SIGINT/SIGTERM now cancel an in-flight control-API request cleanly
+	// instead of leaving the process deaf to everything but SIGKILL.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		fmt.Fprintln(os.Stderr, "refusing to run: OPENAI_API_KEY is unset.")
+		fmt.Fprintln(os.Stderr, "the SDK reads the key from the environment; export a real key, or the placeholder your local backend ignores.")
+		os.Exit(2)
+	}
+	models, err := listModels(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to query LM Studio: %v\n", err)
 		os.Exit(1)
@@ -132,7 +166,7 @@ func main() {
 		fmt.Printf("━━━ [%d/%d] %s (%s) ━━━\n", i+1, len(candidates), m.Key, m.DisplayName)
 
 		fmt.Printf("  Loading model...")
-		if err := loadModel(m.Key); err != nil {
+		if err := loadModel(ctx, m.Key); err != nil {
 			fmt.Printf(" FAILED: %v\n\n", err)
 			results = append(results, gateResult{
 				Model:       m.Key,
@@ -171,7 +205,7 @@ func main() {
 		}
 
 		fmt.Printf("  Unloading model...")
-		if err := unloadModel(m.Key); err != nil {
+		if err := unloadModel(ctx, m.Key); err != nil {
 			fmt.Printf(" WARN: %v\n", err)
 		} else {
 			fmt.Println(" OK")
@@ -189,11 +223,9 @@ func runGate(root, modelKey, displayName string) gateResult {
 		DisplayName: displayName,
 	}
 
-	os.Setenv("OPENAI_API_KEY", "lm-studio")
-
 	client, err := llm.NewClient(llm.LLMConfig{
 		Provider: llm.ProviderOpenAI,
-		BaseURL:  openaiBase,
+		BaseURL:  openaiBase(),
 		Model:    modelKey,
 	})
 	if err != nil {
@@ -223,14 +255,29 @@ func runGate(root, modelKey, displayName string) gateResult {
 		return r
 	}
 
-	r.RawLeak = controlTokenRe.MatchString(res.RawAnswer)
+	// This program is a BINARY driven over whatever models LM Studio reports
+	// loadable — the whole point is sweeping a set nothing here names in advance
+	// — so neither ladder.yaml (rows are single test functions with a declared
+	// endpoint) nor calibration.yaml (entries are single-model-pinned test
+	// functions or rubric elements) can register it: there is no single "the
+	// model" for either registry's schema to hold (open.md item BF; see
+	// calibration.yaml's own header for the same statement, so a reader finds
+	// it from either side). What IS fixed, and worth naming, is the PATTERN
+	// catalogue this leak column reads: chatleak.In matches gpt-oss's harmony
+	// control-token forms, the same catalogue calibration.yaml's
+	// control-token-leak rows declare against "gpt-oss:20b" — against a model
+	// that does not use harmony, this column is calibrated to find nothing.
+	r.RawLeak = chatleak.In(res.RawAnswer).ControlToken()
 
 	answer := strings.TrimSpace(res.Answer)
 	r.NonEmpty = answer != ""
-	r.NoCtrlTokens = !controlTokenRe.MatchString(res.Answer)
+	r.NoCtrlTokens = !chatleak.In(res.Answer).ControlToken()
 
-	for _, c := range res.Calls {
-		if c.Tool == "read" && !c.Refused && strings.Contains(c.Path, "fuigo") {
+	// Did the needle reach the model? The librarian's provenance object says so
+	// (2026-08-26); this used to walk the call trace and decide for itself, which is a
+	// sixth copy of one rule in a sixth package.
+	for _, p := range res.Provenance.Paths() {
+		if strings.Contains(p, "fuigo") {
 			r.TargetFound = true
 			break
 		}
@@ -318,8 +365,12 @@ func boolMark(val bool, isErr bool) string {
 
 // --- LM Studio API ---
 
-func listModels() ([]lmsModel, error) {
-	resp, err := http.Get(lmsBaseURL + "/api/v1/models")
+func listModels(ctx context.Context) ([]lmsModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, *lmsBaseURL+"/api/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -337,9 +388,14 @@ func listModels() ([]lmsModel, error) {
 	return data.Models, nil
 }
 
-func loadModel(key string) error {
+func loadModel(ctx context.Context, key string) error {
 	payload, _ := json.Marshal(map[string]string{"model": key})
-	resp, err := http.Post(lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *lmsBaseURL+"/api/v1/models/load", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -362,9 +418,14 @@ func loadModel(key string) error {
 	return nil
 }
 
-func unloadModel(key string) error {
+func unloadModel(ctx context.Context, key string) error {
 	payload, _ := json.Marshal(map[string]string{"instance_id": key})
-	resp, err := http.Post(lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *lmsBaseURL+"/api/v1/models/unload", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}

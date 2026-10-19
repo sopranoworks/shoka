@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/authz"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -17,6 +18,7 @@ import (
 // as before. expectedCombined / expectedSuper below are the frozen pre-extraction
 // tables, transcribed verbatim (values unchanged); the test fails if any row drifts.
 func TestGateTables_MatchPreExtraction(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGateTables_MatchPreExtraction")()
 	expectedCombined := map[MessageType]uiws.Op{
 		// --- document rows (unchanged; never moved) ---
 		GetProjects:    {Level: authz.LevelRead, Global: true},
@@ -46,9 +48,9 @@ func TestGateTables_MatchPreExtraction(t *testing.T) {
 
 		// --- document rows added after the extraction (B-73 librarian status) ---
 		MsgLibrarianStatus:        {Level: authz.LevelAdmin, Global: true},
-		MsgRefreshLibrarianStatus:  {Level: authz.LevelAdmin, Global: true},
-		MsgSetLibrarianMaxSteps:    {Level: authz.LevelAdmin, Global: true},
-		MsgSetLibrarianBaseURL:     {Level: authz.LevelAdmin, Global: true},
+		MsgRefreshLibrarianStatus: {Level: authz.LevelAdmin, Global: true},
+		MsgSetLibrarianMaxSteps:   {Level: authz.LevelAdmin, Global: true},
+		MsgSetLibrarianBaseURL:    {Level: authz.LevelAdmin, Global: true},
 
 		// --- server info (read, global — any authenticated user) ---
 		MsgServerNetworkInfo: {Level: authz.LevelRead, Global: true},
@@ -67,12 +69,12 @@ func TestGateTables_MatchPreExtraction(t *testing.T) {
 		uiws.MsgClientList:            {Level: authz.LevelAdmin, Global: true},
 		uiws.MsgClientRevoke:          {Level: authz.LevelAdmin, Global: true},
 
-		uiws.MsgAccountGet:          {Level: authz.LevelRead, Global: true},
-		uiws.MsgAccountSetName:      {Level: authz.LevelRead, Global: true},
-		uiws.MsgAccountSetPassword:  {Level: authz.LevelRead, Global: true},
-		uiws.MsgAccountTOTPEnroll:   {Level: authz.LevelRead, Global: true},
-		uiws.MsgAccountTOTPVerify:   {Level: authz.LevelRead, Global: true},
-		uiws.MsgAccountTOTPDisable:  {Level: authz.LevelRead, Global: true},
+		uiws.MsgAccountGet:         {Level: authz.LevelRead, Global: true},
+		uiws.MsgAccountSetName:     {Level: authz.LevelRead, Global: true},
+		uiws.MsgAccountSetPassword: {Level: authz.LevelRead, Global: true},
+		uiws.MsgAccountTOTPEnroll:  {Level: authz.LevelRead, Global: true},
+		uiws.MsgAccountTOTPVerify:  {Level: authz.LevelRead, Global: true},
+		uiws.MsgAccountTOTPDisable: {Level: authz.LevelRead, Global: true},
 
 		uiws.MsgAdminListUsers:       {Level: authz.LevelAdmin, Global: true},
 		uiws.MsgAdminSetUserScope:    {Level: authz.LevelAdmin, Global: true},
