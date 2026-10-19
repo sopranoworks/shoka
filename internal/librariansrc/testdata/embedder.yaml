@@ -252,5 +252,11 @@ configs:
     # The operator's reranker, on the rebuilt backend's single endpoint (2026-09-01). It
     # names its model, so a model is sent — see THE BACKEND WAS REBUILT above, which
     # supersedes THE RERANKER'S KEYS' empty-model conclusion and says why.
+    #
+    # `rerank_provider: crossencoder` is named since 2026-10-19, when an absent provider
+    # became `systemone`: this address IS a /v1/rerank server and the model is a
+    # cross-encoder, and TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder's subject is
+    # that judge. It is named for a reason; it is not the default's.
+    rerank_provider: "crossencoder"
     rerank_url: "http://127.0.0.1:11434/v1/rerank"
     rerank_model: "bge-reranker-v2-m3"

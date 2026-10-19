@@ -97,7 +97,7 @@ func TestWhoseShortNameDiag(t *testing.T) {
 	backend := configuredBackend(t, "whose short name: the raw answer and the extraction's tokens from one run")
 	cfg := libbench.Config{Name: caseName + "-whose", Provider: backend.Provider, BaseURL: backend.BaseURL,
 		Model: backend.Model, EmbedModel: backend.Classifier.Model, Vector: true, MaxSteps: 12,
-		RerankURL: backend.RerankURL, RerankModel: backend.RerankModel, RequestTimeout: backend.RequestTimeout}
+		RerankURL: backend.RerankURL, RerankModel: backend.RerankModel, RerankProvider: backend.RerankProvider, RequestTimeout: backend.RequestTimeout}
 	displace, cerr := llm.NewClient(llm.LLMConfig{Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model})
 	if cerr != nil {
 		t.Fatalf("cannot build the displacement client for the configured backend %q: %v", backend.Model, cerr)

@@ -153,6 +153,7 @@ func TestNotFoundMatrix(t *testing.T) {
 	cfg.RerankURL = os.Getenv("SHOKA_NF_RERANK_URL")
 	cfg.RerankModel = os.Getenv("SHOKA_NF_RERANK_MODEL")
 	if cfg.RerankURL != "" {
+		cfg.RerankProvider = diagRerankProvider() // the env address is a /v1/rerank server, as the file says
 		t.Logf("planted matrix: rerank ARM ON via %s", cfg.RerankURL)
 	}
 

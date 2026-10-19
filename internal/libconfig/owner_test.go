@@ -129,12 +129,17 @@ func owned(t *testing.T) (*Owner, *librarian.Librarian, *storage.FSGitStorage, s
 	return New(path, lib, store, settings, quiet()), lib, store, path
 }
 
-// cfgWith is a librarian block. rerankURL "" is the shipped default: no judge.
+// cfgWith is a librarian block. rerankURL "" is the shipped default: no judge. A given
+// address is a /v1/rerank stub in these tests, so the provider is NAMED `crossencoder`
+// (since 2026-10-19 an address alone is the decision model).
 func cfgWith(model, baseURL, rerankURL string, classifier bool) *config.Config {
 	c := &config.Config{}
 	c.Librarian = config.LLMConfig{
 		Provider: "openai", Model: model, BaseURL: baseURL, MaxSteps: 7,
 		RerankURL: rerankURL,
+	}
+	if strings.TrimSpace(rerankURL) != "" {
+		c.Librarian.RerankProvider = llm.RankProviderCrossEncoder
 	}
 	if classifier {
 		c.Librarian.Classifier = config.ClassifierConfig{
@@ -175,6 +180,9 @@ func libBlock(enabled bool, model, baseURL, rerankURL string, classifier bool) s
 		// the operator says which model the ranking asks, whichever provider it is
 		// (internal/config, validateRerank).
 		b += "  rerank_model: \"bge-reranker\"\n"
+		// The stubs here speak /v1/rerank, so the provider is named: an address alone is
+		// the decision model since 2026-10-19.
+		b += "  rerank_provider: \"crossencoder\"\n"
 	}
 	if classifier {
 		b += `  classifier:
@@ -1185,12 +1193,12 @@ func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
 	require.Equal(t, 45*time.Second, jc.RequestTimeout,
 		"the judge's ceiling is librarian.request_timeout; until 2026-09-07 it was a constant no key reached")
 
-	t.Run("an absent provider is crossencoder and its default in-flight is the provider's", func(t *testing.T) {
+	t.Run("an absent provider is systemone and its default in-flight is the provider's", func(t *testing.T) {
 		cfg := &config.Config{}
-		cfg.Librarian.RerankURL = "http://127.0.0.1:1/v1/rerank"
+		cfg.Librarian.RerankURL = "http://127.0.0.1:1/v1/systemone"
 		jc := o.ResolveJudge(cfg)
-		require.Equal(t, llm.RankProviderCrossEncoder, jc.Provider)
-		require.Equal(t, llm.DefaultRankInFlight(llm.RankProviderCrossEncoder), jc.InFlight)
+		require.Equal(t, llm.RankProviderSystemOne, jc.Provider)
+		require.Equal(t, llm.DefaultRankInFlight(llm.RankProviderSystemOne), jc.InFlight)
 
 		cfg.Librarian.RerankProvider = "cohere"
 		jc = o.ResolveJudge(cfg)
@@ -1519,6 +1527,7 @@ func libBlockWithEmbedURL(chatURL, rerankURL, embedURL string) string {
   model: "gpt-a"
   base_url: %q
   max_steps: 7
+  rerank_provider: "crossencoder"
   rerank_url: %q
   rerank_model: "bge-reranker"
   classifier:
@@ -1652,7 +1661,8 @@ func TestCheckRankBackendRoutesTheTwoJudgeShapesDifferently(t *testing.T) {
 	})
 
 	t.Run("a ranking service wire is refused with no address, exactly as NewRanker refuses it", func(t *testing.T) {
-		cfg := cfgWith("gpt-a", ep, "", false) // no rerank_url: crossencoder needs an address
+		cfg := cfgWith("gpt-a", ep, "", false) // no rerank_url: systemone needs an address
+		cfg.Librarian.RerankProvider = llm.RankProviderCrossEncoder
 		jc := o.ResolveJudge(cfg)
 		require.Equal(t, llm.RankProviderCrossEncoder, jc.Provider)
 		res := o.CheckRankBackend(ctx, jc)

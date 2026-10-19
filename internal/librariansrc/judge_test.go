@@ -20,7 +20,7 @@ import (
 // measure, which is fatal here rather than a nil the run would read as "reranker off".
 func crossEncoderJudge(t testing.TB, url, model string) search.Judge {
 	t.Helper()
-	judge, err := libbench.Judge(libbench.Config{RerankURL: url, RerankModel: model})
+	judge, err := libbench.Judge(libbench.Config{RerankProvider: llm.RankProviderCrossEncoder, RerankURL: url, RerankModel: model})
 	if err != nil {
 		t.Fatalf("crossEncoderJudge: %v", err)
 	}
@@ -37,7 +37,7 @@ func crossEncoderJudge(t testing.TB, url, model string) search.Judge {
 // search.Sending, which is what production does with the same value.
 func crossEncoderService(t testing.TB, url, model string) llm.Ranker {
 	t.Helper()
-	svc, err := libbench.RankingService(libbench.Config{RerankURL: url, RerankModel: model})
+	svc, err := libbench.RankingService(libbench.Config{RerankProvider: llm.RankProviderCrossEncoder, RerankURL: url, RerankModel: model})
 	if err != nil {
 		t.Fatalf("crossEncoderService: %v", err)
 	}

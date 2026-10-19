@@ -616,7 +616,8 @@ type LLMConfig struct {
 	// two kinds:
 	//
 	// **Ranking wires**, which take a query and a list of passages and score each one:
-	// `crossencoder` (the plain `/v1/rerank` shape that llama.cpp `--reranking`,
+	// `systemone` (a decision model's `/v1/systemone`, the default), `crossencoder` (the
+	// plain `/v1/rerank` shape that llama.cpp `--reranking`,
 	// text-embeddings-inference and vLLM serve), `voyage`, `cohere`, `google` (the Cloud
 	// Ranking API's, under rerank_project).
 	//
@@ -646,16 +647,18 @@ type LLMConfig struct {
 	// that cannot serve it — so the file still loads and the judge is a recorded
 	// failure, not a server that will not start.
 	//
-	// ABSENT MEANS `crossencoder`, not the chat `provider`: an absent value is the wire
-	// every configuration that has set rerank_url since 2026-08-07 already speaks. **A
+	// ABSENT MEANS `systemone`, not the chat `provider`: the decision model is the ranking
+	// the product ships with (2026-10-19, directives/2026-10-19-decision-model-to-main.md),
+	// and a configuration that has set rerank_url for a /v1/rerank server since 2026-08-07
+	// now names `rerank_provider: crossencoder` to keep it. **A
 	// judge is configured by this key or by rerank_url**; neither is no reranker, which
 	// is the shipped default and a supported configuration — the ranking is its fusion's
 	// own order. **Nothing is ever inferred**: a deployment that has a chat model and an
 	// embedder does not thereby acquire a judge it never asked for.
 	RerankProvider string `yaml:"rerank_provider"`
 	// RerankURL is the address the ranking request is sent to, and setting it alone,
-	// with no rerank_provider, is the `crossencoder` provider — what every existing
-	// configuration means by it.
+	// with no rerank_provider, is the `systemone` provider (until 2026-10-19 it was
+	// `crossencoder`, which is now named with rerank_provider).
 	//
 	// **REQUIRED for a RANKING wire** (validateRerank, 2026-09-08): the operator says
 	// where the ranking goes. **OPTIONAL for a CHAT wire**, where absent means that
@@ -691,7 +694,7 @@ type LLMConfig struct {
 	//   - a chat wire that DIFFERS has no matching block, so it is stated;
 	//   - `voyage` and `cohere` require a model in every request and publish no default,
 	//     so it is stated (wireAppliesNoDefaultModel);
-	//   - `crossencoder` and `google` apply their own when the field is absent, so it may
+	//   - `systemone`, `crossencoder` and `google` apply their own when the field is absent, so it may
 	//     be OMITTED — a single-model `/v1/rerank` server ranks with what it loaded and
 	//     may reject a model it was not built for, and the Ranking API applies its own
 	//     current default.
@@ -912,12 +915,12 @@ func (c LLMConfig) JudgeConfigured() bool {
 }
 
 // ResolvedRerankProvider is the ranking provider a judge is built for: the key's value,
-// or `crossencoder` when it is absent (see RerankProvider for why not the parent's).
+// or `systemone` when it is absent (see RerankProvider for why not the parent's).
 func (c LLMConfig) ResolvedRerankProvider() string {
 	if p := strings.TrimSpace(c.RerankProvider); p != "" {
 		return p
 	}
-	return rankProviderCrossEncoder
+	return rankProviderSystemOne
 }
 
 // validateRerank checks the ranking judge's keys against what its provider requires,
@@ -938,7 +941,7 @@ func (c LLMConfig) ResolvedRerankProvider() string {
 //	    rerank_url   empty → that vendor's own documented endpoint
 //	    each empty key with the wire EQUAL to librarian.provider → the chat block's
 //	    the credential is the chat client's own, and Shoka reads none
-//	else (a RANKING wire: crossencoder, voyage, cohere, google):
+//	else (a RANKING wire: systemone, crossencoder, voyage, cohere, google):
 //	    rerank_url   empty → error
 //	    rerank_model empty → error only where that service publishes no default
 //	    the credential is the service's, and its rule is llm's (rank_credential.go)
@@ -1071,6 +1074,8 @@ func (c LLMConfig) validateRerank() error {
 //
 //   - `voyage` — `model` is REQUIRED by the Reranker API. No default. Key required.
 //   - `cohere` — `model` is REQUIRED by the Rerank API. No default. Key required.
+//   - `systemone` — a decision-model server's `/v1/systemone`; the field is omitted when
+//     the key is empty and the endpoint applies its own (rank_systemone.go). Key optional.
 //   - `crossencoder` — a self-hosted `/v1/rerank` server serves ONE model; the field is
 //     omitted from the request when the key is empty and the server ranks with what it
 //     loaded, which a single-model server may in fact reject a `model` for. Key optional.
@@ -1144,6 +1149,7 @@ const (
 // reason.
 const (
 	rankProviderCrossEncoder = "crossencoder"
+	rankProviderSystemOne    = "systemone"
 	rankProviderVoyage       = "voyage"
 	rankProviderCohere       = "cohere"
 	rankProviderGoogle       = "google"
