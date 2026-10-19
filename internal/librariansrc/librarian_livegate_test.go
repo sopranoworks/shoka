@@ -144,29 +144,33 @@ func diagOrigin() string { return livecfg.Origin(diagBackendOnce().BaseURL) }
 // which is where manifest/never.md's *The model* section says an endpoint belongs. Nothing
 // means no reranker, which every caller already handles; a diagnostic is not a gate and must
 // not fail a run over an absent optional endpoint.
-func diagRerankURL() string {
-	if u := diagBackendOnce().RerankURL; u != "" {
-		return u
-	}
-	return testConfigRerankURL()
-}
+//
+// CHANGED 2026-10-19: the deployment-configuration rung is gone from this function. The
+// address, the provider and the model of a /v1/rerank diagnostic are one ranker and come
+// from one block of one file; a deployment's rerank_url is the shipped ranker's, not this one.
+func diagRerankURL() string { return testCrossEncoder().URL }
 
-func diagRerankModel() string { return diagBackendOnce().RerankModel }
+// The diagnostics that speak /v1/rerank ask the test configuration's CROSS-ENCODER block
+// (libbench.Config.CrossEncoder), whatever the entry's own rerank_* keys name: since
+// 2026-10-19 those are the shipped ranker, the decision model.
+func diagRerankModel() string { return testCrossEncoder().Model }
 
-// testConfigRerankURL reads the repository's own test configuration. Memoised for the same
-// reason diagBackendOnce is: these run inside loops.
-var testConfigRerankURL = sync.OnceValue(func() string {
+// testCrossEncoder reads the repository's own test configuration's cross-encoder block.
+// Memoised for the same reason diagBackendOnce is: these run inside loops.
+var testCrossEncoder = sync.OnceValue(func() libbench.Ranker {
 	configs, err := libbench.LoadConfigs(testBackendConfigPath)
 	if err != nil || len(configs) != 1 {
-		return ""
+		return libbench.Ranker{}
 	}
-	return configs[0].RerankURL
+	return configs[0].CrossEncoder
 })
 
-// diagRerankProvider is the ranking wire the repository's test configuration names for the
-// address diagRerankURL returns. The diagnostics name it from the file rather than leaning
-// on the default: the address is the cross-encoder server's, and the file says so.
-func diagRerankProvider() string { return diagBackendOnce().RerankProvider }
+// testConfigRerankURL is the cross-encoder block's address.
+func testConfigRerankURL() string { return testCrossEncoder().URL }
+
+// diagRerankProvider is the ranking wire the cross-encoder block names for diagRerankURL's
+// address. The diagnostics name it from the file rather than leaning on the default.
+func diagRerankProvider() string { return testCrossEncoder().Provider }
 
 // diagKey supplies the bearer token a diagnostic's SDK client needs.
 //

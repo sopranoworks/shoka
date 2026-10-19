@@ -134,11 +134,12 @@ rows:
     package: internal/librariansrc
     file: internal/librariansrc/rerank_arith_gate_test.go
     head: testConfiguredBackend
-    needs: [base_url, model, rerank_url]
+    needs: [base_url, model, cross_encoder_url]
     answers: >-
       that the configured cross-encoder, over HTTP, returns one score per passage in passage
       order, and that those verdicts reach the order out of the door unmangled. It is the ONE
-      row whose activation turns on rerank_url, and an empty key is a real shipped
+      row whose activation turns on the cross_encoder block's rerank_url (the entry's own
+      rerank_* keys name the shipped ranker, systemone), and an empty key is a real shipped
       configuration rather than a broken one — so an unactivated run here says the deployment
       configures no judge, not that the judge is wrong.
 
