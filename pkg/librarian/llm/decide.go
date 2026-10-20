@@ -62,3 +62,45 @@ func (d *queuedDecider) Decide(ctx context.Context, dec Decision) (map[string]fl
 	})
 	return h.Resolve(ctx)
 }
+
+// An Inquiry is several choice questions put to the decision model in ONE request, over one
+// state. The endpoint answers each question on its own (reports/2026-10-14-is-a-decision-model-useful.md
+// §1), so a caller that has several things to ask about the same material asks them together
+// and pays one round trip.
+type Inquiry struct {
+	State     string
+	Questions []InquiryQuestion
+}
+
+// InquiryQuestion is one question of an Inquiry. ID keys the reply and must be distinct within
+// the Inquiry; the options are written in the order given.
+type InquiryQuestion struct {
+	ID          string
+	Instruction string
+	Options     []DecisionOption
+}
+
+// An Inquirer answers an Inquiry with a probability per option id, per question id. It is the
+// same wire as a Decider, asked more than one thing at once.
+type Inquirer interface {
+	Inquire(ctx context.Context, in Inquiry) (map[string]map[string]float64, error)
+}
+
+// InquirerOf is DeciderOf for an Inquiry: the same ranker seen through the same door, and false
+// for any wire that does not answer a decision.
+func InquirerOf(r Ranker) (Inquirer, bool) {
+	d, ok := DeciderOf(r)
+	if !ok {
+		return nil, false
+	}
+	qd, ok := d.(*queuedDecider)
+	return qd, ok
+}
+
+// Inquire submits the inquiry as one job on the ranking pool and resolves it.
+func (d *queuedDecider) Inquire(ctx context.Context, in Inquiry) (map[string]map[string]float64, error) {
+	h := submit(d.q.door, ctx, func(ctx context.Context) (map[string]map[string]float64, error) {
+		return d.s.inquire(ctx, in)
+	})
+	return h.Resolve(ctx)
+}
