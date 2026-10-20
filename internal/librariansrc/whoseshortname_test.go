@@ -93,10 +93,6 @@ func TestWhoseShortName_TheModelWroteItShort(t *testing.T) {
 			assert.Equal(t, row.status, got.Status, "candidates=%v", got.Candidates)
 			if row.path != "" {
 				assert.Equal(t, row.path, got.Path)
-				assert.False(t, got.Fabricated)
-				assert.NotContains(t, res.Answer, librarian.CitationMarker())
-			} else {
-				assert.True(t, got.Fabricated)
 			}
 		})
 	}

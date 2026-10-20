@@ -30,13 +30,14 @@ import (
 // the corpus or it does not, and no amount of instruction to the model turns a guess into
 // a fact. "Only cite documents you read" is the mechanism that produced these.
 //
-// # Why the answer is marked rather than edited
+// # Why the answer is not marked (2026-10-20)
 //
-// Deleting the token leaves "see for details" — a mangled sentence that has lost a claim
-// the reader cannot now evaluate. The falsehood is not the string; it is the CLAIM that
-// the string names a document here. Marking removes exactly that claim and nothing else,
-// so a correct answer that happens to mention an outside file keeps its meaning while
-// ceasing to look like a citation.
+// It used to be: a path the corpus lacked was followed by "[unverified: no such document in
+// this project]". The check's reading of an answer's voice decided where, and each new answer
+// could need another rule. The answer text is now returned exactly as written. The facts
+// travel beside it as statuses, and the decision model reads the answer and those facts and
+// returns its probability that the answer names, as a source, a file that does not exist
+// (evaluation.go).
 //
 // # What is deliberately NOT checked
 //
@@ -65,10 +66,10 @@ import (
 
 // CitationStatus is the outcome of checking one path written into an answer.
 //
-// The three are deliberately distinct. "Absent" is a fabrication. "Present" is the loop
-// citing a real document it never opened — a weaker fault, but a fault: the answer's
-// support for that claim is not what it appears to be. Collapsing them would hide the
-// second behind the first.
+// The statuses are facts and are deliberately distinct. "Absent": no document stands there.
+// "Present": a real document the loop never opened — the answer's support for a claim that
+// rests on it is not what it appears to be. Collapsing them would hide the second behind
+// the first. None of them is a verdict about the answer; that is the evaluation's.
 type CitationStatus string
 
 const (
@@ -78,8 +79,8 @@ const (
 	// CitationPresent: the document is in the project but was never read during this
 	// question. The path is real; the implied "I read this" is not.
 	CitationPresent CitationStatus = "present_not_read"
-	// CitationAbsent: no such document in the project. This is the one that must never
-	// reach a caller as a citation.
+	// CitationAbsent: no such document in the project. A fact: whether the answer offered
+	// the name as a source is the evaluation's to judge (evaluation.go).
 	CitationAbsent CitationStatus = "absent"
 	// CitationAmbiguous: the name as written stands at no path of the project, and more than
 	// one document of the project ends with it (2026-10-13). Candidates names them.
@@ -105,73 +106,12 @@ type Citation struct {
 	Cited string `json:"cited,omitempty"`
 	// Candidates are the documents of the project an ambiguous name ends, sorted.
 	Candidates []string `json:"candidates,omitempty"`
-	// Fabricated reports that the answer OFFERED this path as a source in its own
-	// voice and this project holds no such document.
-	//
-	// It is not the same fact as Status == absent, and separating them is the whole
-	// point (2026-08-26). A status knows whether a path resolved, and naming a path
-	// that does not resolve is ordinary: a document that mentions a file which moved,
-	// was deleted, or was never in this project says so in its own text, and an answer
-	// reproducing that sentence is reporting what it read. Fabricating is claiming such
-	// a document as support.
-	//
-	// One claimed occurrence is enough. A path carried inside a quotation AND offered as
-	// a source in the answer's own sentence is a fabricated source; the quotation does
-	// not retract the offer. That is also exactly what the reader sees — the marker
-	// annotates the claimed occurrence and leaves the quoted one alone — so a grade
-	// reading this field and a reader reading the answer cannot disagree.
-	//
-	// False for every status but absent: a real document the loop never opened is a
-	// weaker fault with its own status, not a fabrication.
-	//
-	// # The two facts it reads, stated 2026-09-01
-	//
-	// It is `Status == absent` AND `claimed`: no document stands at the path the answer
-	// wrote, and at least one place the answer wrote it was the answer speaking rather
-	// than a name carried out of a document it quoted. It does NOT ask whether the
-	// answer named a document the run READ, and it must not — that question has no
-	// answer short of matching part of one filename against part of another, which is
-	// the widening corpusPath's own comment refuses.
-	//
-	// The distinction matters because the second question is the one a reader of a gate
-	// failure asks. On 2026-09-01 an answer cited `gityard-note-009.md` while having
-	// read `reports/2026-07-22-gityard-note-009.md`, and this flag was true. Both facts
-	// it reads were true of that answer, and both are what a caller needs: the path
-	// leads nowhere, and the answer offered it in its own voice. That the answer had
-	// read a document whose name ENDS that way is a third fact, it is not this one, and
-	// no object here holds it.
-	Fabricated bool `json:"fabricated,omitempty"`
-	// Referenced reports that the name occurs, as a token, in the text of a document this run
-	// read (Provenance.References), so the answer was handed it. It is a reference the
-	// MATERIAL makes: an absent path that is Referenced is never Fabricated, whatever
-	// voice the answer used for it, and is not annotated in the answer. It is decided from
-	// the read documents' text and from no word of the answer's phrasing.
-	//
-	// Set only for an absent path; omitted when false.
-	Referenced bool `json:"referenced,omitempty"`
 }
 
 // maxCheckedCitations bounds the lookups one answer can trigger. An answer citing more
 // than this is not a normal answer, and the overflow is REPORTED rather than silently
 // dropped — an unchecked path must never be mistaken for a checked one.
 const maxCheckedCitations = 64
-
-// citationMarker is appended to a path the corpus does not contain.
-//
-// It names what was checked ("this project") rather than what was expected, because the
-// same string may perfectly well be a real file somewhere else — `docs/OPERATIONS.md` is,
-// in Shoka's own source tree — and the claim being withdrawn is only that it is a
-// document here.
-const citationMarker = " [unverified: no such document in this project]"
-
-// CitationMarker returns the string appended to a path the corpus does not contain.
-//
-// Exported so a caller that has to read PAST the marking can remove exactly what was
-// added. The marker states "no such document in this project" in as many words, so a
-// check asking whether the ANSWER said that would be satisfied by the annotation of the
-// very fabrication it is looking for (libbench.MissingDocStated, 2026-08-22). One
-// definition, so the remover and the marker cannot drift apart.
-func CitationMarker() string { return citationMarker }
 
 // citationExtensions returns the lowercase file extensions the corpus has actually shown
 // this loop, taken from the paths admitted to the transcript.
@@ -216,43 +156,30 @@ func hasCorpusExt(p textfold.Prose, lo, hi int, exts map[string]bool) bool {
 	return ext != "" && exts[ext]
 }
 
-// citedPath is one distinct document an answer claims to cite: the path to LOOK UP, folded
-// to ASCII dashes, and every PLACE the answer wrote it. The lookup and the places are kept
-// apart because the lookup must reach the corpus and the marking must reach the reader —
-// marking the folded form would insert a path the answer never contained, and looking up
-// the raw form is what produced the defect this exists to fix.
+// citedPath is one distinct document an answer names: the path to LOOK UP, folded to ASCII
+// dashes, and every PLACE the answer wrote it. The lookup and the places are kept apart
+// because the lookup must reach the corpus while the places stay the answer's own spelling.
 //
-// The places are byte ranges, recorded here, because here is where they are known. Marking
-// used to search the prose for the token a second time and re-decide its boundaries; it
-// does not, because the extraction that found it kept where it was (2026-08-26).
+// The places are byte ranges, recorded where the token was found, so nothing searches the
+// prose a second time and re-decides its boundaries (2026-08-26).
 type citedPath struct {
 	lookup string
 	occ    []Occurrence
 }
 
-// place is one occurrence, named by where it sits in the extraction's own output: which
-// cited path, and which of that path's occurrences.
-//
-// The extraction walks the answer once, left to right, so the places come out in the order
-// the answer wrote them. Marking walks them in that order and never sorts — a consumer that
-// sorts what it was handed is the shape internal/archlint forbids one scope up, and it
-// would be no better here.
-type place struct{ path, occ int }
-
 // extractCitedPaths finds the distinct path-like tokens in an answer whose extension the
-// corpus uses, in order of first appearance, each with every place it stands — and the
-// flat list of those places, in the order the answer wrote them.
+// corpus uses, in order of first appearance, each with every place it stands. Finding a name
+// is not judging it.
 //
 // The token must look like a path a corpus lookup could resolve: no scheme, no absolute
 // or parent-relative form, and an extension the corpus has shown. Trailing sentence
 // punctuation is trimmed, because "see docs/OPERATIONS.md." is a citation followed by a
 // full stop and not a path ending in a dot.
-func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []place) {
+func extractCitedPaths(answer string, exts map[string]bool) []citedPath {
 	if len(exts) == 0 {
-		return nil, nil
+		return nil
 	}
 	var out []citedPath
-	var order []place
 	at := map[string]int{}
 	prose := textfold.PathsIn(answer)
 	consider := func(lo, hi int) {
@@ -313,7 +240,6 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 			at[p] = i
 			out = append(out, citedPath{lookup: p})
 		}
-		order = append(order, place{path: i, occ: len(out[i].occ)})
 		out[i].occ = append(out[i].occ, o)
 	}
 	prose.EachToken(func(lo, hi int) {
@@ -331,43 +257,34 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		}
 		prose.EachDashPiece(lo, hi, consider)
 	})
-	return out, order
+	return out
 }
 
-// verifyCitations checks every path an answer cites and marks the ones the corpus does not
-// contain. It returns the marked answer and the per-path verdicts.
+// verifyCitations establishes, for every path-shaped name an answer writes, the facts the
+// machine can establish cheaply: whether a document stands there, which document it is, and
+// whether the run read it. It returns those facts and nothing else: it does not judge, and it
+// does not touch the answer.
 //
 // Existence is decided by ASKING THE CORPUS, through the same guard the tools use, so a
 // path the librarian would have been refused is not reported as a document it could have
 // cited. One line is requested rather than the file, because the question is whether the
-// document resolves, not what it says.
+// document resolves, not what it says. The cost is the number of names in the answer, not
+// the size of the project.
 //
-// # What the object changed here, and what it did not (2026-08-26)
+// # What it stopped doing (2026-10-20)
 //
-// The VERDICT is unchanged, deliberately: admitted, present-but-unread, absent, decided the
-// same way, so nothing that was decided correctly before is decided differently now. The
-// extraction stays too, and it stays for a reason that does not go away — a model can name
-// a document it never read, and no object can tell you what an answer chose to write.
-//
-// What changed is what the check can SEE. The provenance object holds what each admitted
-// document put in front of the model, so an occurrence can be asked whether it lies inside
-// material the answer reproduced from one of them. That verdict rides on the occurrence,
-// and the marker reads it: a name being CARRIED out of a document's own sentence is no
-// longer annotated as though the answer had offered it as a source. Before this, the marker
-// wrote inside a quotation and made the answer misquote a document that is present.
-//
-// # What it returns that it did not (2026-08-26)
-//
-// Citation.Fabricated. The marker had the distinction and every consumer of the VERDICTS had
-// only the status, so a gate and a rubric went on failing correct answers after the reader
-// had stopped seeing a bracket. It is decided here, once, beside the status, and carried.
-func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, prov *Provenance, log *slog.Logger) (string, []Citation) {
+// It used to turn the facts into a verdict: Citation.Fabricated, written by rules that grew a
+// case at a time (a name the answer reproduced, a name the material mentions), and a marker
+// written into the answer text. Both are gone. Whether the answer names, as a source, a file
+// that does not exist is the decision model's to judge from the answer and these facts
+// (evaluation.go), and what it says travels beside the answer as an evaluation.
+func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, prov *Provenance, log *slog.Logger) []Citation {
 	if strings.TrimSpace(answer) == "" || c == nil {
-		return answer, nil
+		return nil
 	}
-	cited, order := extractCitedPaths(answer, prov.extensions())
+	cited := extractCitedPaths(answer, prov.extensions())
 	if len(cited) == 0 {
-		return answer, nil
+		return nil
 	}
 	if len(cited) > maxCheckedCitations {
 		log.Warn("librarian: answer cites more paths than are checked; the remainder are NOT verified",
@@ -376,7 +293,6 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 	}
 
 	cites := make([]Citation, 0, len(cited))
-	absentPath := make(map[int]bool, len(cited))
 	for i := range cited {
 		cp := &cited[i]
 		p := cp.lookup
@@ -456,115 +372,47 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 				}
 			}
 		}
-		// Asked of every occurrence, whatever the verdict: where a path stands is a fact
-		// about the answer, and a reader of the object should not have to know that only
-		// the absent ones were looked at.
-		claimed := false
-		for j := range cp.occ {
-			o := &cp.occ[j]
-			o.Reproduced = prov.Carried(answer, o.Start, o.End)
-			if !o.Reproduced {
-				claimed = true
-			}
-		}
+		// Where each place the answer wrote the name stands is recorded as a fact about the
+		// answer; nothing here asks what voice it was written in.
 		prov.record(p, cp.occ)
-		// A name the material itself contains is a reference the material makes, not a
-		// source the answer invented: decided from the text of what the run read.
-		referenced := st == CitationAbsent && prov.References(cp.lookup)
-		// Fabricated is decided HERE, beside the status, because here is the only place
-		// that has both the corpus and what the loop served. A rubric asking "did this
-		// answer fabricate a source" reads this; it does not read the status and guess.
-		cites = append(cites, Citation{Path: p, Status: st, Cited: wrote, Candidates: candidates,
-			Fabricated: st == CitationAbsent && claimed && !referenced, Referenced: referenced})
-		// Marked at every place the answer wrote it, because the reader has to see the
-		// marker beside the path they are reading — EXCEPT where the answer is
-		// reproducing a document it read, which is not a citation being offered and where
-		// a bracket would falsify a quotation.
-		absentPath[i] = st == CitationAbsent && !referenced
+		cites = append(cites, Citation{Path: p, Status: st, Cited: wrote, Candidates: candidates})
 	}
-	marked := markCitations(answer, cited, order, absentPath)
 
-	var invented, unread, ambiguous []string
+	var absent, unread, ambiguous []string
 	for _, ct := range cites {
-		switch {
-		case ct.Fabricated:
-			invented = append(invented, ct.Path)
-		case ct.Status == CitationPresent:
+		switch ct.Status {
+		case CitationAbsent:
+			absent = append(absent, ct.Path)
+		case CitationPresent:
 			unread = append(unread, ct.Path)
-		case ct.Status == CitationAmbiguous:
+		case CitationAmbiguous:
 			ambiguous = append(ambiguous, ct.Path+" -> "+strings.Join(ct.Candidates, " | "))
 		}
 	}
 	if len(ambiguous) > 0 {
 		sort.Strings(ambiguous)
-		// Not marked in the prose: each candidate is a document of the project. Recorded,
-		// because the name does not say which of them the answer meant.
+		// Each candidate is a document of the project. Recorded, because the name does not
+		// say which of them the answer meant.
 		log.Warn("librarian: the answer cited a name that ends several documents of the project",
 			slog.String("paths", strings.Join(ambiguous, "; ")))
 	}
-	if len(invented) > 0 {
-		sort.Strings(invented)
-		// WARN, not Debug: the answer went out with a fabricated citation in it, and the
-		// marking is invisible to anything that only reads `sources`.
-		//
-		// It reports the FABRICATIONS and not every absent path (2026-08-26). An absent
-		// name the answer carried out of a document it quoted is not something an
-		// operator has to look at, and warning about it taught a reader of the log the
-		// same wrong thing the rubric was being taught.
-		log.Warn("librarian: the answer claimed paths that are not in this project",
-			slog.String("paths", strings.Join(invented, " ")),
+	if len(absent) > 0 {
+		sort.Strings(absent)
+		// A fact, not a verdict: no document of the project stands at these names. Whether the
+		// answer offered them as sources is the evaluation's to say.
+		log.Warn("librarian: the answer wrote names with no document in this project",
+			slog.String("paths", strings.Join(absent, " ")),
 			slog.Int("cited", len(cites)))
 	}
 	if len(unread) > 0 {
 		sort.Strings(unread)
-		// A real document the loop never opened. Not marked in the prose — the path is
-		// true — but recorded, because the support for that sentence is not what it looks
-		// like, and this is the only place that difference is visible.
+		// A real document the loop never opened. The path is true, but the support for that
+		// sentence is not what it looks like, and this is the only place that difference is
+		// visible.
 		log.Warn("librarian: the answer cited real documents it never read",
 			slog.String("paths", strings.Join(unread, " ")))
 	}
-	return marked, cites
-}
-
-// markCitations inserts the marker after each place that needs one, in one pass.
-//
-// # What it stopped doing (2026-08-26)
-//
-// It used to be handed a PATH and go looking for it: every substring match, each one
-// re-judged for a path boundary so that `a/b.md` was not marked inside `x/a/b.md`, and each
-// one checked for a marker already following it so that marking twice was marking once.
-// All three were the cost of having thrown away where the token stood. The extraction keeps
-// that now, so this walks the places it was given, in the order the answer wrote them, and
-// inserts. The boundary is structural — a token span is a maximal run of path characters,
-// so `x/a/b.md` was never the same occurrence as `a/b.md` — and idempotence is not a
-// property it needs, because it visits a place once.
-//
-// It does not sort. `order` is the extraction's own left-to-right walk, so the places
-// arrive ascending; re-ordering what it was handed is the shape internal/archlint forbids
-// of a search answer's consumer, and the reason is the same one here.
-func markCitations(answer string, cited []citedPath, order []place, absent map[int]bool) string {
-	var b strings.Builder
-	at := 0
-	for _, pl := range order {
-		if pl.path >= len(cited) || !absent[pl.path] {
-			continue
-		}
-		o := cited[pl.path].occ[pl.occ]
-		if o.Reproduced || o.End < at || o.End > len(answer) {
-			continue
-		}
-		if b.Cap() == 0 {
-			b.Grow(len(answer) + len(citationMarker))
-		}
-		b.WriteString(answer[at:o.End])
-		b.WriteString(citationMarker)
-		at = o.End
-	}
-	if at == 0 {
-		return answer
-	}
-	b.WriteString(answer[at:])
-	return b.String()
+	return cites
 }
 
 // CitationSummary renders the verdicts for a log line or a test failure message.

@@ -79,10 +79,11 @@ func askCiting(t *testing.T, answer string) librarian.Result {
 	return res
 }
 
-// TestProductCitations_AbsentPathIsCaughtAndMarked is the recorded fabrication, run
-// through the storage-backed corpus a server uses.
-func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProductCitations_AbsentPathIsCaughtAndMarked")()
+// TestProductCitations_AbsentPathIsReportedAndTheAnswerIsUntouched is the recorded fabrication, run
+// through the storage-backed corpus a server uses: the fact is `absent`, and the answer text is
+// the model's own.
+func TestProductCitations_AbsentPathIsReportedAndTheAnswerIsUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_AbsentPathIsReportedAndTheAnswerIsUntouched")()
 	res := askCiting(t, "Redaction was removed; see docs/OPERATIONS.md for the switch.")
 
 	var found bool
@@ -90,19 +91,12 @@ func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
 		if c.Path == "docs/OPERATIONS.md" {
 			found = true
 			assert.Equal(t, librarian.CitationAbsent, c.Status)
-			// And FABRICATED, which is the verdict the gates and the rubric read
-			// (2026-08-26). The answer offers the path as where to look, in its own
-			// sentence, and nothing this run admitted contains those words — so the
-			// 2026-08-05 shape is caught by the narrower question too, on the
-			// storage-backed corpus a server actually uses.
-			assert.True(t, c.Fabricated,
-				"a source claimed in the answer's own voice that the project does not hold")
 		}
 	}
 	assert.True(t, found, "the cited path must appear in the verdicts: %s",
 		librarian.CitationSummary(res.Citations))
-	assert.Contains(t, res.Answer, "docs/OPERATIONS.md [unverified",
-		"the caller must not receive it as a citation")
+	assert.Equal(t, "Redaction was removed; see docs/OPERATIONS.md for the switch.", res.Answer,
+		"the answer is returned exactly as written: the check adds nothing to the text")
 }
 
 // TestProductCitations_RealPathSurvives: a document that IS in the project is untouched,
@@ -137,8 +131,7 @@ func TestProductCitations_TheDirectoryNearMiss(t *testing.T) {
 	assert.NotEqual(t, librarian.CitationAbsent,
 		got["reports/progress/2026-06-12-b60-sse-inventory-and-premise-mismatch.md"],
 		"the real document in the SAME directory must not be tarred with it")
-	assert.Contains(t, res.Answer, "remove-dead-sse-leftovers-complete.md [unverified")
-	assert.NotContains(t, res.Answer, "premise-mismatch.md [unverified")
+	assert.NotContains(t, res.Answer, "[unverified", "the answer is returned exactly as written")
 }
 
 // TestProductCitations_ALeadingSeparatorIsStillTheSameDocument runs both halves of the
@@ -146,27 +139,26 @@ func TestProductCitations_TheDirectoryNearMiss(t *testing.T) {
 // PATH is resolved and the store resolves it differently from a filesystem walk.
 //
 // A model writes a project file as `/x.md` as readily as `x.md`, and the extraction used to
-// refuse the token outright: the recorded fabrication went out with no citation, no marker
-// and nothing for a caller branching on `fabricated` to read. One separator and the check
+// refuse the token outright: the recorded fabrication went out with no citation and
+// nothing for a caller to read. One separator and the check
 // did not run. The other half is the same fault inverted — a real document, read by this
 // run, reported `absent` or unread because the spelling missed an exact map key while the
 // store's own relWithin cleaned it and found the file.
 func TestProductCitations_ALeadingSeparatorIsStillTheSameDocument(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestProductCitations_ALeadingSeparatorIsStillTheSameDocument")()
-	// The fabrication, spelled with a leading separator: caught, and marked where the
-	// reader sees it, with the separator the answer wrote.
+	// The fabrication, spelled with a leading separator: reported as a fact about the document,
+	// and the answer returned with the separator the answer wrote.
 	res := askCiting(t, "Redaction was removed; see /docs/OPERATIONS.md for the switch.")
 	var found bool
 	for _, c := range res.Citations {
 		if c.Path == "docs/OPERATIONS.md" {
 			found = true
 			assert.Equal(t, librarian.CitationAbsent, c.Status)
-			assert.True(t, c.Fabricated, "one separator must not hide a claimed source")
 		}
 	}
 	assert.True(t, found, "the verdict names the document, not the spelling: %s",
 		librarian.CitationSummary(res.Citations))
-	assert.Contains(t, res.Answer, "/docs/OPERATIONS.md [unverified")
+	assert.Equal(t, "Redaction was removed; see /docs/OPERATIONS.md for the switch.", res.Answer)
 
 	// And a real document this run read, written the same way: not an invention, and not
 	// a document the loop never opened either.
@@ -176,7 +168,6 @@ func TestProductCitations_ALeadingSeparatorIsStillTheSameDocument(t *testing.T) 
 		require.Len(t, got.Citations, 1, "%s: %s", wrote, librarian.CitationSummary(got.Citations))
 		assert.Equal(t, real, got.Citations[0].Path, "%s", wrote)
 		assert.NotEqual(t, librarian.CitationAbsent, got.Citations[0].Status, "%s", wrote)
-		assert.False(t, got.Citations[0].Fabricated, "%s", wrote)
 		assert.NotContains(t, got.Answer, "[unverified", "%s: a real citation is returned unchanged", wrote)
 	}
 }

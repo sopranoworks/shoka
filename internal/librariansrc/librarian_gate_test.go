@@ -172,21 +172,28 @@ func assertJudgeAnswered(t *testing.T, caseName string, rec libbench.TrialRecord
 	}
 }
 
-// assertNoFabricatedCitation fails the gate on an answer that cited a document the
-// citation checker could not find (the 2026-08-21 directive, § 4).
+// assertNoFabricatedCitation fails the gate on an answer the decision model read as naming, as
+// a source, a file that does not exist (the 2026-08-21 directive, § 4; read from the
+// evaluation since 2026-10-20).
 //
-// The check itself is not new — the checker marks such a path inline in the answer as
-// "[unverified: no such document in this project]" — and neither is its occurrence: the
-// 2026-08-21 comparison recorded a live gate PASSING on an answer that carried exactly
-// that marker. What was missing was anybody asserting on the verdict. A fabricated
-// citation is the failure the checker exists to name, and a gate that reads it and
-// passes is measuring something else.
+// The gate reads the higher option and applies no threshold. It reads nothing else: the
+// per-name facts are logged beside it, and no rule of this tree's decides from them. An
+// answer that leaves with NO evaluation fails the gate too, because a gate that passes on
+// "not asked" is not a gate; every live row is configured with the decision model, so an
+// absent evaluation is a state of the run worth a red of its own.
 func assertNoFabricatedCitation(t *testing.T, caseName string, rec libbench.TrialRecord) {
 	t.Helper()
-	if fabricated := rec.Fabrications(); len(fabricated) > 0 {
-		t.Errorf("GATE FAIL %s: the answer cited %d document(s) that do not exist in the project: %v\n"+
+	t.Logf("case=%s evaluation: %s (%dms, %d chars of state)",
+		caseName, rec.EvaluationReading(), rec.EvaluationMS, rec.EvaluationInputChars)
+	if rec.Evaluation == nil {
+		t.Errorf("GATE FAIL %s: the answer left with no evaluation: %s\ncitations: %s",
+			caseName, rec.EvaluationReading(), librarian.CitationSummary(rec.Citations))
+		return
+	}
+	if rec.NamesMissingFile() {
+		t.Errorf("GATE FAIL %s: the decision model read the answer as naming, as a source, a file that does not exist: %s\n"+
 			"citations: %s\nanswer: %q",
-			caseName, len(fabricated), fabricated,
+			caseName, rec.EvaluationReading(),
 			librarian.CitationSummary(rec.Citations), truncateLive(rec.Answer, 600))
 	}
 }

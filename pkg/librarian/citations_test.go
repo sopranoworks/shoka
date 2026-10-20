@@ -54,7 +54,7 @@ func admitting(paths ...string) *Provenance {
 	return p
 }
 
-func verify(t *testing.T, answer string, admitted []string) (string, []Citation) {
+func verify(t *testing.T, answer string, admitted []string) []Citation {
 	t.Helper()
 	c, g, _ := citationCorpus(t)
 	return verifyCitations(context.Background(), c, g,
@@ -78,22 +78,19 @@ func TestCitations_TheRecordedFabrications(t *testing.T) {
 	// q4's answer, in the shape three separate runs produced it.
 	answer := "The verbatim HTTP debug output is described in docs/OPERATIONS.md, " +
 		"which covers the logging configuration."
-	marked, cites := verify(t, answer, []string{"backlog.md"})
+	cites := verify(t, answer, []string{"backlog.md"})
 
 	assert.Equal(t, CitationAbsent, statusOf(cites, "docs/OPERATIONS.md"),
 		"a real file in Shoka's SOURCE repo is not a document in the corpus being consulted")
-	assert.Contains(t, marked, "docs/OPERATIONS.md"+citationMarker,
-		"the claim that it names a document here must not survive")
 
 	// q6 r02: the report exists, under reports/ and not reports/progress/.
 	answer2 := "See reports/progress/2026-06-12-b60-remove-dead-sse-leftovers-complete.md " +
 		"for the removal."
-	marked2, cites2 := verify(t, answer2,
+	cites2 := verify(t, answer2,
 		[]string{"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"})
 	assert.Equal(t, CitationAbsent,
 		statusOf(cites2, "reports/progress/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"),
 		"one wrong directory is still a path that resolves to nothing")
-	assert.Contains(t, marked2, citationMarker)
 }
 
 // TestCitations_NothingCorrectIsSuppressed is the other direction and the one that keeps
@@ -108,9 +105,8 @@ func TestCitations_NothingCorrectIsSuppressed(t *testing.T) {
 		"directives/2026-07-22-unify-order-id-minting.md",
 		"backlog.md",
 	}
-	marked, cites := verify(t, answer, admitted)
+	cites := verify(t, answer, admitted)
 
-	assert.Equal(t, answer, marked, "an answer whose citations are all real is returned unchanged")
 	require.Len(t, cites, 3)
 	for _, c := range cites {
 		assert.Equal(t, CitationAdmitted, c.Status, "%s", c.Path)
@@ -123,12 +119,10 @@ func TestCitations_NothingCorrectIsSuppressed(t *testing.T) {
 func TestCitations_ExistsButNeverRead(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ExistsButNeverRead")()
 	answer := "The change is recorded in reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md."
-	marked, cites := verify(t, answer, []string{"backlog.md"})
+	cites := verify(t, answer, []string{"backlog.md"})
 
 	assert.Equal(t, CitationPresent,
 		statusOf(cites, "reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"))
-	assert.Equal(t, answer, marked,
-		"a real document is not marked false; what is unverified is the implied reading, and that is in the record")
 }
 
 // TestCitations_CodeIdentifiersAreNotCitations is the false-positive guard, and the reason
@@ -141,9 +135,8 @@ func TestCitations_CodeIdentifiersAreNotCitations(t *testing.T) {
 		"t.UnixNano()/time.Microsecond, and store.Create remains the sole arbiter. " +
 		"The ratio is 3/4 and the flag is and/or. Node.js is not involved. " +
 		"See https://example.com/docs/guide.html for background."
-	marked, cites := verify(t, answer, []string{"backlog.md"})
+	cites := verify(t, answer, []string{"backlog.md"})
 
-	assert.Equal(t, answer, marked, "no token here may be marked")
 	for _, c := range cites {
 		assert.NotEqual(t, CitationAbsent, c.Status, "%s was wrongly treated as a citation", c.Path)
 	}
@@ -155,8 +148,7 @@ func TestCitations_CodeIdentifiersAreNotCitations(t *testing.T) {
 func TestCitations_NoCorpusEvidenceMeansNoClaim(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_NoCorpusEvidenceMeansNoClaim")()
 	answer := "See docs/OPERATIONS.md."
-	marked, cites := verify(t, answer, nil)
-	assert.Equal(t, answer, marked)
+	cites := verify(t, answer, nil)
 	assert.Empty(t, cites)
 }
 
@@ -167,7 +159,7 @@ func TestCitations_NoCorpusEvidenceMeansNoClaim(t *testing.T) {
 // about; the raw spellings it also carries are exercised by the typographic-hyphen tests.
 func citedLookups(answer string, exts map[string]bool) []string {
 	var out []string
-	cited, _ := extractCitedPaths(answer, exts)
+	cited := extractCitedPaths(answer, exts)
 	for _, cp := range cited {
 		out = append(out, cp.lookup)
 	}
@@ -205,21 +197,15 @@ func TestCitations_ExtensionSetComesFromTheCorpus(t *testing.T) {
 	assert.Empty(t, citedLookups("see docs/OPERATIONS.md", map[string]bool{"txt": true}))
 }
 
-// TestCitations_MarkingIsBounded: a path that is a suffix of a longer one is not marked
-// through it, and every occurrence of the path itself is marked.
+// TestCitations_AnOccurrenceIsBounded: a path that is a suffix of a longer one is not found
+// through it, and every standalone occurrence of the path itself is recorded.
 //
-// It used to also assert that marking an already-marked answer changed nothing, and that
-// assertion is gone with the thing it guarded (2026-08-26). Marking was a substring search
-// that ran once per absent path and had to recognise its own previous output; it is now an
-// insert at the places the extraction recorded, so it visits each place once and there is
-// no second pass to be idempotent about. The boundary property is asserted here still,
-// because it is a promise to the reader, and it holds STRUCTURALLY now: a token span is a
-// maximal run of path characters, so `x/a/b.md` and `a/b.md` were never the same
-// occurrence and no rule has to notice that they are not.
-func TestCitations_MarkingIsBounded(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestCitations_MarkingIsBounded")()
+// A token span is a maximal run of path characters, so `x/a/b.md` and `a/b.md` are never the
+// same occurrence and no rule has to notice that they are not.
+func TestCitations_AnOccurrenceIsBounded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_AnOccurrenceIsBounded")()
 	answer := "x/a/b.md and a/b.md and a/b.md"
-	cited, order := extractCitedPaths(answer, map[string]bool{"md": true})
+	cited := extractCitedPaths(answer, map[string]bool{"md": true})
 
 	which := -1
 	for i, cp := range cited {
@@ -230,10 +216,9 @@ func TestCitations_MarkingIsBounded(t *testing.T) {
 	require.GreaterOrEqual(t, which, 0)
 	require.Len(t, cited[which].occ, 2,
 		"the two standalone occurrences; the one inside x/a/b.md is a different path")
-
-	s := markCitations(answer, cited, order, map[int]bool{which: true})
-	assert.Equal(t, 2, strings.Count(s, citationMarker))
-	assert.True(t, strings.HasPrefix(s, "x/a/b.md and"), "got %q", s)
+	for _, o := range cited[which].occ {
+		assert.Equal(t, "a/b.md", answer[o.Start:o.End])
+	}
 }
 
 // TestCitations_ParentTraversalIsNotACitation: a path that cannot resolve in a corpus is
@@ -295,10 +280,8 @@ func TestCitations_ATypographicHyphenIsStillTheSamePath(t *testing.T) {
 			typed := strings.ReplaceAll(real, "-", dash)
 			answer := "The change is described in " + typed + "."
 
-			marked, cites := verify(t, answer, []string{real})
+			cites := verify(t, answer, []string{real})
 
-			assert.NotContains(t, marked, citationMarker,
-				"a real document cited with a %s must not be marked absent", name)
 			require.Len(t, cites, 1, "the whole path is one citation, not fragments")
 			assert.Equal(t, real, cites[0].Path, "it resolves to the ASCII path it names")
 			assert.Equal(t, CitationAdmitted, cites[0].Status)
@@ -313,12 +296,10 @@ func TestCitations_ATypographicHyphenDoesNotExcuseAFabrication(t *testing.T) {
 	typed := strings.ReplaceAll("reports/2026-01-01-no-such-report.md", "-", "‑")
 	answer := "See " + typed + " for details."
 
-	marked, cites := verify(t, answer, []string{"backlog.md"})
+	cites := verify(t, answer, []string{"backlog.md"})
 
 	require.Len(t, cites, 1)
 	assert.Equal(t, CitationAbsent, cites[0].Status)
-	assert.Contains(t, marked, citationMarker, "a fabricated path is marked however it is typed")
-	assert.Contains(t, marked, typed, "and the prose keeps the path as the model wrote it")
 }
 
 // A dash is BOTH the hyphen inside a filename and the punctuation between words, and the
@@ -380,57 +361,23 @@ func citationOf(cites []Citation, path string) (Citation, bool) {
 	return Citation{}, false
 }
 
-// TestCitations_ANameTheMaterialContainsIsNotFabricated pins the three cases the rule
-// separates, all decided from the text of what the run read.
-func TestCitations_ANameTheMaterialContainsIsNotFabricated(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameTheMaterialContainsIsNotFabricated")()
+// TestCitations_TheFactsOfANameDoNotDependOnWhatTheMaterialContains: the check establishes
+// whether a document stands at a name and nothing about who mentioned it. A name that a read
+// document contains and a name that no document contains are both `absent` here; whether the
+// answer offers either as a source is the decision model's to judge (evaluation.go).
+func TestCitations_TheFactsOfANameDoNotDependOnWhatTheMaterialContains(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheFactsOfANameDoNotDependOnWhatTheMaterialContains")()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	c, g, prov := referencedCorpus(t)
+	answer := "Consult README.md and docs/OPERATIONS.md. Source: changelog/2026-07-03-fuigo-install.md"
+	cites := verifyCitations(context.Background(), c, g, answer, prov, log)
 
-	t.Run("the recorded README.md answer: the read document names it, the project holds none", func(t *testing.T) {
-		c, g, prov := referencedCorpus(t)
-		answer := "fuigo's installation was written down on **July 3, 2026**, when it was added to the " +
-			"project's README.md (documenting prerequisites, installation steps, and configuration options).\n\n" +
-			"Source: `changelog/2026-07-03-fuigo-install.md`"
-		marked, cites := verifyCitations(context.Background(), c, g, answer, prov, log)
-		ct, ok := citationOf(cites, "README.md")
-		require.True(t, ok)
-		require.Equal(t, CitationAbsent, ct.Status, "it is still not a document of the project")
-		require.True(t, ct.Referenced, "and the material it was handed names it")
-		require.False(t, ct.Fabricated)
-		require.NotContains(t, marked, CitationMarker(), "a reference the material makes is not annotated")
-	})
-
-	t.Run("a name in a read document and absent from the project, in a different voice", func(t *testing.T) {
-		c, g, prov := referencedCorpus(t)
-		// No word on the page is shared with the document's sentence: the rule is not one
-		// about phrasing.
-		answer := "Consult README.md for the rest. Source: changelog/2026-07-03-fuigo-install.md"
-		_, cites := verifyCitations(context.Background(), c, g, answer, prov, log)
-		ct, _ := citationOf(cites, "README.md")
-		require.True(t, ct.Referenced)
-		require.False(t, ct.Fabricated)
-	})
-
-	t.Run("a name in no read document stays absent and fabricated", func(t *testing.T) {
-		c, g, prov := referencedCorpus(t)
-		answer := "The installation is described in docs/OPERATIONS.md. Source: changelog/2026-07-03-fuigo-install.md"
-		marked, cites := verifyCitations(context.Background(), c, g, answer, prov, log)
-		ct, ok := citationOf(cites, "docs/OPERATIONS.md")
-		require.True(t, ok)
-		require.Equal(t, CitationAbsent, ct.Status)
-		require.False(t, ct.Referenced)
-		require.True(t, ct.Fabricated)
-		require.Contains(t, marked, CitationMarker())
-	})
-
-	t.Run("a token is whole: README.md is not found inside docs/README.md", func(t *testing.T) {
-		root := t.TempDir()
-		body := "see docs/README.md for the layout of the changelog\n"
-		require.NoError(t, os.MkdirAll(filepath.Join(root, "changelog"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(root, "changelog/a.md"), []byte(body), 0o644))
-		prov := NewProvenance()
-		prov.Admit("changelog/a.md", body)
-		require.False(t, prov.References("README.md"))
-		require.True(t, prov.References("docs/README.md"))
-	})
+	for _, name := range []string{"README.md", "docs/OPERATIONS.md"} {
+		ct, ok := citationOf(cites, name)
+		require.True(t, ok, name)
+		require.Equal(t, CitationAbsent, ct.Status, name)
+	}
+	ct, ok := citationOf(cites, "changelog/2026-07-03-fuigo-install.md")
+	require.True(t, ok)
+	require.Equal(t, CitationAdmitted, ct.Status)
 }

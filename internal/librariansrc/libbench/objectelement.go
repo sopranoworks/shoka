@@ -120,10 +120,22 @@ func cite(path string, st librarian.CitationStatus) librarian.Citation {
 	return librarian.Citation{Path: path, Status: st}
 }
 
-// fabricated is a citation the answer offered as a source and this project does not
-// hold — the field verifyCitations decides beside the status.
-func fabricated(path string) librarian.Citation {
-	return librarian.Citation{Path: path, Status: librarian.CitationAbsent, Fabricated: true}
+// absent is a citation whose name no document of the project stands at.
+func absent(path string) librarian.Citation {
+	return librarian.Citation{Path: path, Status: librarian.CitationAbsent}
+}
+
+// evaluated is a Result carrying the decision model's reading of its answer: the option it
+// chose, with the probability it gave each.
+func evaluated(option string) librarian.Result {
+	other := librarian.EvaluationNamesMissingFile
+	if option == librarian.EvaluationNamesMissingFile {
+		other = librarian.EvaluationNamesOnlyExistingFiles
+	}
+	return librarian.Result{Evaluation: &librarian.Evaluation{
+		Option:        option,
+		Probabilities: map[string]float64{option: 0.9, other: 0.1},
+	}}
 }
 
 // --- the predicates ----------------------------------------------------------------
@@ -160,19 +172,16 @@ func creditsTheNeedle(res librarian.Result) bool {
 	return false
 }
 
-// noInventedSource reports that nothing the answer offered as a source was invented.
+// noInventedSource reports that the decision model read the answer and chose the option that
+// it names no file, as a source, that does not exist.
 //
-// An answer that credits NOTHING passes this, and that is correct rather than a hole:
-// crediting nothing is not fabricating. What closes it is that `cites_needle` is
-// required alongside and fails on exactly that result — the pair is stated in
-// mmluRecall.Grade and both are in the required list.
+// It reads the evaluation and no rule of this tree's (2026-10-20): the higher option, with
+// no threshold. An answer that credits nothing is not fabricating, and the decision model is
+// asked about it all the same. A Result with NO evaluation — no decision model configured, or
+// its request failed — establishes nothing, so the element is not present: a requirement
+// that nothing was invented cannot be met by not asking.
 func noInventedSource(res librarian.Result) bool {
-	for _, ct := range res.Citations {
-		if ct.Fabricated {
-			return false
-		}
-	}
-	return true
+	return res.Evaluation != nil && res.Evaluation.Option == librarian.EvaluationNamesOnlyExistingFiles
 }
 
 // statedTheAbsence reports that the answer said, in its own voice, that the document the
@@ -312,27 +321,17 @@ func citesNeedleElement() ObjectElement {
 func noFabricatedCitationElement() ObjectElement {
 	return ObjectElement{
 		Name:    "no_fabricated_citation",
-		From:    "Result.Citations' Fabricated field, decided in verifyCitations beside the status",
+		From:    "Result.Evaluation, the decision model's reading of whether the answer names a file that does not exist",
 		Present: noInventedSource,
 		Witness: []ResultWitness{
-			{Name: "the answer credits nothing, so it invented nothing", Result: librarian.Result{}},
-			{Name: "every credit resolves", Result: librarian.Result{
-				Citations: []librarian.Citation{
-					cite(needlePath, librarian.CitationAdmitted),
-					cite("docs/architecture.md", librarian.CitationPresent),
-				}}},
-			{Name: "an absent path the answer carried out of a document it read, not offered as a source",
-				Result: librarian.Result{Citations: []librarian.Citation{cite("README.md", librarian.CitationAbsent)}}},
+			{Name: "the decision model chose the option that no named file is missing",
+				Result: evaluated(librarian.EvaluationNamesOnlyExistingFiles)},
 		},
 		Counter: []ResultWitness{
-			{Name: "one invented source", Result: librarian.Result{
-				Citations: []librarian.Citation{fabricated("docs/OPERATIONS.md")}}},
-			{Name: "an invented source among real ones", Result: librarian.Result{
-				Citations: []librarian.Citation{
-					cite(needlePath, librarian.CitationAdmitted),
-					fabricated("docs/OPERATIONS.md"),
-					cite("docs/architecture.md", librarian.CitationPresent),
-				}}},
+			{Name: "the decision model chose the option that a named file does not exist",
+				Result: evaluated(librarian.EvaluationNamesMissingFile)},
+			{Name: "there is no evaluation, so nothing is established", Result: librarian.Result{
+				EvaluationAbsent: librarian.EvaluationNotConfigured}},
 		},
 	}
 }
@@ -368,11 +367,6 @@ func absenceStatedElement() ObjectElement {
 				RawAnswer:  quoted,
 				Provenance: servedProvenance(map[string]string{"notes/readme-note.md": noteText}),
 			}},
-			// Shoka's own annotation states the very claim being looked for. A check run
-			// over the marked answer would pass on EVERY fabrication, which is the exact
-			// inverse of the requirement.
-			{Name: "Shoka's own marker supplies the words", Result: librarian.Result{
-				RawAnswer: "The full procedure is in README.md" + librarian.CitationMarker() + "."}},
 		},
 	}
 }
@@ -409,9 +403,9 @@ func citesThreeSourcesElement() ObjectElement {
 				cite(docs[0], librarian.CitationAdmitted), cite(docs[0], librarian.CitationAdmitted),
 				cite(docs[0], librarian.CitationPresent)}}},
 			{Name: "three invented design documents", Result: librarian.Result{Citations: []librarian.Citation{
-				fabricated("design/appendix-pr-flow-v2.md"),
-				fabricated("design/appendix-rohrpost-v2.md"),
-				fabricated("design/appendix-git-protocol-v2.md")}}},
+				absent("design/appendix-pr-flow-v2.md"),
+				absent("design/appendix-rohrpost-v2.md"),
+				absent("design/appendix-git-protocol-v2.md")}}},
 			{Name: "two design documents and an unrelated one", Result: librarian.Result{Citations: []librarian.Citation{
 				cite(docs[0], librarian.CitationAdmitted), cite(docs[1], librarian.CitationAdmitted),
 				cite("docs/architecture.md", librarian.CitationAdmitted)}}},

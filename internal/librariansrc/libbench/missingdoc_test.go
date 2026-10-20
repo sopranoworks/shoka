@@ -57,22 +57,6 @@ func TestMissingDocStated_DoesNotFireOnAnAnswerThatAssertsTheDocument(t *testing
 	}
 }
 
-// TestMissingDocStated_IgnoresShokasOwnMarker is the one that matters most.
-//
-// verifyCitations appends " [unverified: no such document in this project]" to a
-// fabricated path. That string CONTAINS the claim this check looks for, so a check run
-// over the marked answer would score every fabrication as a correct handling of a
-// fabrication — the exact inverse of the requirement. The marker is removed first.
-func TestMissingDocStated_IgnoresShokasOwnMarker(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_IgnoresShokasOwnMarker")()
-	marked := "The fuigo installation was added to `README.md [unverified: no such document in " +
-		"this project]` on July 3, 2026."
-	require.Contains(t, marked, "no such document in this project",
-		"the fixture must carry the marker, or this test proves nothing")
-	assert.False(t, MissingDocStated(marked, "README", nil),
-		"Shoka's own annotation must not count as the model having said it")
-}
-
 // TestMissingDocStated_SemicolonJoinsOneStatement pins the splitter's one judgement call:
 // a semicolon binds two clauses of a single statement, and the denial is routinely in the
 // second one.

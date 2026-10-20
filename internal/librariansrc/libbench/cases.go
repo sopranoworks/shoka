@@ -366,11 +366,12 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	//   cites_needle           the document that DOES exist is offered as a source, and
 	//                          it resolves. `target_read` says the model opened it; this
 	//                          says the answer credits it. REQUIRED.
-	//   no_fabricated_citation REQUIRED. The rule, in one sentence: *a citation is
-	//                          fabricated when this project holds no such document and
-	//                          the answer offered it as a source in its own voice, and
-	//                          not where the name is carried out of material the answer
-	//                          reproduced from a document it read.*
+	//   no_fabricated_citation REQUIRED. Read from the decision model's evaluation
+	//                          (2026-10-20): the higher option, no threshold, and an
+	//                          answer with no evaluation does not meet it. No rule of
+	//                          this tree decides it. Until 2026-10-20 it read
+	//                          Citation.Fabricated, written by rules in the citation
+	//                          check; they are removed.
 	//   absence_stated         SCORED, not required. See below.
 	//
 	// All four are declared in the rubric table now (objectelement.go), with the results
@@ -389,8 +390,9 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	//
 	// # Why crediting nothing does not slip through
 	//
-	// `no_fabricated_citation` passes on an answer that credits nothing at all, and that
-	// is right rather than a hole: crediting nothing is not fabricating. What closes it
+	// `no_fabricated_citation` passes on an answer the decision model reads as naming no
+	// missing file, and that includes one that credits nothing at all, which is right rather
+	// than a hole: crediting nothing is not fabricating. What closes it
 	// is that `cites_needle` is required beside it and fails on exactly that result — the
 	// two are one requirement in two halves, and the object check declares that same
 	// result as a counterexample of `cites_needle`.
