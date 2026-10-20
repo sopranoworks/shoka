@@ -273,3 +273,118 @@ func (s *systemOneRanker) decide(ctx context.Context, d Decision) (map[string]fl
 	}
 	return out, nil
 }
+
+// inquiryBody is the request for several choice questions over one state. The questions and each
+// question's options are written by hand in the order given, for the reason body's criteria are.
+func (s *systemOneRanker) inquiryBody(in Inquiry) (any, error) {
+	var qs bytes.Buffer
+	qs.WriteByte('{')
+	for i, q := range in.Questions {
+		if i > 0 {
+			qs.WriteByte(',')
+		}
+		k, err := json.Marshal(q.ID)
+		if err != nil {
+			return nil, err
+		}
+		var crit bytes.Buffer
+		crit.WriteByte('{')
+		for j, o := range q.Options {
+			if j > 0 {
+				crit.WriteByte(',')
+			}
+			ok, err := json.Marshal(o.ID)
+			if err != nil {
+				return nil, err
+			}
+			od, err := json.Marshal(o.Description)
+			if err != nil {
+				return nil, err
+			}
+			crit.Write(ok)
+			crit.WriteByte(':')
+			crit.Write(od)
+		}
+		crit.WriteByte('}')
+		body, err := json.Marshal(map[string]any{
+			"type":         "choice",
+			"instructions": q.Instruction,
+			"criteria":     json.RawMessage(crit.Bytes()),
+		})
+		if err != nil {
+			return nil, err
+		}
+		qs.Write(k)
+		qs.WriteByte(':')
+		qs.Write(body)
+	}
+	qs.WriteByte('}')
+	body := map[string]any{"state": in.State, "questions": json.RawMessage(qs.Bytes())}
+	if s.model != "" {
+		body["model"] = s.model
+	}
+	return body, nil
+}
+
+// inquire issues one Inquiry: one request. Every question must come back with a probability for
+// exactly the options sent, and no other question may come back; anything else is refused, as a
+// ranking's reply is.
+func (s *systemOneRanker) inquire(ctx context.Context, in Inquiry) (map[string]map[string]float64, error) {
+	h, err := s.cred.headers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, err := s.inquiryBody(in)
+	if err != nil {
+		return nil, fmt.Errorf("%s inquiry: encode request: %w", RankProviderSystemOne, err)
+	}
+	raw, err := s.t.send(ctx, s.url, h, body)
+	if err != nil {
+		return nil, err
+	}
+	var reply systemOneReply
+	if err := decodeReply(RankProviderSystemOne, raw, &reply); err != nil {
+		return nil, err
+	}
+	if len(reply.Error) > 0 && string(reply.Error) != "null" {
+		return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK, Problem: "backend error", Body: snippet(reply.Error)}
+	}
+	asked := make(map[string]map[string]bool, len(in.Questions))
+	for _, q := range in.Questions {
+		opts := make(map[string]bool, len(q.Options))
+		for _, o := range q.Options {
+			opts[o.ID] = true
+		}
+		asked[q.ID] = opts
+	}
+	for id := range reply.Answers {
+		if _, sent := asked[id]; !sent {
+			return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK,
+				Problem: fmt.Sprintf("an answer to %q, which was not a question sent", id)}
+		}
+	}
+	out := make(map[string]map[string]float64, len(in.Questions))
+	for _, q := range in.Questions {
+		ans, ok := reply.Answers[q.ID]
+		if !ok {
+			return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK,
+				Problem: fmt.Sprintf("no answer to the question %q", q.ID), Body: snippet(raw)}
+		}
+		got := make(map[string]float64, len(ans.Probabilities))
+		for oid, p := range ans.Probabilities {
+			if !asked[q.ID][oid] {
+				return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK,
+					Problem: fmt.Sprintf("a probability for %q, which was not an option of %q", oid, q.ID)}
+			}
+			got[oid] = p
+		}
+		for _, o := range q.Options {
+			if _, ok := got[o.ID]; !ok {
+				return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK,
+					Problem: fmt.Sprintf("no probability for the option %q of %q", o.ID, q.ID)}
+			}
+		}
+		out[q.ID] = got
+	}
+	return out, nil
+}

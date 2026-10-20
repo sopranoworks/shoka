@@ -62,3 +62,58 @@ func TestDecide_OnlyTheDecisionWireAnswersADecision(t *testing.T) {
 	_, ok = DeciderOf(nil)
 	require.False(t, ok)
 }
+
+func inquiryReply(answers map[string]map[string]float64) string {
+	a := map[string]any{}
+	for q, p := range answers {
+		a[q] = map[string]any{"probabilities": p}
+	}
+	b, _ := json.Marshal(map[string]any{"answers": a})
+	return string(b)
+}
+
+func TestInquire_SeveralQuestionsOverOneStateAreOneRequestAnsweredEach(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInquire_SeveralQuestionsOverOneStateAreOneRequestAnsweredEach")()
+	srv := newDecisionServer(t, func([]string) string {
+		return inquiryReply(map[string]map[string]float64{
+			"n01": {"a": 0.9, "b": 0.1},
+			"n02": {"a": 0.2, "b": 0.8},
+		})
+	})
+	d, ok := InquirerOf(systemOneRankerFor(t, srv.URL, "d1-3b"))
+	require.True(t, ok)
+	opts := []DecisionOption{{ID: "a", Description: "first"}, {ID: "b", Description: "second"}}
+	got, err := d.Inquire(context.Background(), Inquiry{State: "the state", Questions: []InquiryQuestion{
+		{ID: "n01", Instruction: "i1", Options: opts},
+		{ID: "n02", Instruction: "i2", Options: opts},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, 0.9, got["n01"]["a"])
+	require.Equal(t, 0.8, got["n02"]["b"])
+	require.Len(t, srv.raw, 1, "an inquiry is one request however many questions it holds")
+	var req map[string]any
+	require.NoError(t, json.Unmarshal([]byte(srv.raw[0]), &req))
+	require.Equal(t, "the state", req["state"])
+	qs := req["questions"].(map[string]any)
+	require.Len(t, qs, 2)
+	require.Equal(t, "i2", qs["n02"].(map[string]any)["instructions"])
+}
+
+func TestInquire_AReplyThatIsNotExactlyTheQuestionsAndOptionsSentIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInquire_AReplyThatIsNotExactlyTheQuestionsAndOptionsSentIsRefused")()
+	for name, reply := range map[string]map[string]map[string]float64{
+		"a question missing":  {"n01": {"a": 0.5, "b": 0.5}},
+		"a question not sent": {"n01": {"a": 0.5, "b": 0.5}, "n02": {"a": 0.5, "b": 0.5}, "n03": {"a": 1, "b": 0}},
+		"an option missing":   {"n01": {"a": 1}, "n02": {"a": 0.5, "b": 0.5}},
+		"an option not sent":  {"n01": {"a": 0.4, "b": 0.4, "c": 0.2}, "n02": {"a": 0.5, "b": 0.5}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newDecisionServer(t, func([]string) string { return inquiryReply(reply) })
+			d, _ := InquirerOf(systemOneRankerFor(t, srv.URL, ""))
+			opts := []DecisionOption{{ID: "a", Description: "x"}, {ID: "b", Description: "y"}}
+			_, err := d.Inquire(context.Background(), Inquiry{State: "s", Questions: []InquiryQuestion{
+				{ID: "n01", Instruction: "i", Options: opts}, {ID: "n02", Instruction: "i", Options: opts}}})
+			require.Error(t, err)
+		})
+	}
+}
