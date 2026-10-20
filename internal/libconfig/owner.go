@@ -619,21 +619,41 @@ func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) 
 	}
 	if !next.JudgeConfigured {
 		o.store.SetRerankJudge(nil)
+		o.installEvaluator(nil)
 		o.retireJudge(nil)
 		return
 	}
 	jc := o.ResolveJudge(cfg)
-	judge, retire, err := buildJudge(jc, emb)
+	judge, retire, decider, err := buildJudge(jc, emb)
 	if err != nil {
 		next.Failures = append(next.Failures, "ranking judge: "+err.Error())
 		o.store.SetRerankJudge(nil)
+		o.installEvaluator(nil)
 		o.retireJudge(nil)
 		return
 	}
 	next.JudgeModel = jc.judgeModel()
 	next.RerankInFlight = jc.InFlight
 	o.store.SetRerankJudge(judge)
+	o.installEvaluator(decider)
 	o.retireJudge(retire)
+}
+
+// installEvaluator installs the evaluator the answer leaves with, or removes it (2026-10-20).
+// It is the decision model of the ranking configuration: the wire the judge speaks, when that
+// wire answers a decision (`systemone`), reached through the same ranker — the same address,
+// model, credential, pool and ceiling — so there is no key of its own and nothing to configure
+// besides the ranking. Any other judge, or none, leaves the librarian with no evaluator and
+// its answers say `evaluation_absent: not_configured`.
+func (o *Owner) installEvaluator(d llm.Decider) {
+	if o.lib == nil {
+		return
+	}
+	if d == nil {
+		o.lib.SetEvaluator(nil)
+		return
+	}
+	o.lib.SetEvaluator(librarian.NewEvaluator(d))
 }
 
 // buildJudge makes the judge jc describes, and hands back what has to be retired when it
@@ -649,43 +669,51 @@ func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) 
 // candidates are, out of two tools: a writer over the chat client, and the classifier's
 // embedder.
 //
+// The third thing returned is the decision wire's other face (llm.DeciderOf): for a
+// ranking service whose wire also answers a decision (`systemone`), the same ranker as a
+// llm.Decider, which installEvaluator hands the librarian so the answer leaves with the
+// decision model's reading. It is nil for every other wire and for the chat-wire judge.
+//
 // A judge that cannot be built is an error here, before anything is installed, exactly as
 // a client that will not build is: the previous judge does not stay in force describing a
 // configuration that is gone.
-func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, error) {
+func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, llm.Decider, error) {
 	if !llm.RanksWithOwnModels(jc.Provider) {
 		ranker, err := llm.NewRanker(jc.llmConfig())
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		judge := search.Sending(ranker)
 		closer, _ := judge.(io.Closer)
-		return judge, closer, nil
+		// The same ranker, seen as what a decision wire also answers: a decision rather than a
+		// ranking. Nil for a wire that answers only rankings.
+		decider, _ := llm.DeciderOf(ranker)
+		return judge, closer, decider, nil
 	}
 	if emb == nil {
 		// Load-time validation refuses this arm without an enabled classifier
 		// (internal/config, validateRerank), so this is the embedder that was
 		// declared and would not build — a failure already in Failures, said again
 		// here because the judge cannot stand without it.
-		return nil, nil, fmt.Errorf("provider %q needs the classifier's embedder, which is not installed", jc.Provider)
+		return nil, nil, nil, fmt.Errorf("provider %q needs the classifier's embedder, which is not installed", jc.Provider)
 	}
 	writer, err := llm.NewClient(jc.Writer)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the writer of the hypothetical answer: %w", err)
+		return nil, nil, nil, fmt.Errorf("the writer of the hypothetical answer: %w", err)
 	}
 	judge, err := search.Hypothetical(chatWriter{to: writer}, emb)
 	if err != nil {
 		if c, ok := writer.(io.Closer); ok {
 			_ = c.Close()
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// The writer is what this judge owns and what a reload must retire — a chat request
 	// still queued through it then fails without being sent. The embedder is the
 	// classifier's and is retired by retireClassifier; retiring it here would close a
 	// door the vector worker is still using.
 	closer, _ := writer.(io.Closer)
-	return judge, closer, nil
+	return judge, closer, nil, nil
 }
 
 // installClassifier builds the classifier's embedder and installs the vector index it
