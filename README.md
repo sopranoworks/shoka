@@ -33,10 +33,12 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).)
 - **Answers that name their sources, and are checked against them** —
   `ask_the_librarian` returns the answer together with `sources` and `citations`:
-  every document path the answer *names*, each marked against what retrieval
-  actually read. A path the answer offered as a source that is not in the project
-  is marked `fabricated`, and annotated in the answer text itself, so a caller can
-  branch on it. (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
+  every document path the answer *names*, each with the facts the server can
+  establish for it (whether a document stands there, and whether the run read it),
+  and an `evaluation` — the decision model's probability that the answer names, as
+  a source, a file that does not exist. The answer text is returned as written, and
+  the caller decides what to do with the probability.
+  (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
 - **OAuth 2.1 authorization server** — a built-in AS (discovery, `/authorize`,
   `/token`) an operator can enable so remote MCP clients connect securely; **off
   by default**. (Contract [§ 3.1](docs/contracts/mcp-v1.md);
