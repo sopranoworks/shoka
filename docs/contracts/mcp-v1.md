@@ -1324,24 +1324,20 @@ Apply to every tool unless noted:
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)
-- **Output:** eight fields — two always present, six `omitempty` and present only
-  when they apply:
+- **Output:** ten fields — `answer` always present, the other nine `omitempty` and
+  present only when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
-  - `citations` (array of `{path, status, cited?, candidates?, fabricated?, referenced?}`, `status` ∈
+  - `citations` (array of `{path, status, cited?, candidates?}`, `status` ∈
     `admitted | present_not_read | absent | ambiguous | unresolved`) — every document path the answer
-    *names*, checked against what retrieval actually admitted. `absent` marks a
-    path the answer named that is not in the project; `fabricated` (bool, omitted
-    when false) marks the narrower and more serious case — the answer *offered*
-    that path as a source in its own voice. Naming an absent path is ordinary,
-    because a document may itself mention a file that moved, was deleted, or
-    lives elsewhere, and an answer reproducing that sentence is reporting what it
-    read; `referenced` (bool, omitted when false) marks an `absent` path that
-    occurs, as a token, in the text of a document the run read — a reference the
-    material itself makes, which is never `fabricated` and is not annotated, in
-    whatever voice the answer used it. Only a `fabricated` path is annotated in `answer`. A calling agent that
-    branches on "did this answer invent a source" reads `fabricated`, not
-    `status`. `path` is the **document** the answer named, not the spelling it
+    *names*, checked against what retrieval actually admitted. Each row is a **fact**
+    about a name — whether a document stands there, which one, and whether the run read
+    it — and none is a verdict about the answer. `absent` marks a path the answer named
+    that is not in the project; naming one is ordinary, because a document may itself
+    mention a file that moved, was deleted, or lives elsewhere. Whether the answer
+    *offered* a name as a source is not decided here: it is the `evaluation`'s. The
+    `fabricated` and `referenced` fields and the `[unverified: …]` annotation of earlier
+    versions are removed, and the `answer` text is **never modified** by the check. `path` is the **document** the answer named, not the spelling it
     used: a leading `/` and a `./` are removed and the path is cleaned, so
     `/README.md`, `./README.md` and `README.md` are one citation of one document.
     Resolution against the **project** is exact — a basename or tail is never
@@ -1362,9 +1358,24 @@ Apply to every tool unless noted:
     narrows by what the answer and the run hold (the paths the run read, then the
     directory of a path the answer named in full), and the above applies to what
     remains. If the question cannot be answered in full the status is
-    `unresolved`, never `absent`, and never `fabricated`. A real document is therefore never reported `absent`. The
+    `unresolved`, never `absent`. A real document is therefore never reported `absent`. The
     cost: a name such as `notes.md` identifies `release-notes.md` when that is the
     only document ending so.
+  - `evaluation` (`{option, probabilities}`) — **the decision model's** reading of the
+    answer, made last and returned with it: does the answer name, as a source, a file
+    that does not exist? `option` is the one with the higher probability,
+    `names_missing_file` or `names_only_existing_files`; `probabilities` holds the
+    probability the model gave each, keyed by those two ids. It is the model's judgement
+    from the answer and the per-name facts above, and nothing else — no rule of the
+    server's decides it. **No threshold is applied:** the client reads the probability
+    and decides what to do. The answer is returned at once; it is never held, looped
+    over or rewritten for the evaluation. It costs one request to the ranking role's
+    decision-model wire (`librarian.rerank_provider: systemone`, the same address and
+    model as the ranking), after the answer is written.
+  - `evaluation_absent` (string) — present exactly when `evaluation` is not:
+    `not_configured` (no decision model is installed, because the ranking wire is not
+    `systemone` or no ranker is configured) or `failed` (the request returned no usable
+    reading). The answer is returned either way and is not delayed or refused for it.
   - `kind` (string) — the classification when the call did not produce a clean
     answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
     empty_answer`.
