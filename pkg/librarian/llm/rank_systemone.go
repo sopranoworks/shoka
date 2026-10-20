@@ -136,17 +136,29 @@ func optionID(i int) string { return fmt.Sprintf("c%02d", i+1) }
 // the criteria object is written by hand: a Go map would write its keys sorted, and for
 // more than ninety-nine candidates "c100" sorts before "c11".
 func (s *systemOneRanker) body(query string, passages []string) (any, error) {
+	ids := make([]string, len(passages))
+	for i := range passages {
+		ids[i] = optionID(i)
+	}
+	return s.choiceBody(query, systemOneInstruction, ids, passages)
+}
+
+// choiceBody is the request for one choice question: the state, the instruction, and the
+// options in the order given, each under its id with its text as the description. A ranking
+// and a Decision are the same request with different options; this is the one place the
+// shape is written.
+func (s *systemOneRanker) choiceBody(state, instruction string, ids, texts []string) (any, error) {
 	var crit bytes.Buffer
 	crit.WriteByte('{')
-	for i, p := range passages {
+	for i, text := range texts {
 		if i > 0 {
 			crit.WriteByte(',')
 		}
-		k, err := json.Marshal(optionID(i))
+		k, err := json.Marshal(ids[i])
 		if err != nil {
 			return nil, err
 		}
-		d, err := json.Marshal(p)
+		d, err := json.Marshal(text)
 		if err != nil {
 			return nil, err
 		}
@@ -157,11 +169,11 @@ func (s *systemOneRanker) body(query string, passages []string) (any, error) {
 	crit.WriteByte('}')
 	question := map[string]any{
 		"type":         "choice",
-		"instructions": systemOneInstruction,
+		"instructions": instruction,
 		"criteria":     json.RawMessage(crit.Bytes()),
 	}
 	body := map[string]any{
-		"state":     query,
+		"state":     state,
 		"questions": map[string]any{systemOneQuestion: question},
 	}
 	if s.model != "" {
@@ -209,4 +221,55 @@ func (s *systemOneRanker) rank(ctx context.Context, query string, passages []str
 		pairs = append(pairs, scoredAt{At: at, Value: p})
 	}
 	return scatter(RankProviderSystemOne, pairs, len(passages))
+}
+
+// decide issues one Decision: the same request as a ranking, with the decision's own state,
+// instruction and options, and the probabilities back by option id. An answer that does not
+// give a probability for exactly the options sent is refused, as a ranking's is.
+func (s *systemOneRanker) decide(ctx context.Context, d Decision) (map[string]float64, error) {
+	h, err := s.cred.headers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(d.Options))
+	texts := make([]string, len(d.Options))
+	sent := make(map[string]bool, len(d.Options))
+	for i, o := range d.Options {
+		ids[i], texts[i] = o.ID, o.Description
+		sent[o.ID] = true
+	}
+	body, err := s.choiceBody(d.State, d.Instruction, ids, texts)
+	if err != nil {
+		return nil, fmt.Errorf("%s decision: encode request: %w", RankProviderSystemOne, err)
+	}
+	raw, err := s.t.send(ctx, s.url, h, body)
+	if err != nil {
+		return nil, err
+	}
+	var reply systemOneReply
+	if err := decodeReply(RankProviderSystemOne, raw, &reply); err != nil {
+		return nil, err
+	}
+	if len(reply.Error) > 0 && string(reply.Error) != "null" {
+		return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK, Problem: "backend error", Body: snippet(reply.Error)}
+	}
+	ans, ok := reply.Answers[systemOneQuestion]
+	if !ok {
+		return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK, Problem: "no answer to the question", Body: snippet(raw)}
+	}
+	out := make(map[string]float64, len(ans.Probabilities))
+	for id, p := range ans.Probabilities {
+		if !sent[id] {
+			return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK,
+				Problem: fmt.Sprintf("a probability for %q, which was not an option sent", id)}
+		}
+		out[id] = p
+	}
+	for _, o := range d.Options {
+		if _, ok := out[o.ID]; !ok {
+			return nil, &RankError{Provider: RankProviderSystemOne, StatusCode: http.StatusOK,
+				Problem: fmt.Sprintf("no probability for the option %q", o.ID)}
+		}
+	}
+	return out, nil
 }
