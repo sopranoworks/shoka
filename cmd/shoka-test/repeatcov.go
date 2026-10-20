@@ -109,7 +109,11 @@ type PkgCov struct {
 //
 // The key is the package's directory relative to the repository root, a dot, and the test's
 // name.
-var notRepeatable = map[string]string{}
+var notRepeatable = map[string]string{
+	"pkg/librarian/llm.TestDecide_OnlyTheDecisionWireAnswersADecision": "NewRanker resizes and re-keys the process-wide " +
+		"ranking pool (rankingPool.setConsumers and builtFor) and never retires the ranker it built, so a second iteration " +
+		"runs against the first's pool configuration and not against a fresh one",
+}
 
 // repeatCoverage classifies every test of every package in the concurrent set.
 func repeatCoverage(e *Env) ([]PkgCov, error) {
