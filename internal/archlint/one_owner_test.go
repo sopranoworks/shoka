@@ -75,6 +75,7 @@ var configInstallers = map[string]bool{
 	"SetFingerprint":   true,
 	"SetContextWindow": true,
 	"SetRerankJudge":   true,
+	"SetEvaluator":     true,
 	"SetVectorConfig":  true,
 }
 
