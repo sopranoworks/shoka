@@ -1223,6 +1223,39 @@ func TestTheSystemOneWireIsABuiltJudge(t *testing.T) {
 	require.True(t, store.RerankJudgeInstalled())
 }
 
+// TestTheEvaluatorFollowsTheRankingWire: the answer leaves with the decision model's reading
+// exactly when the ranking configuration names a wire that answers a decision (`systemone`),
+// through the same configuration and with no key of its own. A cross-encoder, a chat-wire
+// judge, a failed judge and no judge all leave the librarian with none, and a reload that
+// removes the judge removes the evaluator with it.
+func TestTheEvaluatorFollowsTheRankingWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheEvaluatorFollowsTheRankingWire")()
+	ctx := context.Background()
+	o, lib, _, _ := owned(t)
+	ep := deadEndpoint(t)
+
+	systemOne := cfgWith("gpt", ep, "http://decision.invalid:11434/v1/systemone", false)
+	systemOne.Librarian.RerankProvider = "systemone"
+	require.False(t, lib.EvaluatorInstalled(), "nothing is applied yet")
+
+	o.Apply(ctx, systemOne)
+	require.True(t, lib.EvaluatorInstalled(), "the decision wire answers a decision")
+
+	o.Apply(ctx, cfgWith("gpt", ep, "http://rerank:8080/v1/rerank", false))
+	require.False(t, lib.EvaluatorInstalled(), "a cross-encoder answers no decision, and the previous evaluator does not stay")
+
+	o.Apply(ctx, systemOne)
+	require.True(t, lib.EvaluatorInstalled())
+	o.Apply(ctx, cfgWith("gpt", ep, "", false))
+	require.False(t, lib.EvaluatorInstalled(), "no judge is no evaluator")
+
+	o.Apply(ctx, systemOne)
+	broken := cfgWith("gpt", ep, "", false)
+	broken.Librarian.RerankProvider = "voyage" // no rerank_model: the judge cannot be built
+	o.Apply(ctx, broken)
+	require.False(t, lib.EvaluatorInstalled(), "a judge that will not build leaves no evaluator in force")
+}
+
 func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled")()
 	o, _, store, _ := owned(t)
