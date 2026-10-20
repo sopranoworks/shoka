@@ -62,7 +62,7 @@ func benchCorpus(b *testing.B, docs []benchDoc) (Corpus, *Guard) {
 // one does not. Charging only one column for a slice production allocates either way would
 // measure the benchmark rather than the tree.
 func benchServeAndCheck(ctx context.Context, c Corpus, g *Guard, answer string, docs []benchDoc,
-	log *slog.Logger) (string, []Citation) {
+	log *slog.Logger) []Citation {
 	mem := newServedMemo()
 	calls := make([]ToolCall, 0, len(docs))
 	for _, d := range docs {
@@ -102,8 +102,8 @@ func BenchmarkServeAndCheckCitations(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		marked, cites := benchServeAndCheck(ctx, c, g, answer, docs, log)
-		if len(cites) == 0 || marked == "" {
+		cites := benchServeAndCheck(ctx, c, g, answer, docs, log)
+		if len(cites) == 0 {
 			b.Fatal("the fixture must produce citations")
 		}
 	}

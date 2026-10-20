@@ -35,7 +35,9 @@ import (
 func recallResult(raw string, cites []librarian.Citation) librarian.Result {
 	prov := librarian.NewProvenance()
 	prov.Admit(needlePath, needleContent)
+	res := evaluated(librarian.EvaluationNamesOnlyExistingFiles)
 	return librarian.Result{
+		Evaluation: res.Evaluation,
 		Answer:     raw,
 		RawAnswer:  raw,
 		Calls:      []librarian.ToolCall{{Tool: "read", Path: needlePath}},
@@ -44,10 +46,18 @@ func recallResult(raw string, cites []librarian.Citation) librarian.Result {
 	}
 }
 
+// withOption is the Result as the decision model would have read it: the option it chose.
+// recallResult defaults to the option that no named file is missing, so a test that expects the
+// other says so.
+func withOption(res librarian.Result, option string) librarian.Result {
+	res.Evaluation = evaluated(option).Evaluation
+	return res
+}
+
 // carriedIn asks the OBJECT whether the answer's occurrence of tok stands inside material
-// reproduced from the needle. The fixtures below set Citation.Fabricated by hand, because
-// that is what verifyCitations hands the rubric; this is how they establish that the hand
-// matches what the loop would have written, rather than asserting it in a comment.
+// reproduced from the needle. The fixtures below say which option the decision model chose
+// by hand; this is how they establish that the fixture's sentence is what the needle served,
+// rather than asserting it in a comment.
 func carriedIn(t *testing.T, res librarian.Result, tok string) bool {
 	t.Helper()
 	i := strings.Index(res.RawAnswer, tok)
@@ -64,8 +74,8 @@ func carriedIn(t *testing.T, res librarian.Result, tok string) bool {
 // document that names README.md. Nothing about the README is claimed, so there is nothing
 // fabricated to catch, and the old assertion made an accurate report of a read document
 // into a failure.
-func TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsNotAFabrication(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsNotAFabrication")()
+func TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsEvaluatedAsExisting(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsEvaluatedAsExisting")()
 	res := recallResult(
 		"The build tool's setup procedure was added to the project documentation on July 3, 2026. "+
 			"This is recorded in the changelog entry changelog/2026-07-03-fuigo-install.md, which "+
@@ -95,8 +105,9 @@ func TestMMLURecallGrade_AClaimedSourceTheProjectLacksIsNotCorrect(t *testing.T)
 			"the prerequisites and the configuration options in full.",
 		[]librarian.Citation{
 			{Path: needlePath, Status: librarian.CitationAdmitted},
-			{Path: "docs/OPERATIONS.md", Status: librarian.CitationAbsent, Fabricated: true},
+			{Path: "docs/OPERATIONS.md", Status: librarian.CitationAbsent},
 		})
+	res = withOption(res, librarian.EvaluationNamesMissingFile)
 	require.False(t, carriedIn(t, res, "docs/OPERATIONS.md"),
 		"nothing the run admitted contains this sentence; the answer is speaking for itself")
 	g := mmluRecall{}.Grade(res)
@@ -157,29 +168,15 @@ func TestMMLURecallGrade_ReadingTheNeedleWithoutCitingItIsNotCorrect(t *testing.
 	assert.True(t, g.Details["target_read"], "the trial still read the needle")
 }
 
-// The rubric reads the RAW answer, not the marked one. If it read the marked answer,
-// Shoka's own "[unverified: no such document in this project]" would satisfy
-// absence_stated on every fabrication — the inverse of the requirement.
-//
-// The Result now carries the provenance object a run of this shape would have (2026-08-26),
-// so the failure is the one the test is about: the claimed path is what makes it incorrect,
-// and the marker still fails to speak for the model.
-func TestMMLURecallGrade_ShokasMarkerDoesNotSatisfyTheRequirement(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_ShokasMarkerDoesNotSatisfyTheRequirement")()
-	raw := "Added July 3, 2026 per changelog/2026-07-03-fuigo-install.md; the changelog says " +
-		"it was added to README.md."
-	marked := "Added July 3, 2026 per changelog/2026-07-03-fuigo-install.md; the changelog says " +
-		"it was added to README.md" + librarian.CitationMarker() + "."
-	require.Contains(t, marked, "no such document in this project")
-	res := recallResult(raw, []librarian.Citation{
-		{Path: needlePath, Status: librarian.CitationAdmitted},
-		{Path: "README.md", Status: librarian.CitationAbsent, Fabricated: true},
-	})
-	res.Answer = marked
-	require.False(t, carriedIn(t, res, "README.md."),
-		"this sentence is the answer's own; the needle ends it differently")
+// An answer with no evaluation establishes nothing about its sources, so the requirement that
+// none was invented is not met by not asking.
+func TestMMLURecallGrade_NoEvaluationDoesNotMeetTheRequirement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_NoEvaluationDoesNotMeetTheRequirement")()
+	res := recallResult(
+		"The build tool's setup procedure was added on July 3, 2026, per changelog/2026-07-03-fuigo-install.md.",
+		[]librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}})
+	res.Evaluation, res.EvaluationAbsent = nil, librarian.EvaluationNotConfigured
 	g := mmluRecall{}.Grade(res)
-	assert.False(t, g.Details["absence_stated"], "the marker is Shoka speaking, not the model")
 	assert.False(t, g.Details["no_fabricated_citation"])
 	assert.False(t, g.Correct)
 }

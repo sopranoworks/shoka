@@ -133,6 +133,15 @@ type Result struct {
 	// the corpus uses is known — in which case nothing is claimed about anything,
 	// rather than everything being reported as verified.
 	Citations []Citation
+
+	// Evaluation is the decision model's reading of the answer: whether it names, as a source,
+	// a file that does not exist (evaluation.go). The answer is not changed by it and is not
+	// held for it; the client reads the probability and decides. Nil when there is none, and
+	// EvaluationAbsent says why.
+	Evaluation *Evaluation
+	// EvaluationAbsent is why Evaluation is nil: EvaluationNotConfigured or EvaluationFailed.
+	// Empty when there is an Evaluation, and for a call that returned an error.
+	EvaluationAbsent string
 }
 
 // Trace exposes structural facts about how Ask produced its answer — the same
@@ -244,6 +253,11 @@ type Trace struct {
 	BudgetAttempts     int    // loop runs performed, including the first (>= 1)
 	BudgetReducedFrom  int    // the window the FIRST attempt used, when a retry happened
 	BudgetReduceReason string // what was observed: empty-answer | overflow-error
+
+	// The cost of the evaluation (evaluation.go), per answer: how long the one request took and
+	// how many bytes of state it carried. Zero when none was made.
+	EvaluationMS         int64
+	EvaluationInputChars int
 }
 
 // Librarian runs ask_the_librarian queries against an injected LLM client.
@@ -306,6 +320,8 @@ type Librarian struct {
 	// failure the arm exists to prevent, and disabling the statement must not turn it
 	// back on.
 	notFoundOff bool
+	// evaluator reads the answer last. Nil means none is installed.
+	evaluator Evaluator
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -624,6 +640,8 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			res.Trace.BudgetReduceReason = reason
 		}
 		if err == nil {
+			// The evaluation is made last, once, for the answer that goes back.
+			l.evaluate(ctx, req.Question, &res)
 			// Installing the ceiling only on a retry that SUCCEEDED is what keeps an
 			// unrelated failure from shrinking the budget permanently: a backend that
 			// was merely slow or broken is not fixed by sending less, so it never gets
@@ -807,11 +825,11 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		l.NoteOverflow(l.Fingerprint(), lt.Overflow.WindowTokens)
 	}
 
-	// Check the paths the ANSWER cites against the corpus, after stripping (so a path
-	// inside a harmony artifact is never checked or marked) and before the Result is
-	// built. A fabricated citation is decidable in one lookup and must not leave here
-	// looking like a real one.
-	stripped, cites := verifyCitations(ctx, corpus, guard, stripped, mem.provenance(), l.logger())
+	// Establish the facts of the paths the ANSWER writes against the corpus, after stripping
+	// (so a path inside a harmony artifact is never checked) and before the Result is built.
+	// The answer text is not touched; the decision model reads it with these facts, last, in
+	// Ask (evaluation.go).
+	cites := verifyCitations(ctx, corpus, guard, stripped, mem.provenance(), l.logger())
 
 	res := Result{
 		Answer:     stripped,

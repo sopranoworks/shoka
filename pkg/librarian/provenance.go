@@ -109,10 +109,6 @@ type Occurrence struct {
 	// Raw is the spelling the answer used, which may differ from the path looked up: a
 	// model types filenames the way prose is typeset.
 	Raw string
-	// Reproduced reports that this occurrence lies inside material the answer took from
-	// a document the run admitted — the name is being CARRIED, not offered. See
-	// Provenance.reproduces.
-	Reproduced bool
 }
 
 // NewProvenance returns an empty object. The loop's served memo owns one per attempt.
@@ -332,12 +328,11 @@ func (p *Provenance) Occurrences(docPath string) []Occurrence {
 // Carried reports whether the text at [start,end) of an answer stands inside material the
 // answer took from a document this run admitted.
 //
-// This is the ONE definition of the line every consumer of this object draws — a name being
-// CARRIED out of a document the answer read, against a name the answer CLAIMS in its own
-// voice — and it is a method here because here is what was served. The marker reads it, the
-// citation verdict reads it, and the rubric that asks whether an answer must deny a
-// document's presence reads it. A consumer that decided it for itself would be deriving
-// where an answer came from a second time, which is the defect this object exists to end.
+// This is the ONE definition of the line between a name being CARRIED out of a document the
+// answer read and a name the answer writes in its own voice, and it is a method here because
+// here is what was served. It no longer decides whether a citation is fabricated (that is the
+// decision model's, evaluation.go); the rubric that asks whether an answer must deny a
+// document's presence reads it.
 //
 // The span is a byte range into the SAME string the caller is judging: the extraction that
 // found a cited path recorded it, and a rubric looking for a name finds it. What the two
@@ -399,50 +394,6 @@ func (p *Provenance) extensions() map[string]bool {
 	}
 	p.mu.Unlock()
 	return citationExtensions(paths)
-}
-
-// References reports whether the path-shaped token `name` occurs, as a token, in the text of
-// a document this run put in front of the model.
-//
-// It is the second of the two facts that keep a name from being a fabrication, and it is a
-// different fact from Carried. Carried asks whether the answer REPRODUCED a run of words from
-// a document; this asks whether the MATERIAL contains the name at all. An answer that
-// restates "the instructions were added to README.md" in its own words reproduces nothing and
-// still names a file its source names — the name is a reference the material makes, and the
-// answer was handed it (2026-10-19, `ProductionPath` and `LiveBackend` on README.md).
-//
-// Decided from the read documents' text and from nothing the answer wrote: no word such as
-// "added to" or "see" is consulted. The comparison is of whole tokens, cut by the same
-// scanner and folded by the same fold that found the citation (textfold.PathsIn,
-// textfold.WrittenPath, corpusPath), so `README.md` is not found inside `docs/README.md`
-// and a typographic dash does not hide a name. Tokens are compared as the lookup path, which
-// is what the citation is keyed by.
-func (p *Provenance) References(name string) bool {
-	if p == nil {
-		return false
-	}
-	want := corpusPath(textfold.WrittenPath(name).String())
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, bodies := range p.served {
-		for _, body := range bodies {
-			found := false
-			prose := textfold.PathsIn(body)
-			prose.EachToken(func(lo, hi int) {
-				if found {
-					return
-				}
-				raw := prose.Token(lo, prose.TrimTrailingPunct(lo, hi))
-				if raw != "" && corpusPath(textfold.WrittenPath(raw).String()) == want {
-					found = true
-				}
-			})
-			if found {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // reproduces reports whether this piece of an answer was taken from a document the run

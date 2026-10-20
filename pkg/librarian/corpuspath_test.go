@@ -54,7 +54,7 @@ func layoutCorpus(t *testing.T, paths ...string) (Corpus, *Guard) {
 
 // checked is one answer put through the real check against a stated project layout: the
 // marked answer and the verdicts, exactly as a caller receives them.
-func checked(t *testing.T, layout, read []string, answer string) (string, []Citation) {
+func checked(t *testing.T, layout, read []string, answer string) []Citation {
 	t.Helper()
 	c, g := layoutCorpus(t, layout...)
 	return verifyCitations(context.Background(), c, g, answer,
@@ -111,13 +111,12 @@ func TestCorpusPath_TheRule(t *testing.T) {
 // match was added, the basename match is the defect.
 func TestCitations_TheMatchIsExactAndNotByBasename(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_TheMatchIsExactAndNotByBasename")()
-	_, cites := checked(t,
+	cites := checked(t,
 		[]string{"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"},
 		[]string{"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"},
 		"See reports/progress/2026-06-12-b60-remove-dead-sse-leftovers-complete.md for details.")
 	c := only(t, cites)
 	assert.Equal(t, CitationAbsent, c.Status, "the report exists under reports/, not reports/progress/")
-	assert.True(t, c.Fabricated, "and the answer offered that path as its source")
 }
 
 // TestCitations_ALeadingSeparatorNoLongerHidesAFabrication is the one with teeth.
@@ -126,31 +125,24 @@ func TestCitations_TheMatchIsExactAndNotByBasename(t *testing.T) {
 // path cannot resolve in a corpus. A project path carries no leading separator, so
 // `/docs/OPERATIONS.md` is not an absolute path in a corpus — it is how a model spells a
 // file — and refusing the token did not report it as unresolvable, it kept it out of the
-// check. The recorded fabrication went out unmarked, with `citations` empty and nothing for
-// a caller branching on `fabricated` to read.
+// check. The recorded fabrication went out with `citations` empty and nothing for a caller
+// to read.
 //
-// Both spellings now reach the same verdict, and the marker lands after the path AS THE
-// ANSWER WROTE IT — the separator included, because the prose keeps the model's spelling.
+// Both spellings now reach the same status.
 func TestCitations_ALeadingSeparatorNoLongerHidesAFabrication(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ALeadingSeparatorNoLongerHidesAFabrication")()
 	const layout = "backlog.md"
-	slashed, cites := checked(t, []string{layout}, []string{layout},
+	cites := checked(t, []string{layout}, []string{layout},
 		"The verbatim HTTP debug output is described in /docs/OPERATIONS.md, which covers it.")
 	c := only(t, cites)
 	assert.Equal(t, "docs/OPERATIONS.md", c.Path, "the verdict names the document, not the spelling")
 	assert.Equal(t, CitationAbsent, c.Status)
-	assert.True(t, c.Fabricated)
-	assert.Equal(t,
-		"The verbatim HTTP debug output is described in /docs/OPERATIONS.md"+citationMarker+", which covers it.",
-		slashed, "marked where the reader sees it, with the separator the answer wrote")
 
-	plain, plainCites := checked(t, []string{layout}, []string{layout},
+	plainCites := checked(t, []string{layout}, []string{layout},
 		"The verbatim HTTP debug output is described in docs/OPERATIONS.md, which covers it.")
 	pc := only(t, plainCites)
 	assert.Equal(t, c.Path, pc.Path, "one document, however it was spelled")
 	assert.Equal(t, c.Status, pc.Status)
-	assert.Equal(t, c.Fabricated, pc.Fabricated)
-	assert.Contains(t, plain, citationMarker)
 }
 
 // TestCitations_ARelativeMarkerIsNotAnUnreadDocument is the same fault the other way.
@@ -162,11 +154,10 @@ func TestCitations_ALeadingSeparatorNoLongerHidesAFabrication(t *testing.T) {
 func TestCitations_ARelativeMarkerIsNotAnUnreadDocument(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ARelativeMarkerIsNotAnUnreadDocument")()
 	for _, wrote := range []string{"./README.md", "/README.md", "README.md"} {
-		_, cites := checked(t, []string{"README.md"}, []string{"README.md"},
+		cites := checked(t, []string{"README.md"}, []string{"README.md"},
 			"The procedure is in "+wrote+" here.")
 		c := only(t, cites)
 		assert.Equal(t, CitationAdmitted, c.Status, "%s: the run read this document", wrote)
-		assert.False(t, c.Fabricated, "%s", wrote)
 		assert.Equal(t, "README.md", c.Path, "%s", wrote)
 	}
 }
@@ -208,21 +199,18 @@ func TestCitations_ANameThatFitsSeveralResolvesToNone(t *testing.T) {
 		"none": {"docs/OTHER.md"},
 		"both": {"docs/README.md", "web/README.md"},
 	} {
-		marked, cites := checked(t, append(layout, "docs/OTHER.md"), read, answer)
+		cites := checked(t, append(layout, "docs/OTHER.md"), read, answer)
 		c := only(t, cites)
 		assert.Equal(t, CitationAmbiguous, c.Status, "run read %s", name)
 		assert.Equal(t, []string{"docs/README.md", "web/README.md"}, c.Candidates, "run read %s", name)
-		assert.False(t, c.Fabricated, "run read %s", name)
-		assert.NotContains(t, marked, citationMarker, "run read %s", name)
 	}
 
 	// One read: that one is the document, and no iteration order decided it.
-	marked, cites := checked(t, layout, []string{"docs/README.md"}, answer)
+	cites := checked(t, layout, []string{"docs/README.md"}, answer)
 	c := only(t, cites)
 	assert.Equal(t, CitationAdmitted, c.Status)
 	assert.Equal(t, "docs/README.md", c.Path)
 	assert.Equal(t, "README.md", c.Cited)
-	assert.NotContains(t, marked, citationMarker)
 }
 
 // TestCitations_TheCheckDoesNotFailOpenOnAName is §1a. A name that fits two documents is
@@ -233,25 +221,20 @@ func TestCitations_TheCheckDoesNotFailOpenOnAName(t *testing.T) {
 
 	// The name fits two documents the project holds and the run read neither: it is not
 	// admitted (the run read neither), and it is not a fabrication (both exist).
-	_, cites := checked(t, []string{"docs/README.md", "web/README.md", "docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
+	cites := checked(t, []string{"docs/README.md", "web/README.md", "docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
 	c := only(t, cites)
 	assert.Equal(t, CitationAmbiguous, c.Status)
-	assert.False(t, c.Fabricated)
 
 	// A name no document of the project ends is caught.
-	marked, gone := checked(t, []string{"docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
+	gone := checked(t, []string{"docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
 	g := only(t, gone)
 	assert.Equal(t, CitationAbsent, g.Status)
-	assert.True(t, g.Fabricated)
-	assert.Contains(t, marked, citationMarker, "and the reader is told")
 
 	// The same answer where a document DOES stand at that path, and the run read it.
-	absorbed, aCites := checked(t, []string{"README.md"}, []string{"README.md"}, answer)
+	aCites := checked(t, []string{"README.md"}, []string{"README.md"}, answer)
 	ac := only(t, aCites)
 	assert.Equal(t, CitationAdmitted, ac.Status,
 		"the name resolves, exactly, to a document this run read — which is all the check can know")
-	assert.False(t, ac.Fabricated)
-	assert.NotContains(t, absorbed, citationMarker)
 }
 
 // TestCitations_AUrlIsNotACitation pins why "//" is still refused while a leading separator
@@ -263,31 +246,27 @@ func TestCitations_TheCheckDoesNotFailOpenOnAName(t *testing.T) {
 // correct sentence as an invention. The cost is asymmetric and this is the expensive side.
 func TestCitations_AUrlIsNotACitation(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_AUrlIsNotACitation")()
-	marked, cites := checked(t, []string{"backlog.md"}, []string{"backlog.md"},
+	cites := checked(t, []string{"backlog.md"}, []string{"backlog.md"},
 		"See https://example.com/docs/OPERATIONS.md for details.")
 	assert.Empty(t, cites, "an external link is not a document here, and not a fabrication either")
-	assert.NotContains(t, marked, citationMarker)
 }
 
 // TestCitations_CaseIsPartOfADocumentsIdentity. A store may hold both spellings, so folding
 // case would let a citation of one pass as a citation of the other.
 func TestCitations_CaseIsPartOfADocumentsIdentity(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_CaseIsPartOfADocumentsIdentity")()
-	_, cites := checked(t, []string{"README.md"}, []string{"README.md"},
+	cites := checked(t, []string{"README.md"}, []string{"README.md"},
 		"See readme.md for details.")
 	c := only(t, cites)
 	assert.Equal(t, CitationAbsent, c.Status, "readme.md is not README.md")
-	assert.True(t, c.Fabricated)
 }
 
 // TestCitations_ANameThatFitsNothing confirms the unchanged case: no document, no
 // near-miss, nothing read that mentions it.
 func TestCitations_ANameThatFitsNothing(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameThatFitsNothing")()
-	marked, cites := checked(t, []string{"docs/README.md"}, []string{"docs/README.md"},
+	cites := checked(t, []string{"docs/README.md"}, []string{"docs/README.md"},
 		"The procedure is in NOTHING.md here.")
 	c := only(t, cites)
 	assert.Equal(t, CitationAbsent, c.Status)
-	assert.True(t, c.Fabricated)
-	assert.Contains(t, marked, "NOTHING.md"+citationMarker)
 }

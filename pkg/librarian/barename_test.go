@@ -51,74 +51,61 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 	const answer = "The procedure is in NOTE.md here."
 
 	t.Run("one document stands at that path", func(t *testing.T) {
-		marked, cites := checked(t,
+		cites := checked(t,
 			[]string{"NOTE.md", "reports/2026-07-22-NOTE.md"},
 			[]string{"NOTE.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, "NOTE.md", c.Path)
 		assert.Equal(t, CitationAdmitted, c.Status,
 			"a document stands at exactly that path and this run read it")
-		assert.False(t, c.Fabricated)
-		assert.NotContains(t, marked, citationMarker,
-			"and the reader's citation is left as the answer wrote it")
 	})
 
 	t.Run("several documents carry that name and the run read one", func(t *testing.T) {
 		// The project holds two and the run read one. What the run read is a fact of its own
 		// trace, so it decides between them (2026-10-13, third ruling): the one it read.
-		marked, cites := checked(t,
+		cites := checked(t,
 			[]string{"docs/NOTE.md", "web/NOTE.md"},
 			[]string{"docs/NOTE.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, "docs/NOTE.md", c.Path)
 		assert.Equal(t, "NOTE.md", c.Cited)
 		assert.Equal(t, CitationAdmitted, c.Status)
-		assert.False(t, c.Fabricated)
-		assert.NotContains(t, marked, citationMarker)
 	})
 
 	t.Run("several documents carry that name and the run read two", func(t *testing.T) {
 		// Three carry it; the run read two of them, so the candidates are the READ ones.
-		marked, cites := checked(t,
+		cites := checked(t,
 			[]string{"docs/NOTE.md", "web/NOTE.md", "api/NOTE.md"},
 			[]string{"docs/NOTE.md", "web/NOTE.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, CitationAmbiguous, c.Status)
 		assert.Equal(t, []string{"docs/NOTE.md", "web/NOTE.md"}, c.Candidates)
-		assert.False(t, c.Fabricated, "it names real documents; which is the open part")
-		assert.NotContains(t, marked, citationMarker)
 	})
 
 	t.Run("several documents carry that name and the run read none", func(t *testing.T) {
-		marked, cites := checked(t,
+		cites := checked(t,
 			[]string{"docs/NOTE.md", "web/NOTE.md", "docs/OTHER.md"},
 			[]string{"docs/OTHER.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, CitationAmbiguous, c.Status,
 			"two real documents end it; reading neither does not make the name a fabrication")
 		assert.Equal(t, []string{"docs/NOTE.md", "web/NOTE.md"}, c.Candidates)
-		assert.False(t, c.Fabricated)
-		assert.NotContains(t, marked, citationMarker)
 	})
 
 	t.Run("exactly one document carries that name and the run read none", func(t *testing.T) {
-		marked, cites := checked(t,
+		cites := checked(t,
 			[]string{"docs/NOTE.md", "docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, "docs/NOTE.md", c.Path)
 		assert.Equal(t, "NOTE.md", c.Cited)
 		assert.Equal(t, CitationPresent, c.Status, "a real document the run did not open")
-		assert.False(t, c.Fabricated)
-		assert.NotContains(t, marked, citationMarker)
 	})
 
 	t.Run("nothing carries that name at all", func(t *testing.T) {
-		marked, cites := checked(t,
+		cites := checked(t,
 			[]string{"docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, CitationAbsent, c.Status)
-		assert.True(t, c.Fabricated)
-		assert.Contains(t, marked, "NOTE.md"+citationMarker)
 	})
 }
 
@@ -136,39 +123,32 @@ func TestCitations_AShortenedFilenameResolvesAgainstTheProject(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_AShortenedFilenameResolvesAgainstTheProject")()
 	const dated = "reports/2026-07-22-gityard-note-009.md"
 	layout := []string{dated, "reports/2026-07-22-gityard-note-000.md"}
-	marked, cites := checked(t, layout, []string{dated},
+	cites := checked(t, layout, []string{dated},
 		"The layout is recorded in gityard-note-009.md, which this run read.")
 	c := only(t, cites)
 	assert.Equal(t, dated, c.Path)
 	assert.Equal(t, "gityard-note-009.md", c.Cited, "what the answer wrote is kept")
 	assert.Equal(t, CitationAdmitted, c.Status)
-	assert.False(t, c.Fabricated)
-	assert.NotContains(t, marked, citationMarker)
 
 	// The document exists and the run did NOT read it: not a fabrication. This row used to
 	// assert `absent`, which was the defect.
-	unread, unreadCites := checked(t, layout,
+	unreadCites := checked(t, layout,
 		[]string{"reports/2026-07-22-gityard-note-000.md"},
 		"The layout is recorded in gityard-note-009.md.")
 	uc := only(t, unreadCites)
 	assert.Equal(t, dated, uc.Path)
 	assert.Equal(t, CitationPresent, uc.Status, "a real document the run did not open")
-	assert.False(t, uc.Fabricated)
-	assert.NotContains(t, unread, citationMarker)
 
 	// A name that ends no document of the project is still a fabrication.
-	_, noneCites := checked(t, layout, []string{dated}, "See gityard-note-077.md.")
+	noneCites := checked(t, layout, []string{dated}, "See gityard-note-077.md.")
 	nc := only(t, noneCites)
 	assert.Equal(t, CitationAbsent, nc.Status)
-	assert.True(t, nc.Fabricated)
 
-	whole, wholeCites := checked(t, layout, []string{dated},
+	wholeCites := checked(t, layout, []string{dated},
 		"The layout is recorded in "+dated+", which this run read.")
 	wc := only(t, wholeCites)
 	assert.Equal(t, CitationAdmitted, wc.Status)
 	assert.Empty(t, wc.Cited)
-	assert.False(t, wc.Fabricated)
-	assert.NotContains(t, whole, citationMarker)
 }
 
 // TestCitations_APartOfANameIsNotTheName states what is still NOT resolved: a name that
@@ -201,13 +181,11 @@ func TestCitations_APartOfANameIsNotTheName(t *testing.T) {
 		},
 	} {
 		t.Run(row.what, func(t *testing.T) {
-			marked, cites := checked(t, layout, []string{row.read},
+			cites := checked(t, layout, []string{row.read},
 				"See "+row.wrote+" for the layout.")
 			c := only(t, cites)
 			assert.Equal(t, row.wrote, c.Path, "the verdict names what the answer wrote")
 			assert.Equal(t, CitationAbsent, c.Status, "no document of the project ends %q", row.wrote)
-			assert.True(t, c.Fabricated, "and the answer offered it as a source")
-			assert.Contains(t, marked, row.wrote+citationMarker)
 		})
 	}
 }
@@ -221,19 +199,18 @@ func TestCitations_APartOfANameIsNotTheName(t *testing.T) {
 // so not a claim that the run saw it, and it is `ambiguous` the moment a second one exists.
 func TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule")()
-	_, cites := checked(t, []string{"reports/release-notes.md", "docs/other.md"},
+	cites := checked(t, []string{"reports/release-notes.md", "docs/other.md"},
 		[]string{"docs/other.md"}, "See notes.md for the layout.")
 	c := only(t, cites)
 	assert.Equal(t, "reports/release-notes.md", c.Path)
 	assert.Equal(t, "notes.md", c.Cited)
 	assert.Equal(t, CitationPresent, c.Status)
-	assert.False(t, c.Fabricated)
 
-	_, read := checked(t, []string{"reports/release-notes.md"},
+	read := checked(t, []string{"reports/release-notes.md"},
 		[]string{"reports/release-notes.md"}, "See notes.md for the layout.")
 	assert.Equal(t, CitationAdmitted, only(t, read).Status)
 
-	_, two := checked(t, []string{"reports/release-notes.md", "docs/design-notes.md", "docs/other.md"},
+	two := checked(t, []string{"reports/release-notes.md", "docs/design-notes.md", "docs/other.md"},
 		[]string{"docs/other.md"}, "See notes.md for the layout.")
 	assert.Equal(t, CitationAmbiguous, only(t, two).Status)
 }
@@ -251,12 +228,10 @@ func TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence")()
 	c, g, _ := citationCorpus(t)
 	prov := admitting("backlog.md")
-	marked, cites := verifyCitations(context.Background(), unreadableSet{c}, g,
+	cites := verifyCitations(context.Background(), unreadableSet{c}, g,
 		"See missing-note.md for it.", prov, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	got := only(t, cites)
 	assert.Equal(t, CitationUnresolved, got.Status)
-	assert.False(t, got.Fabricated, "a search that stopped is not an accusation")
-	assert.NotContains(t, marked, citationMarker)
 }
 
 // TestFSCorpus_IdentifyReturnsTheMatchesAndNotTheListing: the built-in corpus has no catalog,
@@ -339,7 +314,7 @@ func TestCitations_AHintNeverProducesAbsentThroughTheGuard(t *testing.T) {
 	// The answer named `reports/…` as where it writes (so the location hint favours the
 	// refused directory); the run read an unrelated .md, which only tells the check the
 	// extension.
-	_, cites := verifyCitations(context.Background(), c, g,
+	cites := verifyCitations(context.Background(), c, g,
 		"See `reports/2026-07-22-gityard-note-000.md` and note-009.md.",
 		admitting("notes/start.md"), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	var end Citation
@@ -363,7 +338,7 @@ func TestCitations_TheObservedRangeIsResolvedByWhereTheAnswerNamedItsStart(t *te
 		"reports/2026-07-22-gityard-note-009.md",
 		"archive/2026-07-22-gityard-note-009.md",
 	}
-	_, cites := checked(t, docs, []string{"reports/2026-07-22-gityard-note-000.md"},
+	cites := checked(t, docs, []string{"reports/2026-07-22-gityard-note-000.md"},
 		"The notes run from `reports/2026-07-22-gityard-note-000.md` through note-009.md.")
 	var end Citation
 	for _, c := range cites {
@@ -373,16 +348,15 @@ func TestCitations_TheObservedRangeIsResolvedByWhereTheAnswerNamedItsStart(t *te
 	}
 	assert.Equal(t, "reports/2026-07-22-gityard-note-009.md", end.Path)
 	assert.Equal(t, CitationPresent, end.Status, "the document exists and the run did not read it")
-	assert.False(t, end.Fabricated)
 
 	// The same name with nothing else in the answer to say where: ambiguous between both.
-	_, alone := checked(t, docs, []string{"reports/2026-07-22-gityard-note-000.md"}, "See note-009.md for it.")
+	alone := checked(t, docs, []string{"reports/2026-07-22-gityard-note-000.md"}, "See note-009.md for it.")
 	got := only(t, alone)
 	assert.Equal(t, CitationAmbiguous, got.Status)
 	assert.Equal(t, []string{"archive/2026-07-22-gityard-note-009.md", "reports/2026-07-22-gityard-note-009.md"}, got.Candidates)
 
 	// A hint never turns absent into anything: a range end no document carries stays absent.
-	_, none := checked(t, docs, nil, "From `reports/2026-07-22-gityard-note-000.md` through note-0X9.md.")
+	none := checked(t, docs, nil, "From `reports/2026-07-22-gityard-note-000.md` through note-0X9.md.")
 	for _, c := range none {
 		if c.Cited == "note-0X9.md" || c.Path == "note-0X9.md" {
 			assert.Equal(t, CitationAbsent, c.Status)

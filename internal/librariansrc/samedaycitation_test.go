@@ -142,12 +142,9 @@ func TestProductCitations_TheSameDayDrawIsGradedCorrectly(t *testing.T) {
 
 	for _, p := range []string{sameDayReadCorrective, sameDayReadStale} {
 		assert.Equal(t, librarian.CitationAdmitted, got[p].Status, "%s: the run read it", p)
-		assert.False(t, got[p].Fabricated, "%s", p)
 	}
 	assert.Equal(t, librarian.CitationPresent, got[sameDayCitedNote000].Status,
 		"a real document of this corpus that the run never opened")
-	assert.False(t, got[sameDayCitedNote000].Fabricated,
-		"a document the loop did not open is a weaker fault with its own status")
 
 	// Since 2026-10-13 (whose-short-name): the name the answer wrote ends exactly one
 	// document THIS run read, so it is that document. Before, it was `absent` and a
@@ -156,9 +153,6 @@ func TestProductCitations_TheSameDayDrawIsGradedCorrectly(t *testing.T) {
 	assert.Equal(t, librarian.CitationAdmitted, c.Status,
 		"the name %q ends the one served document %q", sameDayWroteNote009, sameDayReadNote009)
 	assert.Equal(t, sameDayWroteNote009, c.Cited, "and what the answer wrote is kept beside it")
-	assert.False(t, c.Fabricated)
-	assert.NotContains(t, res.Answer, librarian.CitationMarker(),
-		"so the reader is told nothing false: no mark anywhere in %q", res.Answer)
 
 	// The document itself is present and was read, which is the half that makes the
 	// verdict look wrong from the gate output alone. Both are true at once: the run read

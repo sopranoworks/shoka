@@ -40,8 +40,7 @@ import (
 )
 
 // citedOnly is the answer a model would produce if it wrote nothing but its sources: every
-// path this case's elements are about, in the citation form gpt-oss writes, plus Shoka's own
-// marker. Nothing here is the model's claim about anything.
+// path this case's elements are about, in the citation form gpt-oss writes. Nothing here is the model's claim about anything.
 func citedOnly(paths []string) librarian.Result {
 	var b strings.Builder
 	cites := make([]librarian.Citation, 0, len(paths))
@@ -49,7 +48,6 @@ func citedOnly(paths []string) librarian.Result {
 		fmt.Fprintf(&b, "【%s】", p)
 		cites = append(cites, librarian.Citation{Path: p, Status: librarian.CitationAdmitted})
 	}
-	b.WriteString(librarian.CitationMarker())
 	text := b.String()
 	return librarian.Result{Answer: text, RawAnswer: text, Citations: cites}
 }

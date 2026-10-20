@@ -40,7 +40,6 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -320,10 +319,10 @@ func TestGate_AControlTokenNeverReachesTheCaller(t *testing.T) {
 	t.Logf("  caller answer begins: %q", truncateLive(rec.Answer, 120))
 
 	// The citation check runs over the answer a caller sees, so it must not have been
-	// confused by the markup either.
-	if got := rec.Fabrications(); len(got) > 0 {
-		t.Errorf("GATE FAIL: the answer reproduced what it read and invented nothing, and %v is "+
-			"marked fabricated. citations: %s", got, librarian.CitationSummary(rec.Citations))
+	// confused by the markup either: the facts for it are the same, and the answer reaches the
+	// decision model as it reaches the caller.
+	if rec.Evaluation == nil {
+		t.Errorf("GATE FAIL: the answer left with no evaluation (%s)", rec.EvaluationReading())
 	}
 }
 

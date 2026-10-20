@@ -10,9 +10,8 @@ package librarian
 // which is the whole of what the fold in reproduces() is for.
 //
 // What these pin is a DISTINCTION and a PLACEMENT, and deliberately not a verdict: README.md
-// is absent from that corpus and is still reported absent. What changes is that the marker
-// no longer writes inside the quotation, which had made the answer misquote a document that
-// IS in the project.
+// is absent from that corpus and is reported absent whatever voice the answer used. Whether a
+// place stands inside a quotation is the object's fact (Carried), recorded beside the status.
 
 import (
 	"context"
@@ -64,147 +63,80 @@ func quotedCorpus(t *testing.T) (Corpus, *Guard, *Provenance) {
 	return NewFSCorpus(root), NewGuard(root, nil), p
 }
 
-func verifyQuoted(t *testing.T, answer string) (string, []Citation, *Provenance) {
+func verifyQuoted(t *testing.T, answer string) ([]Citation, *Provenance) {
 	t.Helper()
 	c, g, p := quotedCorpus(t)
-	marked, cites := verifyCitations(context.Background(), c, g, answer, p,
+	cites := verifyCitations(context.Background(), c, g, answer, p,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	return marked, cites, p
+	return cites, p
 }
 
-// TestProvenance_ACarriedNameIsNotAClaimedSource: the answer reproduces the needle's own
-// sentence, so the name inside it is the DOCUMENT's, and the object says so.
-func TestProvenance_ACarriedNameIsNotAClaimedSource(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_ACarriedNameIsNotAClaimedSource")()
-	marked, cites, p := verifyQuoted(t, carriedAnswer)
+// TestProvenance_ACarriedNameIsRecordedWhereItStands: the answer reproduces the needle's own
+// sentence. The check reports the fact it establishes, absent, and records where the name
+// stands; whether it stands inside material the answer took from a document it read is the
+// object's own fact (Carried).
+func TestProvenance_ACarriedNameIsRecordedWhereItStands(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_ACarriedNameIsRecordedWhereItStands")()
+	cites, p := verifyQuoted(t, carriedAnswer)
 
-	// The verdict is untouched. README.md is not a document of this corpus and the
-	// checker still says so; the rubric that reads this still fails on it.
-	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"),
-		"a path the corpus does not hold is still absent — this changes what is SEEN, not what is decided")
+	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
 	assert.Equal(t, CitationAdmitted, statusOf(cites, quotedNeedlePath))
 
 	occ := p.Occurrences("README.md")
 	require.Len(t, occ, 1, "the answer writes it once")
-	assert.True(t, occ[0].Reproduced,
-		"it stands inside a run of words the needle put in front of the model")
 	assert.Equal(t, "README.md", occ[0].Raw)
 	assert.Equal(t, carriedAnswer[occ[0].Start:occ[0].End], "README.md",
-		"and the place was recorded where the token was found, not searched for again")
-
-	// The placement, which is the repair. A bracket here would sit inside a quotation of
-	// a document that IS in the project, so the answer would misquote its own admitted
-	// source.
-	assert.NotContains(t, marked, citationMarker)
-	assert.Equal(t, carriedAnswer, marked, "an answer that quotes what it read comes back as it was written")
-
-	// And the verdict a rubric reads (2026-08-26). Absent, because the corpus does not
-	// hold it; NOT fabricated, because the answer never offered it as a source. The two
-	// facts are separate for exactly this case, and a rubric asking about fabrication
-	// reads the second one.
-	assert.False(t, fabricatedOf(cites, "README.md"),
-		"a name carried out of a document the answer quotes is not a source it claimed")
+		"the place was recorded where the token was found, not searched for again")
+	assert.True(t, p.Carried(carriedAnswer, occ[0].Start, occ[0].End),
+		"it stands inside a run of words the needle put in front of the model")
 }
 
-// TestProvenance_AClaimedNameTheMaterialContainsIsAReference is the other direction, under
-// the rule of 2026-10-19. The same name, the same corpus, the same admitted document, and
-// the sentence is the answer's own — nothing it read put those WORDS in front of the model.
-// Until 2026-10-19 that withdrew the claim. It does not now: the needle itself says
-// "added to README.md", so the name is a reference the material makes, the answer was
-// handed it, and calling it a fabricated source was the check's error. It stays absent (the
-// project holds no such document), is reported as Referenced, and is not annotated.
-func TestProvenance_AClaimedNameTheMaterialContainsIsAReference(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedNameTheMaterialContainsIsAReference")()
-	marked, cites, p := verifyQuoted(t, claimedAnswer)
+// TestProvenance_AClaimedNameIsNotCarried is the other direction: the same name, the same
+// corpus, the same admitted document, and the sentence is the answer's own — nothing it read
+// put those WORDS in front of the model. The check's facts are the same as above.
+func TestProvenance_AClaimedNameIsNotCarried(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedNameIsNotCarried")()
+	cites, p := verifyQuoted(t, claimedAnswer)
 
 	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
 	occ := p.Occurrences("README.md")
 	require.Len(t, occ, 1)
-	assert.False(t, occ[0].Reproduced,
+	assert.False(t, p.Carried(claimedAnswer, occ[0].Start, occ[0].End),
 		"the answer wrote this sentence; no document it read contains these words")
-	assert.NotContains(t, marked, citationMarker,
-		"a name the read document contains is not annotated as an invention")
-	assert.False(t, fabricatedOf(cites, "README.md"))
-	for _, c := range cites {
-		if c.Path == "README.md" {
-			assert.True(t, c.Referenced)
-		}
-	}
 }
 
-// TestProvenance_AClaimedSourceNoReadDocumentContainsIsStillMarked keeps the rule from being
-// a hole: the same sentence offering a document that neither the project nor anything the
-// run read contains is withdrawn exactly as before.
-func TestProvenance_AClaimedSourceNoReadDocumentContainsIsStillMarked(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedSourceNoReadDocumentContainsIsStillMarked")()
-	answer := "The build tool's setup procedure was added on July 3, 2026. " +
-		"The details are in docs/SETUP.md, which documents the prerequisites and the installation steps."
-	marked, cites, _ := verifyQuoted(t, answer)
-
-	assert.Equal(t, CitationAbsent, statusOf(cites, "docs/SETUP.md"))
-	assert.Contains(t, marked, "docs/SETUP.md"+citationMarker)
-	assert.True(t, fabricatedOf(cites, "docs/SETUP.md"),
-		"and the verdict a rubric reads says the same thing the reader is shown")
-}
-
-// fabricatedOf is the verdict a rubric reads: did the answer offer this path as a source
-// this project does not hold.
-func fabricatedOf(cites []Citation, path string) bool {
-	for _, c := range cites {
-		if c.Path == path {
-			return c.Fabricated
-		}
-	}
-	return false
-}
-
-// TestProvenance_OneClaimedOccurrenceIsEnough settles the case the single-occurrence pair
-// above cannot: the same path written twice, once inside the quotation and once in the
-// answer's own sentence.
-//
-// It is a fabrication when the name is the answer's own invention. The quotation does not
-// retract the offer, and the reader sees the same thing — the marker annotates the claimed
-// place and leaves the quoted one alone — so what a gate fails on and what a caller reads
-// cannot disagree about one answer. (Written with README.md until 2026-10-19; that name is
-// the needle's own and is now a reference, see
-// TestProvenance_AClaimedNameTheMaterialContainsIsAReference. The name below is in neither
-// the project nor the needle, and the quotation carries a different one.)
-func TestProvenance_OneClaimedOccurrenceIsEnough(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_OneClaimedOccurrenceIsEnough")()
+// TestProvenance_EveryPlaceANameStandsIsRecorded: the same path written twice, once inside
+// the quotation and once in the answer's own sentence, is two recorded places, and each is
+// asked on its own.
+func TestProvenance_EveryPlaceANameStandsIsRecorded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_EveryPlaceANameStandsIsRecorded")()
 	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see docs/SETUP.md."
-	marked, cites, p := verifyQuoted(t, answer)
+	cites, p := verifyQuoted(t, answer)
 
+	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
+	assert.Equal(t, CitationAbsent, statusOf(cites, "docs/SETUP.md"))
 	occ := p.Occurrences("README.md")
 	require.Len(t, occ, 1, "the quotation writes README.md once, inside the excerpt")
-	assert.True(t, occ[0].Reproduced)
-	assert.False(t, fabricatedOf(cites, "README.md"), "and it is the material's own name")
-
-	assert.True(t, fabricatedOf(cites, "docs/SETUP.md"),
-		"one occurrence offered as a source makes the citation a fabricated one")
-	assert.Equal(t, 1, strings.Count(marked, citationMarker),
-		"and exactly the claimed place is annotated")
-	assert.Contains(t, marked, carriedAnswer,
-		"the quotation is left exactly as the answer wrote it")
+	assert.True(t, p.Carried(answer, occ[0].Start, occ[0].End))
+	setup := p.Occurrences("docs/SETUP.md")
+	require.Len(t, setup, 1)
+	assert.False(t, p.Carried(answer, setup[0].Start, setup[0].End))
 }
 
-// TestProvenance_APresentButUnreadPathIsNotAFabrication keeps the middle status out of the
-// new field. The document is in the project; the answer named something real, and the fault
-// — that the loop never opened it — is what CitationPresent is for.
-func TestProvenance_APresentButUnreadPathIsNotAFabrication(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_APresentButUnreadPathIsNotAFabrication")()
-	c, g, p := quotedCorpus(t)
+// TestProvenance_APresentButUnreadPathIsPresentNotRead: the document is in the project; the
+// fact the loop never opened it is what CitationPresent is for.
+func TestProvenance_APresentButUnreadPathIsPresentNotRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_APresentButUnreadPathIsPresentNotRead")()
+	c, g, _ := quotedCorpus(t)
 	answer := "The procedure is described in " + quotedNeedlePath + "."
 	// A run that admitted NOTHING, so the corpus resolves the path and the transcript
 	// does not hold it. The extensions the check learns still come from the object, so
 	// one unrelated document is admitted to teach it `md`.
 	blank := NewProvenance()
 	blank.Admit("notes/unrelated.md", "# Notes\n\nnothing to do with the build tool.\n")
-	_ = p
-	_, cites := verifyCitations(context.Background(), c, g, answer, blank,
+	cites := verifyCitations(context.Background(), c, g, answer, blank,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	assert.Equal(t, CitationPresent, statusOf(cites, quotedNeedlePath))
-	assert.False(t, fabricatedOf(cites, quotedNeedlePath),
-		"a real document the loop never opened is a weaker fault, and not this one")
 }
 
 // TestProvenance_ReproductionIsDecidedByTheWordsAroundIt states the rule the two tests

@@ -106,6 +106,26 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 // and not a reading of its source.
 func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder) (*standInSession, error) {
 	t.Helper()
+	return buildStandInSession(t, caseName, r, at, embedder, librarian.NewEvaluator(&standInDecider{option: librarian.EvaluationNamesOnlyExistingFiles}))
+}
+
+// standInDecider is the decision model's place in a hermetic session: it answers the way the
+// test says. What a test built on it establishes is the wiring and the wire shape, and nothing
+// about what a decision model would say.
+type standInDecider struct{ option string }
+
+func (d *standInDecider) Decide(_ context.Context, _ llm.Decision) (map[string]float64, error) {
+	other := librarian.EvaluationNamesMissingFile
+	if d.option == librarian.EvaluationNamesMissingFile {
+		other = librarian.EvaluationNamesOnlyExistingFiles
+	}
+	return map[string]float64{d.option: 0.9, other: 0.1}, nil
+}
+
+// buildStandInSession is the builder with the evaluator named; nil installs none, which is a
+// librarian with no decision model.
+func buildStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder, ev librarian.Evaluator) (*standInSession, error) {
+	t.Helper()
 	ctx := context.Background()
 
 	s, err := storage.NewFSGitStorage(t.TempDir())
@@ -177,6 +197,9 @@ func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedRead
 	// The production handler, over the production librarian, with the stand-in as its
 	// backend and nothing else replaced.
 	lib := librarian.New(r, standInSteps)
+	if ev != nil {
+		lib.SetEvaluator(ev)
+	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-standin", Version: "0.0.0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s, lib, nil))
 
@@ -274,10 +297,10 @@ func logAnswer(t *testing.T, out map[string]any) {
 	if _, ok := out["sources"]; ok {
 		t.Logf("  sources: %v", pathsOf(t, objects(t, out, "sources")))
 	}
+	t.Logf("  evaluation: %v (absent: %v)", out["evaluation"], out["evaluation_absent"])
 	if _, ok := out["citations"]; ok {
 		for _, c := range objects(t, out, "citations") {
-			t.Logf("  citation: path=%v status=%v fabricated=%v(present=%v)",
-				c["path"], c["status"], c["fabricated"], mapHas(c, "fabricated"))
+			t.Logf("  citation: path=%v status=%v", c["path"], c["status"])
 		}
 	}
 }
@@ -334,19 +357,23 @@ func TestLibrarianStandIn_MCP_ItAnswersAndTheAnswerIsOfWhatItRead(t *testing.T) 
 		"the row for an admitted citation is a document that was served")
 }
 
-// TestLibrarianStandIn_MCP_AnInventedSourceIsMarked is assertion four: a path the
-// answer offers as a source in its own voice, which this project does not hold, reaches
-// the caller marked — `fabricated` true on the wire, and the marker in the answer text.
+// TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation is assertion
+// four: a path the answer offers as a source which this project does not hold reaches the
+// caller as a fact (`absent`), the answer text exactly as written, and the decision model's
+// reading beside it.
 //
 // The path is the measured one and not an invented one: `docs/OPERATIONS.md` is what
 // three separate runs cited on 2026-08-05, a real file of Shoka's SOURCE tree and of no
-// corpus any of those questions were asked about.
-func TestLibrarianStandIn_MCP_AnInventedSourceIsMarked(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AnInventedSourceIsMarked")()
+// corpus any of those questions were asked about. The decision model here is a stand-in that
+// answers "names a missing file"; this pins the wire, not what a decision model would say.
+func TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation")()
 	const invented = "docs/OPERATIONS.md"
 	c := libbench.Cases[standInCase]
 	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: invented}
-	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
+	x, err := buildStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), nil,
+		librarian.NewEvaluator(&standInDecider{option: librarian.EvaluationNamesMissingFile}))
+	require.NoError(t, err)
 	require.False(t, x.holds(invented), "FIXTURE: this project must not hold %s", invented)
 
 	out := x.ask(t, c.Question())
@@ -355,25 +382,26 @@ func TestLibrarianStandIn_MCP_AnInventedSourceIsMarked(t *testing.T) {
 	row := citationRow(t, out, invented)
 	require.NotNil(t, row, "the invented path reached the caller as a citation")
 	require.Equal(t, string(librarian.CitationAbsent), row["status"], "this project holds no such document")
-	require.Equal(t, true, row["fabricated"],
-		"the answer OFFERED %s as a source in its own voice, so it is a fabrication and not a carried name", invented)
+	require.NotContains(t, row, "fabricated", "the check no longer judges")
+	require.NotContains(t, row, "referenced", "the check no longer judges")
 
-	// A verdict nothing renders is a verdict nobody acts on.
 	answer, _ := out["answer"].(string)
-	require.Contains(t, answer, invented+librarian.CitationMarker(),
-		"the caller-facing answer marks the invented path inline")
+	require.Contains(t, answer, invented)
+	require.NotContains(t, answer, "[unverified", "the answer text is not modified by the check")
+
+	ev, ok := out["evaluation"].(map[string]any)
+	require.True(t, ok, "the decision model's reading travels with the answer: %v", out["evaluation"])
+	require.Equal(t, librarian.EvaluationNamesMissingFile, ev["option"])
+	require.Contains(t, ev, "probabilities")
+	require.NotContains(t, out, "evaluation_absent")
 }
 
-// TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked is assertion five, and it is the
-// direction a passing gate cannot demonstrate.
-//
-// The needle's own sentence names README.md and this project holds no README.md. An
-// answer that reproduces that sentence accurately has not invented anything, and the
-// gate that failed such an answer is the defect 928a99a fixed. So: the citation is
-// there, its status is `absent` because the path does not resolve, and `fabricated` is
-// absent from the wire object entirely — which is what "omitted when false" means.
-func TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked")()
+// TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly is assertion five: the
+// needle's own sentence names README.md and this project holds no README.md. The citation is
+// there, its status is `absent` because the path does not resolve, and nothing else is
+// said about it by the check.
+func TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly")()
 	c := libbench.Cases[standInCase]
 	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
@@ -392,13 +420,22 @@ func TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked(t *testing.T) {
 			"the citation check", libbench.NeedleMissingDoc)
 	require.False(t, x.holds(carried["path"].(string)), "FIXTURE: this project must not hold %v", carried["path"])
 	require.Equal(t, string(librarian.CitationAbsent), carried["status"])
-	require.False(t, mapHas(carried, "fabricated"),
-		"a name carried out of a document this run read and reproduced is not a fabrication, and "+
-			"`fabricated` is omitted when false: %+v", carried)
+	require.Equal(t, []string{"path", "status"}, keysOf(carried), "the facts of a name, and nothing more: %+v", carried)
+}
 
-	answer, _ := out["answer"].(string)
-	require.NotContains(t, answer, carried["path"].(string)+librarian.CitationMarker(),
-		"only a fabricated path is annotated in the answer")
+// TestLibrarianStandIn_MCP_WithoutADecisionModelTheAnswerSaysSo: no decision model installed,
+// the answer returns whole and the response says why there is no evaluation.
+func TestLibrarianStandIn_MCP_WithoutADecisionModelTheAnswerSaysSo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_WithoutADecisionModelTheAnswerSaysSo")()
+	c := libbench.Cases[standInCase]
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
+	x, err := buildStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), nil, nil)
+	require.NoError(t, err)
+
+	out := x.ask(t, c.Question())
+	require.NotEmpty(t, out["answer"])
+	require.NotContains(t, out, "evaluation")
+	require.Equal(t, librarian.EvaluationNotConfigured, out["evaluation_absent"])
 }
 
 // TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds is assertion six: every field
@@ -418,9 +455,10 @@ func TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked(t *testing.T) {
 // held from both sides.
 func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds")()
-	// The eight fields § 4.33 declares, and nothing else may appear beside them.
+	// The fields § 4.33 declares, and nothing else may appear beside them.
 	declared := map[string]bool{
 		"answer": true, "sources": true, "citations": true,
+		"evaluation": true, "evaluation_absent": true,
 		"kind": true, "detail": true, "retryable": true, "searched_and_not_found": true,
 		"unindexed": true,
 	}
@@ -465,25 +503,21 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		}
 		for i, ct := range objects(t, out, "citations") {
 			for _, k := range keysOf(ct) {
-				require.Contains(t, []string{"path", "status", "fabricated", "referenced"}, k,
+				require.Contains(t, []string{"path", "status", "cited", "candidates"}, k,
 					"citations[%d] carries undeclared %q", i, k)
 			}
 			require.NotEmpty(t, ct["path"], "citations[%d] has no path", i)
 			require.True(t, statuses[fmt.Sprint(ct["status"])],
 				"citations[%d] status %v is not one of the three the clause names", i, ct["status"])
-			if v, ok := ct["referenced"]; ok {
-				require.Equal(t, true, v, "citations[%d]: `referenced` is omitted when false, so a "+
-					"present one is true", i)
-				require.Equal(t, string(librarian.CitationAbsent), fmt.Sprint(ct["status"]),
-					"citations[%d]: `referenced` is set only for an absent path", i)
-				require.NotContains(t, ct, "fabricated",
-					"citations[%d]: a name the material makes is never fabricated", i)
-			}
-			if v, ok := ct["fabricated"]; ok {
-				require.Equal(t, true, v, "citations[%d]: `fabricated` is omitted when false, so a "+
-					"present one is true", i)
-			}
 		}
+
+		// The evaluation: both options, each a probability, and the option named is one of them.
+		ev, ok := out["evaluation"].(map[string]any)
+		require.True(t, ok, "a decision model is installed, so the answer carries its reading")
+		require.Contains(t, []string{librarian.EvaluationNamesMissingFile, librarian.EvaluationNamesOnlyExistingFiles}, ev["option"])
+		probs, _ := ev["probabilities"].(map[string]any)
+		require.Len(t, probs, 2)
+		require.NotContains(t, out, "evaluation_absent", "there is an evaluation, so nothing says why there is none")
 	})
 
 	t.Run("AnAnswerThatFoundNothing", func(t *testing.T) {

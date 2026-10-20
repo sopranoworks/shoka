@@ -47,9 +47,8 @@ type AskTheLibrarianSource = librarian.Document
 //
 // An ALIAS for librarian.Citation, for the same reason and on the same terms: the verdict
 // is reached where the corpus and the transcript are, and this layer carries it rather than
-// re-typing it. `status` is one of admitted | present_not_read | absent | ambiguous; the
-// alias is also why the `fabricated` field added on 2026-08-26 reached this surface without
-// anything here being edited to carry it.
+// re-typing it. `status` is one of admitted | present_not_read | absent | ambiguous |
+// unresolved. Each is a FACT about the name; none is a verdict about the answer.
 type AskTheLibrarianCitation = librarian.Citation
 
 // kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
@@ -91,16 +90,30 @@ type AskTheLibrarianOutput struct {
 	// that document: Path is its path, Cited is what the answer wrote, and Status is
 	// admitted if the run read it and present_not_read if not.
 	//
-	// Fabricated is the narrower fact and the one to branch on: the answer OFFERED
-	// this path as a source in its own voice and the project holds no such document.
-	// Only a fabricated path is marked in the answer text. An `absent` path that is
-	// not fabricated is a name the answer carried out of a document it read and
-	// quoted — ordinary, and not a claim the answer made (2026-08-26).
+	// They are facts the machine establishes cheaply for each name: whether a document stands
+	// there, which one, and whether the run read it. Whether the answer offers a name as a
+	// source is not decided here; the decision model reads it from the answer and these facts,
+	// and its reading is Evaluation. The answer text is returned exactly as the model wrote
+	// it (2026-10-20).
 	//
 	// Empty when the answer cites nothing, or when nothing was read and so the corpus
 	// has taught no extension to recognise a citation by. Empty therefore means "no
 	// claim", never "all clear".
 	Citations []AskTheLibrarianCitation `json:"citations,omitempty"`
+
+	// Evaluation is the decision model's reading of the answer, made last and returned with
+	// it (2026-10-20): the question is whether the answer names, as a source, a file that does
+	// not exist. `option` is the one with the higher probability, `names_missing_file` or
+	// `names_only_existing_files`, and `probabilities` holds both. No threshold is applied:
+	// the client reads the probability and decides. The answer is returned at once and is
+	// never held or rewritten for it.
+	//
+	// Absent when none was made, and EvaluationAbsent says why.
+	Evaluation *librarian.Evaluation `json:"evaluation,omitempty"`
+	// EvaluationAbsent is why Evaluation is absent: `not_configured` (no decision model is
+	// installed) or `failed` (the request did not return a usable reading). Omitted when
+	// there is an Evaluation.
+	EvaluationAbsent string `json:"evaluation_absent,omitempty"`
 
 	// Curated failure classification (2026-07-30). When the backend fails at call
 	// time these carry the SAME taxonomy the startup health-check uses, so a
@@ -338,6 +351,8 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			Answer:              res.Answer,
 			Sources:             res.Provenance.Documents(),
 			Citations:           res.Citations,
+			Evaluation:          res.Evaluation,
+			EvaluationAbsent:    res.EvaluationAbsent,
 			SearchedAndNotFound: res.Trace.SearchExhausted,
 			Unindexed:           res.Trace.Unindexed,
 		}, nil
