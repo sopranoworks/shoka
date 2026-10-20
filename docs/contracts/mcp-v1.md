@@ -1361,17 +1361,29 @@ Apply to every tool unless noted:
     `unresolved`, never `absent`. A real document is therefore never reported `absent`. The
     cost: a name such as `notes.md` identifies `release-notes.md` when that is the
     only document ending so.
-  - `evaluation` (`{option, probabilities}`) — **the decision model's** reading of the
-    answer, made last and returned with it: does the answer name, as a source, a file
-    that does not exist? `option` is the one with the higher probability,
-    `names_missing_file` or `names_only_existing_files`; `probabilities` holds the
-    probability the model gave each, keyed by those two ids. It is the model's judgement
-    from the answer and the per-name facts above, and nothing else — no rule of the
-    server's decides it. **No threshold is applied:** the client reads the probability
-    and decides what to do. The answer is returned at once; it is never held, looped
-    over or rewritten for the evaluation. It costs one request to the ranking role's
-    decision-model wire (`librarian.rerank_provider: systemone`, the same address and
-    model as the ranking), after the answer is written.
+  - `evaluation` (`{option, names}`) — **the decision model's** reading of the answer,
+    made last and returned with it. For **each name** the answer writes (each row of
+    `citations`) the model is asked, in the one request, which of three is true of the
+    name: `in_project` (it refers to a file this project holds), `outside_project` (it
+    refers to a file this project does not hold, which the material the answer read
+    mentions) or `nowhere` (it refers to a file that neither the project holds nor the
+    material the answer read mentions — the only one of the three that is a fabricated
+    source). `names` is one row per name, in the order of `citations`:
+    `{written, option, probabilities}` — the name as the answer wrote it, the name's
+    higher option, and the probability the model gave each of the three ids. `option`
+    (of the evaluation) is `names_missing_file` when some name's higher option is
+    `nowhere` and `names_only_existing_files` when none is; an answer that names nothing
+    has `names: []`, `names_only_existing_files`, and costs no request. The facts the
+    model is given for a name are said in plain words — which project file the name
+    refers to and whether the run read it, or that no file of the project matches it, and
+    whether the text of a document the run read contains the name — and none of the
+    status words above. It is the model's judgement from the answer and those facts, and
+    nothing else — no rule of the server's decides it. **No threshold is applied:** a tie
+    between probabilities is the earlier of `in_project`, `outside_project`, `nowhere`,
+    and the client reads the probabilities and decides what to do. The answer is returned
+    at once; it is never held, looped over or rewritten for the evaluation. It costs
+    one request to the ranking role's decision-model wire (`librarian.rerank_provider:
+    systemone`, the same address and model as the ranking), after the answer is written.
   - `evaluation_absent` (string) — present exactly when `evaluation` is not:
     `not_configured` (no decision model is installed, because the ranking wire is not
     `systemone` or no ranker is configured) or `failed` (the request returned no usable

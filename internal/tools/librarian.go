@@ -102,11 +102,13 @@ type AskTheLibrarianOutput struct {
 	Citations []AskTheLibrarianCitation `json:"citations,omitempty"`
 
 	// Evaluation is the decision model's reading of the answer, made last and returned with
-	// it (2026-10-20): the question is whether the answer names, as a source, a file that does
-	// not exist. `option` is the one with the higher probability, `names_missing_file` or
-	// `names_only_existing_files`, and `probabilities` holds both. No threshold is applied:
-	// the client reads the probability and decides. The answer is returned at once and is
-	// never held or rewritten for it.
+	// it (2026-10-20): one question for each name the answer writes, with three options - the
+	// name refers to a file of the project, to a file outside it that the material the answer
+	// read mentions, or to a file that is nowhere. `names` holds each name's higher option and
+	// its three probabilities; `option` is `names_missing_file` when some name's higher option
+	// is the third and `names_only_existing_files` when none is. No threshold is applied: the
+	// client reads the probabilities and decides. The answer is returned at once and is never
+	// held or rewritten for it.
 	//
 	// Absent when none was made, and EvaluationAbsent says why.
 	Evaluation *librarian.Evaluation `json:"evaluation,omitempty"`
