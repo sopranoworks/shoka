@@ -30,6 +30,11 @@ package librariansrc_test
 //
 //	SHOKA_EVAL_OUT      directory for evaluation.jsonl (default: a fresh one under the temp dir)
 //	SHOKA_EVAL_REPEATS  how many times each row is put to the model (default 3)
+//	SHOKA_EVAL_SWAP     "1" hands the model the two options in the OTHER order. This is an
+//	                    EXPLORATION of whether the order the options are written in decides the
+//	                    reading (rank_systemone.go records that the choice leans on the order
+//	                    it is handed). It changes nothing the product sends, adopts nothing, and
+//	                    its records are labelled swapped.
 
 import (
 	"context"
@@ -47,6 +52,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -114,6 +120,19 @@ func TestDiagEvaluationRecorded(t *testing.T) {
 		t.Fatalf("DIAG FAIL: the configured ranking names no decision model (provider %q, url %q): %v",
 			cfg.RerankProvider, cfg.RerankURL, err)
 	}
+	swapped := os.Getenv("SHOKA_EVAL_SWAP") == "1"
+	if swapped {
+		ranker, rerr := libbench.RankingService(cfg)
+		if rerr != nil {
+			t.Fatalf("DIAG FAIL: %v", rerr)
+		}
+		d, ok := llm.DeciderOf(ranker)
+		if !ok {
+			t.Fatalf("DIAG FAIL: the configured ranking wire answers no decision")
+		}
+		inner = librarian.NewEvaluator(swappingDecider{d})
+		t.Logf("EXPLORATION: the two options are handed to the model in the order opposite to the product's")
+	}
 	rec := &recordingEvaluator{inner: inner}
 	t.Logf("decision model: provider=%s url=%s model=%s", cfg.RerankProvider, cfg.RerankURL, cfg.RerankModel)
 	t.Logf("instruction: %s", librarian.EvaluationInstruction())
@@ -178,6 +197,7 @@ func TestDiagEvaluationRecorded(t *testing.T) {
 			}
 			r := struct {
 				ID, Source, Case, Ground string
+				Swapped                  bool
 				Repeat                   int
 				Facts                    []librarian.Citation
 				State                    string
@@ -185,7 +205,7 @@ func TestDiagEvaluationRecorded(t *testing.T) {
 				LatencyMS                int64
 				Evaluation               *librarian.Evaluation
 				Absent                   string
-			}{row.ID, row.Source, row.Case, row.Ground, rep, res.Citations, rec.last.state, len(rec.last.state),
+			}{row.ID, row.Source, row.Case, row.Ground, swapped, rep, res.Citations, rec.last.state, len(rec.last.state),
 				rec.last.ms, res.Evaluation, res.EvaluationAbsent}
 			facts = librarian.CitationSummary(res.Citations)
 			if err := enc.Encode(r); err != nil {
@@ -229,4 +249,16 @@ func allEqual(opts []string, want string) bool {
 		}
 	}
 	return true
+}
+
+// swappingDecider hands the model the options in the opposite order, and nothing else.
+type swappingDecider struct{ inner llm.Decider }
+
+func (s swappingDecider) Decide(ctx context.Context, d llm.Decision) (map[string]float64, error) {
+	rev := make([]llm.DecisionOption, len(d.Options))
+	for i, o := range d.Options {
+		rev[len(d.Options)-1-i] = o
+	}
+	d.Options = rev
+	return s.inner.Decide(ctx, d)
 }
