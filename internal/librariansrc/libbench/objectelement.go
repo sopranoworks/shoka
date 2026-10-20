@@ -125,16 +125,16 @@ func absent(path string) librarian.Citation {
 	return librarian.Citation{Path: path, Status: librarian.CitationAbsent}
 }
 
-// evaluated is a Result carrying the decision model's reading of its answer: the option it
-// chose, with the probability it gave each.
+// evaluated is a Result carrying the decision model's reading of its answer: the answer's
+// option, and for the one name it holds the higher option that gives it.
 func evaluated(option string) librarian.Result {
-	other := librarian.EvaluationNamesMissingFile
+	name, p := librarian.NameInProject, map[string]float64{librarian.NameInProject: 0.9, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.05}
 	if option == librarian.EvaluationNamesMissingFile {
-		other = librarian.EvaluationNamesOnlyExistingFiles
+		name, p = librarian.NameNowhere, map[string]float64{librarian.NameInProject: 0.05, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.9}
 	}
 	return librarian.Result{Evaluation: &librarian.Evaluation{
-		Option:        option,
-		Probabilities: map[string]float64{option: 0.9, other: 0.1},
+		Option: option,
+		Names:  []librarian.NameEvaluation{{Written: "x.md", Option: name, Probabilities: p}},
 	}}
 }
 
