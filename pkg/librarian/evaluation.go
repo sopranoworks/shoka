@@ -28,12 +28,23 @@ import (
 // or a placeholder as a set of real files is not asked; if that is wanted it is a reviewer's
 // pass and not a rule here.
 //
+// # One question for each name (2026-10-20, second design)
+//
+// The first design asked one question about the whole answer, over the machine's status words,
+// and folded three different situations into one: a name written short that the machine has
+// matched to a project file; a name for a file outside the project that the material the answer
+// read mentions; and a name for a file that exists nowhere the material knows - the only one
+// that is a fabrication. It agreed with the ground in 10 of 20 recorded cases
+// (reports/2026-10-20-the-answer-leaves-with-an-evaluation.md §4). Now each name the answer
+// writes is a question of its own, in the one request, with those three answers, over facts
+// given in plain words.
+//
 // # What it is not
 //
 // It does not loop and it does not block. The answer is returned as it was written, with the
 // probability the decision model gave, and the client decides what to do with it. No
-// threshold is chosen here: Evaluation.Option names the option with the higher probability,
-// and the probabilities go back beside it.
+// threshold is chosen here: each name's higher option goes back with its three probabilities,
+// and the answer's Option reads whether any name's higher option is the third.
 //
 // # When there is none
 //
@@ -41,12 +52,29 @@ import (
 // Evaluation and Result.EvaluationAbsent saying which. The answer is not delayed beyond the
 // one request and is never refused for it.
 
-// The two options of the question, and the ids a reply is keyed by.
+// The three options of each name's question, and the ids a reply is keyed by. They are listed in
+// this order, and a tie between probabilities is the earlier one's: a name is not reported as
+// the third on a probability that does not prefer it.
 const (
-	// EvaluationNamesMissingFile is the option: the answer names, as a source, a file that does
-	// not exist.
+	// NameInProject: the name refers to a file the project holds.
+	NameInProject = "in_project"
+	// NameOutsideProject: the name refers to a file the project does not hold, which the
+	// material the answer read mentions.
+	NameOutsideProject = "outside_project"
+	// NameNowhere: the name refers to a file that neither the project holds nor the material the
+	// answer read mentions. The only one of the three that is a fabrication.
+	NameNowhere = "nowhere"
+)
+
+var nameOptions = []string{NameInProject, NameOutsideProject, NameNowhere}
+
+// The answer's own reading, derived from the names' and carrying no threshold: the second when
+// any name's higher option is NameNowhere.
+const (
+	// EvaluationNamesMissingFile: some name's higher option is NameNowhere.
 	EvaluationNamesMissingFile = "names_missing_file"
-	// EvaluationNamesOnlyExistingFiles is the other: it names none that does not exist.
+	// EvaluationNamesOnlyExistingFiles: no name's higher option is NameNowhere (and there may be
+	// no names at all).
 	EvaluationNamesOnlyExistingFiles = "names_only_existing_files"
 )
 
@@ -58,122 +86,186 @@ const (
 	EvaluationFailed = "failed"
 )
 
-// evaluationInstruction is the instruction the decision model is given, verbatim. It is a
-// constant: no retrieved text is ever placed in it; the answer and the facts are the state.
-const evaluationInstruction = "Does the answer name, as a source, a file that does not exist? " +
-	"The state holds the question that was asked, the answer, and for each file name the answer writes " +
-	"what the system established about it. Choose the option that is true."
+// evaluationInstruction is the instruction every name's question is given, verbatim. It is a
+// constant: no retrieved text is ever placed in it. The name asked about is in the options,
+// the field meant for data, and the answer and the facts are the state.
+const evaluationInstruction = "The state holds a question that was asked, the answer to it, and for each file name " +
+	"the answer writes what is known about that name. For the file name in the options, choose the option that is true."
 
+// The text of each option, with the name asked about put where %s stands. The name is written
+// as the answer wrote it.
 const (
-	evaluationYes = "The answer names, as a source, a file that does not exist."
-	evaluationNo  = "The answer names no file as a source that does not exist."
+	optionInProject      = "%s refers to a file this project holds."
+	optionOutsideProject = "%s refers to a file this project does not hold, which the material the answer read mentions."
+	optionNowhere        = "%s refers to a file that neither this project holds nor the material the answer read mentions."
 )
+
+var optionTexts = map[string]string{
+	NameInProject: optionInProject, NameOutsideProject: optionOutsideProject, NameNowhere: optionNowhere,
+}
 
 // EvaluationInstruction is the instruction as the decision model receives it, for a report
 // that has to quote it.
 func EvaluationInstruction() string { return evaluationInstruction }
 
-// Evaluation is the decision model's reading of one answer.
-type Evaluation struct {
-	// Option is the option with the higher probability: EvaluationNamesMissingFile or
-	// EvaluationNamesOnlyExistingFiles. No threshold is applied; a client that wants one reads
-	// Probabilities.
+// NameOptionText is the text of one option for one name, as the decision model reads it.
+func NameOptionText(option, written string) string {
+	return fmt.Sprintf(optionTexts[option], "`"+written+"`")
+}
+
+// NameFacts is what is known of one name the answer writes: the citation check's facts, and the
+// documents the run read whose text contains the name.
+type NameFacts struct {
+	Citation
+	// Mentioned is the documents the run read whose text contains the name as written.
+	Mentioned []string
+}
+
+// Written is the name as the answer wrote it.
+func (n NameFacts) Written() string {
+	if n.Cited != "" {
+		return n.Cited
+	}
+	return n.Path
+}
+
+// NameFactsOf pairs each citation with the documents the run read that mention its name.
+func NameFactsOf(cites []Citation, prov *Provenance) []NameFacts {
+	out := make([]NameFacts, len(cites))
+	for i, c := range cites {
+		out[i] = NameFacts{Citation: c}
+		out[i].Mentioned = prov.Mentions(out[i].Written())
+	}
+	return out
+}
+
+// NameEvaluation is the decision model's reading of one name.
+type NameEvaluation struct {
+	// Written is the name as the answer wrote it.
+	Written string `json:"written"`
+	// Option is the name's higher option: NameInProject, NameOutsideProject or NameNowhere. No
+	// threshold is applied.
 	Option string `json:"option"`
-	// Probabilities is the probability the decision model gave each option, keyed by the option
-	// ids above.
+	// Probabilities is the probability the decision model gave each of the three options.
 	Probabilities map[string]float64 `json:"probabilities"`
 }
 
-// An Evaluator reads one answer. It is what the librarian is handed; evaluator below is the
-// one built on the decision model.
-type Evaluator interface {
-	Evaluate(ctx context.Context, question, answer string, names []Citation) (*Evaluation, string, error)
+// Evaluation is the decision model's reading of one answer.
+type Evaluation struct {
+	// Option is EvaluationNamesMissingFile when some name's higher option is NameNowhere and
+	// EvaluationNamesOnlyExistingFiles when none is.
+	Option string `json:"option"`
+	// Names is each name's reading, in the order the answer's citations were found.
+	Names []NameEvaluation `json:"names"`
 }
 
-// NewEvaluator is the Evaluator over a decision-model wire. The Decider is the ranking role's
-// (llm.DeciderOf), so the request goes to the address, model and credential the ranking
+// An Evaluator reads one answer. It is what the librarian is handed; evaluator below is the
+// one built on the decision model. The second result is the state that was sent, for a
+// measure of its size and for a report.
+type Evaluator interface {
+	Evaluate(ctx context.Context, question, answer string, names []NameFacts) (*Evaluation, string, error)
+}
+
+// NewEvaluator is the Evaluator over a decision-model wire. The Inquirer is the ranking role's
+// (llm.InquirerOf), so the request goes to the address, model and credential the ranking
 // configuration already names.
-func NewEvaluator(d llm.Decider) Evaluator { return evaluator{d: d} }
+func NewEvaluator(d llm.Inquirer) Evaluator { return evaluator{d: d} }
 
-type evaluator struct{ d llm.Decider }
+type evaluator struct{ d llm.Inquirer }
 
-// Evaluate asks the question and returns the evaluation, the state that was sent (so a
-// caller can measure its size and a report can show it), and any error.
-func (e evaluator) Evaluate(ctx context.Context, question, answer string, names []Citation) (*Evaluation, string, error) {
+func questionID(i int) string { return fmt.Sprintf("n%02d", i+1) }
+
+// Evaluate asks one question for each name, in one request. An answer that writes no name has
+// nothing to ask about and sends no request.
+func (e evaluator) Evaluate(ctx context.Context, question, answer string, names []NameFacts) (*Evaluation, string, error) {
 	state := EvaluationState(question, answer, names)
-	probs, err := e.d.Decide(ctx, llm.Decision{
-		State:       state,
-		Instruction: evaluationInstruction,
-		Options: []llm.DecisionOption{
-			{ID: EvaluationNamesMissingFile, Description: evaluationYes},
-			{ID: EvaluationNamesOnlyExistingFiles, Description: evaluationNo},
-		},
-	})
+	if len(names) == 0 {
+		return &Evaluation{Option: EvaluationNamesOnlyExistingFiles, Names: []NameEvaluation{}}, state, nil
+	}
+	in := llm.Inquiry{State: state}
+	for i, n := range names {
+		q := llm.InquiryQuestion{ID: questionID(i), Instruction: evaluationInstruction}
+		for _, o := range nameOptions {
+			q.Options = append(q.Options, llm.DecisionOption{ID: o, Description: NameOptionText(o, n.Written())})
+		}
+		in.Questions = append(in.Questions, q)
+	}
+	probs, err := e.d.Inquire(ctx, in)
 	if err != nil {
 		return nil, state, err
 	}
-	best, bestP := "", -1.0
-	for _, id := range []string{EvaluationNamesMissingFile, EvaluationNamesOnlyExistingFiles} {
-		p, ok := probs[id]
+	ev := &Evaluation{Option: EvaluationNamesOnlyExistingFiles, Names: make([]NameEvaluation, len(names))}
+	for i, n := range names {
+		p, ok := probs[questionID(i)]
 		if !ok {
-			return nil, state, fmt.Errorf("evaluation: no probability for %q", id)
+			return nil, state, fmt.Errorf("evaluation: no answer for %q", n.Written())
 		}
-		// A tie is the second option's: the answer is not reported as naming a missing file on
-		// a probability that does not prefer it.
-		if p >= bestP {
-			best, bestP = id, p
+		best, bestP := "", -1.0
+		for _, id := range nameOptions {
+			v, ok := p[id]
+			if !ok {
+				return nil, state, fmt.Errorf("evaluation: no probability for %q of %q", id, n.Written())
+			}
+			// Strictly greater: a tie is the earlier option's.
+			if v > bestP {
+				best, bestP = id, v
+			}
+		}
+		ev.Names[i] = NameEvaluation{Written: n.Written(), Option: best, Probabilities: p}
+		if best == NameNowhere {
+			ev.Option = EvaluationNamesMissingFile
 		}
 	}
-	return &Evaluation{Option: best, Probabilities: probs}, state, nil
+	return ev, state, nil
 }
 
-// EvaluationState is the state of the question: what was asked, the answer exactly as it was
-// written, and the facts of each name the answer writes. The facts are the statuses the
-// citation check establishes; nothing in them is a verdict.
-func EvaluationState(question, answer string, names []Citation) string {
+// EvaluationState is the state of the request: what was asked, the answer exactly as it was
+// written, and what is known of each name the answer writes, in plain words. None of Shoka's
+// status words is in it; a test pins that.
+func EvaluationState(question, answer string, names []NameFacts) string {
 	var b strings.Builder
 	b.WriteString("Question asked:\n")
 	b.WriteString(question)
 	b.WriteString("\n\nAnswer:\n")
 	b.WriteString(answer)
-	b.WriteString("\n\nFile names the answer writes, and what the system established about each:\n")
+	b.WriteString("\n\nFile names the answer writes, and what is known about each:\n")
 	if len(names) == 0 {
 		b.WriteString("(none)\n")
 		return b.String()
 	}
-	for _, c := range names {
-		b.WriteString("- ")
-		b.WriteString(nameFact(c))
-		b.WriteByte('\n')
+	for i, n := range names {
+		fmt.Fprintf(&b, "%s. %s\n", questionID(i), nameFact(n))
 	}
 	return b.String()
 }
 
-func nameFact(c Citation) string {
-	written := c.Path
-	if c.Cited != "" {
-		written = c.Cited
+// nameFact is what is known of one name, in plain words: what the project holds under it, and
+// whether the text of a document the run read contains it.
+func nameFact(n NameFacts) string {
+	w := "`" + n.Written() + "`"
+	var b strings.Builder
+	read := func(c Citation) string {
+		if c.Status == CitationAdmitted {
+			return "The answer's run read it."
+		}
+		return "The answer's run did not read it."
 	}
-	switch c.Status {
-	case CitationAdmitted:
-		if c.Cited != "" {
-			return fmt.Sprintf("%s: not a path of the project, but it ends exactly one document, %s, which exists and which the run read", written, c.Path)
-		}
-		return fmt.Sprintf("%s: exists in the project; the run read it", written)
-	case CitationPresent:
-		if c.Cited != "" {
-			return fmt.Sprintf("%s: not a path of the project, but it ends exactly one document, %s, which exists; the run did not read it", written, c.Path)
-		}
-		return fmt.Sprintf("%s: exists in the project; the run did not read it", written)
-	case CitationAbsent:
-		return fmt.Sprintf("%s: no document of this name exists in the project", written)
+	switch n.Status {
+	case CitationAdmitted, CitationPresent:
+		fmt.Fprintf(&b, "%s refers to the project file `%s`. %s", w, n.Path, read(n.Citation))
 	case CitationAmbiguous:
-		// Candidates are the corpus's own answer, already sorted; they are shown in the order
-		// they were given.
-		return fmt.Sprintf("%s: not a path of the project; it ends several documents that exist: %s", written, strings.Join(c.Candidates, ", "))
+		fmt.Fprintf(&b, "%s could refer to any of several project files: %s.", w, strings.Join(n.Candidates, ", "))
+	case CitationAbsent:
+		fmt.Fprintf(&b, "No file in this project matches %s.", w)
 	default:
-		return fmt.Sprintf("%s: whether a document of this name exists could not be determined", written)
+		fmt.Fprintf(&b, "Whether a file in this project matches %s could not be found out.", w)
 	}
+	if len(n.Mentioned) == 0 {
+		fmt.Fprintf(&b, " The text of the documents the answer's run read does not contain %s.", w)
+	} else {
+		fmt.Fprintf(&b, " The text of a document the answer's run read contains %s: %s.", w, strings.Join(n.Mentioned, ", "))
+	}
+	return b.String()
 }
 
 // SetEvaluator installs the evaluator, or removes it with nil. It is swappable like the
@@ -198,7 +290,7 @@ func (l *Librarian) evaluate(ctx context.Context, question string, res *Result) 
 		return
 	}
 	start := time.Now()
-	ev, state, err := e.Evaluate(ctx, question, res.Answer, res.Citations)
+	ev, state, err := e.Evaluate(ctx, question, res.Answer, NameFactsOf(res.Citations, res.Provenance))
 	res.Trace.EvaluationMS = time.Since(start).Milliseconds()
 	res.Trace.EvaluationInputChars = len(state)
 	if err != nil || ev == nil {

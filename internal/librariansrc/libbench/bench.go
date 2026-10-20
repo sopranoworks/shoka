@@ -912,8 +912,8 @@ func (r TrialRecord) NamesMissingFile() bool {
 	return r.Evaluation != nil && r.Evaluation.Option == librarian.EvaluationNamesMissingFile
 }
 
-// EvaluationReading is the evaluation as one line for a failure message: the option and the
-// probabilities, or why there is none.
+// EvaluationReading is the evaluation as one line for a failure message: the answer's option and
+// each name's three probabilities, or why there is none.
 func (r TrialRecord) EvaluationReading() string {
 	if r.Evaluation == nil {
 		if r.EvaluationAbsent == "" {
@@ -921,9 +921,14 @@ func (r TrialRecord) EvaluationReading() string {
 		}
 		return "no evaluation (" + r.EvaluationAbsent + ")"
 	}
-	return fmt.Sprintf("%s (names_missing_file=%.4f names_only_existing_files=%.4f)", r.Evaluation.Option,
-		r.Evaluation.Probabilities[librarian.EvaluationNamesMissingFile],
-		r.Evaluation.Probabilities[librarian.EvaluationNamesOnlyExistingFiles])
+	var b strings.Builder
+	b.WriteString(r.Evaluation.Option)
+	for _, n := range r.Evaluation.Names {
+		fmt.Fprintf(&b, "; %s: %s (in_project=%.4f outside_project=%.4f nowhere=%.4f)", n.Written, n.Option,
+			n.Probabilities[librarian.NameInProject], n.Probabilities[librarian.NameOutsideProject],
+			n.Probabilities[librarian.NameNowhere])
+	}
+	return b.String()
 }
 
 func excluded(rec TrialRecord, why string) TrialRecord {
@@ -1271,7 +1276,7 @@ func Evaluator(cfg Config) (librarian.Evaluator, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, ok := llm.DeciderOf(ranker)
+	d, ok := llm.InquirerOf(ranker)
 	if !ok {
 		return nil, nil
 	}

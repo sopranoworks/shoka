@@ -354,6 +354,33 @@ func (p *Provenance) Served(docPath string) []string {
 	return p.served[corpusPath(docPath)]
 }
 
+// Mentions is the documents the run read whose text contains this name, in the order they were
+// first read. It is a fact about the material and nothing more: a name a document mentions is
+// not thereby a name the project holds, and it is not thereby a name the answer invented. The
+// comparison is textfold's, so a typographic difference between the answer's spelling and the
+// document's does not hide it.
+func (p *Provenance) Mentions(name string) []string {
+	if p == nil {
+		return nil
+	}
+	q := textfold.Quoted(name)
+	if q.String() == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for _, d := range p.docs {
+		for _, body := range p.served[d.Path] {
+			if q.Within(body) {
+				out = append(out, d.Path)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // record stores where each occurrence of a cited path stood.
 func (p *Provenance) record(docPath string, occ []Occurrence) {
 	if p == nil {

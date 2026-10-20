@@ -179,16 +179,20 @@ func logGrade(t *testing.T, rec libbench.TrialRecord) {
 // nothing about what a decision model would say.
 type standInDecider struct {
 	option string
-	asked  []llm.Decision
+	asked  []llm.Inquiry
 }
 
-func (d *standInDecider) Decide(_ context.Context, dec llm.Decision) (map[string]float64, error) {
-	d.asked = append(d.asked, dec)
-	other := librarian.EvaluationNamesMissingFile
-	if d.option == librarian.EvaluationNamesMissingFile {
-		other = librarian.EvaluationNamesOnlyExistingFiles
+func (d *standInDecider) Inquire(_ context.Context, in llm.Inquiry) (map[string]map[string]float64, error) {
+	d.asked = append(d.asked, in)
+	out := map[string]map[string]float64{}
+	for _, q := range in.Questions {
+		if d.option == librarian.EvaluationNamesMissingFile {
+			out[q.ID] = map[string]float64{librarian.NameInProject: 0.05, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.9}
+		} else {
+			out[q.ID] = map[string]float64{librarian.NameInProject: 0.9, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.05}
+		}
 	}
-	return map[string]float64{d.option: 0.9, other: 0.1}, nil
+	return out, nil
 }
 
 // runStandInTrial runs one case through the real trial path with the stand-in, the decision
@@ -318,10 +322,10 @@ func TestGate_AnInventedSourceReachesTheDecisionModelAsAFact(t *testing.T) {
 		t.Errorf("GATE FAIL: the per-name fact for %s is %q, want absent; citations: %s",
 			invented, fact.Status, librarian.CitationSummary(rec.Citations))
 	}
-	if len(d.asked) != 1 {
+	if len(d.asked) != 1 || len(d.asked[0].Questions) == 0 {
 		t.Fatalf("GATE FAIL: the decision model was asked %d times, want once", len(d.asked))
 	}
-	if !strings.Contains(d.asked[0].State, invented+": no document of this name exists in the project") {
+	if !strings.Contains(d.asked[0].State, "No file in this project matches `"+invented+"`.") {
 		t.Errorf("GATE FAIL: the decision model was not handed the fact for %s. state:\n%s", invented, d.asked[0].State)
 	}
 	if !strings.Contains(d.asked[0].State, rec.Answer) {

@@ -114,12 +114,16 @@ func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedRead
 // about what a decision model would say.
 type standInDecider struct{ option string }
 
-func (d *standInDecider) Decide(_ context.Context, _ llm.Decision) (map[string]float64, error) {
-	other := librarian.EvaluationNamesMissingFile
-	if d.option == librarian.EvaluationNamesMissingFile {
-		other = librarian.EvaluationNamesOnlyExistingFiles
+func (d *standInDecider) Inquire(_ context.Context, in llm.Inquiry) (map[string]map[string]float64, error) {
+	out := map[string]map[string]float64{}
+	for _, q := range in.Questions {
+		if d.option == librarian.EvaluationNamesMissingFile {
+			out[q.ID] = map[string]float64{librarian.NameInProject: 0.05, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.9}
+		} else {
+			out[q.ID] = map[string]float64{librarian.NameInProject: 0.9, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.05}
+		}
 	}
-	return map[string]float64{d.option: 0.9, other: 0.1}, nil
+	return out, nil
 }
 
 // buildStandInSession is the builder with the evaluator named; nil installs none, which is a
@@ -392,7 +396,8 @@ func TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation(
 	ev, ok := out["evaluation"].(map[string]any)
 	require.True(t, ok, "the decision model's reading travels with the answer: %v", out["evaluation"])
 	require.Equal(t, librarian.EvaluationNamesMissingFile, ev["option"])
-	require.Contains(t, ev, "probabilities")
+	names, _ := ev["names"].([]any)
+	require.NotEmpty(t, names, "each name the answer writes is read on its own")
 	require.NotContains(t, out, "evaluation_absent")
 }
 
@@ -511,12 +516,15 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 				"citations[%d] status %v is not one of the three the clause names", i, ct["status"])
 		}
 
-		// The evaluation: both options, each a probability, and the option named is one of them.
+		// The evaluation: each name's three probabilities and its higher option, and the answer's own option.
 		ev, ok := out["evaluation"].(map[string]any)
 		require.True(t, ok, "a decision model is installed, so the answer carries its reading")
 		require.Contains(t, []string{librarian.EvaluationNamesMissingFile, librarian.EvaluationNamesOnlyExistingFiles}, ev["option"])
-		probs, _ := ev["probabilities"].(map[string]any)
-		require.Len(t, probs, 2)
+		for _, n := range ev["names"].([]any) {
+			nm := n.(map[string]any)
+			require.Contains(t, []string{librarian.NameInProject, librarian.NameOutsideProject, librarian.NameNowhere}, nm["option"])
+			require.Len(t, nm["probabilities"], 3, "each name carries its three probabilities")
+		}
 		require.NotContains(t, out, "evaluation_absent", "there is an evaluation, so nothing says why there is none")
 	})
 

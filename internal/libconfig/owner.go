@@ -645,7 +645,7 @@ func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) 
 // model, credential, pool and ceiling — so there is no key of its own and nothing to configure
 // besides the ranking. Any other judge, or none, leaves the librarian with no evaluator and
 // its answers say `evaluation_absent: not_configured`.
-func (o *Owner) installEvaluator(d llm.Decider) {
+func (o *Owner) installEvaluator(d llm.Inquirer) {
 	if o.lib == nil {
 		return
 	}
@@ -669,15 +669,15 @@ func (o *Owner) installEvaluator(d llm.Decider) {
 // candidates are, out of two tools: a writer over the chat client, and the classifier's
 // embedder.
 //
-// The third thing returned is the decision wire's other face (llm.DeciderOf): for a
+// The third thing returned is the decision wire's other face (llm.InquirerOf): for a
 // ranking service whose wire also answers a decision (`systemone`), the same ranker as a
-// llm.Decider, which installEvaluator hands the librarian so the answer leaves with the
+// llm.Inquirer, which installEvaluator hands the librarian so the answer leaves with the
 // decision model's reading. It is nil for every other wire and for the chat-wire judge.
 //
 // A judge that cannot be built is an error here, before anything is installed, exactly as
 // a client that will not build is: the previous judge does not stay in force describing a
 // configuration that is gone.
-func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, llm.Decider, error) {
+func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, llm.Inquirer, error) {
 	if !llm.RanksWithOwnModels(jc.Provider) {
 		ranker, err := llm.NewRanker(jc.llmConfig())
 		if err != nil {
@@ -687,7 +687,7 @@ func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, llm.
 		closer, _ := judge.(io.Closer)
 		// The same ranker, seen as what a decision wire also answers: a decision rather than a
 		// ranking. Nil for a wire that answers only rankings.
-		decider, _ := llm.DeciderOf(ranker)
+		decider, _ := llm.InquirerOf(ranker)
 		return judge, closer, decider, nil
 	}
 	if emb == nil {
