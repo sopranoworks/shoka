@@ -251,7 +251,6 @@ func withoutCitations(norm string, res librarian.Result, normalize func(string) 
 	for _, c := range res.Citations {
 		drop(c.Path)
 	}
-	drop(librarian.CitationMarker())
 	return norm
 }
 

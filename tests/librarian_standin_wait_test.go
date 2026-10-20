@@ -1,6 +1,6 @@
 package tests
 
-// The readiness wait in newStandInSessionWith, observed.
+// The readiness wait in buildStandInSession (the body newStandInSessionWith delegates to), observed.
 //
 // # What was wrong
 //
@@ -36,7 +36,7 @@ import (
 // than emptying it: a function that is not found is a failure below, not a pass.
 const (
 	standInBuilderFile = "librarian_standin_mcp_test.go"
-	standInBuilder     = "newStandInSessionWith"
+	standInBuilder     = "buildStandInSession"
 )
 
 // TestLibrarianStandIn_TheIndexWaitSendsNothing is the count. The builder, with the

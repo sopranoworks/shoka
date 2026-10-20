@@ -23,7 +23,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/testspan"
@@ -52,7 +51,7 @@ func TestCitationsRecordedAnswers(t *testing.T) {
 	require.NotEmpty(t, fixture.Rows)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	before, after, falseAfter, checked := 0, 0, 0, 0
+	before, falseAfter, checked := 0, 0, 0
 
 	for _, row := range fixture.Rows {
 		before += row.MarksBefore
@@ -72,9 +71,8 @@ func TestCitationsRecordedAnswers(t *testing.T) {
 			prov.Admit(p, "# doc\n")
 		}
 
-		marked, cites := verifyCitations(context.Background(), NewFSCorpus(root),
+		cites := verifyCitations(context.Background(), NewFSCorpus(root),
 			NewGuard(root, nil), row.Answer, prov, log)
-		after += strings.Count(marked, citationMarker)
 		for _, c := range cites {
 			checked++
 			if c.Status == CitationAbsent && read[c.Path] {
@@ -87,7 +85,6 @@ func TestCitationsRecordedAnswers(t *testing.T) {
 
 	t.Logf("RECORDED %d answers", len(fixture.Rows))
 	t.Logf("MARKERS  inserted by the previous build: %d", before)
-	t.Logf("MARKERS  inserted by this build:         %d", after)
 	t.Logf("CITATIONS checked: %d; documents the run READ that are still marked absent: %d",
 		checked, falseAfter)
 

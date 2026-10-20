@@ -120,7 +120,7 @@ func TestWhoseShortNameDiag(t *testing.T) {
 		t.Logf("strip_patterns=%v", rec.StripPatterns)
 		failing := false
 		for _, c := range rec.Citations {
-			t.Logf("  token %q -> %s fabricated=%v", c.Path, c.Status, c.Fabricated)
+			t.Logf("  token %q -> %s", c.Path, c.Status)
 			if c.Status == librarian.CitationAdmitted || c.Status == librarian.CitationPresent {
 				continue
 			}

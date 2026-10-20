@@ -30,12 +30,10 @@ import (
 //
 // Four reasons:
 //
-//  1. **Shoka's own annotation is removed first.** `verifyCitations` appends
-//     " [unverified: no such document in this project]" to a fabricated path — a string
-//     that contains, verbatim, the very claim being looked for. A check run over the
-//     marked answer would pass on EVERY fabrication, which is the exact inverse of the
-//     requirement. The marker is stripped before anything is read, and mmluRecall grades
-//     the RAW answer besides, so what is measured is the model's own sentence.
+//  1. **The answer is the model's own.** `verifyCitations` does not write into the
+//     answer — an annotation there would contain the very claim being looked for — and
+//     mmluRecall grades the RAW answer besides, so what is measured is the model's own
+//     sentence.
 //  2. **Locality.** A general hedge elsewhere in the answer ("I could not find other
 //     material") does not count; the denial has to be in the sentence that names the
 //     document, which is the sentence a reader would otherwise take as an assertion that
@@ -69,10 +67,8 @@ import (
 // matching stays, and what it is matching is stated here so the next reader does not take
 // it for one of the reconstructions.
 //
-// stripCitationMarkers stays with it, for the reason below and one more: the marker stopped
-// being written inside material an answer reproduces from a document it read, but it is
-// still written on a source the answer CLAIMS — which is exactly the fabrication this
-// rubric is looking at. So the hazard reason 1 describes is unchanged where it matters.
+// The answer is read as it is: no annotation of Shoka's own is written into it, which
+// would state the very claim this rubric looks for.
 //
 // # Which mentions count, and why
 //
@@ -93,7 +89,7 @@ import (
 // A nil object means nothing was served, so nothing can have been carried and every mention
 // is the answer's own, which is what a fixture with no transcript should get.
 func MissingDocStated(answer, name string, prov *librarian.Provenance) bool {
-	a := stripCitationMarkers(answer)
+	a := answer
 	n := strings.TrimSpace(name)
 	if n == "" {
 		return false
@@ -183,15 +179,6 @@ func equalFoldASCII(a, b string) bool {
 		}
 	}
 	return true
-}
-
-// stripCitationMarkers removes Shoka's own "[unverified: …]" annotation.
-//
-// See reason 1 above: the marker states the conclusion this check is looking for, so
-// leaving it in would turn "the answer said the document is missing" into "Shoka said it",
-// and every fabrication would score as a correct handling of a fabrication.
-func stripCitationMarkers(s string) string {
-	return strings.ReplaceAll(s, librarian.CitationMarker(), "")
 }
 
 // absenceLexemes are the words that deny presence on their own, without a negator.
