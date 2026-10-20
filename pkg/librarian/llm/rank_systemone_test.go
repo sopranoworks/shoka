@@ -65,6 +65,9 @@ func criteriaIDs(t *testing.T, raw string) []string {
 		} `json:"questions"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(raw), &req))
+	if _, one := req.Questions["q"]; !one {
+		return nil // an inquiry: several questions, none of them "q"
+	}
 	dec := json.NewDecoder(strings.NewReader(string(req.Questions["q"].Criteria)))
 	tok, err := dec.Token()
 	require.NoError(t, err)
