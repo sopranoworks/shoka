@@ -35,9 +35,10 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
   `ask_the_librarian` returns the answer together with `sources` and `citations`:
   every document path the answer *names*, each with the facts the server can
   establish for it (whether a document stands there, and whether the run read it),
-  and an `evaluation` — the decision model's probability that the answer names, as
-  a source, a file that does not exist. The answer text is returned as written, and
-  the caller decides what to do with the probability.
+  and an `evaluation` — for each name the answer writes, the decision model's three
+  probabilities (the name is a file of the project, a file outside it that the
+  material mentions, or nowhere). The answer text is returned as written, and the
+  caller decides what to do with the probabilities.
   (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
 - **OAuth 2.1 authorization server** — a built-in AS (discovery, `/authorize`,
   `/token`) an operator can enable so remote MCP clients connect securely; **off
