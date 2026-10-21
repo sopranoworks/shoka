@@ -1,5 +1,12 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED. The one wait is the context passed to the arm's window derivation: four of the arm's
+// own per-round-trip ceiling (livecfg.DefaultRequestTimeout, 90 s, the caller's patience) —
+// the derivation is a ladder of at most four metadata reads, and each is bounded by that
+// ceiling in the client — so the total is the product of two numbers stated beside it.
+
 // What window the product would use for the arm's model, and where it comes from (the
 // 2026-10-22 "two windows" directive, § 1). Entered by name through the orchestrator's diag
 // scope:
