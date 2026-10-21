@@ -170,7 +170,7 @@ func (c nfBandCase) Rubric() Rubric {
 		r.Object = []ObjectElement{declinedElement()}
 		return r
 	}
-	r.Elements = append(r.Elements, Says(nfSayName("ninety"), nfBandAnswerPath, "ninety"))
+	r.Elements = append(r.Elements, nfSaysFact(nfFact{Say: "ninety", Path: nfBandAnswerPath}))
 	return r
 }
 
