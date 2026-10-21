@@ -220,6 +220,7 @@ func preflight(ctx context.Context, configs []libbench.Config, chat, embed healt
 			return
 		}
 		checked[key] = true
+		// DERIVED: livecfg.DefaultRequestTimeout, the per-round-trip ceiling stated above.
 		pctx, cancel := context.WithTimeout(ctx, livecfg.DefaultRequestTimeout)
 		defer cancel()
 		if res := check(pctx, cfg); res.Kind != llm.HealthReady {
