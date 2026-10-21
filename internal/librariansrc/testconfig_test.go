@@ -193,13 +193,15 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	if bcfg.EmbedModel == "" {
 		livegate.Unmet(t, fmt.Sprintf("%s names no embed_model", source), unchecked)
 	}
-	if strings.TrimSpace(bcfg.BaseURL) == "" {
+	if strings.TrimSpace(bcfg.EmbedderBaseURL()) == "" {
 		livegate.Unmet(t, fmt.Sprintf(
 			"%s names no base_url for the embedder, so provider %q would be called at ITS OWN "+
 				"hosted endpoint; this gate calls local endpoints only, and issued no request",
-			source, bcfg.Provider), unchecked)
+			source, bcfg.EmbedderProvider()), unchecked)
 	}
-	testBackendCredential(t, bcfg, source, unchecked)
+	embedder := bcfg // the credential and loopback rungs are asked of the EMBEDDER's endpoint
+	embedder.Provider, embedder.BaseURL = bcfg.EmbedderProvider(), bcfg.EmbedderBaseURL()
+	testBackendCredential(t, embedder, source, unchecked)
 
 	// The residency rung that stood here is REMOVED — 2026-09-03, open.md item AO.
 	//
@@ -293,7 +295,7 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
 			unchecked)
 	}
-	if strings.TrimSpace(bcfg.BaseURL) == "" {
+	if strings.TrimSpace(bcfg.BaseURL) == "" && !bcfg.HostedChat() {
 		livegate.Unmet(t, fmt.Sprintf(
 			"%s names no base_url, so provider %q would be called at ITS OWN hosted endpoint; "+
 				"this gate calls local endpoints only, and issued no request",
@@ -309,12 +311,16 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	// second is 28 times that whole round trip, so it can only be reached by an address that
 	// is not answering — which is the finding. It is the same number, for the same reason,
 	// as pkg/librarian/livegate's Reachable.
-	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
+	var conn net.Conn
+	var derr error
+	if !bcfg.HostedChat() { // a hosted vendor's endpoint is not dialled: the tool rung below is the first request
+		conn, derr = net.DialTimeout("tcp", host, 1*time.Second)
+	}
 	if derr != nil {
 		livegate.Unmet(t, fmt.Sprintf(
 			"the backend %s names is unreachable at %s: %v — ask_the_librarian cannot work without it",
 			source, host, derr), unchecked)
-	} else {
+	} else if conn != nil {
 		_ = conn.Close()
 	}
 
@@ -349,8 +355,8 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		RequestTimeout: timeout,
 		Classifier: livecfg.Embeddings{
 			Enabled:  bcfg.EmbedModel != "",
-			Provider: bcfg.Provider,
-			BaseURL:  bcfg.BaseURL,
+			Provider: bcfg.EmbedderProvider(),
+			BaseURL:  bcfg.EmbedderBaseURL(),
 			Model:    bcfg.EmbedModel,
 		},
 	}

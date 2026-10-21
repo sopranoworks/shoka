@@ -91,7 +91,7 @@ func TestGenReplay(t *testing.T) {
 	cfg.Vector = true
 	cfg.EmbedModel = slotEnv("SHOKA_REPLAY_EMBED", diagEmbed())
 
-	emb, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+	emb, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: cfg.EmbedModel})
 	require.NoError(t, err)
 	caching := libbench.NewCachingEmbedder(emb, libbench.NewVectorCache())
 	s.SetVectorConfig(&storage.VectorIndexConfig{

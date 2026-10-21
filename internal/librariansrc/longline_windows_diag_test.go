@@ -410,7 +410,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	defer cancel()
 
 	built, eerr := llm.NewEmbedder(llm.LLMConfig{
-		Provider: bcfg.Provider, BaseURL: bcfg.BaseURL, Model: bcfg.EmbedModel})
+		Provider: bcfg.EmbedderProvider(), BaseURL: bcfg.EmbedderBaseURL(), Model: bcfg.EmbedModel})
 	require.NoError(t, eerr)
 	counting := &longlineCounting{inner: built}
 	if _, probeErr := counting.Embed(ctx, "probe"); probeErr != nil {
@@ -433,7 +433,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	// The shipped configuration: MaxInputTokens is UNSET. The bound is the one the store
 	// derives for itself, and the condition is in the material or it is nowhere.
 	s.SetVectorConfig(&storage.VectorIndexConfig{
-		Embedder: counting, Model: bcfg.EmbedModel, Provider: bcfg.Provider, BaseURL: bcfg.BaseURL})
+		Embedder: counting, Model: bcfg.EmbedModel, Provider: bcfg.EmbedderProvider(), BaseURL: bcfg.EmbedderBaseURL()})
 	bound := s.VectorStatus().MaxBytes
 	require.Positive(t, bound, "the store derived no chunk bound")
 	boundLine, _, _ := watch.read()

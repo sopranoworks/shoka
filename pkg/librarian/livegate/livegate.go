@@ -244,6 +244,12 @@ func Backend(t Reporter, unchecked string) livecfg.Backend {
 func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 	t.Helper()
 
+	// No BaseURL is the vendor's own hosted endpoint (the heads admit it only for an arm that
+	// states it, beside an embedder of its own): there is no address of the operator's to
+	// connect to, and the next rung, ToolsUsable, is the first request.
+	if strings.TrimSpace(backend.BaseURL) == "" {
+		return true
+	}
 	host := livecfg.HostPort(backend.BaseURL)
 	// DERIVED. This is a TCP connect to an address the operator's own config names, and the
 	// gate's whole claim is "the backend is reachable" — so the bound is on the connect, not

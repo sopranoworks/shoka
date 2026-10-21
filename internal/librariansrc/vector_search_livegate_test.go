@@ -105,8 +105,8 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen.
 	embedder, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: bcfg.Provider,
-		BaseURL:  bcfg.BaseURL,
+		Provider: bcfg.EmbedderProvider(),
+		BaseURL:  bcfg.EmbedderBaseURL(),
 		Model:    bcfg.EmbedModel,
 	})
 	if err != nil {

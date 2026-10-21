@@ -910,7 +910,7 @@ func TestDiagBuildTime_Live(t *testing.T) {
 		ceiling = livecfg.DefaultRequestTimeout
 	}
 	built, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: bcfg.Provider, BaseURL: bcfg.BaseURL, Model: bcfg.EmbedModel, RequestTimeout: ceiling,
+		Provider: bcfg.EmbedderProvider(), BaseURL: bcfg.EmbedderBaseURL(), Model: bcfg.EmbedModel, RequestTimeout: ceiling,
 	})
 	require.NoError(t, err)
 	if c, ok := built.(io.Closer); ok {

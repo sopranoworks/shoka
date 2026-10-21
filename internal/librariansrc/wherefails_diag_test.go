@@ -361,7 +361,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 	const ns, proj = "wf", "set"
 	capt := &wfCapture{}
 	for _, E := range embs {
-		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: E, RequestTimeout: cfg.RequestTimeout})
+		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: E, RequestTimeout: cfg.RequestTimeout})
 		if berr != nil {
 			t.Fatalf("DIAG FAIL: embedder %q: %v", E, berr)
 		}
@@ -426,7 +426,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 		}
 		t.Logf("%-18s corpus: %d documents written (%d removed, %d added)", E, w.Count(), len(mat.Removed), len(mat.Docs))
 		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
-		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(),
 			ModelIdentity: "diagnostic:" + E})
 		s.StartVectorWorker(ctx, 0)
 		t0 := time.Now()

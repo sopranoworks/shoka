@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"context"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"time"
@@ -152,4 +153,27 @@ func repoRoot(t *testing.T) string {
 			t.Fatalf("no .git above %s", wd)
 		}
 	}
+}
+
+// A backend with no BaseURL is the vendor's own hosted endpoint: Reachable has no address of
+// the operator's to connect to and says so by returning true without a report, leaving the
+// first request to ToolsUsable.
+func TestReachable_AHostedVendorEndpointIsNotDialled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReachable_AHostedVendorEndpointIsNotDialled")()
+	if !livegate.Reachable(&failOnReport{t: t}, livecfg.Backend{Provider: "anthropic", Model: "m"}, "nothing") {
+		t.Fatalf("an empty BaseURL must pass the connect rung: there is nothing to connect to")
+	}
+}
+
+// failOnReport is a Reporter that fails the test on any Unmet report.
+type failOnReport struct{ t *testing.T }
+
+func (f *failOnReport) Helper() {}
+func (f *failOnReport) Fatalf(format string, args ...any) {
+	f.t.Helper()
+	f.t.Fatalf(format, args...)
+}
+func (f *failOnReport) Skipf(format string, args ...any) {
+	f.t.Helper()
+	f.t.Fatalf(format, args...)
 }
