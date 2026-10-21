@@ -140,6 +140,12 @@ type Backend struct {
 	Model    string
 	MaxSteps int
 
+	// Window and ContextTokens are the arm's choice of context window (libbench's `window` and
+	// `context_tokens`): "floor" or "own", empty being floor, and the operator's declared window
+	// for an "own" arm. They are carried to the bench configuration unread.
+	Window        string
+	ContextTokens int
+
 	// RerankURL / RerankModel address the optional cross-encoder rerank endpoint.
 	// It is a THIRD API shape, neither chat nor embeddings, so it has its own
 	// address in the config and its own fields here. Empty means the deployment

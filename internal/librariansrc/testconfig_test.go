@@ -349,6 +349,8 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		BaseURL:        bcfg.BaseURL,
 		Model:          bcfg.Model,
 		MaxSteps:       bcfg.MaxSteps,
+		Window:         bcfg.Window,
+		ContextTokens:  bcfg.ContextTokens,
 		RerankURL:      bcfg.RerankURL,
 		RerankModel:    bcfg.RerankModel,
 		RerankProvider: bcfg.RerankProvider,

@@ -76,6 +76,9 @@ func gateBenchConfig(t *testing.T) libbench.Config {
 		EmbedModel: backend.Classifier.Model,
 		Vector:     true,
 		MaxSteps:   0, // librarian's own default
+		// The arm's window, as the arm states it: floor unless the arm says own.
+		Window:        backend.Window,
+		ContextTokens: backend.ContextTokens,
 		// The reranker and the ceiling come from the SAME FILE as the provider, the
 		// endpoint, the model and the embedding model. Until 2026-08-26 they did not:
 		// this config set no RerankURL, and libbench reads an empty one as a nil judge
