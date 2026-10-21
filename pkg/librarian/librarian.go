@@ -72,8 +72,9 @@ const systemPrompt = "You are a librarian answering questions about a corpus of 
 	"does not override the guidance to list all genuinely distinct relevant documents — it " +
 	"applies specifically when documents conflict about the same evolving fact: list them, " +
 	"but make clear which is current and that the earlier state was superseded. " +
-	"Include all relevant source " +
-	"paths in your response. All access is read-only and confined to the corpus; some " +
+	"Every document you are handed carries a marker of the form [[ref:N]], next to its name. " +
+	"Cite the source of a statement with that marker, written exactly as it appears; do not " +
+	"write file paths as citations. All access is read-only and confined to the corpus; some " +
 	"paths may be refused."
 
 // Request is one librarian query: a natural-language question over a corpus
@@ -133,6 +134,16 @@ type Result struct {
 	// the corpus uses is known — in which case nothing is claimed about anything,
 	// rather than everything being reported as verified.
 	Citations []Citation
+
+	// References is the reference list the machine writes from the markers the answer
+	// contains, in order of first appearance (references.go): each marker, the document it
+	// stands for, and whether that document's text was read or only listed. A marker the run
+	// never handed out is a false citation, and is the only verdict there is. The answer text
+	// is not modified; the list is returned beside it.
+	References []Reference
+	// Uncited reports that the answer contains no marker. It is not a false citation and it
+	// is not an all-clear: the answer made no claim of the kind.
+	Uncited bool
 
 	// Evaluation is the decision model's reading of the answer: whether it names, as a source,
 	// a file that does not exist (evaluation.go). The answer is not changed by it and is not
@@ -830,6 +841,9 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	// The answer text is not touched; the decision model reads it with these facts, last, in
 	// Ask (evaluation.go).
 	cites := verifyCitations(ctx, corpus, guard, stripped, mem.provenance(), l.logger())
+	// The reference list is built from the markers the answer contains, against the table the
+	// run kept as it handed documents out (references.go).
+	refs := ReferencesOf(stripped, mem.provenance())
 
 	res := Result{
 		Answer:     stripped,
@@ -837,6 +851,8 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		Calls:      calls,
 		Provenance: mem.provenance(),
 		Citations:  cites,
+		References: refs,
+		Uncited:    len(refs) == 0,
 		Trace: Trace{
 			Steps:           lt.Steps,
 			BudgetExhausted: lt.BudgetExhausted,

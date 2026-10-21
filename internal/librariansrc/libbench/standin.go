@@ -61,7 +61,10 @@ import (
 
 // ServedDoc is one document a search put in front of the stand-in, and the text it put
 // there.
-type ServedDoc struct{ Path, Body string }
+//
+// Marker is the marker the run handed out for it, as the section's header carries it
+// (pkg/librarian/references.go); empty when the header carried none.
+type ServedDoc struct{ Path, Body, Marker string }
 
 // ServedReader is the stand-in backend. Zero value is usable; the fields below are the
 // only things a caller varies.
@@ -200,7 +203,7 @@ func (r *ServedReader) compose() string {
 			continue
 		}
 		if !r.Mute {
-			fmt.Fprintf(&b, "Source: %s\n\n", d.Path)
+			fmt.Fprintf(&b, "Source: %s\n\n", strings.TrimSpace(d.Path+" "+d.Marker))
 		}
 		b.WriteString(strings.TrimRight(d.Body, "\n"))
 		b.WriteString("\n\n")
@@ -225,9 +228,10 @@ func LastToolResult(msgs []llm.Message) string {
 }
 
 // sectionHeader matches the search tool's auto-read section header, which is
-// "=== <path> ===" with an optional bracketed annotation before the closing fence
-// (pkg/librarian/tools.go, dateStatusMeta).
-var sectionHeader = regexp.MustCompile(`(?m)^=== (\S+?)(?: \[[^\]]*\])? ===$`)
+// "=== <path> <marker> ===" with an optional bracketed annotation before the closing fence
+// (pkg/librarian/tools.go, dateStatusMeta). The marker is the form pkg/librarian defines
+// (references.go) and is optional here only for a header built where no run keeps a table.
+var sectionHeader = regexp.MustCompile(`(?m)^=== (\S+?)(?: (\[\[ref:[1-9][0-9]*\]\]))?(?: \[[^\]]*\])? ===$`)
 
 // ParseServedSections splits a search tool result into the documents it served whole.
 //
@@ -247,10 +251,14 @@ func ParseServedSections(res string) []ServedDoc {
 		if cut := strings.Index(body, "\nOther results:\n"); cut >= 0 {
 			body = body[:cut]
 		}
-		out = append(out, ServedDoc{
+		d := ServedDoc{
 			Path: res[loc[2]:loc[3]],
 			Body: strings.Trim(body, "\n"),
-		})
+		}
+		if loc[4] >= 0 {
+			d.Marker = res[loc[4]:loc[5]]
+		}
+		out = append(out, d)
 	}
 	return out
 }

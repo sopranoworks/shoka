@@ -105,7 +105,7 @@ func buildTools(g *Guard, c Corpus, mem *servedMemo) []tool {
 				},
 				Required: []string{},
 			},
-			dispatch: listDispatch(g, c),
+			dispatch: listDispatch(g, c, mem),
 		},
 		{
 			def: llm.ToolDef{
@@ -163,12 +163,15 @@ func readDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 		// to stop — eight documents arriving as twenty-one bodies — was auto-reads, so
 		// nothing measured is given up by leaving this path alone.
 		mem.noteRead(args.Path, data)
-		res.content = string(data)
+		// The document carries its marker, in the section framing a search result's
+		// auto-read uses, so the model finds it in the same place whichever tool served it.
+		// The text is the document's own except where it held the marker's form.
+		res.content = fmt.Sprintf("=== %s ===\n%s", named(corpusPath(args.Path), mem.mark(args.Path)), EscapeMarkers(string(data)))
 		return res
 	}
 }
 
-func listDispatch(g *Guard, c Corpus) toolFunc {
+func listDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args listArgs
 		if len(input) > 0 {
@@ -193,7 +196,12 @@ func listDispatch(g *Guard, c Corpus) toolFunc {
 			return res
 		}
 
-		var out []string
+		type entry struct {
+			name, rel string
+			isDir     bool
+		}
+		kept := map[string]entry{}
+		var names []string
 		for _, e := range entries {
 			childRel := e.Name
 			if rel != "." && rel != "" {
@@ -207,9 +215,21 @@ func listDispatch(g *Guard, c Corpus) toolFunc {
 			if e.IsDir {
 				name += "/"
 			}
-			out = append(out, name)
+			kept[name] = entry{name: name, rel: childRel, isDir: e.IsDir}
+			names = append(names, name)
 		}
-		sort.Strings(out)
+		sort.Strings(names)
+		// A file is a document handed to the model by name: it carries a marker, assigned in
+		// the order the listing shows. A directory is not a document and carries none.
+		out := make([]string, 0, len(names))
+		for _, n := range names {
+			k := kept[n]
+			if k.isDir {
+				out = append(out, EscapeMarkers(k.name))
+				continue
+			}
+			out = append(out, named(k.name, mem.mark(k.rel)))
+		}
 		if len(out) == 0 {
 			res.content = "(empty)"
 		} else {
@@ -503,12 +523,13 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 			if mem.held(h.Path) {
 				mem.suppress()
 				sections = append(sections,
-					alreadyServedMarker(h.Path, dateStatusMeta(docDateLabel(h), orderOf(i), "")))
+					alreadyServedMarker(h.Path, mem.mark(h.Path), dateStatusMeta(docDateLabel(h), orderOf(i), "")))
 				continue
 			}
 			data, rerr := c.Read(ctx, h.Path, 0, 0)
 			if rerr != nil {
-				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", h.Path, dateStatusMeta(docDateLabel(h), orderOf(i), ""), rerr))
+				// Its name was handed out and its text was not: it is listed.
+				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", named(h.Path, mem.mark(h.Path)), dateStatusMeta(docDateLabel(h), orderOf(i), ""), rerr))
 				continue
 			}
 			content := string(data)
@@ -556,7 +577,7 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 			// document marked superseded must still say so when the passage quoted
 			// from it is halfway down.
 			meta := dateStatusMeta(docDateLabel(h), orderOf(i), autoReadStatus(ctx, c, h, content, seeked))
-			sections = append(sections, fmt.Sprintf("=== %s%s ===\n%s", h.Path, meta, content))
+			sections = append(sections, fmt.Sprintf("=== %s%s ===\n%s", named(h.Path, mem.mark(h.Path)), meta, EscapeMarkers(content)))
 		}
 
 		// Remaining hits as path-only references — annotated with the date so a
@@ -578,9 +599,9 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 					if ord := orderOf(i); ord != "" {
 						dated += ", " + ord
 					}
-					remaining = append(remaining, fmt.Sprintf("%s (%s, offset %d): %s", h.Path, dated, h.Offset, h.Snippet))
+					remaining = append(remaining, fmt.Sprintf("%s (%s, offset %d): %s", named(h.Path, mem.mark(h.Path)), dated, h.Offset, EscapeMarkers(h.Snippet)))
 				} else {
-					remaining = append(remaining, fmt.Sprintf("%s (offset %d): %s", h.Path, h.Offset, h.Snippet))
+					remaining = append(remaining, fmt.Sprintf("%s (offset %d): %s", named(h.Path, mem.mark(h.Path)), h.Offset, EscapeMarkers(h.Snippet)))
 				}
 			}
 			sections = append(sections, "Other results:\n"+strings.Join(remaining, "\n"))

@@ -1328,6 +1328,19 @@ Apply to every tool unless noted:
   present only when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
+  - `references` (array of `{marker, path?, status}`, `status` ∈ `read | listed | false`) —
+    the reference list the machine writes from the **markers** the answer contains. Every
+    document the librarian hands its answering model — in a search result, in a read, in a
+    listing — carries a marker `[[ref:N]]` (N the digits of the number, no leading zero),
+    assigned the first time and the same for the rest of the run; the answering model is
+    told to cite the source of a statement with it. `marker` is the text as the answer
+    carries it; entries are in order of first appearance, each marker once. `read`: the
+    document's text was put in front of the model; `listed`: only its name was. `false`:
+    the run never handed that marker out (no `path`) — the only verdict there is, exact,
+    from the run's own table. The `answer` text is never modified; the list is returned
+    beside it. A file name in the prose is not a citation and is not read.
+  - `uncited` (bool) — `true` when the answer contains no marker. It is not a false
+    citation and it is not an all-clear.
   - `citations` (array of `{path, status, cited?, candidates?}`, `status` ∈
     `admitted | present_not_read | absent | ambiguous | unresolved`) — every document path the answer
     *names*, checked against what retrieval actually admitted. Each row is a **fact**

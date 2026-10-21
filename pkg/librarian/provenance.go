@@ -85,6 +85,13 @@ type Provenance struct {
 
 	// occ is where each cited path stands in the answer, filled by the extraction.
 	occ map[string][]Occurrence
+
+	// handed is every document the answering model was handed, in the order it first was:
+	// the n'th entry carries marker n+1 (references.go). It is the run's table of markers.
+	// A document is in it from the moment a tool result naming it is built, whether its text
+	// was put in front of the model (docs, above) or only its name was.
+	handed []string
+	marked map[string]int
 }
 
 // Document is one document an answer could have drawn on.
@@ -118,7 +125,46 @@ func NewProvenance() *Provenance {
 		served: map[string][]string{},
 		seen:   map[string]bool{},
 		occ:    map[string][]Occurrence{},
+		marked: map[string]int{},
 	}
+}
+
+// Mark is the marker of a document the answering model is being handed, assigned the first
+// time and the same for the rest of the run. It is keyed by which document the path names
+// (corpusPath), so `./x.md` and `x.md` are one document with one marker.
+//
+// A nil object hands out no marker and returns "".
+func (p *Provenance) Mark(docPath string) string {
+	if p == nil || docPath == "" {
+		return ""
+	}
+	k := corpusPath(docPath)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n, ok := p.marked[k]
+	if !ok {
+		p.handed = append(p.handed, k)
+		n = len(p.handed)
+		p.marked[k] = n
+	}
+	return MarkerOf(n)
+}
+
+// Handed is the document a marker stands for, and whether the run handed that marker out.
+// The marker is compared as the text it is written as: the table holds exactly the markers
+// Mark returned.
+func (p *Provenance) Handed(marker string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, d := range p.handed {
+		if MarkerOf(i+1) == marker {
+			return d, true
+		}
+	}
+	return "", false
 }
 
 // Admit records that this document put this text in front of the model, and reports

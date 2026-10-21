@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -133,8 +134,8 @@ func TestLoop_SearchThenRangedRead(t *testing.T) {
 	for _, p := range client.seen {
 		for _, m := range p.Messages {
 			for _, blk := range m.Content {
-				if blk.Type == llm.BlockToolResult && strings.Contains(blk.Content, "ANSWER: the port is 8443") && !strings.Contains(blk.Content, "===") {
-					fedRead = blk.Content
+				if blk.Type == llm.BlockToolResult && strings.Contains(blk.Content, "ANSWER: the port is 8443") && readHeader.MatchString(blk.Content) {
+					fedRead = readHeader.ReplaceAllString(blk.Content, "")
 				}
 			}
 		}
@@ -146,6 +147,11 @@ func TestLoop_SearchThenRangedRead(t *testing.T) {
 		t.Errorf("read was not bounded; got %d lines", strings.Count(fedRead, "\n")+1)
 	}
 }
+
+// readHeader is the framing a read result carries: the document's name and its marker, and
+// nothing between them and the text. A search result's section has a date annotation, or
+// several sections, and does not match.
+var readHeader = regexp.MustCompile(`^=== notes\.md \[\[ref:[1-9][0-9]*\]\] ===\n`)
 
 func writeFileErr(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o644)

@@ -69,6 +69,18 @@ type AskTheLibrarianOutput struct {
 	// which is the object's rule and no longer this layer's opinion.
 	Sources []AskTheLibrarianSource `json:"sources,omitempty"`
 
+	// References is the reference list the machine writes from the markers the answer
+	// contains (2026-10-21): the librarian hands every document it shows the answering model a
+	// marker of the form `[[ref:N]]`, the answer cites by marker, and each entry is
+	// `{marker, path, status}` in order of first appearance, with status `read` (the
+	// document's text was put in front of the model), `listed` (only its name was) or `false`
+	// (the run never handed that marker out; no path). The answer text is returned as written;
+	// the list is beside it.
+	References []librarian.Reference `json:"references,omitempty"`
+	// Uncited is true when the answer contains no marker. It is not a false citation, and it
+	// is not an all-clear.
+	Uncited bool `json:"uncited,omitempty"`
+
 	// Citations are the paths written into the ANSWER TEXT, each with the result of
 	// checking it against this project (2026-08-07). It is a different claim from
 	// Sources and is kept in a separate field for that reason: a measured 4 of 49
@@ -352,6 +364,8 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 		return nil, AskTheLibrarianOutput{
 			Answer:              res.Answer,
 			Sources:             res.Provenance.Documents(),
+			References:          res.References,
+			Uncited:             res.Uncited,
 			Citations:           res.Citations,
 			Evaluation:          res.Evaluation,
 			EvaluationAbsent:    res.EvaluationAbsent,

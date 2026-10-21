@@ -138,6 +138,15 @@ func (m *servedMemo) noteRead(path string, content []byte) {
 	m.prov.Admit(path, string(content))
 }
 
+// mark is the marker of a document this run is handing the answering model, assigned at the
+// first hand-off (Provenance.Mark). Empty from a nil memo, which hands out none.
+func (m *servedMemo) mark(path string) string {
+	if m == nil {
+		return ""
+	}
+	return m.prov.Mark(path)
+}
+
 // held reports whether any body of this document is already in the transcript.
 func (m *servedMemo) held(path string) bool { return m.provenance().Holds(path) }
 
@@ -294,6 +303,6 @@ func (m *servedMemo) stat() (distinct, searches, redundant, suppressed int) {
 // so the model reads it as the document it asked for rather than as a failure. Saying
 // where the content is matters: an unexplained empty result invites exactly the retry
 // this is trying to stop.
-func alreadyServedMarker(path, meta string) string {
-	return fmt.Sprintf("=== %s%s ===\n(already provided in full earlier in this conversation)", path, meta)
+func alreadyServedMarker(path, ref, meta string) string {
+	return fmt.Sprintf("=== %s%s ===\n(already provided in full earlier in this conversation)", named(path, ref), meta)
 }
