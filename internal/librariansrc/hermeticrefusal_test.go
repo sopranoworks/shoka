@@ -118,6 +118,7 @@ func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 		{"wherefails_gen_diag_test.go", "TestDiagGenerateFailureMaterial"},
 		{"wherefails_diag_test.go", "TestDiagWhereRetrievalFails"},
 		{"trialcapture_diag_test.go", "TestDiagTrialWireCapture"},
+		{"reduction_replay_diag_test.go", "TestDiagReductionReplay"},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
 		require.NoError(t, err)
