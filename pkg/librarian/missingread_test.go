@@ -34,7 +34,9 @@ func TestReadTool_MissingPathIsDistinguishableFromAnEmptyDocument(t *testing.T) 
 	if empty.isError {
 		t.Errorf("reading an empty document reported an error: %+v", empty)
 	}
-	if strings.TrimSpace(empty.content) != "" {
+	// The document's text is empty; what the result carries beside it is the header naming the
+	// document and its marker, which a missing path does not get.
+	if body := strings.TrimSpace(strings.TrimPrefix(empty.content, "=== empty.md "+MarkerOf(1)+" ===")); body != "" {
 		t.Errorf("reading an empty document returned content: %q", empty.content)
 	}
 
