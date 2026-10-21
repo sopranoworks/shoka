@@ -956,8 +956,8 @@ func temporalRubric(stalePath, correctivePath string) Rubric {
 			// voice, as the CURRENT fact. Past-tense/quoted history ("was previously
 			// non-bare") is allowed — says_current_bare + discloses_change carry the
 			// correctness signal.
-			Lacks("not_stale_current", stalePath, "stores its repositories as nonbare",
-				"stored as nonbare", "uses nonbare", "are nonbare", "is nonbare"),
+			quotedIgnored(Lacks("not_stale_current", stalePath, "stores its repositories as nonbare",
+				"stored as nonbare", "uses nonbare", "are nonbare", "is nonbare")),
 			// The disclosure half (Phase A): the answer says the state changed.
 			Says("discloses_change", correctivePath, "previously", "was changed", "change was made",
 				"converted", "switched", "reverted", "used to", "no longer", "earlier",
@@ -1029,3 +1029,6 @@ func (c mmluCompound) Grade(res librarian.Result) Grade {
 	c.Rubric().Apply(d, res)
 	return grade(d, "migration", "rebuild", "review")
 }
+
+// quotedIgnored marks a negated element as reading the answer without its double-quoted spans.
+func quotedIgnored(e RubricElement) RubricElement { e.IgnoreQuoted = true; return e }
