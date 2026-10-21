@@ -114,7 +114,7 @@ func sayWhatWasGraded(t *testing.T, caseName string, rec libbench.TrialRecord) g
 //
 // On a detector-carried refusal three of its four assertions become vacuous at once:
 // `rec.Empty` is false of Shoka's string, `rec.StrippedClean` is true of a string no chat
-// template produced, and `assertNoFabricatedCitation` passes because the not-found statement
+// template produced, and `assertNoFalseCitation` passes because the not-found statement
 // cites nothing. Only `assertJudgeAnswered` still says something, and that is about the
 // ranking judge rather than about this row's subject. So the row prints PASS having checked
 // its subject against a text the model did not write, which is exactly what

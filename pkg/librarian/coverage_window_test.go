@@ -261,14 +261,3 @@ func (o *onlyUnwindowed) List(ctx context.Context, d string) ([]Entry, error) {
 	return o.c.List(ctx, d)
 }
 func (o *onlyUnwindowed) CoverageOfLastSearch() SearchCoverage { return o.c.CoverageOfLastSearch() }
-
-// Identify: this stand-in's project holds no documents.
-func (c *covCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }
-
-// Identify: this stand-in's project holds no documents.
-func (c *plainCoverageless) Identify(context.Context, string, Hints) ([]string, error) {
-	return nil, nil
-}
-
-// Identify: this stand-in's project holds no documents.
-func (c *onlyUnwindowed) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

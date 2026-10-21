@@ -114,26 +114,15 @@ type Result struct {
 	Trace     Trace // structural facts about how the answer was produced
 
 	// Provenance is where the answer came from: the documents the loop put in front of
-	// the model, what each of them served, every path retrieval surfaced, and where each
-	// cited path stands in the answer (see provenance.go). It is built AS the loop
+	// the model, what each of them served, every path retrieval surfaced, and the table of
+	// markers it handed out (see provenance.go). It is built AS the loop
 	// serves, by the one thing that is there when each of those becomes true, and it is
 	// passed — no consumer assembles its own.
 	//
-	// It is not the same fact as Citations and does not overlap it: this is what the
+	// It is not the same fact as References and does not overlap it: this is what the
 	// LOOP served, those are what the ANSWER claims, and the second is decided against
 	// the first.
 	Provenance *Provenance
-
-	// Citations is every path written INTO the answer text, with what checking it
-	// against the corpus established (see citations.go). It is a different thing from
-	// the documents the run read — those are Provenance's, and are true by construction —
-	// whereas these are the model's claims about what it is quoting, and 4 of 49 of
-	// them were measured to name documents that do not exist.
-	//
-	// Nil when the answer cites nothing, or when nothing was read and so no extension
-	// the corpus uses is known — in which case nothing is claimed about anything,
-	// rather than everything being reported as verified.
-	Citations []Citation
 
 	// References is the reference list the machine writes from the markers the answer
 	// contains, in order of first appearance (references.go): each marker, the document it
@@ -144,15 +133,6 @@ type Result struct {
 	// Uncited reports that the answer contains no marker. It is not a false citation and it
 	// is not an all-clear: the answer made no claim of the kind.
 	Uncited bool
-
-	// Evaluation is the decision model's reading of the answer: whether it names, as a source,
-	// a file that does not exist (evaluation.go). The answer is not changed by it and is not
-	// held for it; the client reads the probability and decides. Nil when there is none, and
-	// EvaluationAbsent says why.
-	Evaluation *Evaluation
-	// EvaluationAbsent is why Evaluation is nil: EvaluationNotConfigured or EvaluationFailed.
-	// Empty when there is an Evaluation, and for a call that returned an error.
-	EvaluationAbsent string
 }
 
 // Trace exposes structural facts about how Ask produced its answer — the same
@@ -204,7 +184,7 @@ type Trace struct {
 	// NoRetrieval reports that Searches is zero: the loop never issued a search, so
 	// whatever Answer holds was not built from anything the corpus supplied. It is the
 	// fact a caller needs to tell "this answer cited nothing because it read nothing"
-	// apart from "this answer cited nothing and that is fine" — Citations being nil
+	// apart from "this answer cited nothing and that is fine" — Uncited being true
 	// is the same value in both states (open.md item EM).
 	NoRetrieval bool
 
@@ -264,11 +244,6 @@ type Trace struct {
 	BudgetAttempts     int    // loop runs performed, including the first (>= 1)
 	BudgetReducedFrom  int    // the window the FIRST attempt used, when a retry happened
 	BudgetReduceReason string // what was observed: empty-answer | overflow-error
-
-	// The cost of the evaluation (evaluation.go), per answer: how long the one request took and
-	// how many bytes of state it carried. Zero when none was made.
-	EvaluationMS         int64
-	EvaluationInputChars int
 }
 
 // Librarian runs ask_the_librarian queries against an injected LLM client.
@@ -331,8 +306,6 @@ type Librarian struct {
 	// failure the arm exists to prevent, and disabling the statement must not turn it
 	// back on.
 	notFoundOff bool
-	// evaluator reads the answer last. Nil means none is installed.
-	evaluator Evaluator
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -651,8 +624,6 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			res.Trace.BudgetReduceReason = reason
 		}
 		if err == nil {
-			// The evaluation is made last, once, for the answer that goes back.
-			l.evaluate(ctx, req.Question, &res)
 			// Installing the ceiling only on a retry that SUCCEEDED is what keeps an
 			// unrelated failure from shrinking the budget permanently: a backend that
 			// was merely slow or broken is not fixed by sending less, so it never gets
@@ -836,11 +807,6 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		l.NoteOverflow(l.Fingerprint(), lt.Overflow.WindowTokens)
 	}
 
-	// Establish the facts of the paths the ANSWER writes against the corpus, after stripping
-	// (so a path inside a harmony artifact is never checked) and before the Result is built.
-	// The answer text is not touched; the decision model reads it with these facts, last, in
-	// Ask (evaluation.go).
-	cites := verifyCitations(ctx, corpus, guard, stripped, mem.provenance(), l.logger())
 	// The reference list is built from the markers the answer contains, against the table the
 	// run kept as it handed documents out (references.go).
 	refs := ReferencesOf(stripped, mem.provenance())
@@ -850,7 +816,6 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		RawAnswer:  answer,
 		Calls:      calls,
 		Provenance: mem.provenance(),
-		Citations:  cites,
 		References: refs,
 		Uncited:    len(refs) == 0,
 		Trace: Trace{

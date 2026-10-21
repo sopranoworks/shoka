@@ -247,12 +247,6 @@ func (o *searchObserver) List(ctx context.Context, dir string) ([]librarian.Entr
 	return o.inner.List(ctx, dir)
 }
 
-// Identify forwards the port's question. It is part of librarian.Corpus, so a wrapper that
-// does not forward it does not compile.
-func (o *searchObserver) Identify(ctx context.Context, fragment string, hints librarian.Hints) ([]string, error) {
-	return o.inner.Identify(ctx, fragment, hints)
-}
-
 // CoverageOfLastSearch forwards librarian.LexicalCoverage.
 //
 // Forgetting this was a real defect, not a hypothetical one: without it every search in

@@ -459,9 +459,6 @@ func (p *wfLibrarianProbe) Read(context.Context, string, int, int) ([]byte, erro
 	return nil, fmt.Errorf("probe: nothing to read")
 }
 func (p *wfLibrarianProbe) List(context.Context, string) ([]librarian.Entry, error) { return nil, nil }
-func (p *wfLibrarianProbe) Identify(context.Context, string, librarian.Hints) ([]string, error) {
-	return nil, nil
-}
 
 // wfLatestSpec is one family of latest-fix groups.
 type wfLatestSpec struct {

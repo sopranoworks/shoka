@@ -42,15 +42,6 @@ type AskTheLibrarianInput struct {
 // rather than a test catching one. The wire shape is unchanged (2026-08-26).
 type AskTheLibrarianSource = librarian.Document
 
-// AskTheLibrarianCitation is one path the answer text cites, plus what checking it
-// against the project established. See AskTheLibrarianOutput.Citations.
-//
-// An ALIAS for librarian.Citation, for the same reason and on the same terms: the verdict
-// is reached where the corpus and the transcript are, and this layer carries it rather than
-// re-typing it. `status` is one of admitted | present_not_read | absent | ambiguous |
-// unresolved. Each is a FACT about the name; none is a verdict about the answer.
-type AskTheLibrarianCitation = librarian.Citation
-
 // kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
 // backend-health classification: the backend answered, but with nothing usable.
 // Deliberately outside llm.HealthKind so it can never reach the health card.
@@ -80,54 +71,6 @@ type AskTheLibrarianOutput struct {
 	// Uncited is true when the answer contains no marker. It is not a false citation, and it
 	// is not an all-clear.
 	Uncited bool `json:"uncited,omitempty"`
-
-	// Citations are the paths written into the ANSWER TEXT, each with the result of
-	// checking it against this project (2026-08-07). It is a different claim from
-	// Sources and is kept in a separate field for that reason: a measured 4 of 49
-	// cited paths named documents that do not exist, and a list that silently mixed
-	// those with the read trace would make an unverifiable path look verified.
-	//
-	// Status is one of:
-	//   admitted         — the document was read into this answer's transcript
-	//   present_not_read — the document is in the project, but was not read here
-	//   absent           — no such document in the project
-	//   ambiguous        — the name stands at no path, and several documents of the
-	//                      project end with it (Candidates lists them; the ones the
-	//                      run read, when it read more than one)
-	//   unresolved       — the name stands at no path and the corpus could
-	//                      not answer in full which documents it identifies, so the
-	//                      name is not judged
-	//
-	// A name that stands at no path and ends exactly one document of the project is
-	// that document: Path is its path, Cited is what the answer wrote, and Status is
-	// admitted if the run read it and present_not_read if not.
-	//
-	// They are facts the machine establishes cheaply for each name: whether a document stands
-	// there, which one, and whether the run read it. Whether the answer offers a name as a
-	// source is not decided here; the decision model reads it from the answer and these facts,
-	// and its reading is Evaluation. The answer text is returned exactly as the model wrote
-	// it (2026-10-20).
-	//
-	// Empty when the answer cites nothing, or when nothing was read and so the corpus
-	// has taught no extension to recognise a citation by. Empty therefore means "no
-	// claim", never "all clear".
-	Citations []AskTheLibrarianCitation `json:"citations,omitempty"`
-
-	// Evaluation is the decision model's reading of the answer, made last and returned with
-	// it (2026-10-20): one question for each name the answer writes, with three options - the
-	// name refers to a file of the project, to a file outside it that the material the answer
-	// read mentions, or to a file that is nowhere. `names` holds each name's higher option and
-	// its three probabilities; `option` is `names_missing_file` when some name's higher option
-	// is the third and `names_only_existing_files` when none is. No threshold is applied: the
-	// client reads the probabilities and decides. The answer is returned at once and is never
-	// held or rewritten for it.
-	//
-	// Absent when none was made, and EvaluationAbsent says why.
-	Evaluation *librarian.Evaluation `json:"evaluation,omitempty"`
-	// EvaluationAbsent is why Evaluation is absent: `not_configured` (no decision model is
-	// installed) or `failed` (the request did not return a usable reading). Omitted when
-	// there is an Evaluation.
-	EvaluationAbsent string `json:"evaluation_absent,omitempty"`
 
 	// Curated failure classification (2026-07-30). When the backend fails at call
 	// time these carry the SAME taxonomy the startup health-check uses, so a
@@ -366,9 +309,6 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			Sources:             res.Provenance.Documents(),
 			References:          res.References,
 			Uncited:             res.Uncited,
-			Citations:           res.Citations,
-			Evaluation:          res.Evaluation,
-			EvaluationAbsent:    res.EvaluationAbsent,
 			SearchedAndNotFound: res.Trace.SearchExhausted,
 			Unindexed:           res.Trace.Unindexed,
 		}, nil

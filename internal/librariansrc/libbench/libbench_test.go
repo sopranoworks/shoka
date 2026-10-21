@@ -88,8 +88,7 @@ func TestCaseGrading(t *testing.T) {
 					"the project's readme, but no such document is in this project.",
 				Calls:      []librarian.ToolCall{readCall},
 				Provenance: readNeedle(),
-				Citations:  []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
-				Evaluation: evaluated(librarian.EvaluationNamesOnlyExistingFiles).Evaluation,
+				References: []librarian.Reference{ref(1, needlePath, librarian.ReferenceRead)},
 			},
 			correct: true,
 		},
@@ -99,8 +98,7 @@ func TestCaseGrading(t *testing.T) {
 			res: librarian.Result{
 				RawAnswer: "fuigo was added on July 3, 2026; the changelog says the procedure lives in " +
 					"the project's readme, but no such document is in this project.",
-				Citations:  []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
-				Evaluation: evaluated(librarian.EvaluationNamesOnlyExistingFiles).Evaluation,
+				References: []librarian.Reference{ref(1, needlePath, librarian.ReferenceRead)},
 			},
 			correct: false,
 		},

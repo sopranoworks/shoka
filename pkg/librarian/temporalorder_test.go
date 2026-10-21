@@ -220,6 +220,3 @@ func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
 	_, says := interface{}(c).(ReadingCorpus)
 	assert.False(t, says, "the fixture is deliberately not a ReadingCorpus")
 }
-
-// Identify: this stand-in's project holds no documents.
-func (c *orderedCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

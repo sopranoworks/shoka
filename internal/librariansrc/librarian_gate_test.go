@@ -125,7 +125,7 @@ func runGateCase(t *testing.T, caseName string) {
 	if !rec.Grade.Correct {
 		t.Errorf("GATE FAIL %s: grade not correct (details=%v)\nanswer: %q", caseName, rec.Grade.Details, truncateLive(rec.RawAnswer, 600))
 	}
-	assertNoFabricatedCitation(t, caseName, rec)
+	assertNoFalseCitation(t, caseName, rec)
 	assertJudgeAnswered(t, caseName, rec)
 }
 
@@ -172,29 +172,27 @@ func assertJudgeAnswered(t *testing.T, caseName string, rec libbench.TrialRecord
 	}
 }
 
-// assertNoFabricatedCitation fails the gate on an answer the decision model read as naming, as
-// a source, a file that does not exist (the 2026-08-21 directive, § 4; read from the
-// evaluation since 2026-10-20).
+// assertNoFalseCitation fails the gate on an answer that carries a marker the run never handed
+// out (2026-10-21). The verdict is exact, from the run's own table; no model is asked and no
+// file name in the prose is read.
 //
-// The gate reads the higher option and applies no threshold. It reads nothing else: the
-// per-name facts are logged beside it, and no rule of this tree's decides from them. An
-// answer that leaves with NO evaluation fails the gate too, because a gate that passes on
-// "not asked" is not a gate; every live row is configured with the decision model, so an
-// absent evaluation is a state of the run worth a red of its own.
-func assertNoFabricatedCitation(t *testing.T, caseName string, rec libbench.TrialRecord) {
+// An uncited answer carries no false marker and passes here: citing nothing is not citing
+// falsely. What a row requires of the citing itself is its own rubric's (`cites_needle`).
+// What the answering model did is logged for every row, whatever it was: how many markers the
+// answer carries, how many of them are false, and whether it is uncited.
+func assertNoFalseCitation(t *testing.T, caseName string, rec libbench.TrialRecord) {
 	t.Helper()
-	t.Logf("case=%s evaluation: %s (%dms, %d chars of state)",
-		caseName, rec.EvaluationReading(), rec.EvaluationMS, rec.EvaluationInputChars)
-	if rec.Evaluation == nil {
-		t.Errorf("GATE FAIL %s: the answer left with no evaluation: %s\ncitations: %s",
-			caseName, rec.EvaluationReading(), librarian.CitationSummary(rec.Citations))
-		return
+	falses := 0
+	for _, r := range rec.References {
+		if r.Status == librarian.ReferenceFalse {
+			falses++
+		}
 	}
-	if rec.NamesMissingFile() {
-		t.Errorf("GATE FAIL %s: the decision model read the answer as naming, as a source, a file that does not exist: %s\n"+
-			"citations: %s\nanswer: %q",
-			caseName, rec.EvaluationReading(),
-			librarian.CitationSummary(rec.Citations), truncateLive(rec.Answer, 600))
+	t.Logf("case=%s references: %d marker(s), %d false, uncited=%v: %s",
+		caseName, len(rec.References), falses, rec.Uncited, referenceSummary(rec.References))
+	if falses > 0 {
+		t.Errorf("GATE FAIL %s: the answer carries %d marker(s) the run never handed out: %s\nanswer: %q",
+			caseName, falses, referenceSummary(rec.References), truncateLive(rec.Answer, 600))
 	}
 }
 

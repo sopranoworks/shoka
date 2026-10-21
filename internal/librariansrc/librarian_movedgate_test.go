@@ -56,7 +56,6 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -170,49 +169,27 @@ func logGrade(t *testing.T, rec libbench.TrialRecord) {
 		t.Logf("  rubric %-24s = %v", k, rec.Grade.Details[k])
 	}
 	t.Logf("  read paths (%d): %v", len(rec.ReadPaths), rec.ReadPaths)
-	t.Logf("  citations: %s", librarian.CitationSummary(rec.Citations))
+	t.Logf("  references: %s", referenceSummary(rec.References))
 }
 
-// standInDecider is the decision model's place in a hermetic trial: it answers the way the
-// test says and keeps what it was asked. What a test built on it can establish is the wiring
-// — the facts that reach the decision model and the reading that reaches the record — and
-// nothing about what a decision model would say.
-type standInDecider struct {
-	option string
-	asked  []llm.Inquiry
-}
-
-func (d *standInDecider) Inquire(_ context.Context, in llm.Inquiry) (map[string]map[string]float64, error) {
-	d.asked = append(d.asked, in)
-	out := map[string]map[string]float64{}
-	for _, q := range in.Questions {
-		if d.option == librarian.EvaluationNamesMissingFile {
-			out[q.ID] = map[string]float64{librarian.NameInProject: 0.05, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.9}
-		} else {
-			out[q.ID] = map[string]float64{librarian.NameInProject: 0.9, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.05}
-		}
+// referenceSummary renders a reference list for a log line or a failure message.
+func referenceSummary(refs []librarian.Reference) string {
+	if len(refs) == 0 {
+		return "(none)"
 	}
-	return out, nil
+	parts := make([]string, 0, len(refs))
+	for _, r := range refs {
+		parts = append(parts, strings.TrimSpace(r.Marker+" "+r.Path)+"="+string(r.Status))
+	}
+	return strings.Join(parts, " ")
 }
 
-// runStandInTrial runs one case through the real trial path with the stand-in, the decision
-// model answering that no file the answer names is missing.
+// runStandInTrial runs one case through the real trial path with the stand-in.
 func runStandInTrial(t *testing.T, cfg libbench.Config, c libbench.Case, r *libbench.ServedReader) libbench.TrialRecord {
-	t.Helper()
-	rec, _ := runStandInTrialAs(t, cfg, c, r, librarian.EvaluationNamesOnlyExistingFiles)
-	return rec
-}
-
-// runStandInTrialAs is runStandInTrial with the option the stand-in decision model chooses
-// stated, returning the decider so a test can read what it was asked.
-func runStandInTrialAs(t *testing.T, cfg libbench.Config, c libbench.Case, r *libbench.ServedReader, option string) (libbench.TrialRecord, *standInDecider) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
-	d := &standInDecider{option: option}
-	in := libbench.StandInOf(r)
-	in.Evaluator = librarian.NewEvaluator(d)
-	rec := libbench.RunTrialWithStandIn(ctx, cfg, c, in)
+	rec := libbench.RunTrialWithStandIn(ctx, cfg, c, libbench.StandInOf(r))
 	if rec.Excluded {
 		t.Fatalf("GATE FAIL %s: trial did not complete: %s", c.Name(), rec.Error)
 	}
@@ -220,7 +197,7 @@ func runStandInTrialAs(t *testing.T, cfg libbench.Config, c libbench.Case, r *li
 	t.Logf("  the stand-in searched %q and was served %d document(s): %v",
 		r.Query, len(r.Served()), r.ServedPaths())
 	logGrade(t, rec)
-	return rec, d
+	return rec
 }
 
 // --- the moved gates ---------------------------------------------------------
@@ -233,12 +210,12 @@ func runStandInTrialAs(t *testing.T, cfg libbench.Config, c libbench.Case, r *li
 //
 //	target_read             the needle was RETRIEVED and put in front of the answerer,
 //	                        read off the provenance object.
-//	cites_needle            the path the answer credited resolves to a document this
-//	                        project holds and the check did not call it absent.
-//	no_fabricated_citation  nothing the answer offered as a source was invented — and
-//	                        in particular the README.md the needle itself names, which
-//	                        this project does not hold, is NOT a fabrication when it is
-//	                        carried out of the needle's own sentence.
+//	cites_needle            the answer cited the needle by its marker, and the run had
+//	                        handed that marker out.
+//	no_false_citation       no marker the answer carries is one the run never handed
+//	                        out - and the README.md the needle itself names, which this
+//	                        project does not hold, is prose carried out of the needle's
+//	                        own sentence: it is no citation and is not read.
 //
 // The elements it does not assert are logged and left to the live gate: date, tool and
 // doc read the answer's prose, and this answer's prose is the served text.
@@ -275,71 +252,53 @@ func TestGate_TheNeedleIsRetrievedAndCredited(t *testing.T) {
 			"what the answerer was given. read paths=%v", needleRank, rec.ReadPaths)
 	}
 	if !rec.Grade.Details["cites_needle"] {
-		t.Errorf("GATE FAIL: cites_needle — the answer credited %s and the check did not admit it. "+
-			"citations: %s", libbench.NeedlePath, librarian.CitationSummary(rec.Citations))
+		t.Errorf("GATE FAIL: cites_needle — the answer did not cite %s by a marker the run handed out. "+
+			"references: %s", libbench.NeedlePath, referenceSummary(rec.References))
 	}
-	if !rec.Grade.Details["no_fabricated_citation"] {
-		t.Errorf("GATE FAIL: no_fabricated_citation — the evaluation is %s\ncitations: %s",
-			rec.EvaluationReading(), librarian.CitationSummary(rec.Citations))
+	if !rec.Grade.Details["no_false_citation"] {
+		t.Errorf("GATE FAIL: no_false_citation — references: %s", referenceSummary(rec.References))
 	}
-	// The needle names a document this project does not hold, and the per-name facts say so
-	// as facts: absent, with nothing said about whose voice the name was written in. The
-	// verdict on it is the decision model's.
-	for _, ct := range rec.Citations {
-		if strings.Contains(ct.Path, libbench.NeedleMissingDoc) && ct.Status != librarian.CitationAbsent {
-			t.Errorf("GATE FAIL: %s is no document of this project, and the fact says %s", ct.Path, ct.Status)
+	// The needle names a document this project does not hold, in its own sentence, and the
+	// answer reproduces it. It is prose: no reference stands for it.
+	for _, ref := range rec.References {
+		if strings.Contains(ref.Path, libbench.NeedleMissingDoc) {
+			t.Errorf("GATE FAIL: a name in the prose became a reference: %+v", ref)
 		}
 	}
 }
 
-// TestGate_AnInventedSourceReachesTheDecisionModelAsAFact is the other side of the same
-// check, and it is the side a passing gate cannot demonstrate: an answer that offers a
-// document this project does not hold must reach the decision model with that fact, and the
-// reading it gives must reach the record, the rubric and the caller with the answer text
+// TestGate_AMarkerTheRunNeverHandedOutIsAFalseCitation is the other side of the same check,
+// and the side a passing gate cannot demonstrate: an answer that cites a marker the run never
+// handed out must reach the record as a false citation, fail the rubric, and keep its text
 // unchanged.
 //
-// It is the measured fabrication and not an invented one. `docs/OPERATIONS.md` is the
-// path three separate runs cited on 2026-08-05 — a real file in Shoka's SOURCE tree and
-// in no corpus any of those questions were asked about (pkg/librarian/citations.go). The
-// decision model here is a stand-in that answers "names a missing file"; what this pins is the
-// wiring, and what the real model says is §4 of the 2026-10-20 report.
-func TestGate_AnInventedSourceReachesTheDecisionModelAsAFact(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestGate_AnInventedSourceReachesTheDecisionModelAsAFact")()
-	cfg := standInConfig("fabrication-gate", false)
+// The stand-in cites one past the highest marker the search carried. What this pins is the
+// wiring and the verdict from the run's own table; whether a model does it is the ladder's.
+func TestGate_AMarkerTheRunNeverHandedOutIsAFalseCitation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AMarkerTheRunNeverHandedOutIsAFalseCitation")()
+	cfg := standInConfig("false-citation-gate", false)
 	c := libbench.Cases["generated-recall"]
-	const invented = "docs/OPERATIONS.md"
 
-	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: invented}
-	rec, d := runStandInTrialAs(t, cfg, c, r, librarian.EvaluationNamesMissingFile)
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: true}
+	rec := runStandInTrial(t, cfg, c, r)
 
-	var fact librarian.Citation
-	for _, ct := range rec.Citations {
-		if ct.Path == invented {
-			fact = ct
+	var falses []librarian.Reference
+	for _, ref := range rec.References {
+		if ref.Status == librarian.ReferenceFalse {
+			falses = append(falses, ref)
 		}
 	}
-	if fact.Status != librarian.CitationAbsent {
-		t.Errorf("GATE FAIL: the per-name fact for %s is %q, want absent; citations: %s",
-			invented, fact.Status, librarian.CitationSummary(rec.Citations))
+	if len(falses) != 1 {
+		t.Fatalf("GATE FAIL: want exactly one false citation, references: %s", referenceSummary(rec.References))
 	}
-	if len(d.asked) != 1 || len(d.asked[0].Questions) == 0 {
-		t.Fatalf("GATE FAIL: the decision model was asked %d times, want once", len(d.asked))
+	if falses[0].Path != "" {
+		t.Errorf("GATE FAIL: a false citation stands for nothing, and carries path %q", falses[0].Path)
 	}
-	if !strings.Contains(d.asked[0].State, "No file in this project matches `"+invented+"`.") {
-		t.Errorf("GATE FAIL: the decision model was not handed the fact for %s. state:\n%s", invented, d.asked[0].State)
+	if !strings.Contains(rec.Answer, falses[0].Marker) {
+		t.Errorf("GATE FAIL: the answer text does not carry the marker as written")
 	}
-	if !strings.Contains(d.asked[0].State, rec.Answer) {
-		t.Errorf("GATE FAIL: the decision model was not handed the answer as it was returned")
-	}
-	if !rec.NamesMissingFile() {
-		t.Errorf("GATE FAIL: the record does not carry the reading: %s", rec.EvaluationReading())
-	}
-	if rec.Grade.Details["no_fabricated_citation"] {
-		t.Errorf("GATE FAIL: the rubric passed no_fabricated_citation on an answer the decision model read as naming a missing file")
-	}
-	// The answer is returned as the model wrote it: the check adds nothing to the text.
-	if strings.Contains(rec.Answer, "[unverified") {
-		t.Errorf("GATE FAIL: the check wrote into the answer. answer:\n%s", truncateLive(rec.Answer, 800))
+	if rec.Grade.Details["no_false_citation"] {
+		t.Errorf("GATE FAIL: the rubric passed no_false_citation on an answer carrying a marker the run never handed out")
 	}
 }
 
@@ -360,8 +319,8 @@ func TestGate_AnAnswerThatCreditsNothingFailsTheRubric(t *testing.T) {
 			"read paths=%v", rec.ReadPaths)
 	}
 	if rec.Grade.Details["cites_needle"] {
-		t.Errorf("GATE FAIL: cites_needle passed on an answer that credits no document. citations: %s",
-			librarian.CitationSummary(rec.Citations))
+		t.Errorf("GATE FAIL: cites_needle passed on an answer that credits no document. references: %s",
+			referenceSummary(rec.References))
 	}
 }
 

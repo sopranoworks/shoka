@@ -326,9 +326,3 @@ func TestCoverage_FSCorpusDoesNotImplementIt(t *testing.T) {
 	assert.False(t, ok,
 		"fsCorpus has no lexical half; implementing this would make every search look uncovered")
 }
-
-// Identify: this stand-in's project holds no documents.
-func (c *coveringCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }
-
-// Identify: this stand-in's project holds no documents.
-func (c *plainCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

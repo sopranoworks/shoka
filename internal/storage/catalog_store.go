@@ -2,7 +2,6 @@ package storage
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -221,21 +220,4 @@ func splitProjectKeyLocal(key string) (namespace, project string) {
 		}
 	}
 	return "", key
-}
-
-// DocumentsEndingWith is the documents of a project, among those Shoka manages (see
-// ListFiles), whose path ends with fragment — the store's answer to which documents a written
-// name identifies, from its own catalog. Only the matches leave the store.
-func (s *FSGitStorage) DocumentsEndingWith(namespace, projectName, fragment string) ([]string, error) {
-	if _, err := s.getProjectPath(namespace, projectName); err != nil {
-		return nil, err
-	}
-	if s.State(namespace, projectName) == StateDangerous {
-		return nil, ErrProjectDangerous
-	}
-	cat, err := s.catalogFor(namespace, projectName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open catalog: %w", err)
-	}
-	return cat.EndingWith(fragment)
 }

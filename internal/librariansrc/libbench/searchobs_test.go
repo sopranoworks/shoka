@@ -2,8 +2,6 @@ package libbench
 
 import (
 	"context"
-	"sort"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -91,37 +89,4 @@ func TestSearchObserver_RecordsEachSearchsQueryAndRanks(t *testing.T) {
 	// exactly these values.
 	require.Equal(t, 1, o.bestRank("complement"))
 	require.Equal(t, 3, o.searchCount())
-}
-
-func (c *stubCorpus) Identify(_ context.Context, fragment string, hints librarian.Hints) ([]string, error) {
-	var m []string
-	for _, d := range c.docs {
-		if d != fragment && strings.HasSuffix(d, fragment) {
-			m = append(m, d)
-		}
-	}
-	// The producer states its order, as Catalog.EndingWith does: sorted by full path.
-	sort.Strings(m)
-	return hints.Narrow(m), nil
-}
-
-// TestEveryWrapperOnTheProductionPathForwardsTheQuestion pins, by behaviour, what the port
-// already enforces at compile time: Identify is part of librarian.Corpus, and the two wrappers
-// the bench puts around the production corpus hand back the INNER corpus's answer — with the
-// hints it was given — not an empty one. A wrapper that answered with nothing would turn
-// every shortened name into an absence.
-func TestEveryWrapperOnTheProductionPathForwardsTheQuestion(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestEveryWrapperOnTheProductionPathForwardsTheQuestion")()
-	inner := &stubCorpus{docs: []string{"reports/2026-07-22-gityard-note-009.md", "archive/2026-07-22-gityard-note-009.md", "reports/x.md"}}
-	for name, c := range map[string]librarian.Corpus{
-		"searchObserver": newSearchObserver(inner, nil, "ns", "proj"),
-		"timedCorpus":    &timedCorpus{inner: inner, rec: newPhaseRecorder()},
-	} {
-		got, err := c.Identify(context.Background(), "note-009.md", librarian.Hints{})
-		require.NoError(t, err, name)
-		require.Equal(t, []string{"archive/2026-07-22-gityard-note-009.md", "reports/2026-07-22-gityard-note-009.md"}, got, name)
-		got, err = c.Identify(context.Background(), "note-009.md", librarian.Hints{Named: []string{"reports/x.md"}})
-		require.NoError(t, err, name)
-		require.Equal(t, []string{"reports/2026-07-22-gityard-note-009.md"}, got, name+" with a hint")
-	}
 }

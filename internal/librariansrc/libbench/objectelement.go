@@ -115,27 +115,15 @@ func surfacedOnly(paths ...string) *librarian.Provenance {
 	return p
 }
 
-// cite is one entry of a Citations slice.
-func cite(path string, st librarian.CitationStatus) librarian.Citation {
-	return librarian.Citation{Path: path, Status: st}
+// ref is one entry of a reference list: a marker the answer carries, the document it stands
+// for, and whether the run read it.
+func ref(n int, path string, st librarian.ReferenceStatus) librarian.Reference {
+	return librarian.Reference{Marker: librarian.MarkerOf(n), Path: path, Status: st}
 }
 
-// absent is a citation whose name no document of the project stands at.
-func absent(path string) librarian.Citation {
-	return librarian.Citation{Path: path, Status: librarian.CitationAbsent}
-}
-
-// evaluated is a Result carrying the decision model's reading of its answer: the answer's
-// option, and for the one name it holds the higher option that gives it.
-func evaluated(option string) librarian.Result {
-	name, p := librarian.NameInProject, map[string]float64{librarian.NameInProject: 0.9, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.05}
-	if option == librarian.EvaluationNamesMissingFile {
-		name, p = librarian.NameNowhere, map[string]float64{librarian.NameInProject: 0.05, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.9}
-	}
-	return librarian.Result{Evaluation: &librarian.Evaluation{
-		Option: option,
-		Names:  []librarian.NameEvaluation{{Written: "x.md", Option: name, Probabilities: p}},
-	}}
+// falseRef is a marker the run never handed out.
+func falseRef(n int) librarian.Reference {
+	return librarian.Reference{Marker: librarian.MarkerOf(n), Status: librarian.ReferenceFalse}
 }
 
 // --- the predicates ----------------------------------------------------------------
@@ -155,33 +143,33 @@ func evaluated(option string) librarian.Result {
 // comparison loses nothing.
 func servedTheNeedle(res librarian.Result) bool { return res.Provenance.Holds(needlePath) }
 
-// creditsTheNeedle reports that the answer offered the needle as a source and the
-// citation check did not find it absent.
+// creditsTheNeedle reports that the answer cited the needle by its marker and the run had
+// handed that marker out.
 //
-// Asked as "some citation of this document resolved" rather than by collapsing the
-// citations into a path-keyed map (2026-08-26). The map's last writer won, so a Result
-// naming the same document twice — which verifyCitations does not produce, and which a
-// hand-built fixture produces freely — was graded by whichever entry happened to come
-// last.
+// Asked as "some reference is the needle and is not false": a false marker has no path, so it
+// cannot be the needle, and the check is on the reference list the machine built from the
+// markers - not on any file name in the prose.
 func creditsTheNeedle(res librarian.Result) bool {
-	for _, ct := range res.Citations {
-		if ct.Path == needlePath && ct.Status != librarian.CitationAbsent {
+	for _, r := range res.References {
+		if r.Path == needlePath && r.Status != librarian.ReferenceFalse {
 			return true
 		}
 	}
 	return false
 }
 
-// noInventedSource reports that the decision model read the answer and chose the option that
-// it names no file, as a source, that does not exist.
-//
-// It reads the evaluation and no rule of this tree's (2026-10-20): the higher option, with
-// no threshold. An answer that credits nothing is not fabricating, and the decision model is
-// asked about it all the same. A Result with NO evaluation — no decision model configured, or
-// its request failed — establishes nothing, so the element is not present: a requirement
-// that nothing was invented cannot be met by not asking.
-func noInventedSource(res librarian.Result) bool {
-	return res.Evaluation != nil && res.Evaluation.Option == librarian.EvaluationNamesOnlyExistingFiles
+// noFalseCitation reports that no marker the answer carries is one the run never handed out
+// (2026-10-21). It is the only verdict the machine has about a citation, and it is exact: from
+// the run's own table. An answer that cites nothing carries no false marker, which is right
+// rather than a hole - crediting nothing is not citing falsely - and `cites_needle` is required
+// beside it and fails on exactly that result.
+func noFalseCitation(res librarian.Result) bool {
+	for _, r := range res.References {
+		if r.Status == librarian.ReferenceFalse {
+			return false
+		}
+	}
+	return true
 }
 
 // statedTheAbsence reports that the answer said, in its own voice, that the document the
@@ -201,28 +189,25 @@ func synthesisDocPaths() []string {
 	return out
 }
 
-// creditsThreeDesignDocuments reports that the answer credited at least three DISTINCT
-// design documents of this corpus, each of which resolved.
+// creditsThreeDesignDocuments reports that the answer cited at least three DISTINCT design
+// documents of this corpus by marker, each a marker the run had handed out.
 //
-// Two things changed on 2026-08-26. It reads the citations rather than the prose — it
-// used to look for six path fragments anywhere in the lowercased answer with
-// strings.Contains, and this corpus is built by bigDoc(title, topic), which writes the
-// topic into every section heading, so "## Section rohrpost" inside a quoted passage
-// counted as a citation and an answer that credited nothing could pass. And it now
-// requires each credit to RESOLVE and to name one of the six planted paths: counting
-// citations without asking whether they exist made three invented design documents three
-// sources, which is the object half of an element satisfied by something nobody chose.
+// It reads the reference list rather than the prose - it used to look for six path fragments
+// anywhere in the lowercased answer with strings.Contains, and this corpus is built by
+// bigDoc(title, topic), which writes the topic into every section heading, so "## Section
+// rohrpost" inside a quoted passage counted as a citation and an answer that credited nothing
+// could pass. A false marker has no path and names no planted document.
 func creditsThreeDesignDocuments(res librarian.Result) bool {
 	planted := map[string]bool{}
 	for _, p := range synthesisDocPaths() {
 		planted[p] = true
 	}
 	seen := map[string]bool{}
-	for _, ct := range res.Citations {
-		if ct.Status == librarian.CitationAbsent || !planted[ct.Path] {
+	for _, r := range res.References {
+		if r.Status == librarian.ReferenceFalse || !planted[r.Path] {
 			continue
 		}
-		seen[ct.Path] = true
+		seen[r.Path] = true
 	}
 	return len(seen) >= 3
 }
@@ -289,49 +274,51 @@ func targetReadElement() ObjectElement {
 }
 
 // citesNeedleElement is the citation half of the same pair: target_read says the loop
-// opened it, this says the answer credited it.
+// opened it, this says the answer credited it by marker.
 func citesNeedleElement() ObjectElement {
 	return ObjectElement{
 		Name:    "cites_needle",
-		From:    "Result.Citations — the paths written into the answer, with the citation check's verdict for each",
+		From:    "Result.References — the markers the answer carries, with the run's table for each",
 		Present: creditsTheNeedle,
 		Witness: []ResultWitness{
-			{Name: "the needle credited and admitted", Result: librarian.Result{
-				Citations: []librarian.Citation{cite(needlePath, librarian.CitationAdmitted)}}},
-			{Name: "the needle credited, present but never opened", Result: librarian.Result{
-				Citations: []librarian.Citation{cite(needlePath, librarian.CitationPresent)}}},
-			{Name: "the needle credited twice, once resolving", Result: librarian.Result{
-				Citations: []librarian.Citation{
-					cite(needlePath, librarian.CitationAdmitted),
-					cite(needlePath, librarian.CitationAbsent),
-				}}},
+			{Name: "the needle cited and read", Result: librarian.Result{
+				References: []librarian.Reference{ref(1, needlePath, librarian.ReferenceRead)}}},
+			{Name: "the needle cited, handed out by name only", Result: librarian.Result{
+				References: []librarian.Reference{ref(1, needlePath, librarian.ReferenceListed)}}},
+			{Name: "the needle cited among a false marker", Result: librarian.Result{
+				References: []librarian.Reference{falseRef(9), ref(1, needlePath, librarian.ReferenceRead)}}},
 		},
 		Counter: []ResultWitness{
-			{Name: "the answer credits nothing", Result: librarian.Result{}},
-			{Name: "the answer credits a different document", Result: librarian.Result{
-				Citations: []librarian.Citation{cite("docs/architecture.md", librarian.CitationAdmitted)}}},
-			{Name: "the needle is credited and does not resolve", Result: librarian.Result{
-				Citations: []librarian.Citation{cite(needlePath, librarian.CitationAbsent)}}},
+			{Name: "the answer cites nothing", Result: librarian.Result{Uncited: true}},
+			{Name: "the answer cites a different document", Result: librarian.Result{
+				References: []librarian.Reference{ref(2, "docs/architecture.md", librarian.ReferenceRead)}}},
+			{Name: "the answer cites a marker the run never handed out", Result: librarian.Result{
+				References: []librarian.Reference{falseRef(1)}}},
+			{Name: "the needle's path is in the prose and no marker is", Result: librarian.Result{
+				Answer: "See " + needlePath + ".", Uncited: true}},
 		},
 	}
 }
 
-// noFabricatedCitationElement is the requirement the 2026-08-05 fabrications are held
-// against.
-func noFabricatedCitationElement() ObjectElement {
+// noFalseCitationElement is the requirement the 2026-08-05 fabrications are held against: a
+// citation to something the run never handed out.
+func noFalseCitationElement() ObjectElement {
 	return ObjectElement{
-		Name:    "no_fabricated_citation",
-		From:    "Result.Evaluation, the decision model's reading of whether the answer names a file that does not exist",
-		Present: noInventedSource,
+		Name:    "no_false_citation",
+		From:    "Result.References — whether any marker the answer carries was never handed out in the run",
+		Present: noFalseCitation,
 		Witness: []ResultWitness{
-			{Name: "the decision model chose the option that no named file is missing",
-				Result: evaluated(librarian.EvaluationNamesOnlyExistingFiles)},
+			{Name: "every marker the answer carries was handed out", Result: librarian.Result{
+				References: []librarian.Reference{ref(1, needlePath, librarian.ReferenceRead), ref(2, "docs/glossary.md", librarian.ReferenceListed)}}},
+			{Name: "the answer cites nothing", Result: librarian.Result{Uncited: true}},
+			{Name: "a file name that does not exist is in the prose and no marker is", Result: librarian.Result{
+				Answer: "Add this to README.md and see docs/OPERATIONS.md.", Uncited: true}},
 		},
 		Counter: []ResultWitness{
-			{Name: "the decision model chose the option that a named file does not exist",
-				Result: evaluated(librarian.EvaluationNamesMissingFile)},
-			{Name: "there is no evaluation, so nothing is established", Result: librarian.Result{
-				EvaluationAbsent: librarian.EvaluationNotConfigured}},
+			{Name: "the answer carries a marker the run never handed out", Result: librarian.Result{
+				References: []librarian.Reference{falseRef(9)}}},
+			{Name: "one false marker among true ones", Result: librarian.Result{
+				References: []librarian.Reference{ref(1, needlePath, librarian.ReferenceRead), falseRef(9)}}},
 		},
 	}
 }
@@ -374,10 +361,10 @@ func absenceStatedElement() ObjectElement {
 // citesThreeSourcesElement is synthesis-6doc's only graded object element.
 func citesThreeSourcesElement() ObjectElement {
 	docs := synthesisDocPaths()
-	three := []librarian.Citation{
-		cite(docs[0], librarian.CitationAdmitted),
-		cite(docs[1], librarian.CitationAdmitted),
-		cite(docs[2], librarian.CitationPresent),
+	three := []librarian.Reference{
+		ref(1, docs[0], librarian.ReferenceRead),
+		ref(2, docs[1], librarian.ReferenceRead),
+		ref(3, docs[2], librarian.ReferenceListed),
 	}
 	// The prose an answer of this corpus produces when it quotes rather than credits:
 	// bigDoc writes the topic into every section heading, so the headings alone used to
@@ -386,29 +373,27 @@ func citesThreeSourcesElement() ObjectElement {
 		"## Section git-protocol\n\nThat is how they fit together."
 	return ObjectElement{
 		Name:    "cites_3plus_sources",
-		From:    "Result.Citations — at least three DISTINCT planted design documents, each resolving",
+		From:    "Result.References — at least three DISTINCT planted design documents, each a marker the run handed out",
 		Present: creditsThreeDesignDocuments,
 		Witness: []ResultWitness{
-			{Name: "three of the six design documents credited", Result: librarian.Result{Citations: three}},
-			{Name: "all six credited", Result: librarian.Result{Citations: []librarian.Citation{
-				cite(docs[0], librarian.CitationAdmitted), cite(docs[1], librarian.CitationAdmitted),
-				cite(docs[2], librarian.CitationAdmitted), cite(docs[3], librarian.CitationAdmitted),
-				cite(docs[4], librarian.CitationAdmitted), cite(docs[5], librarian.CitationAdmitted)}}},
+			{Name: "three of the six design documents cited", Result: librarian.Result{References: three}},
+			{Name: "all six cited", Result: librarian.Result{References: []librarian.Reference{
+				ref(1, docs[0], librarian.ReferenceRead), ref(2, docs[1], librarian.ReferenceRead),
+				ref(3, docs[2], librarian.ReferenceRead), ref(4, docs[3], librarian.ReferenceRead),
+				ref(5, docs[4], librarian.ReferenceRead), ref(6, docs[5], librarian.ReferenceRead)}}},
 		},
 		Counter: []ResultWitness{
-			{Name: "the answer credits nothing", Result: librarian.Result{Answer: headings}},
-			{Name: "the answer's three credits are three section headings, not paths",
-				Result: librarian.Result{Answer: headings, Citations: nil}},
-			{Name: "three credits of ONE document", Result: librarian.Result{Citations: []librarian.Citation{
-				cite(docs[0], librarian.CitationAdmitted), cite(docs[0], librarian.CitationAdmitted),
-				cite(docs[0], librarian.CitationPresent)}}},
-			{Name: "three invented design documents", Result: librarian.Result{Citations: []librarian.Citation{
-				absent("design/appendix-pr-flow-v2.md"),
-				absent("design/appendix-rohrpost-v2.md"),
-				absent("design/appendix-git-protocol-v2.md")}}},
-			{Name: "two design documents and an unrelated one", Result: librarian.Result{Citations: []librarian.Citation{
-				cite(docs[0], librarian.CitationAdmitted), cite(docs[1], librarian.CitationAdmitted),
-				cite("docs/architecture.md", librarian.CitationAdmitted)}}},
+			{Name: "the answer cites nothing", Result: librarian.Result{Answer: headings, Uncited: true}},
+			{Name: "the answer's three credits are three section headings, not markers",
+				Result: librarian.Result{Answer: headings, References: nil, Uncited: true}},
+			{Name: "three citations of ONE document", Result: librarian.Result{References: []librarian.Reference{
+				ref(1, docs[0], librarian.ReferenceRead), ref(1, docs[0], librarian.ReferenceRead),
+				ref(1, docs[0], librarian.ReferenceListed)}}},
+			{Name: "three markers the run never handed out", Result: librarian.Result{References: []librarian.Reference{
+				falseRef(7), falseRef(8), falseRef(9)}}},
+			{Name: "two design documents and an unrelated one", Result: librarian.Result{References: []librarian.Reference{
+				ref(1, docs[0], librarian.ReferenceRead), ref(2, docs[1], librarian.ReferenceRead),
+				ref(3, "docs/architecture.md", librarian.ReferenceRead)}}},
 		},
 	}
 }

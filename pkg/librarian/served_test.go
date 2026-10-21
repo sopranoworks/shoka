@@ -852,12 +852,3 @@ func TestServed_RepeatedRetrievalNoLongerSpendsTheBudget(t *testing.T) {
 	assert.Less(t, res.Trace.AdmittedChars, res.Trace.BudgetChars,
 		"admitted material stays inside the bound because nothing is admitted twice")
 }
-
-// Identify: this stand-in's project holds no documents.
-func (c *fixedHitsCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }
-
-// Identify: this stand-in's project holds no documents.
-func (c *wideningCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }
-
-// Identify: this stand-in's project holds no documents.
-func (c *freshHitsCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

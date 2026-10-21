@@ -331,47 +331,6 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 	return files, subdirs, nil
 }
 
-// EndingWith returns the path of every file the catalog holds whose path ends with fragment
-// (and is not fragment itself), sorted, in one read transaction. It is the store's answer to
-// "which documents does this written name identify": the name rule, the document whose path
-// ends with the name, lives here with the paths. Nothing is listed out — the scan compares
-// each key where it lies and only a match is copied — so what leaves is the matches. A
-// catalog keys files by directory bucket and filename, with no suffix index, so finding a
-// tail is a scan of the keys; that cost stays inside the store and is paid only for a name
-// that stands at no path.
-func (c *Catalog) EndingWith(fragment string) ([]string, error) {
-	if fragment == "" {
-		return nil, nil
-	}
-	var out []string
-	err := c.db.View(func(tx *bolt.Tx) error {
-		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
-			n := string(name)
-			if !isDirectoryBucket(n) || b == nil {
-				return nil // _meta, _commit_times: not directories, not documents
-			}
-			prefix := ""
-			if n != rootBucket {
-				prefix = strings.TrimPrefix(n, "/") + "/"
-			}
-			return b.ForEach(func(k, v []byte) error {
-				if v == nil {
-					return nil // a nested bucket, not a file
-				}
-				if full := prefix + string(k); full != fragment && strings.HasSuffix(full, fragment) {
-					out = append(out, full)
-				}
-				return nil
-			})
-		})
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // Meta returns a meta-bucket value. Returns "" if unset.
 func (c *Catalog) Meta(key string) (string, error) {
 	var val string

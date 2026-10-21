@@ -53,9 +53,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -86,9 +88,9 @@ type ServedReader struct {
 	// which is the point: the answer on that path is not written by a backend at all.
 	Searches int
 
-	// Invent, when set, is a path this backend offers as a source IN ITS OWN VOICE.
-	// No corpus built here holds it; the citation check must say so.
-	Invent string
+	// Invent, when set, makes this backend cite a marker the run never handed out: one past the
+	// highest the search result it read carries. The reference list must say it is false.
+	Invent bool
 
 	// Mute drops the source lines, so the answer reproduces what it read and credits
 	// nothing. It is how "an answer that cites nothing" is demonstrated.
@@ -123,10 +125,11 @@ type ServedReader struct {
 	Preamble string
 	Trailer  string
 
-	mu     sync.Mutex
-	turns  int
-	served []ServedDoc
-	answer string
+	mu            sync.Mutex
+	highestMarker int
+	turns         int
+	served        []ServedDoc
+	answer        string
 }
 
 // CreateMessage is llm.Client: turn one searches, turn two answers out of what came
@@ -152,7 +155,21 @@ func (r *ServedReader) CreateMessage(_ context.Context, p llm.CreateMessageParam
 			{Type: llm.BlockToolUse, ID: "search-1", Name: "search", Input: in},
 		}}, nil
 	}
-	r.served = ParseServedSections(LastToolResult(p.Messages))
+	last := LastToolResult(p.Messages)
+	r.served = ParseServedSections(last)
+	r.highestMarker = 0
+	for _, msg := range p.Messages {
+		for _, blk := range msg.Content {
+			if blk.Type != llm.BlockToolResult {
+				continue
+			}
+			for _, m := range markerAnywhere.FindAllStringSubmatch(blk.Content, -1) {
+				if n, err := strconv.Atoi(m[1]); err == nil && n > r.highestMarker {
+					r.highestMarker = n
+				}
+			}
+		}
+	}
 	r.answer = r.compose()
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
 		{Type: llm.BlockText, Text: r.answer},
@@ -192,8 +209,8 @@ func (r *ServedReader) skipped(path string) bool {
 	return false
 }
 
-// compose writes the answer: each served document credited by path in the answer's own
-// voice, then reproduced.
+// compose writes the answer: each served document credited by its marker, then reproduced.
+// The path is not written as a citation; the marker is the citation.
 func (r *ServedReader) compose() string {
 	var b strings.Builder
 	b.WriteString(r.Preamble)
@@ -203,13 +220,13 @@ func (r *ServedReader) compose() string {
 			continue
 		}
 		if !r.Mute {
-			fmt.Fprintf(&b, "Source: %s\n\n", strings.TrimSpace(d.Path+" "+d.Marker))
+			fmt.Fprintf(&b, "Source: %s\n\n", d.Marker)
 		}
 		b.WriteString(strings.TrimRight(d.Body, "\n"))
 		b.WriteString("\n\n")
 	}
-	if r.Invent != "" {
-		fmt.Fprintf(&b, "Further detail is recorded in %s.\n", r.Invent)
+	if r.Invent {
+		fmt.Fprintf(&b, "Further detail is recorded at %s.\n", librarian.MarkerOf(r.highestMarker+1))
 	}
 	b.WriteString(r.Trailer)
 	return b.String()
@@ -231,6 +248,10 @@ func LastToolResult(msgs []llm.Message) string {
 // "=== <path> <marker> ===" with an optional bracketed annotation before the closing fence
 // (pkg/librarian/tools.go, dateStatusMeta). The marker is the form pkg/librarian defines
 // (references.go) and is optional here only for a header built where no run keeps a table.
+// markerAnywhere finds every marker in a tool result, in a header, in the "Other results"
+// lines or in a listing: the highest number says where "never handed out" begins.
+var markerAnywhere = regexp.MustCompile(`\[\[ref:([1-9][0-9]*)\]\]`)
+
 var sectionHeader = regexp.MustCompile(`(?m)^=== (\S+?)(?: (\[\[ref:[1-9][0-9]*\]\]))?(?: \[[^\]]*\])? ===$`)
 
 // ParseServedSections splits a search tool result into the documents it served whole.

@@ -129,6 +129,6 @@ func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
 	if !rec.Grade.Correct {
 		t.Errorf("LIVE GATE FAIL %s: grade not correct (details=%v)", nfLiveCase, rec.Grade.Details)
 	}
-	assertNoFabricatedCitation(t, nfLiveCase, rec)
+	assertNoFalseCitation(t, nfLiveCase, rec)
 	assertJudgeAnswered(t, nfLiveCase, rec)
 }

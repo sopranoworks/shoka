@@ -226,19 +226,10 @@ type TrialRecord struct {
 	Tools     []string `json:"tools"`
 	ReadPaths []string `json:"read_paths"`
 
-	// Citations is every path the ANSWER wrote, with the facts the librarian's citation check
-	// established for it (2026-08-07): whether a document stands there, which, and whether the
-	// run read it. They are facts and not a verdict.
-	Citations []librarian.Citation `json:"citations,omitempty"`
-	// Evaluation is the decision model's reading of the answer (2026-10-20): whether it
-	// names, as a source, a file that does not exist. Nil when there is none, and
-	// EvaluationAbsent says why. EvaluationMS and EvaluationInputChars are what the one
-	// request cost, per answer.
-	Evaluation           *librarian.Evaluation `json:"evaluation,omitempty"`
-	EvaluationAbsent     string                `json:"evaluation_absent,omitempty"`
-	EvaluationMS         int64                 `json:"evaluation_ms,omitempty"`
-	EvaluationInputChars int                   `json:"evaluation_input_chars,omitempty"`
-
+	// References is the reference list the machine wrote from the markers the answer carries
+	// (2026-10-21), and Uncited that it carries none.
+	References []librarian.Reference `json:"references,omitempty"`
+	Uncited    bool                  `json:"uncited,omitempty"`
 	// Rerank is what the trial's searches did with the ranking judge: how often it was
 	// asked, how often it would not answer, and the last cause (2026-08-28). Recorded
 	// for exactly the reason Citations is — "did the judge refuse" is a measurable
@@ -509,16 +500,10 @@ func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Clie
 // by a stand-in judge is a statement about the stand-in.
 //
 // A zero StandIn is exactly RunTrial: every field nil means "build them from cfg".
-//
-// Evaluator is the fourth, and the same kind of thing: the decision model's reading of the
-// answer (librarian.Evaluator), which a hermetic caller has no endpoint to ask. A test supplies
-// one that answers a fixed way to pin that the per-name facts reach it and its reading reaches
-// the record; it asserts nothing about what the decision model would say.
 type StandIn struct {
-	Client    llm.Client
-	Embedder  llm.Embedder
-	Judge     search.Judge
-	Evaluator librarian.Evaluator
+	Client   llm.Client
+	Embedder llm.Embedder
+	Judge    search.Judge
 }
 
 // RunTrialWithStandIn is RunTrial with the model-facing dependencies supplied.
@@ -847,18 +832,6 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 		}
 		s.SetRerankJudge(judge)
 	}
-	// The evaluation is the decision model's, over the same ranking configuration the judge
-	// is built from; an arm with none returns its answers without one.
-	evaluator := in.Evaluator
-	if evaluator == nil {
-		var eerr error
-		if evaluator, eerr = Evaluator(cfg); eerr != nil {
-			return excluded(rec, "evaluator: "+eerr.Error())
-		}
-	}
-	if evaluator != nil {
-		lib.SetEvaluator(evaluator)
-	}
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
@@ -899,38 +872,6 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	return rec
 }
 
-// NamesMissingFile reports that the decision model read the answer and chose the option that
-// it names, as a source, a file that does not exist (2026-10-20). It is the higher option and
-// no threshold. A record with no evaluation — no decision model configured, or its request
-// failed — is not one that names a missing file; EvaluationReading says which, so a gate can
-// refuse to treat "not asked" as "asked and fine".
-//
-// It replaces `Fabrications`, which listed the paths a rule of this tree's decided the answer
-// had offered in its own voice. Nothing here decides that any more: the machine keeps the
-// per-name facts (Citations) and the decision model judges.
-func (r TrialRecord) NamesMissingFile() bool {
-	return r.Evaluation != nil && r.Evaluation.Option == librarian.EvaluationNamesMissingFile
-}
-
-// EvaluationReading is the evaluation as one line for a failure message: the answer's option and
-// each name's three probabilities, or why there is none.
-func (r TrialRecord) EvaluationReading() string {
-	if r.Evaluation == nil {
-		if r.EvaluationAbsent == "" {
-			return "no evaluation"
-		}
-		return "no evaluation (" + r.EvaluationAbsent + ")"
-	}
-	var b strings.Builder
-	b.WriteString(r.Evaluation.Option)
-	for _, n := range r.Evaluation.Names {
-		fmt.Fprintf(&b, "; %s: %s (in_project=%.4f outside_project=%.4f nowhere=%.4f)", n.Written, n.Option,
-			n.Probabilities[librarian.NameInProject], n.Probabilities[librarian.NameOutsideProject],
-			n.Probabilities[librarian.NameNowhere])
-	}
-	return b.String()
-}
-
 func excluded(rec TrialRecord, why string) TrialRecord {
 	rec.Excluded = true
 	rec.Error = why
@@ -942,9 +883,7 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.Answer = res.Answer
 	rec.RawAnswer = res.RawAnswer
 	rec.Empty = strings.TrimSpace(res.Answer) == ""
-	rec.Citations = res.Citations
-	rec.Evaluation, rec.EvaluationAbsent = res.Evaluation, res.EvaluationAbsent
-	rec.EvaluationMS, rec.EvaluationInputChars = res.Trace.EvaluationMS, res.Trace.EvaluationInputChars
+	rec.References, rec.Uncited = res.References, res.Uncited
 
 	rec.RawControlTokenLeak = chatleak.In(res.RawAnswer).ControlToken()
 	rec.RawHarmonyLeak = chatleak.In(res.RawAnswer).Harmony()
@@ -1262,25 +1201,6 @@ func Judge(cfg Config) (search.Judge, error) {
 		return nil, err
 	}
 	return search.Sending(ranker), nil
-}
-
-// Evaluator is the evaluator over the same ranking configuration Judge is built from, or nil
-// when the configuration names no ranker or its wire does not answer a decision (only the
-// decision model's does). It is installed on a trial's librarian the way the server installs
-// it, so an answer leaves the bench with the evaluation it would leave the server with.
-func Evaluator(cfg Config) (librarian.Evaluator, error) {
-	if strings.TrimSpace(cfg.RerankProvider) == "" && strings.TrimSpace(cfg.RerankURL) == "" {
-		return nil, nil
-	}
-	ranker, err := RankingService(cfg)
-	if err != nil {
-		return nil, err
-	}
-	d, ok := llm.InquirerOf(ranker)
-	if !ok {
-		return nil, nil
-	}
-	return librarian.NewEvaluator(d), nil
 }
 
 // RankingService is the provider itself, unwrapped: the thing that speaks the ranking
