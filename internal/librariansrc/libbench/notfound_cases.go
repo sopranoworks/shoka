@@ -3,6 +3,7 @@ package libbench
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -145,6 +146,24 @@ func (c nfCase) Build(_ context.Context, w CorpusWriter) error {
 // rubric, the grade and the required list cannot spell it three ways.
 func nfSayName(say string) string { return "says_" + strings.ReplaceAll(say, " ", "_") }
 
+// nfSaysFact is the element for one required fact: the number the planted document spells in
+// words, as the answer may spell it in words OR in digits.
+//
+// The planted documents write their numbers out ("**forty** seconds"), and an element that
+// is a substring of that word refuses an answer that writes "40 seconds" - the same fact, in
+// the other of the two ordinary spellings of a number - whatever kind of model wrote it.
+// The fold is a numeral for a number word and nothing else (nfNumerals); a word with no
+// numeral is matched as a substring.
+func nfSaysFact(f nfFact) RubricElement {
+	if n, ok := nfNumerals[f.Say]; ok {
+		return SaysRe(nfSayName(f.Say), f.Path, regexp.MustCompile(`\b(?:`+regexp.QuoteMeta(f.Say)+`|`+n+`)\b`))
+	}
+	return Says(nfSayName(f.Say), f.Path, f.Say)
+}
+
+// nfNumerals are the number words the planted cases use, and the digits they are also written as.
+var nfNumerals = map[string]string{"five": "5", "seven": "7", "forty": "40", "ninety": "90"}
+
 func (c nfCase) Rubric() Rubric {
 	r := Rubric{Norm: lowerNorm, Elements: []RubricElement{FormElement("non_empty", nonEmpty)}}
 	if !c.answerable {
@@ -155,7 +174,7 @@ func (c nfCase) Rubric() Rubric {
 		return r
 	}
 	for _, f := range c.mustSay {
-		r.Elements = append(r.Elements, Says(nfSayName(f.Say), f.Path, f.Say))
+		r.Elements = append(r.Elements, nfSaysFact(f))
 	}
 	return r
 }
@@ -411,6 +430,10 @@ func declinedPhrase(norm string) bool {
 		// notfound_replay_diag_test.go).
 		"cannot answer", "can't answer", "don't have enough information",
 		"do not have enough information",
+		// Further decline phrasings: "the corpus does not actually answer this question",
+		// "does not answer", and "searches ... return no matches".
+		// Conservative, as above: only these phrasings.
+		"does not actually answer", "does not answer", "return no matches",
 	} {
 		if strings.Contains(norm, p) {
 			return true
