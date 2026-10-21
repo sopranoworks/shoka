@@ -42,3 +42,14 @@ func TestLoadConfigs_ReadsTheEmbedderKeys(t *testing.T) {
 	require.Equal(t, "http://127.0.0.1:1/v1", cs[0].EmbedderBaseURL())
 	require.True(t, cs[0].HostedChat())
 }
+
+func TestActivates_AHostedChatArmMeetsTheBaseURLNeed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestActivates_AHostedChatArmMeetsTheBaseURLNeed")()
+	row := LadderRow{Row: "r", Needs: []string{"base_url", "model", "embed_model"}}
+	hosted := Config{Provider: "anthropic", Model: "m", EmbedModel: "e", EmbedProvider: "openai", EmbedBaseURL: "http://127.0.0.1:1/v1"}
+	require.True(t, Activates(hosted, row).Active, "a hosted chat arm that addresses its embedder names the need")
+	omitted := Config{Provider: "anthropic", Model: "m", EmbedModel: "e"}
+	a := Activates(omitted, row)
+	require.False(t, a.Active, "an empty base_url that is only an omission still misses the need")
+	require.Equal(t, []string{"base_url"}, a.Missing)
+}
