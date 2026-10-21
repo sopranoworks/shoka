@@ -219,7 +219,7 @@ func TestDiagSystemOneLabels(t *testing.T) {
 	defer reqlog.Close()
 	hc := &d1Client{cfg: dcfg, http: &http.Client{Timeout: cfg.RequestTimeout}, log: reqlog}
 	for _, E := range embs {
-		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: E, RequestTimeout: cfg.RequestTimeout})
+		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: E, RequestTimeout: cfg.RequestTimeout})
 		if berr != nil {
 			t.Fatalf("DIAG FAIL: embedder %q: %v", E, berr)
 		}
@@ -245,7 +245,7 @@ func TestDiagSystemOneLabels(t *testing.T) {
 		}
 		// The store's capacity rung is not allowed to read the endpoint's metadata (nometadata_test.go).
 		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
-		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(),
 			ModelIdentity: "diagnostic:" + E})
 		s.StartVectorWorker(ctx, 0)
 		t0 := time.Now()

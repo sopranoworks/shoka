@@ -270,7 +270,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 	cfg.Vector = true
 	cfg.EmbedModel = slotEnv("SHOKA_GVAR_EMBED", diagEmbed())
 
-	raw, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+	raw, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: cfg.EmbedModel})
 	require.NoError(t, err)
 	hashing := &hashEmb{inner: raw}
 	caching := libbench.NewCachingEmbedder(hashing, libbench.NewVectorCache())

@@ -97,6 +97,15 @@ type testBackendArm struct {
 	Provider string `yaml:"provider"`
 	BaseURL  string `yaml:"base_url"`
 	Model    string `yaml:"model"`
+	// EmbedBaseURL is the embedder's own address when the chat model is a vendor's hosted
+	// endpoint (BaseURL empty); the rows here read only the chat model.
+	EmbedBaseURL string `yaml:"embed_base_url"`
+}
+
+// HostedChat is the one shape in which an empty base_url is a statement: a vendor's own
+// endpoint for chat beside an embedder the arm addresses itself.
+func (a testBackendArm) HostedChat() bool {
+	return strings.TrimSpace(a.BaseURL) == "" && strings.TrimSpace(a.EmbedBaseURL) != ""
 }
 
 type testBackendFile struct {
@@ -238,7 +247,7 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
 			unchecked)
 	}
-	if strings.TrimSpace(arm.BaseURL) == "" {
+	if strings.TrimSpace(arm.BaseURL) == "" && !arm.HostedChat() {
 		livegate.Unmet(t, fmt.Sprintf(
 			"%s names no base_url, so provider %q would be called at ITS OWN hosted endpoint; "+
 				"this gate calls local endpoints only, and issued no request",

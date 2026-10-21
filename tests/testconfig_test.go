@@ -121,7 +121,7 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
 			unchecked)
 	}
-	if strings.TrimSpace(cfg.BaseURL) == "" {
+	if strings.TrimSpace(cfg.BaseURL) == "" && !cfg.HostedChat() {
 		livegate.Unmet(t, fmt.Sprintf(
 			"%s names no base_url, so provider %q would be called at ITS OWN hosted endpoint; "+
 				"this gate calls local endpoints only, and issued no request",
@@ -156,12 +156,16 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	// millisecond on a LAN, and one second is 28 times the slowest whole HTTP round trip
 	// ever measured against a live Shoka server here (35.363ms). Only an address that is not
 	// answering reaches it, which is the finding the gate reports.
-	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
+	var conn net.Conn
+	var derr error
+	if !cfg.HostedChat() { // a hosted vendor's endpoint is not dialled: the tool rung below is the first request
+		conn, derr = net.DialTimeout("tcp", host, 1*time.Second)
+	}
 	if derr != nil {
 		livegate.Unmet(t, fmt.Sprintf(
 			"the backend %s names is unreachable at %s: %v — ask_the_librarian cannot work without it",
 			source, host, derr), unchecked)
-	} else {
+	} else if conn != nil {
 		_ = conn.Close()
 	}
 
@@ -196,8 +200,8 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		RequestTimeout: timeout,
 		Classifier: livecfg.Embeddings{
 			Enabled:  cfg.EmbedModel != "",
-			Provider: cfg.Provider,
-			BaseURL:  cfg.BaseURL,
+			Provider: cfg.EmbedderProvider(),
+			BaseURL:  cfg.EmbedderBaseURL(),
 			Model:    cfg.EmbedModel,
 		},
 	}

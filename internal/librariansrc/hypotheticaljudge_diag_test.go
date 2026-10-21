@@ -69,7 +69,7 @@ func TestDiagHypotheticalJudgeVerdictOrderUnderRepetition(t *testing.T) {
 		t.Fatalf("DIAG FAIL: building the chat client: %v", err)
 	}
 	embedder, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel,
+		Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: cfg.EmbedModel,
 	})
 	if err != nil {
 		t.Fatalf("DIAG FAIL: building the embedder: %v", err)

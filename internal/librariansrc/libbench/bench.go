@@ -35,6 +35,29 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
+// EmbedderProvider is the provider the embedder is built for: EmbedProvider, else the chat Provider.
+func (c Config) EmbedderProvider() string {
+	if c.EmbedProvider != "" {
+		return c.EmbedProvider
+	}
+	return c.Provider
+}
+
+// EmbedderBaseURL is the address the embedder is built for: EmbedBaseURL, else the chat BaseURL.
+func (c Config) EmbedderBaseURL() string {
+	if c.EmbedBaseURL != "" {
+		return c.EmbedBaseURL
+	}
+	return c.BaseURL
+}
+
+// HostedChat reports an arm whose chat model is a vendor's own hosted endpoint — no chat
+// BaseURL — beside an embedder the arm addresses itself (EmbedBaseURL). It is the only shape in
+// which an empty BaseURL is a statement rather than an omission.
+func (c Config) HostedChat() bool {
+	return strings.TrimSpace(c.BaseURL) == "" && strings.TrimSpace(c.EmbedBaseURL) != ""
+}
+
 // Config is one matrix CELL and the baseline/diff key. Every field that can change
 // the outcome is here, so a config change can never masquerade as a regression
 // (the confound guard, design §1b). EffectiveCtx is measured (probed), not set.
@@ -44,6 +67,14 @@ type Config struct {
 	BaseURL    string `yaml:"base_url" json:"base_url"`
 	Model      string `yaml:"model" json:"model"`
 	EmbedModel string `yaml:"embed_model" json:"embed_model"`
+	// EmbedProvider and EmbedBaseURL address the embedding endpoint when it is not the chat
+	// endpoint, spelled as the product spells them (`librarian.embedding.provider`,
+	// `embedding_base_url`). Empty — the default — is the chat Provider and BaseURL, which is
+	// what every arm was until 2026-10-21; an arm whose chat model is a hosted vendor's and
+	// whose embedder is a local one states them. Read through EmbedderProvider and
+	// EmbedderBaseURL, never directly.
+	EmbedProvider string `yaml:"embed_provider" json:"embed_provider,omitempty"`
+	EmbedBaseURL  string `yaml:"embed_base_url" json:"embed_base_url,omitempty"`
 	// EmbedInputTokens states the embedding endpoint's input limit for this run instead
 	// of letting the store's ladder derive it (storage.VectorIndexConfig.MaxInputTokens,
 	// rung 1 — the operator's own answer). In TOKENS, spent at the ceiling: a token spans
@@ -670,7 +701,7 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 			// mattered, because the embedder dropped it — so the probe two lines down
 			// was bounded by nothing but the trial's whole context.
 			built, eErr := llm.NewEmbedder(llm.LLMConfig{
-				Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel,
+				Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: cfg.EmbedModel,
 				RequestTimeout: cfg.RequestTimeout,
 			})
 			if eErr != nil {

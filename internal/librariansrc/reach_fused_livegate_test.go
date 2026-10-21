@@ -144,7 +144,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen. This is the same
 	// distinction TestSearch_SemanticMatch_Integration draws two files over.
-	built, err := llm.NewEmbedder(llm.LLMConfig{Provider: bcfg.Provider, BaseURL: bcfg.BaseURL, Model: bcfg.EmbedModel})
+	built, err := llm.NewEmbedder(llm.LLMConfig{Provider: bcfg.EmbedderProvider(), BaseURL: bcfg.EmbedderBaseURL(), Model: bcfg.EmbedModel})
 	if err != nil {
 		t.Fatalf("LIVE GATE FAIL: the embedder %s names (provider=%q model=%q) could not "+
 			"be constructed: %v", source, bcfg.Provider, bcfg.EmbedModel, err)
