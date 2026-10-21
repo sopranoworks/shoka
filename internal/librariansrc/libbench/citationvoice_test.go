@@ -40,13 +40,16 @@ import (
 // path this case's elements are about, in the citation form gpt-oss writes. Nothing here is the model's claim about anything.
 func citedOnly(paths []string) librarian.Result {
 	var b strings.Builder
-	cites := make([]librarian.Citation, 0, len(paths))
+	prov := librarian.NewProvenance()
+	refs := make([]librarian.Reference, 0, len(paths))
 	for _, p := range paths {
-		fmt.Fprintf(&b, "【%s】", p)
-		cites = append(cites, librarian.Citation{Path: p, Status: librarian.CitationAdmitted})
+		m := prov.Mark(p)
+		prov.Admit(p, "text")
+		fmt.Fprintf(&b, "%s【%s】", m, p)
+		refs = append(refs, librarian.Reference{Marker: m, Path: p, Status: librarian.ReferenceRead})
 	}
 	text := b.String()
-	return librarian.Result{Answer: text, RawAnswer: text, Citations: cites}
+	return librarian.Result{Answer: text, RawAnswer: text, Provenance: prov, References: refs}
 }
 
 // subjectPaths is every distinct path this rubric's subject elements are about.
@@ -73,7 +76,7 @@ func subjectPaths(r Rubric) []string {
 // It needs no corpus and fetches nothing: the subjects are declared values, so the four
 // downloaded-tier cases are swept here in the ordinary suite rather than held out.
 //
-// With withoutCitations' loop over res.Citations removed, this test fails:
+// With withoutCitations' loop over the handed paths removed, this test fails:
 //
 //	--- FAIL: TestNoElementIsSatisfiedByACitationAlone/mmlu-recall
 //	    Error: element "tool" passes on an answer that cites its sources and claims nothing
@@ -139,10 +142,10 @@ func TestTheVoiceCheckSeesAnElementThatReadsThePath(t *testing.T) {
 		if len(paths) == 0 {
 			continue
 		}
-		// The same answer, with the citations NOT declared: nothing is stripped, and the
+		// The same answer, with the run's table NOT declared: nothing is stripped, and the
 		// element reads the path as written.
 		bare := citedOnly(paths)
-		bare.Citations = nil
+		bare.Provenance = nil
 
 		before, after := map[string]bool{}, map[string]bool{}
 		r.Apply(before, bare)
