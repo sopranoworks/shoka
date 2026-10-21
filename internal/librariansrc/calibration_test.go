@@ -1,7 +1,16 @@
 package librariansrc_test
 
 // The rung a tuned row stands on: it is calibrated against a model, and the configuration
-// names a model, and if those are not the same model the row does not run.
+// names a model, and if those are not the same model the row's TUNED claims are recorded
+// and do not decide the gate (libbench/stance.go).
+//
+// # What it did until 2026-10-22
+//
+// It refused the row. That kept a commercial model — whose name no registry holds for long —
+// out of the four rows that grade a chat template's leak forms, and nothing recorded what it
+// did on them. The row runs now; see `libbench.Stance`. The paragraph below is the argument
+// for not counting a tuned red as a defect, and it is unchanged: the tuned claim is still not
+// a verdict on a model it was not tuned to. What differs is that it is now MEASURED.
 //
 // # Why this is a rung and not an assertion
 //
@@ -24,12 +33,12 @@ package librariansrc_test
 // outside.
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -41,8 +50,9 @@ const testCalibrationPath = "testdata/calibration.yaml"
 
 // requireCalibrated is the rung. It reads which model this role's tuned tests were
 // calibrated against, reads which model the test configuration names under that role's
-// key, and refuses the run — on the ladder's terms — when they are not the same.
-func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
+// key, and returns the row's stance toward it: a tuned claim made through the stance fails
+// the gate on the calibrated model and is recorded, not judged, on any other.
+func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) libbench.Stance {
 	t.Helper()
 
 	cal, err := libbench.LoadCalibration(testCalibrationPath)
@@ -69,10 +79,12 @@ func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
 	if d.Note != "" {
 		t.Logf("%s", d.Note)
 	}
-	if d.Runs {
-		return
+	if !d.Runs {
+		// The row runs. What a tuned claim of this role does on this model is recorded beside
+		// what it does on the calibrated one and does not decide the gate (libbench/stance.go).
+		t.Logf("calibration: role %s — %s", role, strings.TrimSpace(d.Missing))
 	}
-	livegate.Unmet(t, d.Missing, unchecked)
+	return libbench.NewStance(role, got, d)
 }
 
 // The verdict type and the decision function stood here until 2026-09-04 (`open.md` item C).
@@ -124,7 +136,7 @@ func TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst(t *testing.T) 
 // requireCalibratedForCase applies the rung for every role the case's own rubric declares
 // a tuned element for. A case with no tuned element requires nothing, and says so, so that
 // a reader of the log can tell "no calibration needed" from "the check did not run".
-func requireCalibratedForCase(t *testing.T, caseName, unchecked string) {
+func requireCalibratedForCase(t *testing.T, caseName, unchecked string) libbench.Stance {
 	t.Helper()
 	c, ok := libbench.Cases[caseName]
 	if !ok {
@@ -133,9 +145,11 @@ func requireCalibratedForCase(t *testing.T, caseName, unchecked string) {
 	roles := libbench.TunedRoles(c)
 	if len(roles) == 0 {
 		t.Logf("calibration: case %s grades no element declared tuned to any model role", caseName)
-		return
+		return libbench.Stance{}
 	}
+	var st libbench.Stance
 	for _, r := range roles {
-		requireCalibrated(t, r, unchecked)
+		st = st.And(requireCalibrated(t, r, unchecked))
 	}
+	return st
 }

@@ -41,7 +41,7 @@ func TestReproSynthesisFiller(t *testing.T) {
 	// The greeting it looks for is three spellings one model was observed to write, so the
 	// reproduction is tuned to the LLM role — through synthesis-6doc's own `not_filler`
 	// element, which is where the calibration is declared (calibration_test.go).
-	requireCalibratedForCase(t, "synthesis-6doc", unchecked)
+	_ = requireCalibratedForCase(t, "synthesis-6doc", unchecked) // a diagnostic: it asserts nothing
 	backend := configuredBackend(t, unchecked)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
