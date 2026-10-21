@@ -404,7 +404,7 @@ func TestModelComparison(t *testing.T) {
 		// the only thing that differs between the two arms is the ranking's own order.
 		s.SetRerankJudge(search.Sending(rerankCE))
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
-		lib.DeriveWindow(ctx)
+		declareDiagWindow(t, lib)
 
 		// The corpus carries its OWN logger, so attaching one only to the librarian
 		// left every retrieval-path line ("corpus search" methods/degraded/counts,

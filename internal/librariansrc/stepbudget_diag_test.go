@@ -360,7 +360,7 @@ func TestDiag_StepBudgetExhaustion(t *testing.T) {
 		lib.SetContextWindow(tokens, model)
 		t.Logf("context window OVERRIDDEN to %d tokens", tokens)
 	} else {
-		lib.DeriveWindow(ctx)
+		declareDiagWindow(t, lib)
 	}
 
 	root, err := s.ProjectPath(ns, proj)

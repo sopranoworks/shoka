@@ -379,7 +379,7 @@ func TestSlotAskDiag(t *testing.T) {
 	require.NoError(t, err)
 	lib := librarian.New(c, 8)
 	lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-	lib.DeriveWindow(ctx)
+	declareDiagWindow(t, lib)
 
 	runs := 3
 	if v := os.Getenv("SHOKA_DIAG_RUNS"); v != "" {
