@@ -371,6 +371,7 @@ here and deliberately dropped from the example.
 | Key | Type | Required | Default | Meaning |
 |-----|------|----------|---------|---------|
 | `server.http.listen` | string | **yes** | — | Address for the web UI + WebSocket endpoints (`/`, `/ws/ui`, `/drafts/...`). |
+| `server.http.tls.enabled` / `.cert_file` / `.key_file` | bool / string / string | no | `false` / "" / "" | The web UI listener serves TLS from `cert_file` and `key_file` when `enabled`; off, it is plain HTTP. The only listener with TLS fields — see *TLS*. |
 | `server.mcp.plain.listen` | string | one MCP transport required† | — | Address for the **plain** (internal) MCP transport; clients connect at the `/mcp` path. |
 | `server.mcp.plain.bearer_auth` | bool | no | `false` | Off → the plain transport is **unauthenticated** (loopback/internal use only). On → it requires `Authorization: Bearer <token>` validated against `server.auth.tokens` (an API-Token; **must** be behind TLS — see *TLS*). |
 | `server.mcp.oauth.listen` | string | one MCP transport required† | — | Address for the **OAuth** (external) MCP transport. Its presence enables OAuth — there is no separate flag. Purely OAuth; static bearer is not accepted here. See *Enabling OAuth*. |
@@ -488,11 +489,11 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*, which is the state this key was added (2026-08-21) to end. **The number is your client's patience, not your model's speed.** An agent that gives up does not necessarily tell Shoka — closing or abandoning the connection does not close the tool handler's context, and the MCP session reap waits for an active call rather than cutting it (measured 2026-08-21) — so a generation still running past the point the client gave up is producing an answer nobody can receive, while holding a slot of the chat pool and, while it searches, the rerank pool's worker (`librarian.in_flight`, `librarian.rerank_in_flight`). Shoka sends no byte of a response until it has an answer, so the client limit that binds is the **first-byte timer: 60 seconds** for a Claude Code MCP tool call to an HTTP server (not the longer 5-minute idle window, and not the ~28-hour wall clock). `90s` is that 60s plus a margin, so Shoka is never the first of the two to give up. **If you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it, or Shoka will cut calls your client is still waiting on. |
 | `librarian.in_flight` | int | no | `2` | **How many CHAT requests this process has at the chat endpoint at once** — the consumer count of the chat role's pool (`pkg/librarian/llm`, `pool.go`, `chat.go`). Within one question the librarian's loop is sequential (one round trip, then reads and searches, then the next), so this bounds how many agents' **questions** are at the endpoint at once; until 2026-09-07 nothing did — an MCP client that asked five questions at once put five loops on the endpoint, each `max_steps` round trips. Unprefixed because every chat key under `librarian:` is; the rerank role's is `rerank_in_flight` and the embedder's is `embedding.in_flight`, each beside its own model key. **A property of the endpoint**, which you know and Shoka cannot: a one-slot server queues the second request itself, a served model behind a balancer takes more. Absent or `0` is the argued default, `2` — the smallest count at which a second client's question is at the endpoint beside a running call; `1` would serialise every agent behind whichever call is running; above `2` is a claim about the endpoint's slots that only you can make. Negative is rejected at load. **What a caller sees when the bound is full:** its step waits, in arrival order, and that wait is **not** under `request_timeout` (the ceiling starts when a request is issued), so only the caller's own deadline ends it, and the error then names the queued interval rather than blaming the backend. The pool is the **process's**, not the client's: a reload builds a new client onto the same pool, retires the old one (its queued steps fail without being sent; a step in flight finishes), and at no instant is more than this many at the endpoint. |
 | `librarian.rerank_provider` | string | no | `systemone` | **Which judge the ranking has, named by the WIRE it speaks** — the API shape the request is made in, never the vendor it came from. Eight names, in two kinds. **Ranking wires**, which take a query and a list of passages and score each one: `crossencoder` (the plain `/v1/rerank` shape that llama.cpp `--reranking`, text-embeddings-inference and vLLM serve), `voyage`, `cohere`, `google` (the Cloud Ranking API's, under `rerank_project`), `systemone` (a decision-model server's `/v1/systemone` shape: the query is the state, the candidates are the options of one choice, the probabilities are the scores). **Chat wires**, which rank with the models you already have and send no ranking request at all: `anthropic`, `openai`, `gemini`, spelled exactly as the chat `provider` is — a chat model writes the answer the question would have and the candidates are ordered by the cosine against the vectors the index already holds. None of those three publishes a ranking service under the credential Shoka holds for it, so there is nothing else such a name could mean; `google` is not one of them and never becomes one, because this tree spells that vendor's chat style `gemini`. **A name is a shape, so a server of your own needs no word of its own**: with `rerank_url` given, the address is not a vendor's endpoint but yours, served with your key and your model, and the name is carrying the shape and nothing else — see *A server of your own* below for a worked configuration of each. **A shape none of the eight speak cannot be expressed**: a ranking name outside the five is refused by the layer that cannot serve it, so the file still loads and the judge is a recorded failure rather than a server that will not start. **Absent means `systemone`**, the decision model (since 2026-10-19; before it the default was `crossencoder`, which a deployment running a `/v1/rerank` server now names: `rerank_provider: crossencoder`). **A judge is configured by this key or by `rerank_url`**; neither is no reranker, which is the shipped default and a supported configuration — the ranking is its fusion's own order. **Nothing is ever inferred**: a deployment that has a chat model and an embedder does not thereby acquire a judge it never asked for. |
-| `librarian.rerank_url` | string | **yes for a ranking wire** | `""` | **Where the request goes**, and setting it alone, with no `rerank_provider`, is the `systemone` wire (until 2026-10-19 it was `crossencoder`; name that provider to keep it). **Required for a ranking wire**: you say where the ranking goes. **Optional for a chat wire**, where absent means that vendor's own documented endpoint, or `librarian.base_url` when it is the wire you already chat with. **Given, it is not a vendor's endpoint**: it is yours, and what is used is that address, the stated model and your own key — nothing about the vendor is in play, which is exactly what makes all seven wires self-hostable with no second key. Each wire's documented endpoint is still the default inside `pkg/librarian/llm` for a Go caller of that module. For a ranking wire the address is also what decides the credential (see *Ranking wires*). Nothing reads the address to decide anything else: no localhost check, no hostname match, no scheme test. **Despite living under `librarian:`, the judge applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. A judge that does not answer degrades to the unreranked order rather than failing the query, and the server logs that it degraded. |
+| `librarian.rerank_url` | string | **yes for a ranking wire** | `""` | **Where the request goes**, and setting it alone, with no `rerank_provider`, is the `systemone` wire (until 2026-10-19 it was `crossencoder`; name that provider to keep it). **Required for a ranking wire**: you say where the ranking goes. **Optional for a chat wire**, where absent means that vendor's own documented endpoint, or `librarian.base_url` when it is the wire you already chat with. **Given, it is not a vendor's endpoint**: it is yours, and what is used is that address, the stated model and your own key — nothing about the vendor is in play, which is exactly what makes all eight wires self-hostable with no second key. Each wire's documented endpoint is still the default inside `pkg/librarian/llm` for a Go caller of that module. For a ranking wire the address is also what decides the credential (see *Ranking wires*). Nothing reads the address to decide anything else: no localhost check, no hostname match, no scheme test. **Despite living under `librarian:`, the judge applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. A judge that does not answer degrades to the unreranked order rather than failing the query, and the server logs that it degraded. |
 | `librarian.rerank_model` | string | **only where nothing can stand in** | `""` | **The model the judge is asked for** — the ranking service's model, or for a chat wire the model that **writes the hypothetical answer**. Required in exactly three places and nowhere else: a **chat wire that differs** from your chat `provider` (a matching one falls back to `librarian.model`, which is the case this key is for — name a smaller, cheaper model of the same vendor and the address comes with it); **`voyage`**; and **`cohere`** — those two take a model in every request and publish no default. It may be **omitted** for `systemone` (the endpoint decides) and for `crossencoder`, where a single-model server ranks with what it loaded and may reject a model it was not built for, and for `google`, where the Ranking API applies its own current default. **Shoka never chooses a model**: an absent key means the `model` field is left out of the request body and the service decides. There is no model name in this repository standing in for one, because such a name is a measured value in code that goes stale on a vendor's schedule. |
 | `librarian.rerank_project` | string | `google` only | `""` | **The Google Cloud project the Ranking API is called under**, and billed to (`X-Goog-User-Project`). Asked of `rerank_provider: google` — the wire, which since a name *is* a wire is the same thing as the name — **whatever the address**, because it is a header and a path segment of that request; refused for every other. It is configuration, not a secret, but it appears in no log or error the judge produces. The credential is **not** a key: see *Ranking wires*. |
 | `librarian.rerank_input_tokens` | int | no | `0` (passages sent whole) | **The largest passage Shoka sends the judge in one request, in TOKENS**, whichever provider it is. A longer passage is cut at a rune boundary before it is sent — at that many BYTES, which satisfies that many tokens exactly, since a token spans at least one byte (the same ceiling `embedding_input_tokens` uses; no ratio, no margin). **Absent is the normal case and absent means absent** — passages go whole. The hosted providers truncate a long document themselves at the limit their documentation states (Voyage: `truncation` on by default; Cohere: `max_tokens_per_doc`, 4096; Google: 512 or 1024 tokens per record by model); a self-hosted server may refuse instead, and a refusal there costs the **whole ranking**, because any error from the judge means "keep the order you had", so a bounded passage scored slightly worse is the better of the two outcomes. **What a passage is** matters here: it is a chunk's own text (`pkg/search/rerank.go`), and a chunk was cut at the bound derived from the **embedding** endpoint — so until this key existed, one model's limit set another model's request size by accident. Nothing stored depends on it, so **no index is rebuilt**; negative is rejected at load; no effect without a judge. |
-| `librarian.rerank_in_flight` | int | no | the provider's: `1` for `crossencoder`, `2` for the hosted providers | **How many RANKINGS this process has at the judge at once** — the consumer count of the ranking role's pool (`pkg/librarian/llm`, `pool.go`, `ranking.go`). A ranking is **one job**: for `crossencoder`, every pair of one search, sent one pair per request, and the verification re-read, issued by one worker as one uninterrupted run; for a hosted provider, one request carrying the list. **The default is the provider's, because the argument for it is about what the endpoint does with two rankings at once.** `crossencoder`: one, from what a cross-encoder endpoint is on the server family measured — it fills one decode from every slot that is processing, so two rankings in flight are two sequences in one batch and each score is then a function of the other's presence (four rankings issued at once gave four distinct score vectors; the same four in turn gave one). **Raise it only for a server you know isolates its slots**; if you are wrong the verification re-read says so — a ranking whose first pair does not reproduce is refused and the search keeps the order it had — so the cost of being wrong is a search's **ranking, never its results**, and the server logs the refusal. Hosted providers: two, by the chat role's argument — a second caller's search beside a running one — and above two is a claim about the service's quota only you can make. Absent or `0` is the default; negative is rejected at load; no effect without a judge. **Refused at load for a CHAT-wire `rerank_provider`** (`anthropic`/`openai`/`gemini`, open.md items DE/ES): that judge ranks by the cosine between a hypothetical answer and a vector the index already holds, sending no ranking request at all, so this key would bound a pool nothing opens a door onto — set `librarian.in_flight` instead, which is what actually bounds the writer that answers. |
+| `librarian.rerank_in_flight` | int | no | the provider's: `1` for `crossencoder` and `systemone`, `2` for `voyage`, `cohere` and `google` | **How many RANKINGS this process has at the judge at once** — the consumer count of the ranking role's pool (`pkg/librarian/llm`, `pool.go`, `ranking.go`). A ranking is **one job**: for `crossencoder`, every pair of one search, sent one pair per request, and the verification re-read, issued by one worker as one uninterrupted run; for a hosted provider, one request carrying the list. **The default is the provider's, because the argument for it is about what the endpoint does with two rankings at once.** `crossencoder`: one, from what a cross-encoder endpoint is on the server family measured — it fills one decode from every slot that is processing, so two rankings in flight are two sequences in one batch and each score is then a function of the other's presence (four rankings issued at once gave four distinct score vectors; the same four in turn gave one). **Raise it only for a server you know isolates its slots**; if you are wrong the verification re-read says so — a ranking whose first pair does not reproduce is refused and the search keeps the order it had — so the cost of being wrong is a search's **ranking, never its results**, and the server logs the refusal. `systemone`: one, because nothing has been measured of two rankings at the endpoint together. Hosted providers (`voyage`, `cohere`, `google`): two, by the chat role's argument — a second caller's search beside a running one — and above two is a claim about the service's quota only you can make. Absent or `0` is the default; negative is rejected at load; no effect without a judge. **Refused at load for a CHAT-wire `rerank_provider`** (`anthropic`/`openai`/`gemini`, open.md items DE/ES): that judge ranks by the cosine between a hypothetical answer and a vector the index already holds, sending no ranking request at all, so this key would bound a pool nothing opens a door onto — set `librarian.in_flight` instead, which is what actually bounds the writer that answers. |
 
 **Reranking is configured by `rerank_provider` or `rerank_url`.** There is no on/off
 switch: a provider named, or an address for the default one (`systemone`), means a
@@ -506,6 +507,16 @@ one retrieval put first, for any P — so the judge reorders what follows place 
 unseats it. The proof is the comment on `byBonus` in `pkg/search/rerank.go`. A judge that
 refuses or fails leaves retrieval's order untouched. A `librarian.rerank` key existed until 2026-08-22 and was removed — see
 *Removed keys* below if an existing config still carries it.
+
+**A judge's scores are its server's, and a server's numerics can differ between two
+identical requests.** A decision-model server run with a CPU numeric library such as oneDNN
+enabled was measured returning slightly different probabilities for the same `systemone`
+request (`reports/2026-10-17-does-d1s-scatter-matter.md`, maintenance project); that
+reorders candidates below the first place in some rankings, so two identical searches can
+differ there. This is a property of the **server**, fixed in the server's own configuration
+(for a llama.cpp-family build, whether oneDNN is used) — Shoka has no key for it, adds no
+tolerance of its own, and ranks by the scores it is given. If your results must repeat,
+check the server before looking in Shoka.
 
 #### Ranking wires — what each one takes, and what it costs you
 
@@ -536,9 +547,9 @@ existed for one commit to say which shape a "freely named" provider spoke; the p
 wrong — the name was already the shape — and both it and `rerank_chat_provider` are gone.
 See *Troubleshooting* if a config still carries either.)
 
-**A shape none of the seven speak cannot be expressed.** If your server speaks something
+**A shape none of the eight speak cannot be expressed.** If your server speaks something
 else, Shoka cannot address it — there is no name to give and no key to describe it with.
-A ranking name outside the four is refused by the layer that cannot serve it, so the file
+A ranking name outside the five is refused by the layer that cannot serve it, so the file
 loads and the judge is recorded as failed rather than the server refusing to start.
 
 **Two rules hold across the ranking wires**, so read them once rather than four times:
@@ -671,8 +682,10 @@ and keeps the place the fusion gave it.
 request (two byte-identical pairs in one request were measured scoring differently by
 position on llama-server); the verification re-read that refuses a ranking whose first
 pair does not reproduce (the server packs every processing slot's pairs into one batch,
-so another client's traffic moves your scores); and the pool default of one. A hosted
-service scores a list in one call and inherits none of those.
+so another client's traffic moves your scores); and the pool default of one (`systemone`
+shares the default, for its own reason: it is one request per ranking with nothing to
+re-read, and two at once have not been measured). A hosted service scores a list in one
+call and inherits none of those.
 
 **Which ranking option a deployment on each chat provider has:**
 
@@ -1199,7 +1212,8 @@ per request.
 **`librarian.rerank` (removed 2026-08-22).** It switched on a reranker the librarian
 ran over results the ranking had already produced. That stage is gone: reranking is
 now the last stage of the search ranking itself, reached by every tool that searches,
-and it is addressed by `librarian.rerank_url` (see the `librarian` table above).
+and it is configured by `librarian.rerank_provider` or `librarian.rerank_url` (see the
+`librarian` table above).
 
 ```
 $ shoka --config /etc/shoka/shoka.yaml --config-check
@@ -1210,12 +1224,16 @@ config check failed: parse config YAML: yaml: unmarshal errors:
 **Delete the line.** What that costs you depends on what was beside it:
 
 - **`rerank: true` with a `rerank_url`** — the key was already redundant; the address
-  alone armed reranking. Deleting it changes nothing at all.
+  alone armed reranking. Deleting it changes nothing about *whether* there is a
+  reranker, but **since 2026-10-19 an address alone is the `systemone` wire**, not the
+  `/v1/rerank` shape it was then: if that address is a cross-encoder server, add
+  `rerank_provider: "crossencoder"` beside it.
 - **`rerank: true` with no `rerank_url`** — this one loses a working feature. That
   combination armed a *different* reranker: the chat model itself, asked to pick by
-  prompt, with no separate endpoint needed. **That reranker no longer exists.** Setting
-  `librarian.rerank_url` to a cross-encoder endpoint is now the only way to have any
-  reranker; if you have no such endpoint, the ranking is its fusion's own order.
+  prompt, with no separate endpoint needed. **That reranker no longer exists.** What
+  replaces it is `rerank_provider: anthropic|openai|gemini` (a chat wire, which needs
+  the embedding block), or an address for a ranking wire; if you have neither, the
+  ranking is its fusion's own order.
 - **`rerank: false`, or the key absent** — nothing to do beyond deleting the line if it
   is present, since it was off either way.
 
@@ -1384,12 +1402,19 @@ Confirm it is working by the `startup http dump enabled=true` line and by an
 
 ## TLS
 
-**Shoka terminates no TLS — by design.** It speaks plain HTTP on every listener
-and delegates TLS to an external **TLS-terminating reverse proxy** (nginx, etc.)
-in front of it. This is deliberate: it keeps the certificate lifecycle —
-issuance, renewal, renewal↔reload synchronisation, revocation — in a component
-built for it, rather than in Shoka. There are **no `tls` fields on the MCP
-transports** (`server.mcp.plain` / `server.mcp.oauth`).
+**Shoka's MCP transports terminate no TLS — by design.** They speak plain HTTP and
+delegate TLS to an external **TLS-terminating reverse proxy** (nginx, etc.) in front of
+them. This is deliberate: it keeps the certificate lifecycle — issuance, renewal,
+renewal↔reload synchronisation, revocation — in a component built for it, rather than in
+Shoka. There are **no `tls` fields on the MCP transports** (`server.mcp.plain` /
+`server.mcp.oauth`).
+
+**The web UI listener is the one exception, and it is off by default.** `server.http.tls`
+(`enabled`, `cert_file`, `key_file`; `internal/config/config.go`, `TLSConfig`) makes that
+listener serve TLS from the two files you name (`cmd/shoka/main.go`, `serveListener`);
+with `enabled: false`, the default, it speaks plain HTTP like the others. Shoka does
+nothing about the certificate's lifecycle — renewal means replacing the files and
+restarting.
 
 Operational consequences, by transport:
 
