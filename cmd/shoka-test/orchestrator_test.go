@@ -1459,3 +1459,57 @@ func TestNarrowByRun_CanOnlyNarrowAndNeverSelectWhatTheScopeDeselected(t *testin
 		t.Error("a subtest pattern must refuse")
 	}
 }
+
+// --- the bench scope: named, acknowledged, and in no set another scope derives -
+
+func TestTheBenchScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBenchScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet")()
+	root, err := repoRoot()
+	if err != nil {
+		t.Skipf("no git worktree here: %v", err)
+	}
+	e, err := newEnv(root)
+	if err != nil {
+		t.Fatalf("newEnv: %v", err)
+	}
+	sc, ok := scopeByName("bench")
+	if !ok || sc.Ack != "i-understand-this-runs-the-bench" {
+		t.Fatalf("the bench scope must exist behind -i-understand-this-runs-the-bench; got %q (found %v)", sc.Ack, ok)
+	}
+	if scopeIsHermetic("bench") {
+		t.Error("the bench scope must not be hermetic: it spends real inference")
+	}
+
+	// It refuses to guess the matrix.
+	if _, err := buildBench(e, options{}); err == nil || !strings.Contains(err.Error(), "-bench-configs") {
+		t.Errorf("buildBench with nothing stated: err %v, want a refusal naming -bench-configs", err)
+	}
+
+	units, err := buildBench(e, options{benchConfigs: "arm.yaml", benchCases: "smoke,x", benchTrials: 2, benchOut: "out.json"})
+	if err != nil {
+		t.Fatalf("buildBench: %v", err)
+	}
+	if len(units) != 1 || !units[0].IsCommand() || units[0].Hermetic {
+		t.Fatalf("want one non-hermetic command unit, got %+v", units)
+	}
+	argv := strings.Join(units[0].Argv, " ")
+	for _, want := range []string{"./cmd/librarian-bench", "--configs arm.yaml", "--cases smoke,x", "--trials 2", "--out out.json"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("the bench unit's argv %q lacks %q", argv, want)
+		}
+	}
+
+	// No other scope's set holds it.
+	for _, name := range []string{"hermetic", "changed", "always-run", "live", "gates", "ci-script"} {
+		other, _ := scopeByName(name)
+		us, err := other.Build(e, options{})
+		if err != nil {
+			continue // a scope that cannot be built here holds nothing to look in
+		}
+		for _, u := range us {
+			if strings.HasPrefix(u.Name, "bench:") || strings.Contains(strings.Join(u.Argv, " "), "go run ./cmd/librarian-bench") {
+				t.Errorf("scope %q holds the bench unit %q", name, u.Name)
+			}
+		}
+	}
+}
