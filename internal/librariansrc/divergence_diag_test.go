@@ -184,7 +184,7 @@ func TestDivergenceDiag(t *testing.T) {
 				lib.SetContextWindow(tok, model)
 			}
 		} else {
-			lib.DeriveWindow(ctx)
+			declareDiagWindow(t, lib)
 		}
 
 		start := time.Now()

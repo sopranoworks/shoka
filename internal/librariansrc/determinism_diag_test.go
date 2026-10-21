@@ -90,22 +90,26 @@ func TestDeterminismCapture(t *testing.T) {
 	cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 	lib := librarian.New(cc, maxSteps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-	// A cloud-hosted model never appears in /api/ps, so the local derivation lands
-	// on the clamped ceiling and stays there. An explicit window is the documented
-	// override and is what keeps a cross-model comparison about the MODEL rather
-	// than about two different budgets.
+	// The window is DECLARED, never derived: an explicit window is the documented override and
+	// is what keeps a cross-model comparison about the MODEL rather than about two different
+	// budgets, and deriving one would read the backend's model metadata (diagwindow_test.go).
+	// SHOKA_DET_CONTEXT_TOKENS is this diagnostic's own spelling and wins; otherwise the
+	// shared SHOKA_DIAG_CONTEXT_TOKENS declares it, and an absent declaration stops the run.
 	if v := os.Getenv("SHOKA_DET_CONTEXT_TOKENS"); v != "" {
 		var tok int
 		_, _ = fmt.Sscanf(v, "%d", &tok)
 		if tok > 0 {
 			lib.SetContextWindow(tok, model)
+		} else {
+			declareDiagWindow(t, lib)
 		}
+	} else {
+		declareDiagWindow(t, lib)
 	}
 	// The judge is the STORE's, exactly as the server installs it.
 	if os.Getenv("SHOKA_DET_RERANK") == "1" {
 		s.SetRerankJudge(crossEncoderJudge(t, os.Getenv("SHOKA_DET_RERANK_URL"), os.Getenv("SHOKA_DET_RERANK_MODEL")))
 	}
-	lib.DeriveWindow(ctx)
 
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)

@@ -81,7 +81,7 @@ func TestOverflowConvergence(t *testing.T) {
 	lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
 
 	// §1: the derivation, before any query.
-	lib.DeriveWindow(ctx)
+	declareDiagWindow(t, lib)
 	t.Logf("=== §1 DERIVED (before any query) ===")
 	t.Logf("  the harness asserts nothing here; the value is reported from the trace below")
 
@@ -181,7 +181,7 @@ func TestBlindCorrectionOnThisHost(t *testing.T) {
 	require.NoError(t, err)
 	lib := librarian.New(c, steps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-	lib.DeriveWindow(ctx)
+	declareDiagWindow(t, lib)
 
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)

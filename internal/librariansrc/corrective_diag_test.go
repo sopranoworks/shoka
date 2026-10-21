@@ -420,7 +420,7 @@ func TestCorrectiveSynthesis(t *testing.T) {
 		cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 		lib := librarian.New(cc, 4)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.DeriveWindow(ctx)
+		declareDiagWindow(t, lib)
 
 		res, aerr := lib.Ask(ctx, librarian.Request{Question: question, Root: root,
 			IgnorePatterns: []string{".shoka*"}, Corpus: c})

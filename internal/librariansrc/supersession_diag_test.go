@@ -148,7 +148,7 @@ func TestSupersessionContextDiag(t *testing.T) {
 		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
 		lib := librarian.New(cc, 8)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.DeriveWindow(ctx)
+		declareDiagWindow(t, lib)
 
 		start := time.Now()
 		res, aerr := lib.Ask(ctx, librarian.Request{
@@ -324,7 +324,7 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 		cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 		lib := librarian.New(cc, 4)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.DeriveWindow(ctx)
+		declareDiagWindow(t, lib)
 
 		start := time.Now()
 		res, aerr := lib.Ask(ctx, librarian.Request{Question: question, Root: root,
