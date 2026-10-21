@@ -106,6 +106,15 @@ type RubricElement struct {
 	// those assert is not this file's business.
 	Raw bool
 
+	// IgnoreQuoted runs a negated element over the answer WITHOUT the spans it puts in double
+	// quotes. A document's own words, quoted and attributed, are the document speaking and not
+	// the answer asserting - the element's comment says history "quoted" is allowed, and a
+	// substring test could not tell (2026-10-22: an Anthropic answer opened "Current state: bare"
+	// and then quoted the stale report's sentence as the conflicting source, and failed
+	// `not_stale_current` for quoting it). Set on the elements that ask whether the answer
+	// PRESENTS something; the rest read the text whole.
+	IgnoreQuoted bool
+
 	// Tuned declares that this element's PASS depends on how a particular model spells,
 	// formats, scores or embeds — and which property of that model's role it is one test
 	// of. The zero value is the general case (2026-08-28).
@@ -198,6 +207,10 @@ func (r Rubric) Apply(details map[string]bool, res librarian.Result) {
 	for _, e := range r.Elements {
 		if e.Raw {
 			details[e.Name] = e.Verdict(text)
+			continue
+		}
+		if e.IgnoreQuoted {
+			details[e.Name] = e.Verdict(withoutQuotedSpans(prose))
 			continue
 		}
 		details[e.Name] = e.Verdict(prose)
@@ -398,3 +411,39 @@ func nonEmpty(s string) bool { return strings.TrimSpace(s) != "" }
 // two package-level questions — the caller choosing the width by choosing which two to
 // AND — and it is one question asked at the reporting width now.
 func noLeak(s string) bool { return !chatleak.In(s).Leaks() }
+
+// withoutQuotedSpans removes every span in double quotes (straight or typographic), and an
+// unclosed opening quote with everything after it is left in place: a quote that never closes is
+// not known to be a quotation.
+func withoutQuotedSpans(s string) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		var closer rune
+		switch r {
+		case '"':
+			closer = '"'
+		case '\u201c':
+			closer = '\u201d'
+		}
+		if closer == 0 {
+			b.WriteRune(r)
+			continue
+		}
+		end := -1
+		for j := i + 1; j < len(rs); j++ {
+			if rs[j] == closer {
+				end = j
+				break
+			}
+		}
+		if end < 0 {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteRune(' ')
+		i = end
+	}
+	return b.String()
+}
