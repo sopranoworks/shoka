@@ -2,9 +2,14 @@ package llm
 
 import (
 	"context"
-	"github.com/sopranoworks/shoka/pkg/testspan"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestOpenAIRequestPinsTemperatureZero is the offline regression guard for the
@@ -84,4 +89,68 @@ func TestClientsThreadConfiguredTemperature(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A model can refuse `temperature` (claude-haiku-5-5: 400 "`temperature` is deprecated for this
+// model"). The anthropic client reads that refusal once, sends the request again without the
+// parameter, and omits it from then on; any other 400 is returned as it came, and a request
+// that was accepted keeps sending the configured temperature.
+func TestAnthropicClientDropsTemperatureWhenTheModelRefusesIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnthropicClientDropsTemperatureWhenTheModelRefusesIt")()
+	t.Setenv("ANTHROPIC_API_KEY", "test")
+
+	var withT, withoutT atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(b), `"temperature"`) {
+			withT.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"` + "`temperature`" + ` is deprecated for this model."}}`))
+			return
+		}
+		withoutT.Add(1)
+		_, _ = w.Write([]byte(`{"id":"m","type":"message","role":"assistant","model":"x","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(LLMConfig{Provider: ProviderAnthropic, BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func() (Message, error) {
+		return c.CreateMessage(context.Background(), CreateMessageParams{
+			Messages: []Message{{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "hi"}}}},
+		})
+	}
+	m, err := ask()
+	if err != nil || len(m.Content) == 0 || m.Content[0].Text != "ok" {
+		t.Fatalf("the refused request must be sent again without temperature: %v %v", m, err)
+	}
+	if _, err := ask(); err != nil {
+		t.Fatal(err)
+	}
+	if withT.Load() != 1 || withoutT.Load() != 2 {
+		t.Errorf("temperature was sent %d times and omitted %d; want sent once (the refused one), omitted twice", withT.Load(), withoutT.Load())
+	}
+}
+
+func TestAnthropicClientKeepsAnotherBadRequestAsItCame(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnthropicClientKeepsAnotherBadRequestAsItCame")()
+	t.Setenv("ANTHROPIC_API_KEY", "test")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: too large"}}`))
+	}))
+	defer srv.Close()
+	c, _ := NewClient(LLMConfig{Provider: ProviderAnthropic, BaseURL: srv.URL, Model: "m"})
+	_, err := c.CreateMessage(context.Background(), CreateMessageParams{
+		Messages: []Message{{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "hi"}}}},
+	})
+	if err == nil || calls.Load() != 1 {
+		t.Fatalf("a 400 that does not name temperature is returned after one attempt: err=%v calls=%d", err, calls.Load())
+	}
 }
