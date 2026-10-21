@@ -126,6 +126,14 @@ func runGateCase(t *testing.T, caseName string) {
 	// leaves the reader to assume the corpus was the one they have in mind, which is
 	// exactly what the mixed corpus's silent 20-document shortfall relied on.
 	t.Logf("case=%s %s", caseName, rec.Corpus)
+	// What the run did with the window it had (2026-10-22): an observation, decided by nothing.
+	// It is what lets a result under one window be set beside the other's and the difference
+	// read off the run.
+	t.Logf("case=%s WINDOW arm=%s window=%s tokens=%d source=%s strategy=%s condensations=%d steps=%d "+
+		"searches=%d distinct_docs=%d admitted_chars=%d dropped_docs=%d max_context_chars=%d wall_ms=%d",
+		caseName, rec.Config.Name, rec.Config.WindowKind(), rec.WindowTokens, rec.WindowSource, rec.Strategy,
+		rec.ReduceDepth, rec.Steps, rec.SearchCount, rec.DistinctDocs, rec.AdmittedChars, rec.DroppedDocs,
+		rec.MaxContextChars, rec.WallMS)
 	t.Logf("case=%s correct=%v score=%.2f details=%v", caseName, rec.Grade.Correct, rec.Grade.Score, rec.Grade.Details)
 	t.Logf("answer(raw): %q", truncateLive(rec.RawAnswer, 400))
 	st.Claim(t, libbench.RoleLLM, caseName+"/raw-answer-has-no-control-token", !rec.RawControlTokenLeak,
