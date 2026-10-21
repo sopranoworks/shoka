@@ -200,7 +200,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	cfg.Name = "fused-reach/" + bcfg.EmbedModel
 
 	t.Logf("embedder: provider=%q model=%q at %s, from %s",
-		bcfg.Provider, bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), source)
+		bcfg.EmbedderProvider(), bcfg.EmbedModel, livecfg.Origin(bcfg.EmbedderBaseURL()), source)
 	t.Logf("window: search limit %d, served places %d (librarian.AutoReadPlaces)",
 		fusedReachLimit, librarian.AutoReadPlaces())
 
