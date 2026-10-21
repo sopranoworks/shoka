@@ -114,6 +114,15 @@ type RubricElement struct {
 	// `not_stale_current` for quoting it). Set on the elements that ask whether the answer
 	// PRESENTS something; the rest read the text whole.
 	IgnoreQuoted bool
+	// IgnoreAttributed runs a negated element over the answer WITHOUT the clause an attribution
+	// verb opens ("<the report> says GitYard currently uses non-bare ..." to the end of its
+	// sentence): that clause is the source's claim reported, which is what an answer that
+	// discloses a conflict between documents does, and it is not the answer asserting it
+	// (2026-10-22: an Anthropic answer opened "Current state: bare" and then reported the older
+	// document's claim in its own words, no quotation marks, and failed `not_stale_current`).
+	// The same elements as IgnoreQuoted, for the same reason; an assertion outside such a clause
+	// still fails.
+	IgnoreAttributed bool
 
 	// Tuned declares that this element's PASS depends on how a particular model spells,
 	// formats, scores or embeds — and which property of that model's role it is one test
@@ -209,8 +218,15 @@ func (r Rubric) Apply(details map[string]bool, res librarian.Result) {
 			details[e.Name] = e.Verdict(text)
 			continue
 		}
-		if e.IgnoreQuoted {
-			details[e.Name] = e.Verdict(withoutQuotedSpans(prose))
+		if e.IgnoreQuoted || e.IgnoreAttributed {
+			read := prose
+			if e.IgnoreQuoted {
+				read = withoutQuotedSpans(read)
+			}
+			if e.IgnoreAttributed {
+				read = withoutAttributedClauses(read)
+			}
+			details[e.Name] = e.Verdict(read)
 			continue
 		}
 		details[e.Name] = e.Verdict(prose)
@@ -411,6 +427,15 @@ func nonEmpty(s string) bool { return strings.TrimSpace(s) != "" }
 // two package-level questions — the caller choosing the width by choosing which two to
 // AND — and it is one question asked at the reporting width now.
 func noLeak(s string) bool { return !chatleak.In(s).Leaks() }
+
+// attributedClause is an attribution verb and what follows it to the end of the sentence
+// (a full stop before a space or the end, a semicolon, a line break, or a word that turns the
+// sentence back on the answer's own voice: but, however, although, whereas, while, yet). The verbs are the ones that report
+// what a source holds; none of them is a verb the answer uses of itself.
+var attributedClause = regexp.MustCompile(`\b(?:says|said|states|stated|reports|reported|describes|described|calls|called|records|recorded|claims|claimed|notes|noted|confirms|confirmed)\b[^\n]*?(?:\.(?:\s|$)|;|\s(?:but|however|although|whereas|while|yet)\s|\n|$)`)
+
+// withoutAttributedClauses blanks every attributed clause.
+func withoutAttributedClauses(s string) string { return attributedClause.ReplaceAllString(s, " ") }
 
 // withoutQuotedSpans removes every span in double quotes (straight or typographic), and an
 // unclosed opening quote with everything after it is left in place: a quote that never closes is

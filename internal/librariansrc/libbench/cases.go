@@ -1030,5 +1030,9 @@ func (c mmluCompound) Grade(res librarian.Result) Grade {
 	return grade(d, "migration", "rebuild", "review")
 }
 
-// quotedIgnored marks a negated element as reading the answer without its double-quoted spans.
-func quotedIgnored(e RubricElement) RubricElement { e.IgnoreQuoted = true; return e }
+// quotedIgnored marks a negated element as reading the answer without its double-quoted spans and
+// without the clauses that report what a source says.
+func quotedIgnored(e RubricElement) RubricElement {
+	e.IgnoreQuoted, e.IgnoreAttributed = true, true
+	return e
+}
