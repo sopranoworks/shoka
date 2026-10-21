@@ -137,6 +137,11 @@ func LoadConfigs(path string) ([]Config, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("configs %s: no configs or axes defined", path)
 	}
+	for _, c := range out {
+		if err := c.ValidateWindow(); err != nil {
+			return nil, fmt.Errorf("configs %s: %w", path, err)
+		}
+	}
 	// Fill an empty Name with a stable default so tables/diff keys are usable.
 	for i := range out {
 		if out[i].Name == "" {
