@@ -221,3 +221,14 @@ func TestTheCeilingIsResolvedNotPassedThrough(t *testing.T) {
 		}
 	})
 }
+
+func TestKeyIsOptionalAtAnOperatorsAddress(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestKeyIsOptionalAtAnOperatorsAddress")()
+	t.Setenv("OPENAI_API_KEY", "")
+	if ok, _ := (livecfg.Backend{Provider: "openai", BaseURL: "http://localhost:1/v1"}).KeyPresent(); !ok {
+		t.Error("openai at an operator's base_url was reported as missing a key")
+	}
+	if ok, _ := (livecfg.Backend{Provider: "openai"}).KeyPresent(); ok {
+		t.Error("hosted openai with no key was reported as having one")
+	}
+}
