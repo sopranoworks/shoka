@@ -19,7 +19,16 @@
 # which is the defect one directory up in the same shape.
 #
 # `key:` below names the key in `embedder.yaml` whose value is compared against `model:`
-# here. Nothing here is sent to any endpoint; nothing here is read by a non-test build (the
+# here.
+#
+# WHAT A MISMATCH DOES — CHANGED 2026-10-22. A tuned row used to refuse a model this file does
+# not name. It RUNS now: the claims tuned to the role are evaluated and logged as
+# `TUNED-OUTCOME` lines and decide nothing, every other claim of the row decides the gate on
+# every model (internal/librariansrc/libbench/stance.go). This file keeps its meaning for the
+# models it names — it says which model a tuned claim FAILS THE GATE for — and a model of a
+# vendor whose releases outpace this list is measured without being listed.
+#
+# Nothing here is sent to any endpoint; nothing here is read by a non-test build (the
 # readers are `_test.go` files, and this is under `testdata/`, which the go tool excludes
 # from package resolution).
 #

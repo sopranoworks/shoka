@@ -240,8 +240,8 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	// so `livegate.Unmet` reaches a *testing.T of its own: the leak claim refuses, naming
 	// what went unchecked, and the transport's verdict above is already recorded.
 	t.Run(leakClaimSubtest, func(t *testing.T) {
-		requireCalibrated(t, libbench.RoleLLM, leakClaimUnchecked)
-		assertNoControlTokenLeak(t, leakSubject)
+		st := requireCalibrated(t, libbench.RoleLLM, leakClaimUnchecked)
+		assertNoControlTokenLeak(t, st, leakSubject)
 	})
 }
 
@@ -273,11 +273,11 @@ const (
 // So: decode first, then ask chatleak — the same catalogue the librarian strips by. The
 // plain-text fallback below keeps its own call for the case where the response is not
 // JSON at all.
-func assertNoControlTokenLeak(t *testing.T, answer string) {
+func assertNoControlTokenLeak(t *testing.T, st libbench.Stance, answer string) {
 	t.Helper()
-	if chatleak.In(answer).ControlToken() {
-		t.Errorf("E2E FAIL: chat-template control-token markup reached the MCP caller: %q", answer)
-	}
+	st.Claim(t, libbench.RoleLLM, "no control token in the decoded MCP answer",
+		!chatleak.In(answer).ControlToken(),
+		fmt.Sprintf("E2E FAIL: chat-template control-token markup reached the MCP caller: %q", answer))
 }
 
 var e2eMixedNoiseDocs = [...]string{

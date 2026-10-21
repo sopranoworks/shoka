@@ -554,7 +554,7 @@ func ladderCalibrationPlan(t *testing.T, l libbench.LadderFile, arm libbench.Con
 const (
 	planGeneral    = "GENERAL"
 	planCalibrated = "CALIBRATED"
-	planRefused    = "REFUSED"
+	planRecorded   = "RECORDED"
 	planUnknown    = "UNKNOWN"
 )
 
@@ -629,9 +629,9 @@ func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRo
 				Detail: strings.TrimSpace(d.Note)})
 			continue
 		}
-		out = append(out, ladderRowVerdict{Role: role, Label: planRefused, Detail: "" +
-			"the arm names a model this row was not calibrated against, so it fails on the " +
-			"calibration rung naming what went unchecked"})
+		out = append(out, ladderRowVerdict{Role: role, Label: planRecorded, Detail: "" +
+			"the arm names a model this row was not calibrated against, so the row RUNS and its " +
+			"tuned claims are logged as " + libbench.OutcomeTag + " lines and decide nothing"})
 	}
 	return out, why
 }
@@ -825,11 +825,11 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 		for _, v := range vs {
 			seen[v.Label]++
 			switch v.Label {
-			case planRefused:
+			case planRecorded:
 				require.Truef(t, calibrationRungDefinedIn(t, r.Package),
 					"%s [%s]: the plan predicts %s, and %s declares no %s for the row to apply — "+
 						"the prediction cannot happen",
-					r.Site(), v.Role, planRefused, r.Package, calibrationRungHelper)
+					r.Site(), v.Role, planRecorded, r.Package, calibrationRungHelper)
 			case planCalibrated:
 				// The only way to be calibrated against a model nothing has in scope is a
 				// role whose identity the configuration cannot state at all, and that
@@ -847,7 +847,7 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 
 	// The distinction is what this test is for, so a run that saw only one side of it has
 	// not exercised it. Both must occur over the thirteen.
-	require.NotZerof(t, seen[planRefused], "no row was predicted to refuse; the check is vacuous")
+	require.NotZerof(t, seen[planRecorded], "no row was predicted to record its tuned claims; the check is vacuous")
 
 	// # TWO VERDICTS, and the pin that kept it at two is REMOVED — 2026-09-03, item AT
 	//
@@ -878,7 +878,7 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	// and that declaration is gone — the fact it declared is a rung now. See the note at the
 	// verdict constants.
 	t.Logf("on an arm naming no calibrated model, the plan predicts: %d %s, %d %s, %d %s",
-		seen[planRefused], planRefused,
+		seen[planRecorded], planRecorded,
 		seen[planCalibrated], planCalibrated, seen[planGeneral], planGeneral)
 
 	// And the module L is about, pinned without the registry: the helper is declared nowhere
@@ -894,7 +894,7 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 				"module means", r.Package, calibrationRungHelper)
 		vs, why := ladderCalibrationVerdicts(cal, r, mismatched)
 		for _, v := range vs {
-			require.NotEqualf(t, planRefused, v.Label,
+			require.NotEqualf(t, planRecorded, v.Label,
 				"%s [%s] (%s): the plan predicts a refusal in a module that has no rung to refuse with",
 				r.Site(), v.Role, why)
 		}
@@ -975,7 +975,8 @@ func TestTheMCPRoundTripIsTunedAndThePlanSaysSo(t *testing.T) {
 	require.Equalf(t, planCalibrated, on[0].Label,
 		"%s on the committed arm: %s", row.Site(), on[0].Detail)
 
-	// REFUSED here is the CLAIM's, not the row's — 2026-09-04, the split. The plan's verdict is
+	// RECORDED here is the CLAIM's, not the row's — 2026-09-04, the split; since 2026-10-22 the
+	// claim is recorded rather than refused, and the split keeps the transport's verdict apart. The plan's verdict is
 	// a statement about the row's registry entry, and this row applies its rung inside a subtest
 	// around the tuned claim, so on a mismatched arm the transport runs to completion and the
 	// leak claim is what refuses. The plan has no vocabulary for that distinction and is not
@@ -984,11 +985,11 @@ func TestTheMCPRoundTripIsTunedAndThePlanSaysSo(t *testing.T) {
 	// the `tests` package, and it is where the distinction is pinned.
 	off, _ := ladderCalibrationVerdicts(cal, row, mismatchedArm(configs[0]))
 	require.Lenf(t, off, 1, "%s: one role on the mismatched arm too", row.Site())
-	require.Equalf(t, planRefused, off[0].Label,
-		"%s on an arm naming a model nothing has in scope: the plan must say it refuses, because "+
-			"its patterns are not that model's and its red would say only that", row.Site())
+	require.Equalf(t, planRecorded, off[0].Label,
+		"%s on an arm naming a model nothing has in scope: the plan must say its tuned claim is "+
+			"RECORDED, because its patterns are not that model's and its red would say only that", row.Site())
 	t.Logf("%s: %s on the committed arm, %s on an arm naming a model nothing has in scope",
-		row.Site(), planCalibrated, planRefused)
+		row.Site(), planCalibrated, planRecorded)
 }
 
 // entryFor is the registry's row entry for one function and one model, whichever role it names.

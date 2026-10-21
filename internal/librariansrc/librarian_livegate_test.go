@@ -251,7 +251,7 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 	// template's syntax: this row is tuned to the LLM role through smoke's own
 	// `stripped_clean` element, and the requirement is derived from that element rather
 	// than restated here (calibration_test.go).
-	requireCalibratedForCase(t, "smoke", unchecked)
+	st := requireCalibratedForCase(t, "smoke", unchecked)
 	backend := configuredBackend(t, unchecked)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
@@ -314,9 +314,8 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 			"See this row's doc comment and TestGate_SmokesCorpusIsCoveredByItsOwnQuestion.\n"+
 			"answer: %q", truncateLive(rec.Answer, 300))
 	}
-	if !rec.StrippedClean {
-		t.Errorf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200))
-	}
+	st.Claim(t, libbench.RoleLLM, "smoke/stripped_clean", rec.StrippedClean,
+		fmt.Sprintf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200)))
 	// A marker the run never handed out is a citation of nothing. This gate
 	// ran on a path-shaped version of that on 2026-08-21 and passed; it does not any more.
 	assertNoFalseCitation(t, "smoke", rec)
@@ -381,7 +380,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	// The temporal rubric grades `stripped_clean`, which is one chat template's syntax, so
 	// this row is tuned to the LLM role — derived from the case rather than restated
 	// (calibration_test.go).
-	requireCalibratedForCase(t, caseName, unchecked)
+	st := requireCalibratedForCase(t, caseName, unchecked)
 	backend := configuredBackend(t, unchecked)
 
 	// The FUSED route, deliberately (2026-08-23 "constants against another corpus" §3).
@@ -478,7 +477,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 		// different fixes.
 		t.Logf("  read paths (%d): %v", len(rec.ReadPaths), rec.ReadPaths)
 		assertJudgeAnswered(t, caseName, rec)
-		if rec.Grade.Correct {
+		if st.Grade(t, caseName, libbench.Cases[caseName], rec.Grade) {
 			break
 		}
 		t.Logf("  answer: %q", truncateLive(rec.Answer, 500))
@@ -506,7 +505,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 			"function's doc comment and TestGate_TheSameDayQuestionIsCoveredAndItsNarrowingIsNot.",
 			caseName, attempts)
 	}
-	if !rec.Grade.Correct {
+	if !st.Grade(t, caseName, libbench.Cases[caseName], rec.Grade) {
 		t.Errorf("%s GATE FAIL: rubric failed on EVERY independent state draw (%d draws, state "+
 			"displaced between draws) — check the read paths above: corrective doc absent means "+
 			"selection regressed, present means synthesis sided with the stale doc "+

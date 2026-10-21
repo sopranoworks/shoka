@@ -130,7 +130,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// elementcheck.go's fifty-four crossings are what a stand-in's geometry did to the same
 	// question. A different embedder's table is a different measurement, not a red. So it
 	// is a rung (calibration_test.go).
-	requireCalibrated(t, libbench.RoleEmbedder, unchecked)
+	st := requireCalibrated(t, libbench.RoleEmbedder, unchecked)
 
 	bcfg, source := testEmbedderBackend(t, unchecked)
 
@@ -208,7 +208,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	require.NoError(t, lerr, "the regression file could not be read")
 
 	start := time.Now()
-	sweep := &fusedReachSweep{ctx: ctx, cfg: cfg, in: in}
+	sweep := &fusedReachSweep{ctx: ctx, cfg: cfg, in: in, st: st}
 
 	// wantedCache is the cases that needed the downloaded haystack and did not get it. It
 	// is a list and not a boolean because the verdict at the end has to NAME them: "four
@@ -308,6 +308,7 @@ type fusedReachSweep struct {
 	ctx context.Context
 	cfg libbench.Config
 	in  libbench.StandIn
+	st  libbench.Stance
 
 	rows      int
 	fusedRows int
@@ -377,16 +378,16 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 				s.moved = append(s.moved, fmt.Sprintf("%s %s [%s]: term %s / fused %s",
 					p.Term.Case, p.Term.Element, q, p.Term.Cell(), p.Fused.Cell()))
 			}
-			if p.Fused.Inert() {
-				t.Errorf("LIVE GATE FAIL: element %q of case %q is INERT on the FUSED route under "+
+			s.st.Claim(t, libbench.RoleEmbedder,
+				fmt.Sprintf("subject-reach/%s/%s", p.Fused.Case, p.Fused.Element), !p.Fused.Inert(),
+				fmt.Sprintf("LIVE GATE FAIL: element %q of case %q is INERT on the FUSED route under "+
 					"%q — the derivation production takes. Its subject %s is at %s while the term "+
 					"route puts it at %s, and the answerer is served %v. No answer this case can "+
 					"produce was written from the document this element is about, so the element "+
 					"tests nothing however precisely it is worded. The fix is to the FIXTURE — the "+
 					"corpus or the question — and never to the element.",
 					p.Fused.Element, p.Fused.Case, q, p.Fused.Subject,
-					p.Fused.Cell(), p.Term.Cell(), p.Fused.Served)
-			}
+					p.Fused.Cell(), p.Term.Cell(), p.Fused.Served))
 		}
 	}
 }

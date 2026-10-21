@@ -204,6 +204,15 @@ func TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow(t *testing.T) {
 		calls, ok := funcAppliesTheRung(t, entry.File, string(src), entry.Func)
 		require.Truef(t, ok, "the registry names %s in %s and no such test function is there",
 			entry.Func, entry.File)
+		if calls {
+			// The rung's result is the stance, and the stance is how a tuned claim is made
+			// (stance.go). A call whose result is dropped applies a rung that decides nothing:
+			// the tuned claim beside it would fail the gate on a model it was not tuned to.
+			require.Falsef(t, funcDiscardsTheStance(t, entry.File, string(src), entry.Func),
+				"%s calls the calibration rung and drops what it returns; the tuned claim it guards "+
+					"is made through the stance (libbench.Stance.Claim), or it fails the gate on a "+
+					"model it was not calibrated against", entry.Site())
+		}
 		row, reachesABackend := onLadder[entry.File+"::"+entry.Func]
 		if reachesABackend {
 			reaching++
@@ -284,6 +293,42 @@ func funcAppliesTheRung(t *testing.T, name, src, fn string) (calls, found bool) 
 		return calls, true
 	}
 	return false, false
+}
+
+// funcDiscardsTheStance reports whether a named top-level function calls a rung helper as a
+// bare statement — its result unused. A closure inside the function counts; it is the same
+// body.
+func funcDiscardsTheStance(t *testing.T, name, src, fn string) bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, 0)
+	require.NoErrorf(t, err, "parse %s", name)
+	discards := false
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != fn || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			es, ok := n.(*ast.ExprStmt)
+			if !ok {
+				return true
+			}
+			ce, ok := es.X.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := ce.Fun.(*ast.Ident); ok {
+				for _, h := range calibrationHelpers {
+					if id.Name == h {
+						discards = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return discards
 }
 
 // TestNoModelInScopeIsBetterCoveredThanAnother is the skew check itself, over the file as

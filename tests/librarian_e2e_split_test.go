@@ -12,10 +12,12 @@ package tests
 // it occur is manufacturing the condition — the defect one level up, and the reason
 // `libbench.RoleCalibration.Decide` is a pure function in the first place.
 //
-// What IS observable offline is the shape that decides it. `requireCalibrated` fails through
-// `livegate.Unmet`, which calls `t.Fatalf` on the `*testing.T` it is given — so what runs and
-// what does not is decided by WHICH `*testing.T` that is, and by what sits before the call and
-// what sits after it. That is in the syntax tree.
+// What IS observable offline is the shape that decides it. Until 2026-10-22 `requireCalibrated`
+// failed through `livegate.Unmet`, which calls `t.Fatalf` on the `*testing.T` it is given, so
+// what ran and what did not was decided by WHICH `*testing.T` that was. It returns a stance now
+// and the leak claim is recorded rather than refused on a model it was not calibrated against
+// (libbench/stance.go); the claim stays inside its own subtest, so its record is a unit of its
+// own and the transport's verdict is never mixed with it. That is in the syntax tree.
 //
 // It reads the tree and not the text: the comment above the rung names both halves, and a
 // comment is not an `*ast.CallExpr`.

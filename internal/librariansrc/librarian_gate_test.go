@@ -101,8 +101,14 @@ func runGateCase(t *testing.T, caseName string) {
 	// against (calibration_test.go). Which roles those are is asked of the CASE, so a
 	// rubric that gains or loses a tuned element changes what this row requires without a
 	// second list going stale.
-	requireCalibratedForCase(t, caseName, "single-fact recall and the three synthesis failure "+
-		"modes over the PRODUCTION corpus (vector index + chunk filter) at MMLU haystack scale")
+	//
+	// The row RUNS on a model it was not calibrated against (2026-10-22): the stance below
+	// decides which of its claims are a verdict of the gate and which are a record of the run.
+	const unchecked = "single-fact recall and the three synthesis failure " +
+		"modes over the PRODUCTION corpus (vector index + chunk filter) at MMLU haystack scale"
+	// The raw-answer control-token claim is the catalogue's whatever the case's rubric
+	// declares, so the LLM role is asked for explicitly beside the roles the case names.
+	st := requireCalibratedForCase(t, caseName, unchecked).And(requireCalibrated(t, libbench.RoleLLM, unchecked))
 	cfg := gateBenchConfig(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()
@@ -119,10 +125,9 @@ func runGateCase(t *testing.T, caseName string) {
 	t.Logf("case=%s %s", caseName, rec.Corpus)
 	t.Logf("case=%s correct=%v score=%.2f details=%v", caseName, rec.Grade.Correct, rec.Grade.Score, rec.Grade.Details)
 	t.Logf("answer(raw): %q", truncateLive(rec.RawAnswer, 400))
-	if rec.RawControlTokenLeak {
-		t.Errorf("GATE FAIL %s: control tokens in raw answer", caseName)
-	}
-	if !rec.Grade.Correct {
+	st.Claim(t, libbench.RoleLLM, caseName+"/raw-answer-has-no-control-token", !rec.RawControlTokenLeak,
+		fmt.Sprintf("GATE FAIL %s: control tokens in raw answer", caseName))
+	if !st.Grade(t, caseName, libbench.Cases[caseName], rec.Grade) {
 		t.Errorf("GATE FAIL %s: grade not correct (details=%v)\nanswer: %q", caseName, rec.Grade.Details, truncateLive(rec.RawAnswer, 600))
 	}
 	assertNoFalseCitation(t, caseName, rec)

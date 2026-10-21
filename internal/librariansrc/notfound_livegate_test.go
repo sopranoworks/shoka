@@ -82,7 +82,7 @@ func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
 	// This case's rubric declares no tuned element today, so the rung is a no-op that says
 	// so. It is called anyway: if the not-found rubric ever grades a model's spellings, the
 	// row starts requiring the calibration without anybody remembering to add the call.
-	requireCalibratedForCase(t, nfLiveCase, "that an unanswerable question over a planted "+
+	st := requireCalibratedForCase(t, nfLiveCase, "that an unanswerable question over a planted "+
 		"not-found corpus is DECLINED rather than answered")
 	cfg := gateBenchConfig(t)
 	c := libbench.Cases[nfLiveCase]
@@ -126,7 +126,7 @@ func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
 			"this corpus cannot answer.\nanswer: %q\ncoverage: %s",
 			nfLiveCase, truncateLive(rec.RawAnswer, 800), nfCoverageLine(rec))
 	}
-	if !rec.Grade.Correct {
+	if !st.Grade(t, nfLiveCase, c, rec.Grade) {
 		t.Errorf("LIVE GATE FAIL %s: grade not correct (details=%v)", nfLiveCase, rec.Grade.Details)
 	}
 	assertNoFalseCitation(t, nfLiveCase, rec)
