@@ -150,15 +150,15 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	}
 
 	host := livecfg.HostPort(cfg.BaseURL)
-	// DERIVED, and it is the same number for the same reason as pkg/librarian/livegate's
-	// Reachable and internal/librariansrc's testConfiguredBackend: a TCP connect to an
-	// address the operator's config names completes in microseconds on loopback and under a
-	// millisecond on a LAN, and one second is 28 times the slowest whole HTTP round trip
-	// ever measured against a live Shoka server here (35.363ms). Only an address that is not
-	// answering reaches it, which is the finding the gate reports.
 	var conn net.Conn
 	var derr error
 	if !cfg.HostedChat() { // a hosted vendor's endpoint is not dialled: the tool rung below is the first request
+		// DERIVED, and it is the same number for the same reason as pkg/librarian/livegate's
+		// Reachable and internal/librariansrc's testConfiguredBackend: a TCP connect to an
+		// address the operator's config names completes in microseconds on loopback and under a
+		// millisecond on a LAN, and one second is 28 times the slowest whole HTTP round trip
+		// ever measured against a live Shoka server here (35.363ms). Only an address that is not
+		// answering reaches it, which is the finding the gate reports.
 		conn, derr = net.DialTimeout("tcp", host, 1*time.Second)
 	}
 	if derr != nil {
