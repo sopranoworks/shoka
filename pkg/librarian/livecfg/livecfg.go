@@ -261,8 +261,15 @@ func (b Backend) KeyEnvs() []string {
 
 // KeyPresent reports whether any of the provider's key variables is set, and
 // names them for a skip message when none is.
+//
+// An openai-provider backend at an operator's base_url takes the key optionally (the local
+// runtime ignores the token and the SDK sends without one; llm.requiredKeyEnvs is the same
+// rule), so it is never reported as missing one.
 func (b Backend) KeyPresent() (bool, []string) {
 	names := b.KeyEnvs()
+	if b.Provider == "openai" && strings.TrimSpace(b.BaseURL) != "" {
+		return true, names
+	}
 	for _, n := range names {
 		if os.Getenv(n) != "" {
 			return true, names
