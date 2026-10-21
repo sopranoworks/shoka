@@ -97,6 +97,13 @@ type Config struct {
 	// and a mechanism nobody can switch off is a mechanism nobody can price.
 	NotFoundOff bool `yaml:"not_found_off" json:"not_found_off"`
 
+	// Window selects the context window the trial's librarian budgets against: "floor" (empty
+	// is floor) or "own" — see WindowFloor and WindowOwn in window.go. ContextTokens is the
+	// operator's declared window for an "own" arm whose backend states none the product's
+	// derivation can read; it is the product's `librarian.context_tokens`, spelled as it is.
+	Window        string `yaml:"window" json:"window,omitempty"`
+	ContextTokens int    `yaml:"context_tokens" json:"context_tokens,omitempty"`
+
 	RerankURL   string `yaml:"rerank_url" json:"rerank_url"`
 	RerankModel string `yaml:"rerank_model" json:"rerank_model"`
 	// RerankProvider names the ranking wire a trial's judge speaks — one of
@@ -240,6 +247,20 @@ type TrialRecord struct {
 	BudgetExhausted bool `json:"budget_exhausted"`
 	ForcedFinal     bool `json:"forced_final"`
 	MaxContextChars int  `json:"max_context_chars"`
+
+	// The window this trial's loop budgeted against and what it did with it (2026-10-22):
+	// recorded so a result under one window can be set beside the other's and the difference
+	// read off the run — how much was searched, what was held, whether the material was
+	// condensed — instead of being argued from the score.
+	WindowTokens  int    `json:"window_tokens"`
+	WindowSource  string `json:"window_source"`
+	Strategy      string `json:"strategy"` // direct | tightened | reduced | refused
+	DistinctDocs  int    `json:"distinct_docs"`
+	SearchCount   int    `json:"search_count"`
+	AdmittedChars int    `json:"admitted_chars"`
+	DroppedDocs   int    `json:"dropped_docs"`
+	// ReduceDepth is how many condensation passes the loop made.
+	ReduceDepth int `json:"reduce_depth"`
 
 	// Whether the loop stated what it searched instead of synthesising: retrieval ran,
 	// converged, and admitted nothing (2026-08-05; what decides it replaced 2026-09-09).
@@ -871,6 +892,7 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
+	installWindow(ctx, lib, cfg)
 
 	root, err := s.ProjectPath(benchNS, benchProject)
 	if err != nil {
@@ -930,6 +952,9 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.BudgetExhausted = res.Trace.BudgetExhausted
 	rec.ForcedFinal = res.Trace.ForcedFinal
 	rec.MaxContextChars = res.Trace.MaxContextChars
+	rec.WindowTokens, rec.WindowSource = res.Trace.BudgetTokens, string(res.Trace.BudgetSource)
+	rec.Strategy, rec.DistinctDocs, rec.SearchCount = string(res.Trace.Strategy), res.Trace.DistinctDocs, res.Trace.Searches
+	rec.AdmittedChars, rec.DroppedDocs, rec.ReduceDepth = res.Trace.AdmittedChars, len(res.Trace.DroppedDocs), res.Trace.ReduceDepth
 	rec.SearchExhausted = res.Trace.SearchExhausted
 	rec.Coverage = res.Trace.Coverage
 

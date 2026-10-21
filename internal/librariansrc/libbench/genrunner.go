@@ -126,6 +126,10 @@ type GenRow struct {
 	Tools           []string `json:"tools"`
 	ReadPaths       []string `json:"read_paths"`
 	SearchExhausted bool     `json:"search_exhausted"`
+	// The window the loop budgeted against and the condensation passes it made (2026-10-22).
+	WindowTokens int    `json:"window_tokens"`
+	WindowSource string `json:"window_source"`
+	ReduceDepth  int    `json:"reduce_depth"`
 	// Phases is where this question's time went. Zero unless GenRunOptions.PhaseTiming was
 	// set. Its Remainder is what none of the timed seams accounts for and is reported, never
 	// distributed into a named phase.
@@ -448,6 +452,7 @@ func askOne(
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
+	installWindow(ctx, lib, cfg)
 
 	// CONFIGURED: the timeout is the run's `librarian.request_timeout`, resolved by
 	// pkg/librarian/livecfg to DefaultRequestTimeout (90s) when the operator states none.
@@ -481,6 +486,8 @@ func askOne(
 	row.Details = g.Details
 	row.Answer = res.Answer
 	row.Steps = res.Trace.Steps
+	row.WindowTokens, row.WindowSource = res.Trace.BudgetTokens, string(res.Trace.BudgetSource)
+	row.ReduceDepth = res.Trace.ReduceDepth
 	row.SearchExhausted = res.Trace.SearchExhausted
 	if ranks != nil {
 		row.SearchCount = ranks.searchCount()

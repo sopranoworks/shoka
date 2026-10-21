@@ -32,6 +32,7 @@ package libbench
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -173,6 +174,16 @@ func messageChars(m llm.Message) (chars, toolCalls int) {
 		}
 	}
 	return chars, toolCalls
+}
+
+// ContextWindow forwards the wrapped client's window capability. A timing wrapper that hid it
+// would make a trial whose window the arm selects fall to the floor without saying so.
+func (c *timedClient) ContextWindow(ctx context.Context) (int, string, error) {
+	w, ok := c.inner.(llm.ContextWindower)
+	if !ok {
+		return 0, llm.WindowSourceFallback, fmt.Errorf("the wrapped client states no context window")
+	}
+	return w.ContextWindow(ctx)
 }
 
 func (c *timedClient) CreateMessage(ctx context.Context, p llm.CreateMessageParams) (llm.Message, error) {
