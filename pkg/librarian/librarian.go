@@ -438,6 +438,16 @@ func (l *Librarian) noteCap(fp Fingerprint, windowTokens int) {
 // not implement llm.ContextWindower, or that fails, leaves the floor in place — it
 // NEVER widens on a guess.
 func (l *Librarian) DeriveWindow(ctx context.Context) {
+	// A window the operator declared is the first of the priorities (currentWindow) and the
+	// derivation below it is never read, so asking the backend for it is a request whose
+	// answer is discarded — and, against a hosted vendor or a shared inference server, a
+	// metadata read made for nothing. Nothing is asked.
+	l.mu.RLock()
+	declared := l.contextTokens > 0
+	l.mu.RUnlock()
+	if declared {
+		return
+	}
 	w, ok := l.currentClient().(llm.ContextWindower)
 	if !ok {
 		return

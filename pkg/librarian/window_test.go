@@ -138,6 +138,31 @@ func TestFingerprint_ChangeDropsToTheFloorThenRises(t *testing.T) {
 	}
 }
 
+// A window the operator declared is the first of the priorities, so the backend is not asked
+// for one: the derivation could not change the budget and its request would be a metadata read
+// made for nothing. Undeclared, it is asked, as before.
+func TestDeriveWindow_AsksNothingWhenTheOperatorDeclaredTheWindow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeriveWindow_AsksNothingWhenTheOperatorDeclaredTheWindow")()
+	fp := Fingerprint{Provider: "openai", BaseURL: "http://localhost:11434/v1", Model: "m"}
+
+	declared := &windowerClient{tokens: 131072, source: llm.WindowSourceAPI}
+	l := New(declared, 8).WithFingerprint(32768, fp)
+	l.DeriveWindow(context.Background())
+	if declared.calls != 0 {
+		t.Errorf("a declared window was derived anyway: the backend was asked %d time(s)", declared.calls)
+	}
+	if w := l.currentWindow(); w.tokens != 32768 || w.source != SourceConfigured {
+		t.Errorf("window = %+v, want the declared 32768 from configuration", w)
+	}
+
+	undeclared := &windowerClient{tokens: 131072, source: llm.WindowSourceAPI}
+	l2 := New(undeclared, 8).WithFingerprint(0, fp)
+	l2.DeriveWindow(context.Background())
+	if undeclared.calls != 1 {
+		t.Errorf("an undeclared window must be derived: the backend was asked %d time(s), want 1", undeclared.calls)
+	}
+}
+
 // TestFingerprint_UnchangedDoesNotReset is §7.4's other half: an idempotent set
 // must not discard a derived value.
 func TestFingerprint_UnchangedDoesNotReset(t *testing.T) {
