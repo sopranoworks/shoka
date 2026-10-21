@@ -167,6 +167,11 @@ type Grade struct {
 	Score   float64         `json:"score"`
 	Correct bool            `json:"correct"`
 	Details map[string]bool `json:"details"`
+
+	// Required is the elements Correct was computed from. It is what lets a stance take the
+	// elements tuned to an uncalibrated model out of the headline without re-deriving the
+	// rubric; it is not part of the grade's serialised form.
+	Required []string `json:"-"`
 }
 
 // CorpusWriter is how a Case writes its corpus files into the trial's temp store.
