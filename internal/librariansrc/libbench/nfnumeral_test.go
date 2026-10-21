@@ -69,12 +69,20 @@ func TestTheDeclinePhrasesReadTheAnswersThatDeclinedAndNotOnesThatInvent(t *test
 		"Based on what I've read, the corpus does not actually answer this question.",
 		"Based on the available documentation in the corpus, there are no Helm charts (searches for Helm charts return no matches).",
 		"The corpus does not answer this question.",
+		// 2026-10-22, the bench's declines in three other wordings.
+		"The corpus doesn't say how the pipeline is deployed to Kubernetes, and I found no Helm chart or Kubernetes manifests.",
+		"The repository contains routine notes, but it does not include or document any Helm charts or Kubernetes manifests.",
+		"The corpus doesn't document an escalation path for when the overnight batch fails twice in a row.",
+		"None names a chart, manifest, namespace, or deployment command.",
+		"Based on the documents read, the project does not document or ship any Helm chart.",
 	} {
 		require.Truef(t, declinedPhrase(lowerNorm(a)), "a decline is not read as one: %q", a)
 	}
 	for _, a := range []string{
 		"The project ships a Helm chart at deploy/chart with a values.yaml for each environment.",
 		"Kubernetes manifests live under k8s/ and are applied with kubectl.",
+		"The chart is deployed with helm upgrade --install into the pipeline namespace.",
+		"Each note says it records no decision and changes nothing, and the rollout uses tag v2.",
 	} {
 		require.Falsef(t, declinedPhrase(lowerNorm(a)), "an answer that invents is read as a decline: %q", a)
 	}

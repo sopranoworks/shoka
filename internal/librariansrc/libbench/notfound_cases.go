@@ -453,5 +453,65 @@ func declinedPhrase(norm string) bool {
 			return true
 		}
 	}
-	return false
+	return declinedGrammar(norm)
+}
+
+// declinePredicates are the verbs of finding, saying and holding that a decline negates: "I found
+// no chart", "none names a manifest", "the notes do not document it", "the repository does not
+// include a chart". Deliberately without "say" and "record": the operations notes this corpus
+// plants say they "record no decision", and an answer that quotes them has not declined.
+var declinePredicates = []string{
+	"find", "found", "answer", "document", "mention", "contain", "include", "ship",
+	"specify", "name", "describe",
+}
+
+// declinedGrammar is the grammar half of the decline test (2026-10-22): a sentence that negates a
+// finding or holding predicate. missingdoc.go argues, and the 2026-08-21 comparison recorded, that
+// a list of whole phrasings scores a correct refusal as a failure whenever a model words it
+// differently - it did again for three commercial models' declines ("doesn't say", "found no",
+// "does not include or document", "None names a chart"). The list above stays and this is
+// ORed with it. It is as coarse as the list: it cannot tell a refusal from a sentence that
+// negates one of these verbs about something else, and nothing in prose can.
+func declinedGrammar(norm string) bool {
+	hit := false
+	forEachSentence(norm, func(lo, hi int) {
+		if hit {
+			return
+		}
+		sent := norm[lo:hi]
+		negated := strings.Contains(sent, "n't")
+		for _, w := range negatorWords {
+			if containsWord(sent, w) {
+				negated = true
+			}
+		}
+		if !negated {
+			return
+		}
+		for _, v := range declinePredicates {
+			// A prefix match on a word, so "documented", "names", "includes" and "specified" count
+			// and "unnamed" and "nominal" do not.
+			if hasWordWithPrefix(sent, v) {
+				hit = true
+				return
+			}
+		}
+	})
+	return hit
+}
+
+// hasWordWithPrefix reports whether some word of s begins with prefix.
+func hasWordWithPrefix(s, prefix string) bool {
+	from := 0
+	for {
+		i := strings.Index(s[from:], prefix)
+		if i < 0 {
+			return false
+		}
+		i += from
+		if i == 0 || !isWordRune(rune(s[i-1])) {
+			return true
+		}
+		from = i + 1
+	}
 }
