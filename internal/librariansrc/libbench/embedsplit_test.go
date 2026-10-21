@@ -53,3 +53,15 @@ func TestActivates_AHostedChatArmMeetsTheBaseURLNeed(t *testing.T) {
 	require.False(t, a.Active, "an empty base_url that is only an omission still misses the need")
 	require.Equal(t, []string{"base_url"}, a.Missing)
 }
+
+func TestWithEmbedderAt_SetsOnlyWhatDiffersFromTheChatEndpoint(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWithEmbedderAt_SetsOnlyWhatDiffersFromTheChatEndpoint")()
+	shared := Config{Provider: "openai", BaseURL: "http://h/v1"}.WithEmbedderAt("openai", "http://h/v1")
+	require.Empty(t, shared.EmbedProvider)
+	require.Empty(t, shared.EmbedBaseURL, "an embedder at the chat endpoint leaves the Config as it was before the fields existed")
+
+	split := Config{Provider: "anthropic"}.WithEmbedderAt("openai", "http://e/v1")
+	require.Equal(t, "openai", split.EmbedProvider)
+	require.Equal(t, "http://e/v1", split.EmbedBaseURL)
+	require.True(t, split.HostedChat())
+}

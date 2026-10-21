@@ -33,7 +33,21 @@ func DefaultConfig() (Config, error) {
 		Model:      b.Model,
 		EmbedModel: b.Classifier.Model,
 		MaxSteps:   b.MaxSteps,
-	}, nil
+	}.WithEmbedderAt(b.Classifier.Provider, b.Classifier.BaseURL), nil
+}
+
+// WithEmbedderAt returns c with the embedder's endpoint set to provider and baseURL — a
+// resolved embedding block's — when either differs from the chat endpoint's. An embedder at
+// the chat endpoint leaves EmbedProvider and EmbedBaseURL empty, so a Config built from a
+// deployment whose two roles share an endpoint is the Config it was before the fields existed.
+func (c Config) WithEmbedderAt(provider, baseURL string) Config {
+	if provider != "" && provider != c.Provider {
+		c.EmbedProvider = provider
+	}
+	if baseURL != "" && baseURL != c.BaseURL {
+		c.EmbedBaseURL = baseURL
+	}
+	return c
 }
 
 // BenchFile is the YAML an operator edits to describe a matrix: an explicit list
