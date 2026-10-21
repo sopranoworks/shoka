@@ -462,7 +462,7 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds")()
 	// The fields § 4.33 declares, and nothing else may appear beside them.
 	declared := map[string]bool{
-		"answer": true, "sources": true, "citations": true,
+		"answer": true, "sources": true, "citations": true, "references": true, "uncited": true,
 		"evaluation": true, "evaluation_absent": true,
 		"kind": true, "detail": true, "retryable": true, "searched_and_not_found": true,
 		"unindexed": true,

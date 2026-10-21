@@ -96,11 +96,11 @@ func TestReadTool_Ranged(t *testing.T) {
 	ctx := context.Background()
 
 	got := read(ctx, readJSON(t, readArgs{Path: "lines.txt", Offset: 1, Limit: 2}))
-	if got.isError || got.content != "L1\nL2" {
-		t.Errorf("ranged read = %+v, want 'L1\\nL2'", got)
+	if got.isError || got.content != "=== lines.txt ===\nL1\nL2" {
+		t.Errorf("ranged read = %+v, want the header and 'L1\\nL2'", got)
 	}
 	all := read(ctx, readJSON(t, readArgs{Path: "lines.txt"}))
-	if all.isError || all.content != "L0\nL1\nL2\nL3\nL4" {
+	if all.isError || all.content != "=== lines.txt ===\nL0\nL1\nL2\nL3\nL4" {
 		t.Errorf("full read = %+v, want all lines", all)
 	}
 }
@@ -111,7 +111,7 @@ func TestListTool_Security(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestListTool_Security")()
 	root, ignore, secret := fixtureCorpus(t)
 	g := NewGuard(root, ignore)
-	list := listDispatch(g, NewFSCorpus(root))
+	list := listDispatch(g, NewFSCorpus(root), nil)
 	ctx := context.Background()
 
 	res := list(ctx, json.RawMessage(`{}`)) // root listing
@@ -206,7 +206,7 @@ func TestSearchTool_RangedReadFlow(t *testing.T) {
 	read := readDispatch(g, corpus, nil)
 	args, _ := json.Marshal(readArgs{Path: "big.md", Offset: hits[0].Offset, Limit: 1})
 	r := read(ctx, args)
-	if r.isError || strings.TrimSpace(r.content) != "THE-NEEDLE is on this line" {
+	if r.isError || strings.TrimSpace(strings.TrimPrefix(r.content, "=== big.md ===")) != "THE-NEEDLE is on this line" {
 		t.Errorf("ranged read = %q, want just the needle line", r.content)
 	}
 }
