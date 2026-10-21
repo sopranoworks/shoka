@@ -53,6 +53,15 @@ import (
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
+// isChatExchange is a chat request of any of the three wires: OpenAI's chat completions,
+// Gemini's generateContent and Anthropic's messages. The capture's other traffic (an
+// embedding, a rerank) is not what a comparison of "what was sent to the model" reads.
+func isChatExchange(ex llm.CapturedExchange) bool {
+	u := ex.URL
+	return strings.Contains(u, "chat/completions") || strings.Contains(u, ":generateContent") ||
+		strings.HasSuffix(strings.SplitN(u, "?", 2)[0], "/v1/messages")
+}
+
 func TestTrialWireCapture(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTrialWireCapture")()
 	outDir := os.Getenv("SHOKA_TRIALCAP_OUT")
@@ -65,8 +74,11 @@ func TestTrialWireCapture(t *testing.T) {
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 	diagKey(t)
 
-	cfg := defaultBenchConfig(t)
-	cfg.Vector = true
+	// The arm is the committed test configuration's (gateBenchConfig), the same one the live rows
+	// run, so a capture of one provider is a capture of the row as that provider runs it. It was
+	// the deployment's config file (defaultBenchConfig), which a comparison across providers
+	// cannot use: that file names one provider.
+	cfg := gateBenchConfig(t)
 	cfg.Temperature = 0
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -79,7 +91,7 @@ func TestTrialWireCapture(t *testing.T) {
 
 	n := 0
 	for _, ex := range cc.Exchanges {
-		if !strings.Contains(ex.URL, "chat/completions") {
+		if !isChatExchange(ex) {
 			continue
 		}
 		n++
@@ -100,12 +112,13 @@ func TestTrialWireCapture(t *testing.T) {
 
 	sum := sha256.New()
 	for _, ex := range cc.Exchanges {
-		if strings.Contains(ex.URL, "chat/completions") {
+		if isChatExchange(ex) {
 			sum.Write(ex.RequestBody)
 		}
 	}
-	summary := fmt.Sprintf("case=%s exchanges=%d req_sha256=%s steps=%d excluded=%v empty=%v err=%q\n",
-		name, n, hex.EncodeToString(sum.Sum(nil)), rec.Steps, rec.Excluded, rec.Empty, rec.Error)
+	summary := fmt.Sprintf("case=%s provider=%s exchanges=%d req_sha256=%s steps=%d excluded=%v empty=%v correct=%v details=%v err=%q\n",
+		name, cfg.Provider, n, hex.EncodeToString(sum.Sum(nil)), rec.Steps, rec.Excluded, rec.Empty,
+		rec.Grade.Correct, rec.Grade.Details, rec.Error)
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "summary.txt"), []byte(summary), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "answer.txt"), []byte(rec.Answer), 0o644))
 	t.Log(summary)
