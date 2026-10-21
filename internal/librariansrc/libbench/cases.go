@@ -625,7 +625,17 @@ func (mmluConfusion) Build(_ context.Context, w CorpusWriter) error { return wri
 // stays GENERAL: it is satisfied by both models' measured answers and by neither the
 // decoy's text nor an answer that names another language. Both directions are pinned in
 // language_element_test.go, which fails on this line restored.
-var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+go\b|\bgo\b[\s,*_]*(?:\(|1\.26|version)`)
+//
+// CORRECTED 2026-10-22, by the same fold at the other end of the construction. The 2026-09-01
+// correction widened what may stand between the NAME and its version and left the verb's side
+// as it was, so "implemented in **Go** and uses **version 1.26.2**" - the language named in its
+// language sense, as what the backend is implemented in, with the version stated - was refused
+// because the emphasis opened before the name and not after it. That answer was Gemini's
+// (`reports/2026-10-22-compared-with-local.md`), and it is the same construction as the
+// accepted "written in **Go 1.26.2**" with the markup placed differently. The verb and the
+// name may now be separated by whitespace and the emphasis characters an answer marks a name
+// up with, and by nothing else: no verb was added, so "runs on" is still not a spelling.
+var languageIsGo = regexp.MustCompile("\\bgolang\\b|\\b(?:in|is|uses|using|with)[\\s*_`]+go\\b|\\bgo\\b[\\s,*_]*(?:\\(|1\\.26|version)")
 
 func (mmluConfusion) Rubric() Rubric {
 	return Rubric{
