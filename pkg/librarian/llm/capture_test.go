@@ -70,3 +70,47 @@ func TestCapturingClient_RecordsTheRequestBodyOfEveryProviderAndNoCredential(t *
 		})
 	}
 }
+
+// A Gemini response that ended for a reason other than finishing and carries neither text nor a
+// tool call is an error naming the endpoint's reason, not an empty message: the librarian's
+// reduction read the empty message as "(no relevant content)" about a document the model never
+// judged. A reply that finished is the model's, empty or not.
+func TestGemini_AResponseThatEndedMalformedAndSaidNothingIsAnError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGemini_AResponseThatEndedMalformedAndSaidNothingIsAnError")()
+	t.Setenv("GEMINI_API_KEY", secretSentinel)
+	t.Setenv("GOOGLE_API_KEY", "")
+
+	serve := func(body string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	ask := func(srv *httptest.Server) (Message, error) {
+		c, err := NewClient(LLMConfig{Provider: ProviderGemini, BaseURL: srv.URL, Model: "the-model"})
+		require.NoError(t, err)
+		return c.CreateMessage(context.Background(), CreateMessageParams{
+			Messages: []Message{{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "q"}}}}})
+	}
+
+	_, err := ask(serve(`{"candidates":[{"content":{"role":"model","parts":[{"text":""}]},` +
+		`"finishReason":"MALFORMED_FUNCTION_CALL","finishMessage":"Malformed function call: call:system:search{}"}]}`))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "MALFORMED_FUNCTION_CALL")
+
+	_, err = ask(serve(`{"candidates":[{"finishReason":"SAFETY"}]}`))
+	require.Error(t, err, "a refusal with no content is not an empty message")
+
+	m, err := ask(serve(`{"candidates":[{"content":{"role":"model","parts":[{"text":"said"}]},"finishReason":"STOP"}]}`))
+	require.NoError(t, err)
+	require.Equal(t, "said", m.Content[0].Text)
+
+	m, err = ask(serve(`{"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP"}]}`))
+	require.NoError(t, err, "a reply that finished is the model's, empty or not")
+	require.Empty(t, m.Content)
+
+	_, err = ask(serve(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"search","args":{"query":"q"}}}]},"finishReason":"MALFORMED_FUNCTION_CALL"}]}`))
+	require.NoError(t, err, "a reply that carries a call is returned as it always was")
+}

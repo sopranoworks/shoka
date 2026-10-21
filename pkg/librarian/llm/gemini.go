@@ -94,7 +94,50 @@ func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 	if err != nil {
 		return Message{}, err
 	}
+	if uerr := unusableGeminiReply(resp); uerr != nil {
+		return Message{}, uerr
+	}
 	return fromGeminiResponse(resp), nil
+}
+
+// unusableGeminiReply names a response that ended for a reason other than finishing and carries
+// neither text nor a tool call: Gemini's MALFORMED_FUNCTION_CALL (the model tried to call a tool
+// and the call did not parse - observed against a request that declared NO tools, whose system
+// prompt nonetheless tells the model to use them), and its SAFETY, RECITATION and other refusals.
+//
+// Without this such a response became a Message with no content, and a caller read an empty
+// reply as the model having said nothing - the librarian's reduction recorded it as "(no relevant
+// content)" about a document the model never judged. It is an error now, with the endpoint's own
+// reason and message, so a caller marks the request as not served instead of as empty. A reply
+// that finished (STOP) or ran out of tokens (MAX_TOKENS) is the model's, empty or not, and is
+// returned as it always was; so is any reply that carries a part.
+func unusableGeminiReply(resp *genai.GenerateContentResponse) error {
+	if resp == nil || len(resp.Candidates) == 0 {
+		return nil
+	}
+	c := resp.Candidates[0]
+	switch c.FinishReason {
+	case "", genai.FinishReasonStop, genai.FinishReasonMaxTokens:
+		return nil
+	}
+	if c.Content != nil {
+		for _, p := range c.Content.Parts {
+			if p != nil && !p.Thought && (p.FunctionCall != nil || p.Text != "") {
+				return nil
+			}
+		}
+	}
+	detail := strings.TrimSpace(c.FinishMessage)
+	if len(detail) > 200 {
+		detail = detail[:200] + "…"
+	}
+	// The genai SDK copies FinishMessage from some backends' responses and not others (the
+	// Developer API's is dropped on the way in), so the reason is the part that is always there.
+	if detail != "" {
+		detail = ": " + detail
+	}
+	return fmt.Errorf("gemini: the response ended with %s and carried neither text nor a tool call%s",
+		c.FinishReason, detail)
 }
 
 // geminiPendingCall pairs a tool_use ID with its function name, so a later
