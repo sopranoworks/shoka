@@ -114,9 +114,8 @@ func NewCapturingClient(cfg LLMConfig) *CapturingClient {
 				return cc.exchange(req, next)
 			}))
 	case ProviderGemini:
-		g := newGeminiClient(cfg).(*geminiClient)
-		g.transport = capturingTransport{cc: cc, base: http.DefaultTransport}
-		inner = g
+		inner = newGeminiClient(cfg)
+		inner.(*geminiClient).transport = capturingTransport{cc: cc, base: http.DefaultTransport}
 	default:
 		var opts []option.RequestOption
 		if cfg.BaseURL != "" {
