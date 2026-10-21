@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"time"
 )
@@ -54,50 +56,120 @@ func benchBinary(t *testing.T) string {
 	return builtBin
 }
 
-// modelsServer serves the OpenAI-compatible /v1/models list with the given ids.
-func modelsServer(t *testing.T, ids ...string) *httptest.Server {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/models", func(w http.ResponseWriter, r *http.Request) {
-		data := make([]map[string]string, 0, len(ids))
-		for _, id := range ids {
-			data = append(data, map[string]string{"id": id})
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
+// backendServer is an OpenAI-compatible endpoint that answers a chat completion for the models
+// it holds and 404s the rest, and records every request line it was sent. It serves NO listing:
+// a request to any other path is recorded and answered 404, which is how the tests below show
+// the preflight asks nothing but the model.
+type backendServer struct {
+	*httptest.Server
+	mu    sync.Mutex
+	paths []string
 }
 
-// TestPreflight covers the model-presence gate directly: present => 0, absent => 3.
-// The stub never offers a pull endpoint, proving the preflight only reads the list.
+func newBackend(t *testing.T, models ...string) *backendServer {
+	t.Helper()
+	b := &backendServer{}
+	have := map[string]bool{}
+	for _, m := range models {
+		have[m] = true
+	}
+	b.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		b.paths = append(b.paths, r.Method+" "+r.URL.Path)
+		b.mu.Unlock()
+		if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		if !have[body.Model] {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+				"message": "model not found", "type": "invalid_request_error", "code": "model_not_found"}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "p", "object": "chat.completion", "model": body.Model,
+			"choices": []map[string]any{{"index": 0, "message": map[string]string{"role": "assistant", "content": "pong"}, "finish_reason": "stop"}},
+			"usage":   map[string]int{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+		})
+	}))
+	t.Cleanup(b.Close)
+	return b
+}
+
+func (b *backendServer) seen() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.paths...)
+}
+
+// TestPreflight covers the gate directly with the product's own checks: a model that answers
+// => 0, one that does not => 3. The server below has no listing and no pull, and every
+// request it saw must be a chat completion: the preflight asks the model, not the catalogue.
 func TestPreflight(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestPreflight")()
-	srv := modelsServer(t, "present-model")
+	t.Setenv("OPENAI_API_KEY", "placeholder")
+	srv := newBackend(t, "present-model")
 	ctx := context.Background()
 
 	present := []libbench.Config{{Provider: "openai", BaseURL: srv.URL, Model: "present-model"}}
-	if code := preflight(ctx, present); code != 0 {
+	if code := preflight(ctx, present, llm.CheckHealth, llm.CheckEmbedHealth); code != 0 {
 		t.Errorf("preflight(present) = %d, want 0", code)
 	}
 
 	absent := []libbench.Config{{Provider: "openai", BaseURL: srv.URL, Model: "absent-model"}}
-	if code := preflight(ctx, absent); code != 3 {
+	if code := preflight(ctx, absent, llm.CheckHealth, llm.CheckEmbedHealth); code != 3 {
 		t.Errorf("preflight(absent) = %d, want 3 (refuse, never pull)", code)
+	}
+	for _, p := range srv.seen() {
+		if p != "POST /chat/completions" {
+			t.Errorf("the preflight sent %q; it must send one chat completion per model and nothing else", p)
+		}
 	}
 }
 
-// TestCLIRefusals proves the end-to-end exit codes by building the binary and
-// running it: exit 2 without the acknowledgement flag, exit 3 for an absent model
-// (against a local stub backend — no real inference, no pull), and exit 4 with no
-// bearer token in the environment.
+// One request per distinct model, whatever the number of cells that use it; the embedder is
+// checked at ITS endpoint with the embedding check, and a cell without Vector asks no embedder.
+func TestPreflight_AsksEachDistinctModelOnceAtItsOwnEndpoint(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPreflight_AsksEachDistinctModelOnceAtItsOwnEndpoint")()
+	var chat, embed []llm.LLMConfig
+	okChat := func(_ context.Context, c llm.LLMConfig) llm.HealthResult {
+		chat = append(chat, c)
+		return llm.HealthResult{Kind: llm.HealthReady}
+	}
+	okEmbed := func(_ context.Context, c llm.LLMConfig) llm.HealthResult {
+		embed = append(embed, c)
+		return llm.HealthResult{Kind: llm.HealthReady}
+	}
+	cfgs := []libbench.Config{
+		{Provider: "anthropic", Model: "m", Vector: true, EmbedModel: "e", EmbedProvider: "openai", EmbedBaseURL: "http://emb/v1"},
+		{Provider: "anthropic", Model: "m", Vector: true, EmbedModel: "e", EmbedProvider: "openai", EmbedBaseURL: "http://emb/v1"},
+		{Provider: "anthropic", Model: "m2", EmbedModel: "e"},
+	}
+	if code := preflight(context.Background(), cfgs, okChat, okEmbed); code != 0 {
+		t.Fatalf("preflight = %d, want 0", code)
+	}
+	if len(chat) != 2 || chat[0].Model != "m" || chat[1].Model != "m2" {
+		t.Errorf("chat checks = %+v, want one each for m and m2", chat)
+	}
+	if len(embed) != 1 || embed[0].Provider != "openai" || embed[0].BaseURL != "http://emb/v1" || embed[0].Model != "e" {
+		t.Errorf("embedding checks = %+v, want exactly one, at the embedder's own provider and address", embed)
+	}
+}
+
+// TestCLIRefusals proves the end-to-end exit codes by building the binary and running it: exit
+// 2 without the acknowledgement flag, and exit 3 for a model that does not answer — whether it
+// is absent or the credential its provider reads is unset (against a local stub backend: no
+// real inference, no pull, no listing).
 //
-// The exit-4 case is new with 2026-08-20: the bench used to SET
-// OPENAI_API_KEY="bench" over whatever the operator had exported, which is a value
-// written into source that reaches a live request. It refuses instead. The order
-// matters and is pinned by the exit-3 case running with no key set: presence is
-// the more specific refusal, so it wins.
+// There is no exit 4. It was "OPENAI_API_KEY is unset", demanded whichever provider the arm
+// named; the credential is now the one the provider's own check reads, and a missing one is
+// that check's auth_failed, reported by the variable's NAME under exit 3.
 func TestCLIRefusals(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCLIRefusals")()
 	if testing.Short() {
@@ -115,9 +187,9 @@ func TestCLIRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("exit 3 for absent model", func(t *testing.T) {
-		srv := modelsServer(t, "some-other-model")
-		cfgYAML := "configs:\n  - name: t\n    provider: openai\n    base_url: " + srv.URL + "\n    model: absent-model\n    max_steps: 4\n"
+	run := func(t *testing.T, srv *backendServer, model, key string) (int, string) {
+		t.Helper()
+		cfgYAML := "configs:\n  - name: t\n    provider: openai\n    base_url: " + srv.URL + "\n    model: " + model + "\n    max_steps: 4\n"
 		cfgPath := filepath.Join(t.TempDir(), "bench.yaml")
 		if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o644); err != nil {
 			t.Fatal(err)
@@ -125,26 +197,30 @@ func TestCLIRefusals(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), cliRefusalDeadline)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, bin, "--i-understand-this-hits-a-live-backend", "--configs", cfgPath, "--cases", "smoke")
-		err := cmd.Run()
-		if code := exitCode(err); code != 3 {
+		cmd.Env = append(os.Environ(), "OPENAI_API_KEY="+key)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		return exitCode(cmd.Run()), stderr.String()
+	}
+
+	t.Run("exit 3 for a model that does not answer", func(t *testing.T) {
+		srv := newBackend(t, "some-other-model")
+		if code, _ := run(t, srv, "absent-model", "placeholder"); code != 3 {
 			t.Errorf("exit = %d, want 3", code)
 		}
 	})
 
-	t.Run("exit 4 with no bearer token", func(t *testing.T) {
-		srv := modelsServer(t, "present-model")
-		cfgYAML := "configs:\n  - name: t\n    provider: openai\n    base_url: " + srv.URL + "\n    model: present-model\n    max_steps: 4\n"
-		cfgPath := filepath.Join(t.TempDir(), "bench.yaml")
-		if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o644); err != nil {
-			t.Fatal(err)
+	t.Run("exit 3 naming the variable when the provider's credential is unset", func(t *testing.T) {
+		srv := newBackend(t, "present-model")
+		code, stderr := run(t, srv, "present-model", "")
+		if code != 3 {
+			t.Errorf("exit = %d, want 3 (no credential, model present)", code)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), cliRefusalDeadline)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, bin, "--i-understand-this-hits-a-live-backend", "--configs", cfgPath, "--cases", "smoke")
-		cmd.Env = append(os.Environ(), "OPENAI_API_KEY=")
-		err := cmd.Run()
-		if code := exitCode(err); code != 4 {
-			t.Errorf("exit = %d, want 4 (no bearer token, model present)", code)
+		if !strings.Contains(stderr, "OPENAI_API_KEY") {
+			t.Errorf("stderr does not name the variable the provider reads:\n%s", stderr)
+		}
+		if got := srv.seen(); len(got) != 0 {
+			t.Errorf("a missing credential is known without a request, yet the server saw %v", got)
 		}
 	})
 }
