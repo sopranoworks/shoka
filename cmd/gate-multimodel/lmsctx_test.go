@@ -31,3 +31,14 @@ func TestLMStudioCallsHonourAnAlreadyCancelledContext(t *testing.T) {
 		t.Fatalf("unloadModel: want context.Canceled, got %v", err)
 	}
 }
+
+// The program lists, loads and unloads models, so it does not run without the acknowledgement.
+func TestTheSweepRefusesWithoutItsAcknowledgement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSweepRefusesWithoutItsAcknowledgement")()
+	if ackRefusal(false) == "" {
+		t.Fatal("no acknowledgement was given and the program would run")
+	}
+	if got := ackRefusal(true); got != "" {
+		t.Fatalf("the acknowledgement was given and the program refuses: %s", got)
+	}
+}

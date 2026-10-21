@@ -87,8 +87,28 @@ func (r gateResult) pass() bool {
 	return r.Error == "" && r.NonEmpty && r.NoCtrlTokens && r.TargetFound
 }
 
+// ackLoads is the acknowledgement this program demands. It loads and unloads models on the LM
+// Studio server it is pointed at - evicting whatever that server was holding - so it does not
+// run on a default address by accident.
+var ackLoads = flag.Bool("i-understand-this-loads-and-unloads-models", false,
+	"required: this program lists, loads and unloads models on the LM Studio server at -lms")
+
+// ackRefusal is what the program says when the acknowledgement is missing, empty when given.
+func ackRefusal(ack bool) string {
+	if ack {
+		return ""
+	}
+	return "refusing to run: this lists, loads and unloads models on the LM Studio server at -lms, " +
+		"which evicts whatever it was holding. Re-run with -i-understand-this-loads-and-unloads-models " +
+		"once that server is yours to sweep."
+}
+
 func main() {
 	flag.Parse()
+	if msg := ackRefusal(*ackLoads); msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
+		os.Exit(2)
+	}
 	// open.md item GJ: listModels/loadModel/unloadModel talk to LM Studio's control API
 	// with no context at all — not bounded by a duration (a models/load legitimately
 	// takes minutes, and no number here is derived from anything measured) but at least
