@@ -418,7 +418,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 		RerankModel:    backend.RerankModel,
 		RerankProvider: backend.RerankProvider,
 		RequestTimeout: backend.RequestTimeout,
-	}
+	}.WithEmbedderAt(backend.Classifier.Provider, backend.Classifier.BaseURL)
 	if cfg.RerankURL != "" {
 		t.Logf("%s gate: reranking via %s (from %s)", caseName, cfg.RerankURL, backend.Source)
 	} else {

@@ -91,7 +91,7 @@ func gateBenchConfig(t *testing.T) libbench.Config {
 		// Resolved by livecfg, so a deployment that omits the key is graded at the
 		// 90s the server gives it rather than with no ceiling at all.
 		RequestTimeout: backend.RequestTimeout,
-	}
+	}.WithEmbedderAt(backend.Classifier.Provider, backend.Classifier.BaseURL)
 }
 
 func runGateCase(t *testing.T, caseName string) {
