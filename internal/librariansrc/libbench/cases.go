@@ -99,7 +99,7 @@ func grade(details map[string]bool, required ...string) Grade {
 	if len(details) > 0 {
 		score = float64(passed) / float64(len(details))
 	}
-	return Grade{Score: score, Correct: correct, Details: details}
+	return Grade{Score: score, Correct: correct, Details: details, Required: required}
 }
 
 // --- smoke: the mandatory live gate's tiny corpus + single-fact question ---
