@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -400,5 +401,41 @@ func TestBudget_RefusalIsNotEmptySynthesis(t *testing.T) {
 	}
 	if strings.TrimSpace(res.Answer) == "" {
 		t.Fatalf("empty answer on the over-budget path — ErrEmptySynthesis reintroduced")
+	}
+}
+
+// reduceRecorder records the condensation requests (no tools declared, a user turn that asks for
+// a summary) and passes everything on to the client it wraps.
+type reduceRecorder struct {
+	inner llm.Client
+	mu    sync.Mutex
+	seen  []string
+}
+
+func (r *reduceRecorder) CreateMessage(ctx context.Context, p llm.CreateMessageParams) (llm.Message, error) {
+	if len(p.Tools) == 0 && len(p.Messages) == 1 && len(p.Messages[0].Content) == 1 &&
+		strings.HasPrefix(p.Messages[0].Content[0].Text, "Summarise the material below") {
+		r.mu.Lock()
+		r.seen = append(r.seen, p.Messages[0].Content[0].Text)
+		r.mu.Unlock()
+	}
+	return r.inner.CreateMessage(ctx, p)
+}
+
+// The condensation request is sent under a system prompt that tells the model to use tools and
+// declares none; it says in its own turn that no tools are available. Against Gemini the request
+// without that sentence came back with no text 30 times of 30 (loop.go, reduceNoToolsSentence).
+func TestBudget_TheReductionRequestSaysNoToolsAreAvailable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBudget_TheReductionRequestSaysNoToolsAreAvailable")()
+	root, paths := budgetCorpus(t, 6, 40000)
+	rec := &reduceRecorder{inner: &readerClient{paths: paths}}
+	askWithWindow(t, rec, root, 4096, "")
+	if len(rec.seen) == 0 {
+		t.Fatal("precondition: the reduction ran, so its requests were seen")
+	}
+	for _, text := range rec.seen {
+		if !strings.Contains(text, reduceNoToolsSentence) {
+			t.Errorf("a reduction request does not say that no tools are available:\n%s", text[:200])
+		}
 	}
 }
