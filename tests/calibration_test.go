@@ -25,10 +25,10 @@ package tests
 // Nothing here dials, reads the environment, or opens the deployment's file.
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 )
 
 // testCalibrationPath is the tuning registry, from this package's directory — which is where
@@ -38,12 +38,13 @@ import (
 const testCalibrationPath = "../internal/librariansrc/testdata/calibration.yaml"
 
 // requireCalibrated is the rung. It reads which model this role's tuned tests were calibrated
-// against, reads which model the test configuration names under that role's key, and refuses
-// the run — on the ladder's terms, naming what went unchecked — when they are not the same.
+// against, reads which model the test configuration names under that role's key, and returns
+// the row's stance toward it. A tuned claim of a row that is not calibrated for the configured
+// model is recorded under libbench.OutcomeTag and decides nothing (libbench/stance.go).
 //
 // It is called BEFORE the ladder head, as the tuned rows in `internal/librariansrc` call it:
 // a row whose patterns are not this backend's must not ask that backend anything to find out.
-func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
+func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) libbench.Stance {
 	t.Helper()
 
 	cal, err := libbench.LoadCalibration(testCalibrationPath)
@@ -70,8 +71,10 @@ func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
 	if d.Note != "" {
 		t.Logf("%s", d.Note)
 	}
-	if d.Runs {
-		return
+	if !d.Runs {
+		// The row runs. What a tuned claim of this role does on this model is recorded beside
+		// what it does on the calibrated one and does not decide the gate (libbench/stance.go).
+		t.Logf("calibration: role %s — %s", role, strings.TrimSpace(d.Missing))
 	}
-	livegate.Unmet(t, d.Missing, unchecked)
+	return libbench.NewStance(role, got, d)
 }

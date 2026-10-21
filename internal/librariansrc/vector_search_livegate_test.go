@@ -33,6 +33,7 @@ package librariansrc_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -42,7 +43,6 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -88,7 +88,7 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	// embedder, a red here would say only "these three documents are not arranged that way
 	// under this model", which is true, is not a defect, and cannot be told apart from
 	// one. So it is a rung (calibration_test.go), not an assertion.
-	requireCalibrated(t, libbench.RoleEmbedder, unchecked)
+	st := requireCalibrated(t, libbench.RoleEmbedder, unchecked)
 
 	bcfg, source := testEmbedderBackend(t, unchecked)
 
@@ -174,5 +174,6 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 			break
 		}
 	}
-	assert.True(t, foundCooking, "semantic search should find cooking.md for dessert query; hits: %+v", hits)
+	st.Claim(t, libbench.RoleEmbedder, "semantic-reach/cooking.md for the dessert query", foundCooking,
+		fmt.Sprintf("semantic search should find cooking.md for dessert query; hits: %+v", hits))
 }
