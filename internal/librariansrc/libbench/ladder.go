@@ -182,6 +182,11 @@ func Activates(c Config, row LadderRow) LadderActivation {
 			out.Active = false
 			continue
 		}
+		// A hosted chat model has no base_url by statement (Config.HostedChat): the vendor's own
+		// endpoint, beside an embedder the arm addresses. That is the need met, not missing.
+		if key == "base_url" && c.HostedChat() {
+			continue
+		}
 		if strings.TrimSpace(v) == "" {
 			out.Missing = append(out.Missing, key)
 			out.Active = false
