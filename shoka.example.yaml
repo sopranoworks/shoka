@@ -395,7 +395,7 @@ catalog: {}
 #   base_url: ""                       # (string) OMIT for production — the SDK's own
 #                                      # endpoint. Set it only for a proxy, or for the
 #                                      # local-ollama dev path described below.
-#   max_steps: 8                       # tool-call loop budget (model round-trips); defaults to 8
+#   max_steps: 12                      # tool-call loop budget (model round-trips); defaults to 12
 #   temperature: 0                     # (float) sampling temperature sent on EVERY request.
 #                                      # 0 — the default — pins sampling to greedy, as
 #                                      # deterministic as the backend allows, which is what a
@@ -472,7 +472,7 @@ catalog: {}
 # always been written and moving it would break every existing config for a rename.
 #
 # THE JUDGE IS WIRE-SHAPED. `rerank_provider` names **the API shape the request is
-# made in** — never the vendor the shape came from. Seven names, in two kinds.
+# made in** — never the vendor the shape came from. Eight names, in two kinds.
 # docs/OPERATIONS.md, "Ranking wires", is the table to choose from and carries two
 # worked configurations for a server of your own.
 #
@@ -492,7 +492,7 @@ catalog: {}
 # your key and your model — so the name carries the shape and nothing else. Your own
 # /v1/rerank server is `crossencoder` plus your address; your own chat server writing
 # the hypothetical answer is `openai` (or whichever chat shape it speaks) plus your
-# address. A SHAPE NONE OF THE SEVEN SPEAK CANNOT BE EXPRESSED: there is no name to
+# address. A SHAPE NONE OF THE EIGHT SPEAK CANNOT BE EXPRESSED: there is no name to
 # give and no key to describe it with.
 #
 #   rerank_provider: "systemone"
@@ -535,7 +535,7 @@ catalog: {}
 #                                      # `rerank_provider: "crossencoder"`). Nothing is ever
 #                                      # inferred: a deployment with a chat model and an
 #                                      # embedder does not thereby acquire a judge.
-#                                      # A ranking name outside the four is NOT refused at
+#                                      # A ranking name outside the five is NOT refused at
 #                                      # load: the file is valid and the judge is a
 #                                      # recorded failure, because the refusal belongs to
 #                                      # the layer that cannot serve the shape.
@@ -553,7 +553,7 @@ catalog: {}
 #                                      # GIVEN, IT IS NOT A VENDOR'S ENDPOINT. It is
 #                                      # yours, and what is used is that address, the
 #                                      # stated model and your own key — nothing about the
-#                                      # vendor is in play. That is what makes all seven
+#                                      # vendor is in play. That is what makes all eight
 #                                      # wires self-hostable with no second key.
 #                                      # IT ALSO DECIDES A RANKING WIRE'S CREDENTIAL: an
 #                                      # address you gave carries SHOKA_RERANK_API_KEY
@@ -674,8 +674,10 @@ catalog: {}
 #                                      # 1 for crossencoder (on the server family
 #                                      # measured, two rankings in flight share one
 #                                      # decode and each score then depends on the
-#                                      # other's presence); 2 for a hosted service (a
-#                                      # second caller's search beside a running one).
+#                                      # other's presence) and for systemone (two at
+#                                      # once have not been measured); 2 for a hosted
+#                                      # service — voyage, cohere, google (a second
+#                                      # caller's search beside a running one).
 #                                      # Raise it for crossencoder ONLY for a server
 #                                      # you know isolates its slots; if you are
 #                                      # wrong, the verification re-read refuses the
@@ -685,10 +687,11 @@ catalog: {}
 #                                      # without a judge.
 #
 # What is the crossencoder provider's alone, and not the role's: the /v1/rerank
-# wire, one pair per request, the verification re-read, and the default of one. A
-# hosted service scores the list in one call and inherits none of them. Common to
-# all four: the pool, the passage bound, request_timeout as the ceiling on each
-# request, typed statuses, and NO retry — one attempt per request.
+# wire, one pair per request, the verification re-read, and the default of one (which
+# systemone shares, for its own reason). A hosted service scores the list in one call
+# and inherits none of them. Common to all five ranking wires: the pool, the passage
+# bound, request_timeout as the ceiling on each request, typed statuses, and NO retry —
+# one attempt per request.
 #
 # There was also a `rerank:` bool here until 2026-08-22. It is REMOVED, and because
 # decoding is strict a config file that still carries it FAILS TO START. See
@@ -713,7 +716,7 @@ catalog: {}
 # Gemini protocol, so gemini has no ollama path. ollama is a dev aid, not a
 # deployment target.)
 #
-# --- Classifier (semantic vector search) ---
+# --- Embedding (semantic vector search) ---
 #
 # Optional sub-block under librarian. When enabled, ask_the_librarian runs
 # vector similarity search alongside fulltext: documents are embedded on write,
@@ -807,7 +810,7 @@ catalog: {}
 #                               # chunked at 5529 bytes where 2048 now chunks at 2048. A
 #                               # config still carrying the old key is rejected; see
 #                               # docs/OPERATIONS.md, "Removed keys".)
-#                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
+#                               # See docs/OPERATIONS.md, "Embedding (semantic vector search)".
 #                               # (min_similarity was REMOVED 2026-09-04: the product holds
 #                               # no cosine floor; the caller picks a coarse band —
 #                               # ask_the_librarian's `band`. A config still carrying the key is
