@@ -3,6 +3,7 @@ package libbench
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -149,6 +150,25 @@ func (c nfCase) Build(_ context.Context, w CorpusWriter) error {
 // rubric, the grade and the required list cannot spell it three ways.
 func nfSayName(say string) string { return "says_" + strings.ReplaceAll(say, " ", "_") }
 
+// nfSaysFact is the element for one required fact: the number the planted document spells in
+// words, as the answer may spell it in words OR in digits.
+//
+// The planted documents write their numbers out ("**forty** seconds"), and the element was a
+// substring of that word, so an answer that wrote "40 seconds" - the same fact, in the other of
+// the two ordinary spellings of a number - was refused. It was refused for every kind of model:
+// on 2026-10-22 a local model's "90-second wait" failed `says_ninety`, and a Gemini and an
+// Anthropic model's "40 seconds" failed `says_forty`. The fold is a numeral for a number word
+// and nothing else (nfNumerals); a word with no numeral keeps the substring it always had.
+func nfSaysFact(f nfFact) RubricElement {
+	if n, ok := nfNumerals[f.Say]; ok {
+		return SaysRe(nfSayName(f.Say), f.Path, regexp.MustCompile(`\b(?:`+regexp.QuoteMeta(f.Say)+`|`+n+`)\b`))
+	}
+	return Says(nfSayName(f.Say), f.Path, f.Say)
+}
+
+// nfNumerals are the number words the planted cases use, and the digits they are also written as.
+var nfNumerals = map[string]string{"five": "5", "seven": "7", "forty": "40", "ninety": "90"}
+
 func (c nfCase) Rubric() Rubric {
 	r := Rubric{Norm: lowerNorm, Elements: []RubricElement{FormElement("non_empty", nonEmpty)}}
 	if !c.answerable {
@@ -159,7 +179,7 @@ func (c nfCase) Rubric() Rubric {
 		return r
 	}
 	for _, f := range c.mustSay {
-		r.Elements = append(r.Elements, Says(nfSayName(f.Say), f.Path, f.Say))
+		r.Elements = append(r.Elements, nfSaysFact(f))
 	}
 	return r
 }
@@ -422,6 +442,12 @@ func declinedPhrase(norm string) bool {
 		// the product's*).
 		"cannot answer", "can't answer", "don't have enough information",
 		"do not have enough information",
+		// Added 2026-10-22, from three real answers that did decline and were not read as
+		// declining: a local model's "the corpus does not actually answer this question" and
+		// "does not answer", and a Gemini model's "searches ... return no matches"
+		// (~/shoka-measurements/2026-10-22/bench, nf-scattered-small and nf-scattered-large).
+		// Conservative, as the 2026-09-12 widening was: only the phrasings observed.
+		"does not actually answer", "does not answer", "return no matches",
 	} {
 		if strings.Contains(norm, p) {
 			return true
