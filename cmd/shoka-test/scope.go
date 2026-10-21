@@ -495,6 +495,10 @@ func buildBench(e *Env, o options) ([]Unit, error) {
 		"--configs", o.benchConfigs,
 		"--cases", o.benchCases,
 		"--trials", strconv.Itoa(o.benchTrials),
+		// A measurement run through the orchestrator records no failure into the tree: the
+		// bench's default writes the regression file under internal/librariansrc/libbench and
+		// refuses to start without a date. A figure's run leaves the working tree as it found it.
+		"--regressions=",
 	}
 	if o.benchOut != "" {
 		argv = append(argv, "--out", o.benchOut)
