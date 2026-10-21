@@ -138,6 +138,13 @@ type options struct {
 	ackBackend bool
 	ackDocker  bool
 	ackFetch   bool
+	ackBench   bool
+	// benchConfigs, benchCases, benchTrials and benchOut are the bench scope's arguments to
+	// cmd/librarian-bench (--configs, --cases, --trials, --out), and that scope's only.
+	benchConfigs string
+	benchCases   string
+	benchTrials  int
+	benchOut     string
 	// ackUnbounded is the only way to run with no memory bound: -cgroup=off says the bound is
 	// not wanted, and this says the operator knows what that is.
 	ackUnbounded bool
@@ -175,6 +182,11 @@ func (o *options) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.ackBackend, "i-understand-this-reaches-a-backend", false, "required by the scopes that ask a real endpoint")
 	fs.BoolVar(&o.ackDocker, "i-understand-this-runs-docker", false, "required by the browser scope")
 	fs.BoolVar(&o.ackFetch, "i-understand-this-fetches", false, "required by the haystack scope, whose corpora are downloaded datasets")
+	fs.BoolVar(&o.ackBench, "i-understand-this-runs-the-bench", false, "required by the bench scope: real inference, at the matrix's backends, for as long as the matrix takes")
+	fs.StringVar(&o.benchConfigs, "bench-configs", "", "the bench scope's --configs: a YAML matrix, or \"default\"")
+	fs.StringVar(&o.benchCases, "bench-cases", "", "the bench scope's --cases, comma separated")
+	fs.IntVar(&o.benchTrials, "bench-trials", 0, "the bench scope's --trials")
+	fs.StringVar(&o.benchOut, "bench-out", "", "the bench scope's --out: where the bench writes its full JSON report")
 }
 
 func printScopes(w *os.File) {
