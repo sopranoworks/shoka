@@ -47,7 +47,7 @@ type anthropicClient struct {
 // /v1/messages at http://localhost:11434); an empty BaseURL uses the real
 // Anthropic API. No key option is set — the SDK reads ANTHROPIC_API_KEY from
 // the environment (Shoka never handles the key).
-func newAnthropicClient(cfg LLMConfig) Client {
+func newAnthropicClient(cfg LLMConfig, extra ...option.RequestOption) Client {
 	var opts []option.RequestOption
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
@@ -61,6 +61,9 @@ func newAnthropicClient(cfg LLMConfig) Client {
 	// now the pool worker's, where it is one decision for the three roles, visible,
 	// and countable by a pin.
 	opts = append(opts, option.WithMaxRetries(0))
+	// extra is the capture's middleware (NewCapturingClient) and nothing else: the one thing
+	// a capturing client differs by, added after every option the product sets.
+	opts = append(opts, extra...)
 	return &anthropicClient{
 		client:      anthropic.NewClient(opts...),
 		model:       anthropic.Model(cfg.Model),

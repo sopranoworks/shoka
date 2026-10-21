@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -35,6 +36,10 @@ type geminiClient struct {
 	once    sync.Once
 	client  *genai.Client
 	initErr error
+
+	// transport, when set, carries every request of the genai client. It is the capture's
+	// (NewCapturingClient) and nothing else; nil is the SDK's own transport.
+	transport http.RoundTripper
 }
 
 // newGeminiClient builds a Client over the genai SDK. A non-empty BaseURL points
@@ -54,6 +59,9 @@ func (g *geminiClient) ensure(ctx context.Context) (*genai.Client, error) {
 		cc := &genai.ClientConfig{Backend: genai.BackendGeminiAPI}
 		if g.cfg.BaseURL != "" {
 			cc.HTTPOptions = genai.HTTPOptions{BaseURL: g.cfg.BaseURL}
+		}
+		if g.transport != nil {
+			cc.HTTPClient = &http.Client{Transport: g.transport}
 		}
 		g.client, g.initErr = genai.NewClient(ctx, cc)
 	})

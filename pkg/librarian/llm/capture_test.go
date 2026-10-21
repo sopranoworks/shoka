@@ -1,0 +1,72 @@
+package llm
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/testspan"
+)
+
+// secretSentinel stands in for a credential. It is set in the environment the SDK reads and
+// must appear in nothing the capture holds.
+const secretSentinel = "sk-capture-test-not-a-real-key"
+
+// The capture holds what each provider's SDK put on the wire, for all three wires, and holds no
+// credential. The system prompt, the tool definition and the user turn are in the recorded
+// request body of each, which is what a comparison of "what was sent" reads.
+func TestCapturingClient_RecordsTheRequestBodyOfEveryProviderAndNoCredential(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCapturingClient_RecordsTheRequestBodyOfEveryProviderAndNoCredential")()
+	t.Setenv("ANTHROPIC_API_KEY", secretSentinel)
+	t.Setenv("OPENAI_API_KEY", secretSentinel)
+	t.Setenv("GEMINI_API_KEY", secretSentinel)
+	t.Setenv("GOOGLE_API_KEY", "")
+
+	reply := map[string]string{
+		ProviderAnthropic: `{"id":"m","type":"message","role":"assistant","model":"x","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`,
+		ProviderOpenAI:    `{"id":"p","object":"chat.completion","model":"x","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+		ProviderGemini:    `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}`,
+	}
+	for _, provider := range []string{ProviderAnthropic, ProviderOpenAI, ProviderGemini} {
+		t.Run(provider, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, reply[provider])
+			}))
+			t.Cleanup(srv.Close)
+
+			cc := NewCapturingClient(LLMConfig{Provider: provider, BaseURL: srv.URL, Model: "the-model"})
+			out, err := cc.CreateMessage(context.Background(), CreateMessageParams{
+				System:   "SYSTEM-SENTENCE",
+				Messages: []Message{{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "USER-SENTENCE"}}}},
+				Tools: []ToolDef{{Name: "TOOL-NAME", Description: "TOOL-DESCRIPTION",
+					Properties: map[string]any{"q": map[string]any{"type": "string"}}, Required: []string{"q"}}},
+			})
+			require.NoError(t, err)
+			require.NotEmpty(t, out.Content, "the reply was read as the provider's own")
+
+			require.Len(t, cc.Exchanges, 1, "one request, one exchange")
+			ex := cc.Exchanges[0]
+			require.Equal(t, http.StatusOK, ex.StatusCode)
+			body := string(ex.RequestBody)
+			for _, want := range []string{"SYSTEM-SENTENCE", "USER-SENTENCE", "TOOL-NAME", "TOOL-DESCRIPTION"} {
+				require.Containsf(t, body, want, "%s: the recorded request body must carry %s:\n%s", provider, want, body)
+			}
+			require.Contains(t, string(ex.ResponseBody), "ok")
+
+			everything := ex.URL + string(ex.RequestBody) + string(ex.ResponseBody)
+			for k, vs := range ex.RequestHeader {
+				everything += k + strings.Join(vs, ",")
+			}
+			for k, vs := range ex.ResponseHeader {
+				everything += k + strings.Join(vs, ",")
+			}
+			require.NotContains(t, everything, secretSentinel, "%s: the credential reached the capture", provider)
+		})
+	}
+}
