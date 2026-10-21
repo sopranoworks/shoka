@@ -92,8 +92,8 @@ const (
 	RankProviderSystemOne = "systemone"
 	// The five above are WIRES: request shapes. `librarian.rerank_provider` also takes
 	// the three CHAT wire names (RankChatWires), which name the judge that sends no
-	// ranking request at all, and this constructor refuses those. There is no fifth
-	// ranking name and no name outside these seven: see RankProviders.
+	// ranking request at all, and this constructor refuses those. There is no sixth
+	// ranking name and no name outside these eight: see RankProviders.
 )
 
 // RankChatWires are the CHAT wire names `librarian.rerank_provider` also takes —

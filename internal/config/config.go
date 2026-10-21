@@ -612,7 +612,7 @@ type LLMConfig struct {
 	// only when variance is wanted.
 	Temperature float64 `yaml:"temperature"`
 	// RerankProvider names the ranking judge, and **the name is the WIRE** — the API
-	// shape the request is made in — never the vendor it came from. There are seven, in
+	// shape the request is made in — never the vendor it came from. There are eight, in
 	// two kinds:
 	//
 	// **Ranking wires**, which take a query and a list of passages and score each one:
@@ -642,8 +642,8 @@ type LLMConfig struct {
 	// the key is gone; a configuration carrying it is rejected by the strict decode.
 	// `self` is gone with it (see rankProviderSelf).
 	//
-	// **A shape none of the seven speak is not expressible.** A ranking name outside the
-	// four leaves the request undefined and is refused by pkg/librarian/llm, the layer
+	// **A shape none of the eight speak is not expressible.** A ranking name outside the
+	// five leaves the request undefined and is refused by pkg/librarian/llm, the layer
 	// that cannot serve it — so the file still loads and the judge is a recorded
 	// failure, not a server that will not start.
 	//
@@ -667,7 +667,7 @@ type LLMConfig struct {
 	//
 	// **Given, it is not a vendor's endpoint.** It is the operator's, and what is used is
 	// that address, the stated model and the operator's own key — nothing about the
-	// vendor is in play. That is what makes every one of the seven wires self-hostable
+	// vendor is in play. That is what makes every one of the eight wires self-hostable
 	// with no second key: the name says the shape and this says who speaks it.
 	//
 	// Each wire's documented endpoint is still pkg/librarian/llm's default, for a Go
@@ -748,8 +748,8 @@ type LLMConfig struct {
 	// hosted provider one request carrying the list. Absent or zero resolves to the
 	// PROVIDER's argued default (llm.DefaultRankInFlight: 1 for `crossencoder`, where on
 	// the server family measured two rankings in flight share one decode and each score
-	// is then a function of the other's presence; 2 for a hosted service, by the chat
-	// role's argument); the resolution is the configuration owner's (internal/libconfig).
+	// is then a function of the other's presence, and 1 for `systemone`, where two at
+	// once have not been measured; 2 for a hosted service, by the chat role's argument); the resolution is the configuration owner's (internal/libconfig).
 	// Negative is rejected at load. No effect without a judge.
 	//
 	// Raising it for `crossencoder` is a claim that the server isolates its slots. If
@@ -1083,7 +1083,7 @@ func (c LLMConfig) validateRerank() error {
 //     default ranking model. The field is already omitted when empty
 //     (rank_google.go, body). Key optional.
 //
-// A name that is none of the four is not asked for a model: what it is asked for is
+// A name that is none of the five is not asked for a model: what it is asked for is
 // whether it is a wire at all, and that refusal is pkg/librarian/llm's.
 func wireAppliesNoDefaultModel(prov string) bool {
 	return prov == rankProviderVoyage || prov == rankProviderCohere
