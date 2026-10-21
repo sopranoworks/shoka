@@ -82,7 +82,7 @@ func CheckHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	// "missing" only when EVERY accepted variable is empty (gemini reads either
 	// GEMINI_API_KEY or GOOGLE_API_KEY). (For the ollama debug loop the placeholder
 	// ANTHROPIC_API_KEY=ollama is non-empty, so this passes through to the call.)
-	if envs := apiKeyEnvVars(cfg.Provider); len(envs) > 0 && allEnvEmpty(envs) {
+	if envs := requiredKeyEnvs(cfg); len(envs) > 0 && allEnvEmpty(envs) {
 		return HealthResult{Kind: HealthAuthFailed, Detail: missingKeyDetail(envs)}
 	}
 	client, err := NewClient(cfg)
@@ -110,7 +110,7 @@ func CheckEmbedHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	if cfg.Provider == "" || cfg.Model == "" {
 		return HealthResult{Kind: HealthMisconfigured, Detail: "provider and embedding model are required"}
 	}
-	if envs := apiKeyEnvVars(cfg.Provider); len(envs) > 0 && allEnvEmpty(envs) {
+	if envs := requiredKeyEnvs(cfg); len(envs) > 0 && allEnvEmpty(envs) {
 		return HealthResult{Kind: HealthAuthFailed, Detail: missingKeyDetail(envs)}
 	}
 	embedder, err := NewEmbedder(cfg)
@@ -203,6 +203,19 @@ func apiKeyEnvVars(provider string) []string {
 	default:
 		return nil
 	}
+}
+
+// requiredKeyEnvs is apiKeyEnvVars for a config whose key is REQUIRED: the variables the
+// health checks demand before any request. An openai-provider config with a base_url is an
+// operator's own address (ollama, LM Studio, a proxy) and takes the key optionally — the
+// runtime ignores the bearer token and the SDK sends the request without one — so nothing
+// is demanded and the request itself says whether the endpoint answers. Without a base_url
+// the endpoint is hosted OpenAI, where the key is what authorises the call.
+func requiredKeyEnvs(cfg LLMConfig) []string {
+	if cfg.Provider == ProviderOpenAI && strings.TrimSpace(cfg.BaseURL) != "" {
+		return nil
+	}
+	return apiKeyEnvVars(cfg.Provider)
 }
 
 // allEnvEmpty reports whether every named environment variable is empty/unset.
