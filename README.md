@@ -174,11 +174,14 @@ misplaced key fails startup loudly, naming the key, instead of being silently ig
 Run `shoka --config-check --config shoka.yaml` to load + validate it without starting
 the server or binding a port: exit `0` and `config OK`, or non-zero with the exact
 error. **Upgrading?** `librarian.rerank` was removed — reranking is now a stage of the
-search ranking itself, addressed by `librarian.rerank_url` (with optional
-`librarian.rerank_model`), and absent means no reranker rather than a broken one. A
-config file still carrying `rerank` fails startup; `--config-check` names the key and
-its line. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the
-`librarian` table for `rerank_url`).
+search ranking itself, configured by `librarian.rerank_provider` (the wire the judge
+speaks; `systemone` when absent) or `librarian.rerank_url` (an address alone is the
+`systemone` wire — a `/v1/rerank` server now names `rerank_provider: crossencoder`), with
+optional `librarian.rerank_model`; neither key means no reranker rather than a broken
+one. The judge adds a bonus to retrieval's order and never replaces it. A config file
+still carrying `rerank` fails startup; `--config-check` names the key and its line. See
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the `librarian` table for
+`rerank_provider` and `rerank_url`).
 
 **Debugging a connect?** Set `server.debug.dump_http: true` (default off) and
 restart — every HTTP request and response on all three surfaces is then logged
