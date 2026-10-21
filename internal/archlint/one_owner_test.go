@@ -42,7 +42,12 @@ import (
 //     2026-09-07 so that it goes through the chat pool like every other request
 //     (internal/archlint/pool_only_test.go) rather than posting with a bare http client.
 //     It installs nothing and serves nobody; it is a measurement, like the two above.
+//   - cmd/librarian-bench is the bench: its preflight asks each model one real request through the
+//     product's own health check (llm.CheckHealth, llm.CheckEmbedHealth) instead of listing the
+//     backend's models. It installs nothing and serves nobody; it is a measurement, like the
+//     others (2026-10-22).
 var judgeOwners = []string{
+	"cmd/librarian-bench",
 	"internal/libconfig",
 	"internal/librariansrc/libbench",
 	"cmd/gate-multimodel",
