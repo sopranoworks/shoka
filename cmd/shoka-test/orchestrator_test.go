@@ -1493,7 +1493,7 @@ func TestTheBenchScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet(t *testing.T
 		t.Fatalf("want one non-hermetic command unit, got %+v", units)
 	}
 	argv := strings.Join(units[0].Argv, " ")
-	for _, want := range []string{"./cmd/librarian-bench", "--configs arm.yaml", "--cases smoke,x", "--trials 2", "--out out.json"} {
+	for _, want := range []string{"./cmd/librarian-bench", "--configs arm.yaml", "--cases smoke,x", "--trials 2", "--out out.json", "--regressions="} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("the bench unit's argv %q lacks %q", argv, want)
 		}
