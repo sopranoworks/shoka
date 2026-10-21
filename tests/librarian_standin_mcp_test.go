@@ -106,29 +106,11 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 // and not a reading of its source.
 func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder) (*standInSession, error) {
 	t.Helper()
-	return buildStandInSession(t, caseName, r, at, embedder, librarian.NewEvaluator(&standInDecider{option: librarian.EvaluationNamesOnlyExistingFiles}))
+	return buildStandInSession(t, caseName, r, at, embedder)
 }
 
-// standInDecider is the decision model's place in a hermetic session: it answers the way the
-// test says. What a test built on it establishes is the wiring and the wire shape, and nothing
-// about what a decision model would say.
-type standInDecider struct{ option string }
-
-func (d *standInDecider) Inquire(_ context.Context, in llm.Inquiry) (map[string]map[string]float64, error) {
-	out := map[string]map[string]float64{}
-	for _, q := range in.Questions {
-		if d.option == librarian.EvaluationNamesMissingFile {
-			out[q.ID] = map[string]float64{librarian.NameInProject: 0.05, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.9}
-		} else {
-			out[q.ID] = map[string]float64{librarian.NameInProject: 0.9, librarian.NameOutsideProject: 0.05, librarian.NameNowhere: 0.05}
-		}
-	}
-	return out, nil
-}
-
-// buildStandInSession is the builder with the evaluator named; nil installs none, which is a
-// librarian with no decision model.
-func buildStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder, ev librarian.Evaluator) (*standInSession, error) {
+// buildStandInSession is the builder newStandInSessionWith delegates to.
+func buildStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder) (*standInSession, error) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -201,9 +183,6 @@ func buildStandInSession(t *testing.T, caseName string, r *libbench.ServedReader
 	// The production handler, over the production librarian, with the stand-in as its
 	// backend and nothing else replaced.
 	lib := librarian.New(r, standInSteps)
-	if ev != nil {
-		lib.SetEvaluator(ev)
-	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-standin", Version: "0.0.0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s, lib, nil))
 
@@ -272,10 +251,10 @@ func pathsOf(t *testing.T, rows []map[string]any) []string {
 	return out
 }
 
-// citationRow is the row for one path, or nil.
-func citationRow(t *testing.T, out map[string]any, path string) map[string]any {
+// referenceRow is the reference for one path, or nil.
+func referenceRow(t *testing.T, out map[string]any, path string) map[string]any {
 	t.Helper()
-	for _, c := range objects(t, out, "citations") {
+	for _, c := range objects(t, out, "references") {
 		if c["path"] == path {
 			return c
 		}
@@ -301,10 +280,10 @@ func logAnswer(t *testing.T, out map[string]any) {
 	if _, ok := out["sources"]; ok {
 		t.Logf("  sources: %v", pathsOf(t, objects(t, out, "sources")))
 	}
-	t.Logf("  evaluation: %v (absent: %v)", out["evaluation"], out["evaluation_absent"])
-	if _, ok := out["citations"]; ok {
-		for _, c := range objects(t, out, "citations") {
-			t.Logf("  citation: path=%v status=%v", c["path"], c["status"])
+	t.Logf("  uncited: %v", out["uncited"])
+	if _, ok := out["references"]; ok {
+		for _, c := range objects(t, out, "references") {
+			t.Logf("  reference: marker=%v path=%v status=%v", c["marker"], c["path"], c["status"])
 		}
 	}
 }
@@ -351,62 +330,46 @@ func TestLibrarianStandIn_MCP_ItAnswersAndTheAnswerIsOfWhatItRead(t *testing.T) 
 	require.ElementsMatch(t, served, sources,
 		"the documents the loop served and the documents the answer reports drawing on must be the same set")
 
-	// 3. The citations resolve: the needle is credited, admitted, and is one of the
-	// documents that was served.
-	row := citationRow(t, out, libbench.NeedlePath)
-	require.NotNil(t, row, "the answer credited %s and it reached the caller as a citation", libbench.NeedlePath)
-	require.Equal(t, string(librarian.CitationAdmitted), row["status"],
-		"a document this run read is `admitted`")
+	// 3. The references resolve: the needle is cited by its marker, the reference says the run
+	// read it, and it is one of the documents that was served.
+	row := referenceRow(t, out, libbench.NeedlePath)
+	require.NotNil(t, row, "the answer cited %s and it reached the caller as a reference", libbench.NeedlePath)
+	require.Equal(t, string(librarian.ReferenceRead), row["status"],
+		"a document this run read is `read`")
 	require.Contains(t, served, libbench.NeedlePath,
-		"the row for an admitted citation is a document that was served")
+		"the reference for a read document is a document that was served")
 }
 
-// TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation is assertion
-// four: a path the answer offers as a source which this project does not hold reaches the
-// caller as a fact (`absent`), the answer text exactly as written, and the decision model's
-// reading beside it.
-//
-// The path is the measured one and not an invented one: `docs/OPERATIONS.md` is what
-// three separate runs cited on 2026-08-05, a real file of Shoka's SOURCE tree and of no
-// corpus any of those questions were asked about. The decision model here is a stand-in that
-// answers "names a missing file"; this pins the wire, not what a decision model would say.
-func TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AnInventedSourceLeavesWithTheFactAndTheEvaluation")()
-	const invented = "docs/OPERATIONS.md"
+// TestLibrarianStandIn_MCP_AMarkerTheRunNeverHandedOutIsAFalseCitation is assertion four: a
+// marker the answer carries which the run never handed out reaches the caller as a reference
+// with status `false` and no path, the answer text exactly as written.
+func TestLibrarianStandIn_MCP_AMarkerTheRunNeverHandedOutIsAFalseCitation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AMarkerTheRunNeverHandedOutIsAFalseCitation")()
 	c := libbench.Cases[standInCase]
-	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: invented}
-	x, err := buildStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), nil,
-		librarian.NewEvaluator(&standInDecider{option: librarian.EvaluationNamesMissingFile}))
-	require.NoError(t, err)
-	require.False(t, x.holds(invented), "FIXTURE: this project must not hold %s", invented)
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: true}
+	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
 
 	out := x.ask(t, c.Question())
 	logAnswer(t, out)
 
-	row := citationRow(t, out, invented)
-	require.NotNil(t, row, "the invented path reached the caller as a citation")
-	require.Equal(t, string(librarian.CitationAbsent), row["status"], "this project holds no such document")
-	require.NotContains(t, row, "fabricated", "the check no longer judges")
-	require.NotContains(t, row, "referenced", "the check no longer judges")
-
+	var falses []map[string]any
+	for _, ref := range objects(t, out, "references") {
+		if ref["status"] == string(librarian.ReferenceFalse) {
+			falses = append(falses, ref)
+		}
+	}
+	require.Len(t, falses, 1, "the one marker the run never handed out")
+	require.Equal(t, []string{"marker", "status"}, keysOf(falses[0]), "a false citation stands for nothing: no path")
 	answer, _ := out["answer"].(string)
-	require.Contains(t, answer, invented)
-	require.NotContains(t, answer, "[unverified", "the answer text is not modified by the check")
-
-	ev, ok := out["evaluation"].(map[string]any)
-	require.True(t, ok, "the decision model's reading travels with the answer: %v", out["evaluation"])
-	require.Equal(t, librarian.EvaluationNamesMissingFile, ev["option"])
-	names, _ := ev["names"].([]any)
-	require.NotEmpty(t, names, "each name the answer writes is read on its own")
-	require.NotContains(t, out, "evaluation_absent")
+	require.Contains(t, answer, falses[0]["marker"].(string), "the answer text carries the marker as written")
+	require.NotContains(t, out, "uncited")
 }
 
-// TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly is assertion five: the
-// needle's own sentence names README.md and this project holds no README.md. The citation is
-// there, its status is `absent` because the path does not resolve, and nothing else is
-// said about it by the check.
-func TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly")()
+// TestLibrarianStandIn_MCP_AFileNameInTheProseReachesTheCallerAsNothing is assertion five: the
+// needle's own sentence names README.md and this project holds no README.md. The name is
+// prose. It is not a reference, it is not checked, and the response says nothing about it.
+func TestLibrarianStandIn_MCP_AFileNameInTheProseReachesTheCallerAsNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AFileNameInTheProseReachesTheCallerAsNothing")()
 	c := libbench.Cases[standInCase]
 	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
@@ -414,33 +377,28 @@ func TestLibrarianStandIn_MCP_ACarriedNameReachesTheCallerAsAFactOnly(t *testing
 	out := x.ask(t, c.Question())
 	logAnswer(t, out)
 
-	var carried map[string]any
-	for _, ct := range objects(t, out, "citations") {
-		if strings.Contains(ct["path"].(string), libbench.NeedleMissingDoc) {
-			carried = ct
-		}
+	answer, _ := out["answer"].(string)
+	require.Contains(t, answer, libbench.NeedleMissingDoc,
+		"FIXTURE: the answer reproduced the needle, whose own sentence names %s", libbench.NeedleMissingDoc)
+	require.False(t, x.holds(libbench.NeedleMissingDoc), "FIXTURE: this project must not hold %s", libbench.NeedleMissingDoc)
+	for _, ref := range objects(t, out, "references") {
+		require.NotContains(t, fmt.Sprint(ref["path"]), libbench.NeedleMissingDoc, "a name in the prose is not a reference")
+		require.NotEqual(t, string(librarian.ReferenceFalse), ref["status"], "and no reference is false: %+v", ref)
 	}
-	require.NotNil(t, carried,
-		"FIXTURE: the answer reproduced the needle, whose own sentence names %s, so that name must reach "+
-			"the citation check", libbench.NeedleMissingDoc)
-	require.False(t, x.holds(carried["path"].(string)), "FIXTURE: this project must not hold %v", carried["path"])
-	require.Equal(t, string(librarian.CitationAbsent), carried["status"])
-	require.Equal(t, []string{"path", "status"}, keysOf(carried), "the facts of a name, and nothing more: %+v", carried)
 }
 
-// TestLibrarianStandIn_MCP_WithoutADecisionModelTheAnswerSaysSo: no decision model installed,
-// the answer returns whole and the response says why there is no evaluation.
-func TestLibrarianStandIn_MCP_WithoutADecisionModelTheAnswerSaysSo(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_WithoutADecisionModelTheAnswerSaysSo")()
+// TestLibrarianStandIn_MCP_AnAnswerThatCitesNothingIsUncited: the stand-in credits nothing
+// (Mute), and the response says `uncited` and carries no references.
+func TestLibrarianStandIn_MCP_AnAnswerThatCitesNothingIsUncited(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AnAnswerThatCitesNothingIsUncited")()
 	c := libbench.Cases[standInCase]
-	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
-	x, err := buildStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), nil, nil)
-	require.NoError(t, err)
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Mute: true}
+	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
 
 	out := x.ask(t, c.Question())
 	require.NotEmpty(t, out["answer"])
-	require.NotContains(t, out, "evaluation")
-	require.Equal(t, librarian.EvaluationNotConfigured, out["evaluation_absent"])
+	require.Equal(t, true, out["uncited"])
+	require.NotContains(t, out, "references")
 }
 
 // TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds is assertion six: every field
@@ -462,8 +420,7 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds")()
 	// The fields § 4.33 declares, and nothing else may appear beside them.
 	declared := map[string]bool{
-		"answer": true, "sources": true, "citations": true, "references": true, "uncited": true,
-		"evaluation": true, "evaluation_absent": true,
+		"answer": true, "sources": true, "references": true, "uncited": true,
 		"kind": true, "detail": true, "retryable": true, "searched_and_not_found": true,
 		"unindexed": true,
 	}
@@ -481,7 +438,8 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		require.Contains(t, out, "answer", "`answer` is always present")
 		require.IsType(t, "", out["answer"])
 		require.Contains(t, out, "sources", "documents were read, so `sources` applies")
-		require.Contains(t, out, "citations", "the answer cited documents, so `citations` applies")
+		require.Contains(t, out, "references", "the answer cited documents, so `references` applies")
+		require.NotContains(t, out, "uncited", "the answer carries markers, so it is not uncited")
 
 		// The four branch fields. Nothing failed and retrieval found the needle, so by
 		// the clause each of them does not apply — and `omitempty` means a field that
@@ -493,8 +451,8 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		require.NotContains(t, out, "unindexed",
 			"this project's index holds every document, so `unindexed` does not apply and must be omitted")
 
-		// Row shapes. `sources` is {path, snippet?}; `citations` is
-		// {path, status, fabricated?, referenced?} with status one of three values.
+		// Row shapes. `sources` is {path, snippet?}; `references` is {marker, path?, status}
+		// with status one of three values.
 		for i, s := range objects(t, out, "sources") {
 			for _, k := range keysOf(s) {
 				require.Contains(t, []string{"path", "snippet"}, k, "sources[%d] carries undeclared %q", i, k)
@@ -502,30 +460,19 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 			require.NotEmpty(t, s["path"], "sources[%d] has no path", i)
 		}
 		statuses := map[string]bool{
-			string(librarian.CitationAdmitted): true,
-			string(librarian.CitationPresent):  true,
-			string(librarian.CitationAbsent):   true,
+			string(librarian.ReferenceRead):   true,
+			string(librarian.ReferenceListed): true,
+			string(librarian.ReferenceFalse):  true,
 		}
-		for i, ct := range objects(t, out, "citations") {
-			for _, k := range keysOf(ct) {
-				require.Contains(t, []string{"path", "status", "cited", "candidates"}, k,
-					"citations[%d] carries undeclared %q", i, k)
+		for i, ref := range objects(t, out, "references") {
+			for _, k := range keysOf(ref) {
+				require.Contains(t, []string{"marker", "path", "status"}, k,
+					"references[%d] carries undeclared %q", i, k)
 			}
-			require.NotEmpty(t, ct["path"], "citations[%d] has no path", i)
-			require.True(t, statuses[fmt.Sprint(ct["status"])],
-				"citations[%d] status %v is not one of the three the clause names", i, ct["status"])
+			require.NotEmpty(t, ref["marker"], "references[%d] has no marker", i)
+			require.True(t, statuses[fmt.Sprint(ref["status"])],
+				"references[%d] status %v is not one of the three the clause names", i, ref["status"])
 		}
-
-		// The evaluation: each name's three probabilities and its higher option, and the answer's own option.
-		ev, ok := out["evaluation"].(map[string]any)
-		require.True(t, ok, "a decision model is installed, so the answer carries its reading")
-		require.Contains(t, []string{librarian.EvaluationNamesMissingFile, librarian.EvaluationNamesOnlyExistingFiles}, ev["option"])
-		for _, n := range ev["names"].([]any) {
-			nm := n.(map[string]any)
-			require.Contains(t, []string{librarian.NameInProject, librarian.NameOutsideProject, librarian.NameNowhere}, nm["option"])
-			require.Len(t, nm["probabilities"], 3, "each name carries its three probabilities")
-		}
-		require.NotContains(t, out, "evaluation_absent", "there is an evaluation, so nothing says why there is none")
 	})
 
 	t.Run("AnAnswerThatFoundNothing", func(t *testing.T) {
@@ -554,6 +501,7 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 			"the vector half is on and its index is whole, so `unindexed` must be omitted")
 		require.NotContains(t, out, "sources",
 			"nothing was read, so `sources` does not apply and is omitted rather than sent empty")
+		require.Equal(t, true, out["uncited"], "the answer is Shoka's statement, which carries no marker")
 	})
 }
 

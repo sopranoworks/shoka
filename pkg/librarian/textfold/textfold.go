@@ -45,20 +45,21 @@
 //     string cannot be compared against a folded one at all.
 //   - Quotation — a piece of an answer, folded for comparison against a document it
 //     claims to reproduce.
-//   - Path — a written path, folded to the form a corpus lookup uses, with the one
-//     extension expression this repository had four spellings of.
-//   - Prose — text read as a place where paths may have been written, which is where
-//     the dash family stops being a fold and starts being a tokenizer decision.
 //
-// They are four types and not one because a type gathers what belongs together: Ext is
-// nonsense on a loosened answer, Within is nonsense on a path, and a single type
-// carrying all four would be a bag whose methods are valid for one constructor each.
+// Path and Prose (a written path with its extension; text read as a place where paths may
+// have been written) were here until 2026-10-21. Their only caller was the citation check,
+// which cut path-shaped tokens out of an answer; the answer now cites by marker and no
+// name is cut out of it (pkg/librarian/references.go).
+//
+// They are two types and not one because a type gathers what belongs together: Within is
+// nonsense on a loosened answer, and a single type carrying both would be a bag whose
+// methods are valid for one constructor each.
 //
 // # Membership is a Unicode question
 //
 // It is NOT a record of one deployment's model's typography. A family assembled from
 // counts is a family that gets a new member every time a different model is asked, and
-// the four lists above diverged exactly because each was drawn from what its author had
+// the lists that preceded this package diverged exactly because each was drawn from what its author had
 // seen fail. What belongs here is what Unicode says is a dash and what Unicode says is
 // an apostrophe or a quotation mark — so that a rune nobody has observed yet is already
 // handled when it arrives, and so that the list is checkable against something other
@@ -66,7 +67,6 @@
 package textfold
 
 import (
-	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -435,174 +435,4 @@ func matchFoldedFrom(s string, i int, want string) bool {
 		i, j = next, wnext
 	}
 	return true
-}
-
-// --- Path: a written path, and its extension ----------------------------------------
-
-// Path is a path as a model wrote it, folded to the form a corpus lookup uses.
-type Path struct{ p string }
-
-// WrittenPath folds the dash family in a written path.
-//
-// # The dash family only, and that is a decision
-//
-// A typographic dash inside a filename is a hyphen the model typeset differently: the
-// document is `2026-07-06-scoring-revert.md` and the answer wrote
-// `2026‑07‑06‑scoring‑revert.md`, which names the same file. A quotation mark is not.
-// A filename holding an apostrophe holds it literally, and folding one would look up a
-// path this project does not have — a narrowing this package has no measurement for and
-// therefore does not make.
-func WrittenPath(s string) Path { return Path{p: foldDashes(s)} }
-
-// String is the path to look up.
-//
-// The prose keeps the spelling the model wrote — a citation is marked where the reader
-// sees it — so folding the lookup cannot move a marker or alter a quotation.
-func (p Path) String() string { return p.p }
-
-// Ext is the extension as this repository compares extensions: lower case, no leading
-// dot, "" when there is none.
-//
-// One declaration as of 2026-08-28. The expression
-// `strings.ToLower(strings.TrimPrefix(path.Ext(x), "."))` was written out FOUR times —
-// three in citations.go, one in provenance.go — and the four were not quite the same:
-// ONE of them folded the Unicode dashes first and three did not. That difference was
-// invisible because it was spelled rather than named, and it matters: a model writes a
-// filename with U+2011, `path.Ext` then returns the extension of a string the corpus does
-// not contain, and a correct citation is reported as a fabrication.
-//
-// The fold is not a step this can skip, because the fold is what constructs the value
-// this is a method on. That is the whole of the change: the wrong spelling is no longer
-// available to write.
-func (p Path) Ext() string {
-	return strings.ToLower(strings.TrimPrefix(path.Ext(p.p), "."))
-}
-
-// --- Prose: where paths get written -------------------------------------------------
-
-// Prose is text read as a place where paths may have been written.
-//
-// It lives here, and not with the citation check that is its only caller, for one
-// reason: every rune decision it makes is a dash-family decision. A model asked for
-// prose types filenames the way prose is typeset, so a typographic dash is BOTH the
-// hyphen inside a filename and the punctuation English sets between words, and the
-// tokenizer cannot be written without the table. Leaving it at the call site meant
-// exporting the predicate, and an exported predicate is the thing three copies of
-// `corpusExt` proved a caller can forget to apply.
-//
-// Byte ranges, not substrings: a piece without its place is what forced the citation
-// marker to go looking for the token a second time and re-decide its boundaries
-// (2026-08-26).
-type Prose struct{ s string }
-
-// PathsIn reads text as prose that may name paths.
-func PathsIn(s string) Prose { return Prose{s: s} }
-
-// EachToken calls fn for each maximal run of path characters, with the byte range it
-// occupies.
-//
-// It hands them out one at a time rather than collecting them: an answer has a
-// path-shaped token in almost every word, and building a slice of all of them to look at
-// each one in turn is a list nothing needs.
-func (p Prose) EachToken(fn func(lo, hi int)) {
-	start := -1
-	for i, r := range p.s {
-		if pathRune(r) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 {
-			fn(start, i)
-			start = -1
-		}
-	}
-	if start >= 0 {
-		fn(start, len(p.s))
-	}
-}
-
-// pathRune reports whether r can appear inside a path token. Deliberately excludes the
-// delimiters every markup style uses — backticks, quotes, parentheses, brackets, angle
-// brackets — so the extraction works the same whether a model writes a bare path, a
-// markdown link, or a code span. Nothing here keys on one model's formatting. It
-// excludes ":" too, so a URL arrives at the extraction already split at its scheme.
-//
-// The Unicode dashes are path runes (2026-08-09) because U+2011 NON-BREAKING HYPHEN in
-// particular is what several models emit inside identifiers so they do not break across
-// a line. Treating those as DELIMITERS split a cited path into fragments, and a fragment
-// that happens to end in a corpus extension resolves nowhere — so the check reported a
-// correct citation of a real document as a fabrication. Measured on one run's answers:
-// of 25 paths marked "no such document in this project", 25 were documents that run had
-// itself read.
-func pathRune(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	case r == '/', r == '.', r == '-', r == '_':
-		return true
-	}
-	return isDash(r)
-}
-
-// Token is the text at [lo,hi) — the token a range names.
-func (p Prose) Token(lo, hi int) string { return p.s[lo:hi] }
-
-// EachDashPiece resolves the one genuine ambiguity in treating Unicode dashes as path
-// characters — the same character is both the hyphen inside a filename and the
-// punctuation English sets between words — over ranges rather than over strings.
-//
-// Joining is tried first by the caller, because that is the case that was broken:
-// "a‑b‑c.md" is one path. A token that does NOT end in an extension the corpus uses was
-// a dash acting as punctuation, so it is split back apart here and the pieces are offered
-// instead — each piece keeping the range it occupies, so a citation recovered from
-// "docs/OPERATIONS.md—the ops doc" is still markable exactly where it stands.
-//
-// A token holding no typographic dash is offered whole, unchanged: the caller does not
-// have to ask whether there is one first, which is one fewer question with a wrong
-// answer available.
-func (p Prose) EachDashPiece(lo, hi int, fn func(lo, hi int)) {
-	tok := p.s[lo:hi]
-	start := -1
-	for i, r := range tok {
-		if !isDash(r) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 {
-			fn(lo+start, lo+i)
-			start = -1
-		}
-	}
-	if start >= 0 {
-		fn(lo+start, hi)
-	}
-}
-
-// TrimTrailingPunct returns the end of [lo,hi) with sentence punctuation trimmed off —
-// the characters that end a clause rather than a name.
-//
-// Only TRAILING punctuation is trimmed. A LEADING dot is part of the name:
-// `.github/workflows/ci.yml` is a real path, and trimming it would check
-// `github/workflows/ci.yml`, which is not the path that was cited.
-func (p Prose) TrimTrailingPunct(lo, hi int) int {
-	for hi > lo {
-		r, w := utf8.DecodeLastRuneInString(p.s[lo:hi])
-		if !trailingPathPunct(r) {
-			break
-		}
-		hi -= w
-	}
-	return hi
-}
-
-func trailingPathPunct(r rune) bool {
-	switch r {
-	case '.', '-', '_', '/':
-		return true
-	}
-	return isDash(r)
 }

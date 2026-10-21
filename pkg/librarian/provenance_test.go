@@ -9,16 +9,11 @@ package librarian
 // The two differ in ways a model introduces when it reproduces prose and in no other way,
 // which is the whole of what the fold in reproduces() is for.
 //
-// What these pin is a DISTINCTION and a PLACEMENT, and deliberately not a verdict: README.md
-// is absent from that corpus and is reported absent whatever voice the answer used. Whether a
-// place stands inside a quotation is the object's fact (Carried), recorded beside the status.
+// What these pin is a DISTINCTION, and deliberately not a verdict: whether a place stands
+// inside a quotation is the object's fact (Carried). Nothing decides from it whether a name is a
+// citation; the benchmark's `absence_stated` element reads it.
 
 import (
-	"context"
-	"io"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -51,92 +46,52 @@ const (
 		"The details are in README.md, which documents the prerequisites and the installation steps."
 )
 
-// quotedCorpus holds the needle and nothing else, and the provenance a run that read it
-// would have built.
-func quotedCorpus(t *testing.T) (Corpus, *Guard, *Provenance) {
-	t.Helper()
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(quotedNeedlePath)), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, quotedNeedlePath), []byte(quotedNeedle), 0o644))
+// quotedProvenance is the provenance a run that read the needle would have built.
+func quotedProvenance() *Provenance {
 	p := NewProvenance()
 	p.Admit(quotedNeedlePath, quotedNeedle)
-	return NewFSCorpus(root), NewGuard(root, nil), p
+	return p
 }
 
-func verifyQuoted(t *testing.T, answer string) ([]Citation, *Provenance) {
+// placeOf is where tok first stands in an answer, as a byte range.
+func placeOf(t *testing.T, answer, tok string) (int, int) {
 	t.Helper()
-	c, g, p := quotedCorpus(t)
-	cites := verifyCitations(context.Background(), c, g, answer, p,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	return cites, p
+	i := strings.Index(answer, tok)
+	require.GreaterOrEqual(t, i, 0, "the fixture must contain %q", tok)
+	return i, i + len(tok)
 }
 
-// TestProvenance_ACarriedNameIsRecordedWhereItStands: the answer reproduces the needle's own
-// sentence. The check reports the fact it establishes, absent, and records where the name
-// stands; whether it stands inside material the answer took from a document it read is the
-// object's own fact (Carried).
-func TestProvenance_ACarriedNameIsRecordedWhereItStands(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_ACarriedNameIsRecordedWhereItStands")()
-	cites, p := verifyQuoted(t, carriedAnswer)
-
-	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
-	assert.Equal(t, CitationAdmitted, statusOf(cites, quotedNeedlePath))
-
-	occ := p.Occurrences("README.md")
-	require.Len(t, occ, 1, "the answer writes it once")
-	assert.Equal(t, "README.md", occ[0].Raw)
-	assert.Equal(t, carriedAnswer[occ[0].Start:occ[0].End], "README.md",
-		"the place was recorded where the token was found, not searched for again")
-	assert.True(t, p.Carried(carriedAnswer, occ[0].Start, occ[0].End),
+// TestProvenance_ACarriedNameIsCarried: the answer reproduces the needle's own sentence, so the
+// name stands inside material the answer took from a document it read.
+func TestProvenance_ACarriedNameIsCarried(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_ACarriedNameIsCarried")()
+	p := quotedProvenance()
+	lo, hi := placeOf(t, carriedAnswer, "README.md")
+	assert.True(t, p.Carried(carriedAnswer, lo, hi),
 		"it stands inside a run of words the needle put in front of the model")
 }
 
 // TestProvenance_AClaimedNameIsNotCarried is the other direction: the same name, the same
-// corpus, the same admitted document, and the sentence is the answer's own — nothing it read
-// put those WORDS in front of the model. The check's facts are the same as above.
+// admitted document, and the sentence is the answer's own - nothing it read put those WORDS in
+// front of the model.
 func TestProvenance_AClaimedNameIsNotCarried(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedNameIsNotCarried")()
-	cites, p := verifyQuoted(t, claimedAnswer)
-
-	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
-	occ := p.Occurrences("README.md")
-	require.Len(t, occ, 1)
-	assert.False(t, p.Carried(claimedAnswer, occ[0].Start, occ[0].End),
+	p := quotedProvenance()
+	lo, hi := placeOf(t, claimedAnswer, "README.md")
+	assert.False(t, p.Carried(claimedAnswer, lo, hi),
 		"the answer wrote this sentence; no document it read contains these words")
 }
 
-// TestProvenance_EveryPlaceANameStandsIsRecorded: the same path written twice, once inside
-// the quotation and once in the answer's own sentence, is two recorded places, and each is
-// asked on its own.
-func TestProvenance_EveryPlaceANameStandsIsRecorded(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_EveryPlaceANameStandsIsRecorded")()
-	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see docs/SETUP.md."
-	cites, p := verifyQuoted(t, answer)
-
-	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
-	assert.Equal(t, CitationAbsent, statusOf(cites, "docs/SETUP.md"))
-	occ := p.Occurrences("README.md")
-	require.Len(t, occ, 1, "the quotation writes README.md once, inside the excerpt")
-	assert.True(t, p.Carried(answer, occ[0].Start, occ[0].End))
-	setup := p.Occurrences("docs/SETUP.md")
-	require.Len(t, setup, 1)
-	assert.False(t, p.Carried(answer, setup[0].Start, setup[0].End))
-}
-
-// TestProvenance_APresentButUnreadPathIsPresentNotRead: the document is in the project; the
-// fact the loop never opened it is what CitationPresent is for.
-func TestProvenance_APresentButUnreadPathIsPresentNotRead(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_APresentButUnreadPathIsPresentNotRead")()
-	c, g, _ := quotedCorpus(t)
-	answer := "The procedure is described in " + quotedNeedlePath + "."
-	// A run that admitted NOTHING, so the corpus resolves the path and the transcript
-	// does not hold it. The extensions the check learns still come from the object, so
-	// one unrelated document is admitted to teach it `md`.
-	blank := NewProvenance()
-	blank.Admit("notes/unrelated.md", "# Notes\n\nnothing to do with the build tool.\n")
-	cites := verifyCitations(context.Background(), c, g, answer, blank,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	assert.Equal(t, CitationPresent, statusOf(cites, quotedNeedlePath))
+// TestProvenance_EveryPlaceIsAskedOnItsOwn: the same name written twice, once inside the
+// quotation and once in the answer's own sentence, is asked about at each place.
+func TestProvenance_EveryPlaceIsAskedOnItsOwn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_EveryPlaceIsAskedOnItsOwn")()
+	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see README.md."
+	p := quotedProvenance()
+	lo, hi := placeOf(t, answer, "README.md")
+	assert.True(t, p.Carried(answer, lo, hi))
+	last := strings.LastIndex(answer, "README.md")
+	assert.False(t, p.Carried(answer, last, last+len("README.md")))
 }
 
 // TestProvenance_ReproductionIsDecidedByTheWordsAroundIt states the rule the two tests

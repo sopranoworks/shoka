@@ -176,10 +176,10 @@ func TestDiagAskFirstRequestIsIdenticalAcrossTwoCallsOverOneCorpusBuild(t *testi
 	res1, ex1 := call(1)
 	res2, ex2 := call(2)
 
-	t.Logf("call 1: steps=%d searches=%d no_retrieval=%v citations=%v exchanges=%d",
-		res1.Trace.Steps, res1.Trace.Searches, res1.Trace.NoRetrieval, len(res1.Citations), len(ex1))
-	t.Logf("call 2: steps=%d searches=%d no_retrieval=%v citations=%v exchanges=%d",
-		res2.Trace.Steps, res2.Trace.Searches, res2.Trace.NoRetrieval, len(res2.Citations), len(ex2))
+	t.Logf("call 1: steps=%d searches=%d no_retrieval=%v references=%v exchanges=%d",
+		res1.Trace.Steps, res1.Trace.Searches, res1.Trace.NoRetrieval, len(res1.References), len(ex1))
+	t.Logf("call 2: steps=%d searches=%d no_retrieval=%v references=%v exchanges=%d",
+		res2.Trace.Steps, res2.Trace.Searches, res2.Trace.NoRetrieval, len(res2.References), len(ex2))
 
 	if len(ex1) == 0 || len(ex2) == 0 {
 		t.Fatalf("DIAG FAIL: expected at least one captured exchange per call, got %d and %d", len(ex1), len(ex2))

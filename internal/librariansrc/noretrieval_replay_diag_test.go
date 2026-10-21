@@ -104,14 +104,14 @@ func TestDiagNoRetrievalWhatAReaderIsHandedByTheRealModel(t *testing.T) {
 	}
 
 	noRetrieval := len(rec.Searches) == 0
-	t.Logf("searches=%d search_exhausted=%v citations=%v steps=%d",
-		len(rec.Searches), rec.SearchExhausted, rec.Citations, rec.Steps)
+	t.Logf("searches=%d search_exhausted=%v references=%v steps=%d",
+		len(rec.Searches), rec.SearchExhausted, rec.References, rec.Steps)
 	t.Logf("no_retrieval=%v answer=%q", noRetrieval, truncateLive(rec.Answer, 800))
 
 	if noRetrieval {
 		t.Logf("MEASURED: the real model answered a question about its own tool with zero " +
 			"searches issued. What the reader is handed: the answer above, with " +
-			"SearchExhausted=false and Citations exactly as empty as a normal cited-nothing " +
+			"SearchExhausted=false and References exactly as empty as a normal cited-nothing " +
 			"answer — nothing here tells a reader retrieval never ran except Trace.NoRetrieval.")
 		if rec.SearchExhausted {
 			t.Errorf("DIAG FAIL: SearchExhausted true with zero searches issued — retrieval " +

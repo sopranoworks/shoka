@@ -308,12 +308,6 @@ func (c *timedCorpus) SearchReading(ctx context.Context, q string, limit, places
 	return hits, read, err
 }
 
-// Identify forwards the port's question. It is part of librarian.Corpus, so a wrapper that
-// does not forward it does not compile.
-func (c *timedCorpus) Identify(ctx context.Context, fragment string, hints librarian.Hints) ([]string, error) {
-	return c.inner.Identify(ctx, fragment, hints)
-}
-
 func (c *timedCorpus) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {
 	start := time.Now()
 	b, err := c.inner.Read(ctx, path, offset, limit)

@@ -318,11 +318,11 @@ func TestGate_AControlTokenNeverReachesTheCaller(t *testing.T) {
 	t.Logf("  raw answer begins: %q", truncateLive(rec.RawAnswer, 120))
 	t.Logf("  caller answer begins: %q", truncateLive(rec.Answer, 120))
 
-	// The citation check runs over the answer a caller sees, so it must not have been
-	// confused by the markup either: the facts for it are the same, and the answer reaches the
-	// decision model as it reaches the caller.
-	if rec.Evaluation == nil {
-		t.Errorf("GATE FAIL: the answer left with no evaluation (%s)", rec.EvaluationReading())
+	// The reference list is built over the answer a caller sees, so it must not have been
+	// confused by the markup either: the stand-in's markers survive the strip.
+	if len(rec.References) == 0 {
+		t.Errorf("GATE FAIL: the answer left with no reference after stripping (uncited=%v): %s",
+			rec.Uncited, truncateLive(rec.Answer, 400))
 	}
 }
 

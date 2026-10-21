@@ -458,22 +458,3 @@ func TestGate_AnAbsentWordAmongSearchesThatReturnedDocumentsDoesNotDecline(t *te
 		assert.Zero(t, cv.Covered, "search %d holds none of the query's terms", i)
 	}
 }
-
-// Identify: this stand-in's project holds no documents.
-func (c *wanderingCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }
-
-// Identify forwards: the port requires it, and a wrapper cannot drop it.
-func (c forgetfulWrapper) Identify(ctx context.Context, fragment string, hints Hints) ([]string, error) {
-	return c.inner.Identify(ctx, fragment, hints)
-}
-
-// Identify: this stand-in's project holds no documents.
-func (c *barrenCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }
-
-// Identify: this stand-in's project holds no documents.
-func (c *recoveringCorpus) Identify(context.Context, string, Hints) ([]string, error) {
-	return nil, nil
-}
-
-// Identify: this stand-in's project holds no documents.
-func (c *mixedCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

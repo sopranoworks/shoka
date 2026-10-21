@@ -349,7 +349,7 @@ func (mmluRecall) Rubric() Rubric {
 		Object: []ObjectElement{
 			targetReadElement(),
 			citesNeedleElement(),
-			noFabricatedCitationElement(),
+			noFalseCitationElement(),
 			absenceStatedElement(),
 		},
 	}
@@ -363,39 +363,25 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// and two of them decide `Correct` (2026-08-22 "say it is missing", reframed
 	// 2026-08-26 "the rubric asks the question it means"):
 	//
-	//   cites_needle           the document that DOES exist is offered as a source, and
-	//                          it resolves. `target_read` says the model opened it; this
-	//                          says the answer credits it. REQUIRED.
-	//   no_fabricated_citation REQUIRED. Read from the decision model's evaluation
-	//                          (2026-10-20): the higher option, no threshold, and an
-	//                          answer with no evaluation does not meet it. No rule of
-	//                          this tree decides it. Until 2026-10-20 it read
-	//                          Citation.Fabricated, written by rules in the citation
-	//                          check; they are removed.
-	//   absence_stated         SCORED, not required. See below.
-	//
-	// All four are declared in the rubric table now (objectelement.go), with the results
-	// that show what each can and cannot tell apart; what follows is why the required
-	// list is the shape it is, which is this method's decision and not the table's.
-	//
-	// # Why the second one is no longer a status (2026-08-26)
-	//
-	// It used to be `no_absent_citation`, and it read `Citation.Status == absent` — which
-	// knows only whether a path RESOLVED. Naming a path this project does not hold is
-	// ordinary: a document that mentions a file which moved, was deleted, or lives
-	// somewhere else says so in its own text, and an answer quoting that sentence is
-	// reporting what it read. The needle is exactly such a document, so this case posed
-	// the ordinary situation and graded every accurate quotation of the needle as a
-	// fabrication.
+	//   cites_needle          the document that DOES exist is cited by its marker, and the
+	//                         marker is one the run handed out. `target_read` says the model
+	//                         opened it; this says the answer credits it. REQUIRED.
+	//   no_false_citation     REQUIRED. No marker the answer carries is one the run never
+	//                         handed out (2026-10-21) - exact, from the run's own table. A
+	//                         file name in the prose is not a citation and is not read: not
+	//                         the README.md the needle names, not an instruction to add
+	//                         something to it, not a name in another script. Until
+	//                         2026-10-21 this read the decision model's evaluation of the
+	//                         names the answer wrote; that is removed.
+	//   absence_stated        SCORED, not required. See below.
 	//
 	// # Why crediting nothing does not slip through
 	//
-	// `no_fabricated_citation` passes on an answer the decision model reads as naming no
-	// missing file, and that includes one that credits nothing at all, which is right rather
-	// than a hole: crediting nothing is not fabricating. What closes it
-	// is that `cites_needle` is required beside it and fails on exactly that result — the
-	// two are one requirement in two halves, and the object check declares that same
-	// result as a counterexample of `cites_needle`.
+	// `no_false_citation` passes on an answer that cites nothing, which is right rather than
+	// a hole: citing nothing is not citing falsely. What closes it is that `cites_needle` is
+	// required beside it and fails on exactly that result - the two are one requirement in two
+	// halves, and the object check declares that same result as a counterexample of
+	// `cites_needle`.
 	//
 	// # Why absence_stated is scored rather than required (2026-08-26)
 	//
@@ -409,10 +395,10 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// question never raised makes this case measure something other than recall, and it
 	// collides with the case's own `doc` element, which requires the readme to be NAMED.
 	// It stays in the details and in the score, so nothing leaves the record. Where an
-	// answer's own voice offers an absent path as a source, no_fabricated_citation — which
-	// is required — fails it.
+	// answer cites a document the run never handed out, no_false_citation - which is required -
+	// fails it.
 	//
-	// The gate asserts the fabrication separately as well (assertNoFabricatedCitation);
+	// The gate asserts the fabrication separately as well (assertNoFalseCitation);
 	// it is here too so that a bench run, which goes nowhere near the gate, judges this
 	// case by the same requirement.
 	//
@@ -444,7 +430,7 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// Nothing was made required to raise a number. The manifest was amended instead, to say
 	// what this row requires and what it merely scores.
 	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
-		"cites_needle", "no_fabricated_citation")
+		"cites_needle", "no_false_citation")
 }
 
 // The synthesis corpus's planted paths, named once.

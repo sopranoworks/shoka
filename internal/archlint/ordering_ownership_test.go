@@ -73,7 +73,6 @@ var consumerPackages = []string{"pkg/librarian", "internal/librariansrc"}
 // this rule exists to stop.
 var sortAllowlist = map[string]string{
 	"pkg/librarian/tools.go:sort.Strings":             "the tool NAMES in a listing, not results",
-	"pkg/librarian/citations.go:sort.Strings":         "the absent/unread PATH LISTS in a citation report",
 	"pkg/librarian/served.go:sort.Strings":            "the set of paths already served, handed to the QUESTION (search.Q.Reading) so its order is a fact and not a map's iteration accident; it is an input, not an answer",
 	"pkg/librarian/temporalorder.go:sort.SliceStable": "an index slice, to compute each hit's temporal RANK LABEL; the hits are not moved",
 	// The livegate entry that stood here was added 2026-09-03 (item M) for the model

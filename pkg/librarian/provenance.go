@@ -40,15 +40,16 @@ import (
 //     answer claims, and it is the fact that used to die with runLoop's local `messages`.
 //   - Every path retrieval RETURNED, read or not. A different question from the first one
 //     ("has retrieval seen this at all"), and the one convergence is measured against.
-//   - Where each cited path stands in the answer, recorded once by the extraction that
-//     found it, so nothing searches the prose a second time to re-find a token it already
-//     had.
+//   - The table of markers: every document handed to the answering model, in the order it
+//     first was, whether its text was read or only its name given (2026-10-21). The answer
+//     cites by marker and the reference list is built from this table, never from the prose.
 //
 // # What is NOT on it, and why
 //
-// Citation VERDICTS. A citation is a claim the ANSWER makes; this object is what the LOOP
-// served. Keeping them apart is what lets the verdict be decided against the object rather
-// than beside it — and it is why `Result` carries both without carrying anything twice.
+// The reference list. A citation is a claim the ANSWER makes; this object is what the LOOP
+// served and handed out. Keeping them apart is what lets the one verdict there is - a marker
+// the run never handed out - be decided against the object rather than beside it, and it is
+// why `Result` carries both without carrying anything twice.
 //
 // # Copying
 //
@@ -83,9 +84,6 @@ type Provenance struct {
 	surfaced []string
 	seen     map[string]bool
 
-	// occ is where each cited path stands in the answer, filled by the extraction.
-	occ map[string][]Occurrence
-
 	// handed is every document the answering model was handed, in the order it first was:
 	// the n'th entry carries marker n+1 (references.go). It is the run's table of markers.
 	// A document is in it from the moment a tool result naming it is built, whether its text
@@ -107,24 +105,12 @@ type Document struct {
 	Snippet string `json:"snippet,omitempty"`
 }
 
-// Occurrence is one place a cited path stands in an answer.
-//
-// Start and End are byte offsets into the answer the extraction ran over, recorded when
-// the token was found. Nothing looks for it again.
-type Occurrence struct {
-	Start, End int
-	// Raw is the spelling the answer used, which may differ from the path looked up: a
-	// model types filenames the way prose is typeset.
-	Raw string
-}
-
 // NewProvenance returns an empty object. The loop's served memo owns one per attempt.
 func NewProvenance() *Provenance {
 	return &Provenance{
 		at:     map[string]int{},
 		served: map[string][]string{},
 		seen:   map[string]bool{},
-		occ:    map[string][]Occurrence{},
 		marked: map[string]int{},
 	}
 }
@@ -148,6 +134,17 @@ func (p *Provenance) Mark(docPath string) string {
 		p.marked[k] = n
 	}
 	return MarkerOf(n)
+}
+
+// HandedPaths is every document handed to the answering model, in the order it first was,
+// whether its text was read or only its name given.
+func (p *Provenance) HandedPaths() []string {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.handed...)
 }
 
 // Handed is the document a marker stands for, and whether the run handed that marker out.
@@ -222,8 +219,7 @@ func (p *Provenance) Surface(paths []string) int {
 // Holds reports whether any body of this document was put in front of the model.
 //
 // The path is read through corpusPath, so a caller asking after `./x.md` is asking after
-// the same document as one asking after `x.md` — which is what the corpus half of the
-// citation check has always answered, and what this half did not (2026-08-26).
+// the same document as one asking after `x.md` — which is what the corpus half has always answered, and what this half did not (2026-08-26).
 func (p *Provenance) Holds(docPath string) bool {
 	if p == nil {
 		return false
@@ -361,28 +357,17 @@ func (p *Provenance) SurfacedPaths() []string {
 	return p.surfaced
 }
 
-// Occurrences is where a cited path stands in the answer, as the extraction recorded it.
-func (p *Provenance) Occurrences(docPath string) []Occurrence {
-	if p == nil {
-		return nil
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.occ[corpusPath(docPath)]
-}
-
 // Carried reports whether the text at [start,end) of an answer stands inside material the
 // answer took from a document this run admitted.
 //
 // This is the ONE definition of the line between a name being CARRIED out of a document the
 // answer read and a name the answer writes in its own voice, and it is a method here because
-// here is what was served. It no longer decides whether a citation is fabricated (that is the
-// decision model's, evaluation.go); the rubric that asks whether an answer must deny a
-// document's presence reads it.
+// here is what was served. It decides nothing about citations (those are markers, and the table
+// decides them); the benchmark's rubric that asks whether an answer must deny a document's
+// presence reads it.
 //
-// The span is a byte range into the SAME string the caller is judging: the extraction that
-// found a cited path recorded it, and a rubric looking for a name finds it. What the two
-// then ask is identical.
+// The span is a byte range into the SAME string the caller is judging: a rubric looking for a
+// name finds it and asks.
 func (p *Provenance) Carried(answer string, start, end int) bool {
 	return p.reproduces(wordWindow(answer, start, end))
 }
@@ -400,45 +385,6 @@ func (p *Provenance) Served(docPath string) []string {
 	return p.served[corpusPath(docPath)]
 }
 
-// Mentions is the documents the run read whose text contains this name, in the order they were
-// first read. It is a fact about the material and nothing more: a name a document mentions is
-// not thereby a name the project holds, and it is not thereby a name the answer invented. The
-// comparison is textfold's, so a typographic difference between the answer's spelling and the
-// document's does not hide it.
-func (p *Provenance) Mentions(name string) []string {
-	if p == nil {
-		return nil
-	}
-	q := textfold.Quoted(name)
-	if q.String() == "" {
-		return nil
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []string
-	for _, d := range p.docs {
-		for _, body := range p.served[d.Path] {
-			if q.Within(body) {
-				out = append(out, d.Path)
-				break
-			}
-		}
-	}
-	return out
-}
-
-// record stores where each occurrence of a cited path stood.
-func (p *Provenance) record(docPath string, occ []Occurrence) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	k := corpusPath(docPath)
-	// Appended: two names the answer wrote can resolve to one served document (2026-10-13).
-	p.occ[k] = append(p.occ[k], occ...)
-}
-
 // count is how many documents were admitted (the served memo's `distinct`).
 func (p *Provenance) count() int {
 	if p == nil {
@@ -447,26 +393,6 @@ func (p *Provenance) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.docs)
-}
-
-// extensions is the lowercase file extensions this run's corpus has actually shown, taken
-// from the documents it admitted.
-//
-// LEARNED rather than listed, which is what keeps the citation check from being a rule
-// about markdown, about these two corpora, or about how one model writes a filename. A
-// corpus that has shown nothing teaches nothing, and then nothing is checked — absence of
-// evidence yields no signal.
-func (p *Provenance) extensions() map[string]bool {
-	if p == nil {
-		return nil
-	}
-	p.mu.Lock()
-	paths := make([]string, 0, len(p.docs))
-	for _, d := range p.docs {
-		paths = append(paths, d.Path)
-	}
-	p.mu.Unlock()
-	return citationExtensions(paths)
 }
 
 // reproduces reports whether this piece of an answer was taken from a document the run
