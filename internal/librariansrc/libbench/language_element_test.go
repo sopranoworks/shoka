@@ -84,6 +84,13 @@ func TestTheLanguageElementIsSatisfiedByEitherModelsAnswer(t *testing.T) {
 				"HTTP server with gorilla/websocket for real-time features).\n\nSource: " +
 				"`docs/backend-stack.md` (dated 2026-09-01).",
 		},
+		{
+			// ~/shoka-measurements/2026-10-21/gemini/live.log, the ContextConfusion red of the
+			// 2026-10-21 run: the language named as what the backend is IMPLEMENTED in, the
+			// emphasis opening before the name. It graded FALSE and is why this entry exists.
+			when:   "2026-10-21, a hosted model",
+			answer: "The backend server is implemented in **Go** and uses **version 1.26.2** [[ref:2]].",
+		},
 	} {
 		require.Truef(t, el.Verdict(lowerNorm(c.answer)),
 			"%s: the answer names the language in its language sense and sets it beside its "+
@@ -106,6 +113,8 @@ func TestTheLanguageElementStillRefusesAnAnswerThatDoesNotNameIt(t *testing.T) {
 		"The backend server's language service was restarted at 14:32 UTC.",
 		"The team is going to rewrite it; the good news is that the algorithm is unchanged.",
 		"It is written in Rust, version 1.26.2.",
+		"The backend server is implemented in **Rust** and uses **version 1.26.2** [[ref:2]].",
+		"The backend server is implemented in **good** shape and uses **version 1.26.2**.",
 		"The answer is not in the corpus.",
 		"",
 	} {
