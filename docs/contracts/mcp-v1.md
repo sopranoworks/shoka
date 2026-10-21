@@ -1300,7 +1300,7 @@ Apply to every tool unless noted:
   - **Any other value is an error**, never silently the default.
   - **It bounds GATHERING, not the answer.** What it changes is which documents reach
     the judge and, through it, the model — never how the answer is written, what is
-    cited, or how `sources`, `citations` and `unindexed` are computed. A narrower band
+    cited, or how `sources`, `references` and `unindexed` are computed. A narrower band
     can leave the corpus without the material a question needs, and the honest outcome
     of that is `searched_and_not_found`, not a worse answer presented as a good one.
   - **Why this tool carries it and `search_files` does not.** `search_files` returns
@@ -1324,83 +1324,40 @@ Apply to every tool unless noted:
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)
-- **Output:** ten fields — `answer` always present, the other nine `omitempty` and
+- **Output:** nine fields — `answer` always present, the other eight `omitempty` and
   present only when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
   - `references` (array of `{marker, path?, status}`, `status` ∈ `read | listed | false`) —
-    the reference list the machine writes from the **markers** the answer contains. Every
-    document the librarian hands its answering model — in a search result, in a read, in a
-    listing — carries a marker `[[ref:N]]` (N the digits of the number, no leading zero),
-    assigned the first time and the same for the rest of the run; the answering model is
-    told to cite the source of a statement with it. `marker` is the text as the answer
-    carries it; entries are in order of first appearance, each marker once. `read`: the
-    document's text was put in front of the model; `listed`: only its name was. `false`:
-    the run never handed that marker out (no `path`) — the only verdict there is, exact,
-    from the run's own table. The `answer` text is never modified; the list is returned
-    beside it. A file name in the prose is not a citation and is not read.
-  - `uncited` (bool) — `true` when the answer contains no marker. It is not a false
-    citation and it is not an all-clear.
-  - `citations` (array of `{path, status, cited?, candidates?}`, `status` ∈
-    `admitted | present_not_read | absent | ambiguous | unresolved`) — every document path the answer
-    *names*, checked against what retrieval actually admitted. Each row is a **fact**
-    about a name — whether a document stands there, which one, and whether the run read
-    it — and none is a verdict about the answer. `absent` marks a path the answer named
-    that is not in the project; naming one is ordinary, because a document may itself
-    mention a file that moved, was deleted, or lives elsewhere. Whether the answer
-    *offered* a name as a source is not decided here: it is the `evaluation`'s. The
-    `fabricated` and `referenced` fields and the `[unverified: …]` annotation of earlier
-    versions are removed, and the `answer` text is **never modified** by the check. `path` is the **document** the answer named, not the spelling it
-    used: a leading `/` and a `./` are removed and the path is cleaned, so
-    `/README.md`, `./README.md` and `README.md` are one citation of one document.
-    Resolution against the **project** is exact — a basename or tail is never
-    matched there, so a path naming a real document under the wrong directory is
-    `absent`, and a bare name that several documents share resolves to none of
-    them (below). The
-    `answer` text always keeps the spelling the model wrote.
-    A name that stands at no path of the project is resolved against the project's
-    documents by the tail of their whole path: exactly one document ending with it
-    makes the citation that document (`path` is its path, `cited` is what the answer
-    wrote, `status` is `admitted` if the run read it, `present_not_read` if not);
-    more than one makes it `ambiguous`, with `candidates` listing them sorted —
-    except that when the run read exactly one of them, that one is the citation
-    (`admitted`), and when it read several, `candidates` lists only the ones it read;
-    none leaves it `absent`. Which documents a name identifies is the store's own
-    answer, from its catalog, unbounded; the citation check asks per name and does not
-    receive the project's document list. When several end with the name the store
-    narrows by what the answer and the run hold (the paths the run read, then the
-    directory of a path the answer named in full), and the above applies to what
-    remains. If the question cannot be answered in full the status is
-    `unresolved`, never `absent`. A real document is therefore never reported `absent`. The
-    cost: a name such as `notes.md` identifies `release-notes.md` when that is the
-    only document ending so.
-  - `evaluation` (`{option, names}`) — **the decision model's** reading of the answer,
-    made last and returned with it. For **each name** the answer writes (each row of
-    `citations`) the model is asked, in the one request, which of three is true of the
-    name: `in_project` (it refers to a file this project holds), `outside_project` (it
-    refers to a file this project does not hold, which the material the answer read
-    mentions) or `nowhere` (it refers to a file that neither the project holds nor the
-    material the answer read mentions — the only one of the three that is a fabricated
-    source). `names` is one row per name, in the order of `citations`:
-    `{written, option, probabilities}` — the name as the answer wrote it, the name's
-    higher option, and the probability the model gave each of the three ids. `option`
-    (of the evaluation) is `names_missing_file` when some name's higher option is
-    `nowhere` and `names_only_existing_files` when none is; an answer that names nothing
-    has `names: []`, `names_only_existing_files`, and costs no request. The facts the
-    model is given for a name are said in plain words — which project file the name
-    refers to and whether the run read it, or that no file of the project matches it, and
-    whether the text of a document the run read contains the name — and none of the
-    status words above. It is the model's judgement from the answer and those facts, and
-    nothing else — no rule of the server's decides it. **No threshold is applied:** a tie
-    between probabilities is the earlier of `in_project`, `outside_project`, `nowhere`,
-    and the client reads the probabilities and decides what to do. The answer is returned
-    at once; it is never held, looped over or rewritten for the evaluation. It costs
-    one request to the ranking role's decision-model wire (`librarian.rerank_provider:
-    systemone`, the same address and model as the ranking), after the answer is written.
-  - `evaluation_absent` (string) — present exactly when `evaluation` is not:
-    `not_configured` (no decision model is installed, because the ranking wire is not
-    `systemone` or no ranker is configured) or `failed` (the request returned no usable
-    reading). The answer is returned either way and is not delayed or refused for it.
+    the reference list the machine writes from the **markers** the answer contains.
+    - **The marker.** Every document the librarian hands its answering model — in a search
+      result (an auto-read section, an "Other results" line), in a read, in a listing — carries
+      a marker `[[ref:N]]`, N the digits of a number with no leading zero, assigned the first
+      time the document is handed over and the same for the rest of the run, whichever tool
+      hands it over again and however its path is spelled. The answering model is told to cite
+      the source of a statement with that marker, written exactly as it appears, and not to
+      write file paths as citations.
+    - **The form is parsed, not read.** The list is built by finding every `[[ref:N]]` in the
+      answer text (`[[ref:` then the digits then `]]`, nothing looser: `[[ref:01]]`, `[[ref:1, 2]]`,
+      `[ref:1]`, `[1]` are not markers). A parse of a format the server defined; no file name
+      is cut out of the answer, matched, resolved or judged, and no model is asked.
+    - **A document's own text that has the form** is rewritten on its way to the answering
+      model — `[[ref:` becomes `[[ ref:` (one space) in every piece of document-derived text a
+      tool hands over: a body, a snippet, a path, a listing entry — so nothing in the material
+      is mistaken for a marker the server attached. The question is not rewritten.
+    - **The entries.** `marker` is the text as the answer carries it. Entries are in order of
+      first appearance, each marker once. `read`: the document's text was put in front of the
+      model in this run. `listed`: only its name was (a search result's "Other results" line, a
+      listing, a document whose read failed). `false`: **the run never handed that marker
+      out** — no `path` — the only verdict there is, exact, from the run's own table.
+    - **What it does not say.** Nothing about whether the statement a marker follows is
+      supported by the document it names. The `answer` text is **never modified**; the list is
+      returned beside it, and the markers stay in the text as written.
+    - **A file name in the prose is not a citation** and is not looked at: an instruction such
+      as "add this to README.md", a name carried from the material, a path in another script,
+      a name in any script of any language.
+  - `uncited` (bool) — `true` when the answer contains no marker. It is not a false citation
+    and it is not an all-clear: the answer made no claim of this kind. Absent otherwise.
   - `kind` (string) — the classification when the call did not produce a clean
     answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
     empty_answer`.
@@ -1444,7 +1401,7 @@ Apply to every tool unless noted:
   `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,
   and an `unindexed` answer can be re-asked of the term half through `search_files`
   in `exact` mode. (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`,
-  `AskTheLibrarianCitation`); `pkg/librarian/librarian.go` (`Trace`);
+  `AskTheLibrarianOutput`); `pkg/librarian/references.go` (`ReferencesOf`, `MarkerOf`, `EscapeMarkers`); `pkg/librarian/librarian.go` (`Trace`);
   `pkg/librarian/corpus.go` (`IndexShortfall`);
   `internal/librariansrc/corpus.go` (`Corpus.UnindexedOfLastSearch`).)
 - **What it is (and is not):** the answer is **synthesized from retrieved
