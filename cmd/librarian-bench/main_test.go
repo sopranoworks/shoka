@@ -168,8 +168,8 @@ func TestPreflight_AsksEachDistinctModelOnceAtItsOwnEndpoint(t *testing.T) {
 // real inference, no pull, no listing).
 //
 // There is no exit 4. It was "OPENAI_API_KEY is unset", demanded whichever provider the arm
-// named; the credential is now the one the provider's own check reads, and a missing one is
-// that check's auth_failed, reported by the variable's NAME under exit 3.
+// named. A HOSTED provider's missing credential is that provider's check's auth_failed,
+// reported by the variable's NAME under exit 3; an operator's address takes the key optionally.
 func TestCLIRefusals(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCLIRefusals")()
 	if testing.Short() {
@@ -210,17 +210,20 @@ func TestCLIRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("exit 3 naming the variable when the provider's credential is unset", func(t *testing.T) {
-		srv := newBackend(t, "present-model")
-		code, stderr := run(t, srv, "present-model", "")
+	// An operator's address takes the key optionally (2026-10-22), so no key at a base_url is no
+	// refusal: the request is made, and what refuses is the endpoint's answer. The variable is
+	// not named, because nothing about it was wrong.
+	t.Run("exit 3 for an absent model at an operator's address with no key, after the request", func(t *testing.T) {
+		srv := newBackend(t, "some-other-model")
+		code, stderr := run(t, srv, "absent-model", "")
 		if code != 3 {
-			t.Errorf("exit = %d, want 3 (no credential, model present)", code)
+			t.Errorf("exit = %d, want 3 (the endpoint does not answer for the model)", code)
 		}
-		if !strings.Contains(stderr, "OPENAI_API_KEY") {
-			t.Errorf("stderr does not name the variable the provider reads:\n%s", stderr)
+		if strings.Contains(stderr, "OPENAI_API_KEY") {
+			t.Errorf("stderr names a variable nothing demanded:\n%s", stderr)
 		}
-		if got := srv.seen(); len(got) != 0 {
-			t.Errorf("a missing credential is known without a request, yet the server saw %v", got)
+		if got := srv.seen(); len(got) != 1 || got[0] != "POST /chat/completions" {
+			t.Errorf("the preflight must make exactly one chat request with no key, saw %v", got)
 		}
 	})
 }
