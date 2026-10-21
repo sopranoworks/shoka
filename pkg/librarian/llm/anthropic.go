@@ -2,11 +2,15 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 )
 
 // defaultMaxTokens caps a single model reply. The Anthropic API requires
@@ -29,6 +33,13 @@ type anthropicClient struct {
 	// is the blind ladder worth a request. The SDK bakes the URL into its own
 	// client, so it is kept here too — the same reason openaiClient keeps it.
 	baseURL string
+
+	// noTemperature is set when the endpoint has refused `temperature` for this model. A
+	// model can deprecate the parameter (claude-haiku-5-5 answers 400 "`temperature` is
+	// deprecated for this model"), and which models do is the vendor's to say and changes on
+	// its schedule, so no model name is written here: the refusal is read once, the request is
+	// sent again without the parameter, and later requests of this client omit it.
+	noTemperature atomic.Bool
 }
 
 // newAnthropicClient builds a Client over the Anthropic SDK. A non-empty
@@ -69,10 +80,12 @@ func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessag
 		maxTokens = int64(params.MaxTokens)
 	}
 	body := anthropic.MessageNewParams{
-		Model:       a.model,
-		MaxTokens:   maxTokens,
-		Temperature: anthropic.Float(a.temperature),
-		Messages:    toSDKMessages(params.Messages),
+		Model:     a.model,
+		MaxTokens: maxTokens,
+		Messages:  toSDKMessages(params.Messages),
+	}
+	if !a.noTemperature.Load() {
+		body.Temperature = anthropic.Float(a.temperature)
 	}
 	if params.System != "" {
 		body.System = []anthropic.TextBlockParam{{Text: params.System}}
@@ -82,10 +95,23 @@ func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessag
 	}
 
 	resp, err := a.client.Messages.New(ctx, body)
+	if err != nil && body.Temperature.Valid() && refusesTemperature(err) {
+		a.noTemperature.Store(true)
+		body.Temperature = param.Opt[float64]{}
+		resp, err = a.client.Messages.New(ctx, body)
+	}
 	if err != nil {
 		return Message{}, err
 	}
 	return fromSDKMessage(resp), nil
+}
+
+// refusesTemperature reports an endpoint's 400 that names the `temperature` parameter: the
+// model does not take it. It reads the endpoint's own words and the status, nothing else.
+func refusesTemperature(err error) bool {
+	var aerr *anthropic.Error
+	return errors.As(err, &aerr) && aerr.StatusCode == http.StatusBadRequest &&
+		strings.Contains(aerr.Error(), "`temperature`")
 }
 
 // toSDKMessages converts neutral messages to SDK MessageParams.
