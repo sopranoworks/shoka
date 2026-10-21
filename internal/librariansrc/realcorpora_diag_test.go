@@ -233,7 +233,7 @@ func TestDiagRankersOnDatasets(t *testing.T) {
 	const ns = "ds"
 	corpora := map[string]string{"recall": "mmlu-recall", "synth": "mmlu-multifact"}
 	for _, E := range embs {
-		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: E, RequestTimeout: cfg.RequestTimeout})
+		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: E, RequestTimeout: cfg.RequestTimeout})
 		if berr != nil {
 			t.Fatalf("DIAG FAIL: embedder %q: %v", E, berr)
 		}
@@ -269,7 +269,7 @@ func TestDiagRankersOnDatasets(t *testing.T) {
 		// issues GET <base>/models, GET <base>/models/<id>, POST /api/show and GET /api/v0/models, and
 		// /v1/models is never called. Every other rung runs unchanged (nometadata_test.go pins both).
 		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
-		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(),
 			ModelIdentity: "diagnostic:" + E})
 		s.StartVectorWorker(ctx, 0)
 		for proj := range corpora {

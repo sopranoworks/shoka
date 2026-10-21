@@ -638,7 +638,7 @@ func TestDiagDecisionModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DIAG FAIL: chat client: %v", err)
 	}
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: cfg.EmbedModel})
 	if err != nil {
 		t.Fatalf("DIAG FAIL: embedder: %v", err)
 	}

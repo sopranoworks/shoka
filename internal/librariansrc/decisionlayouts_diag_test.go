@@ -605,7 +605,7 @@ func TestDiagDecisionLayouts(t *testing.T) {
 			byEmbedder[E] = es
 			ecfg := cfg
 			ecfg.EmbedModel = E
-			embedder, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: E})
+			embedder, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: E})
 			if eerr != nil {
 				t.Fatalf("DIAG FAIL: embedder %q: %v", E, eerr)
 			}

@@ -436,7 +436,7 @@ func buildIndexedCorpus(
 	if e == nil {
 		// RequestTimeout passed through, as in buildTrialEnv; see the note there.
 		built, eErr := llm.NewEmbedder(llm.LLMConfig{
-			Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel,
+			Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(), Model: cfg.EmbedModel,
 			RequestTimeout: cfg.RequestTimeout,
 		})
 		if eErr != nil {
@@ -473,7 +473,7 @@ func buildIndexedCorpus(
 	indexStart := time.Now()
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: use, Model: cfg.EmbedModel,
-		Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(),
 		MaxInputTokens: cfg.EmbedInputTokens,
 	})
 	// The identity is only derived once the store has the config, and the store needs the
