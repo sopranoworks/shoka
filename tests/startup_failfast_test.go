@@ -37,6 +37,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -228,6 +229,20 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 	// A long budget: if the permanent kind were (wrongly) retried, this would take
 	// 60s instead of returning at once — so the elapsed check below is meaningful.
 	cfgPath := writeFailFastConfig(t, baseDir, httpPort, mcpPort, true, "60s")
+	// A missing key is auth_failed for HOSTED openai only: at an operator's base_url the key is
+	// optional (2026-10-22), so the same config with the address would be "unreachable" and would
+	// burn the budget this test shows a permanent kind does not. No address, no request is made.
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	hosted := regexp.MustCompile(`(?m)^  base_url: .*\n`).ReplaceAllString(string(cfgBytes), "")
+	if hosted == string(cfgBytes) {
+		t.Fatalf("the failfast config no longer names a base_url to remove:\n%s", cfgBytes)
+	}
+	if err := os.WriteFile(cfgPath, []byte(hosted), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
 
 	// BOUNDED, and deliberately LOOSER than the assertion below. DERIVED: the config's retry
 	// budget is 60s, and the whole point of this test is that a permanent kind must NOT burn
