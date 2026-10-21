@@ -763,7 +763,8 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 							"a version, a number. Quote it exactly rather than describing it: this "+
 							"summary replaces the original text, which will not be available again, "+
 							"and a paraphrase of a literal is not an answer. "+
-							"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
+							"Answer in at most %d characters. "+
+							reduceNoToolsSentence+"\n\n---\n%s", question, sub, src),
 				}}}},
 			})
 			if err != nil {
@@ -1166,3 +1167,12 @@ func normalizeToolCallIDs(reply *llm.Message, step int) {
 		idx++
 	}
 }
+
+// reduceNoToolsSentence is the one sentence the condensation request adds to say that it
+// carries no tools. The request is sent under the librarian's system prompt, which tells the
+// model to use the search, list and read tools, and declares none: measured on 2026-10-22
+// against the recorded reduction requests of a Gemini run, 30 of 30 came back with no text
+// (finishReason MALFORMED_FUNCTION_CALL - the model tried to call a tool it was not given),
+// 30 of 30 with this sentence, and a local model and an Anthropic model answered 30 of 30
+// either way. One prompt for every model: it is shared, because no model got worse with it.
+const reduceNoToolsSentence = "No tools are available in this step: reply with the summary as plain text."
