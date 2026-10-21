@@ -31,14 +31,14 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
   than the answer holds; a hybrid answer also reports how alike its own rows are
   (`resembles` on a row, `spread` for the answer). (Contract § 4.12;
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).)
-- **Answers that name their sources, and are checked against them** —
-  `ask_the_librarian` returns the answer together with `sources` and `citations`:
-  every document path the answer *names*, each with the facts the server can
-  establish for it (whether a document stands there, and whether the run read it),
-  and an `evaluation` — for each name the answer writes, the decision model's three
-  probabilities (the name is a file of the project, a file outside it that the
-  material mentions, or nowhere). The answer text is returned as written, and the
-  caller decides what to do with the probabilities.
+- **Answers that cite as in a paper** — every document the librarian hands its answering
+  model carries a marker `[[ref:N]]`, the answer cites by marker, and
+  `ask_the_librarian` returns the answer together with `sources` and `references`: the
+  reference list the server writes from the markers the answer contains (each marker, the
+  document it stands for, and whether the run read it or was only given its name). A
+  marker the run never handed out is a false citation, the only verdict there is; an
+  answer with no marker is `uncited`. A file name in the prose is not a citation and is
+  not read. The answer text is returned as written.
   (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
 - **OAuth 2.1 authorization server** — a built-in AS (discovery, `/authorize`,
   `/token`) an operator can enable so remote MCP clients connect securely; **off
