@@ -28,10 +28,10 @@ package librariansrc_test
 // re-implemented here; a capture of a copy of the trial would be evidence about the
 // copy.
 //
-// INERT unless SHOKA_TRIALCAP_OUT is set. Run:
+// Entered by name through the orchestrator's diag scope (SHOKA_TRIALCAP_OUT and
+// SHOKA_TRIALCAP_CASE are its settings):
 //
-//	SHOKA_TRIALCAP_OUT=<dir> SHOKA_TRIALCAP_CASE=synthesis-6doc \
-//	  go test ./internal/librariansrc/ -run TestTrialWireCapture -v -count=1 -timeout 30m
+//	shoka-test -scope diag -diag TestDiagTrialWireCapture -i-understand-this-reaches-a-backend ...
 
 import (
 	"context"
@@ -62,24 +62,24 @@ func isChatExchange(ex llm.CapturedExchange) bool {
 		strings.HasSuffix(strings.SplitN(u, "?", 2)[0], "/v1/messages")
 }
 
-func TestTrialWireCapture(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestTrialWireCapture")()
+func TestDiagTrialWireCapture(t *testing.T) {
+	// The arm is the committed test configuration's (gateBenchConfig), the same one the live rows
+	// run, so a capture of one provider is a capture of the row as that provider runs it. It was
+	// the deployment's config file (defaultBenchConfig), which a comparison across providers
+	// cannot use: that file names one provider. It is also a ladder head, so the hermetic scope
+	// refuses it by construction.
+	cfg := gateBenchConfig(t)
+	cfg.Temperature = 0
+	defer testspan.Open(t, testspan.Assert, "TestDiagTrialWireCapture")()
 	outDir := os.Getenv("SHOKA_TRIALCAP_OUT")
 	if outDir == "" {
-		t.Skip("SHOKA_TRIALCAP_OUT unset — diagnostic harness, not part of the gate")
+		t.Fatalf("DIAG FAIL: SHOKA_TRIALCAP_OUT is required: the directory the exchanges are written to")
 	}
 	name := denv("SHOKA_TRIALCAP_CASE", "synthesis-6doc")
 	c, ok := libbench.Cases[name]
 	require.Truef(t, ok, "unknown case %q", name)
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 	diagKey(t)
-
-	// The arm is the committed test configuration's (gateBenchConfig), the same one the live rows
-	// run, so a capture of one provider is a capture of the row as that provider runs it. It was
-	// the deployment's config file (defaultBenchConfig), which a comparison across providers
-	// cannot use: that file names one provider.
-	cfg := gateBenchConfig(t)
-	cfg.Temperature = 0
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
