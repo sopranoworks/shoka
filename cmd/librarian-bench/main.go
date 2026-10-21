@@ -1,8 +1,8 @@
 // Command librarian-bench runs the librarian configuration-matrix bench against a
 // LIVE backend and prints a side-by-side comparison. It is a standalone,
 // operator-run tool — NOT part of the test suite — so it refuses to run without an
-// explicit acknowledgement flag, and it preflights model presence and refuses
-// (never pulls) if any configured model is absent (design §2.6).
+// explicit acknowledgement flag, and it preflights each configured model with one real
+// request and refuses (never pulls, never lists) if any does not answer (design §2.6).
 package main
 
 import (
@@ -17,6 +17,8 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/backendprobe"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 func main() {
@@ -72,24 +74,10 @@ func run() int {
 
 	ctx := context.Background()
 
-	// Refusal 2: model-presence preflight — never pulls.
-	if code := preflight(ctx, configs); code != 0 {
+	// Refusal 2: one real request per model, with the credential its provider reads — never
+	// pulls, never lists. A missing credential is reported by that request's own check.
+	if code := preflight(ctx, configs, llm.CheckHealth, llm.CheckEmbedHealth); code != 0 {
 		return code
-	}
-
-	// Refusal 3: no bearer token. The SDK reads it from the environment, Shoka
-	// never handles one, and this bench no longer INVENTS one — it used to set
-	// OPENAI_API_KEY="bench" over whatever the operator had exported, which is a
-	// value written into source that reaches a live request.
-	//
-	// It sits AFTER the presence preflight deliberately: the preflight only lists a
-	// backend's models, which needs no token, and the absent-model refusal (exit 3)
-	// is the more specific answer when both are true. Exit 4 is its own code so a
-	// caller can tell the two apart.
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		fmt.Fprintln(os.Stderr, "refusing to run: OPENAI_API_KEY is unset.")
-		fmt.Fprintln(os.Stderr, "the SDK reads the key from the environment; export a real key, or the placeholder your local backend ignores.")
-		return 4
 	}
 
 	// Probe the effective context window once per distinct model, and stamp it onto
@@ -196,54 +184,71 @@ func resolveCases(csv string) ([]libbench.Case, error) {
 	return out, nil
 }
 
-// preflight confirms every distinct chat model (and any embed model) is already
-// present on its backend. It NEVER pulls; an absent model is a loud refusal (3).
-func preflight(ctx context.Context, configs []libbench.Config) int {
-	// DERIVED. This asks each backend to LIST what it already holds — a catalogue read, not
-	// a generation — so it is bounded by the round trip and not by a model. The slowest HTTP
-	// round trip ever measured against a live Shoka server on this machine is 35.363ms
-	// (2026-09-11, 51 trips); ten seconds is 283 times it, and it is deliberately far below
-	// one model round trip's own ceiling (pkg/librarian/livecfg's DefaultRequestTimeout,
-	// 90s) because a backend that cannot answer a list in ten seconds will not answer a
-	// question in ninety, and the refusal should be loud and early.
-	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+// healthCheck is the product's own one-request probe of a model (llm.CheckHealth for the chat
+// role, llm.CheckEmbedHealth for the embedder). It is a parameter so the preflight is pinned
+// without a backend.
+type healthCheck func(context.Context, llm.LLMConfig) llm.HealthResult
 
-	var missing []string
+// preflight confirms every distinct chat model (and any embed model) ANSWERS one real request
+// at the address and with the credential its provider reads — the check the server makes at
+// startup (cmd/shoka/startup_probe.go), through the same functions. An unusable model is a
+// loud refusal (3). The bench never pulls, loads or lists.
+//
+// # No listing
+//
+// It listed `GET {base_url}/models` until 2026-10-22 and demanded OPENAI_API_KEY. A listing is
+// a question about an inference server's catalogue, which the standing rules forbid asking and
+// which a hosted vendor answers differently (or not at all); and the key it demanded was the
+// OpenAI one whichever provider the arm named. Whether a model answers is established by
+// asking it once, and the credential is the one llm.CheckHealth names for the provider —
+// missing is reported as auth_failed with the variable's NAME, never a value.
+func preflight(ctx context.Context, configs []libbench.Config, chat, embed healthCheck) int {
+	// DERIVED from the per-request ceiling. One request to a model is bounded by what one
+	// model round trip is bounded by: `librarian.request_timeout`, resolved to
+	// pkg/librarian/livecfg's DefaultRequestTimeout (90s). The probe is a real request, so it
+	// gets exactly that — no shorter, because a cold model's first token is the slow part, and
+	// no longer, because a model that cannot answer "ping" in the time the product allows a
+	// question will not answer the question.
+	var problems []string
 	checked := map[string]bool{}
-	check := func(baseURL, model string) {
-		if model == "" {
+	one := func(role string, check healthCheck, cfg llm.LLMConfig) {
+		if cfg.Model == "" {
 			return
 		}
-		key := baseURL + "|" + model
+		key := role + "|" + cfg.Provider + "|" + cfg.BaseURL + "|" + cfg.Model
 		if checked[key] {
 			return
 		}
 		checked[key] = true
-		present, err := backendprobe.ModelPresent(pctx, baseURL, model)
-		if err != nil {
-			missing = append(missing, fmt.Sprintf("%s @ %s (backend error: %v)", model, baseURL, err))
-			return
-		}
-		if !present {
-			missing = append(missing, fmt.Sprintf("%s @ %s", model, baseURL))
+		pctx, cancel := context.WithTimeout(ctx, livecfg.DefaultRequestTimeout)
+		defer cancel()
+		if res := check(pctx, cfg); res.Kind != llm.HealthReady {
+			problems = append(problems, fmt.Sprintf("%s %s (provider=%s endpoint=%s): %s: %s",
+				role, cfg.Model, cfg.Provider, endpointLabel(cfg.BaseURL), res.Kind, res.Detail))
 		}
 	}
 	for _, c := range configs {
-		check(c.BaseURL, c.Model)
+		one("chat", chat, llm.LLMConfig{Provider: c.Provider, BaseURL: c.BaseURL, Model: c.Model})
 		if c.Vector {
-			check(c.BaseURL, c.EmbedModel)
+			one("embedding", embed, llm.LLMConfig{Provider: c.EmbedderProvider(), BaseURL: c.EmbedderBaseURL(), Model: c.EmbedModel})
 		}
 	}
-	if len(missing) > 0 {
-		fmt.Fprintln(os.Stderr, "refusing to run: these models are not present on the backend (the bench never pulls):")
-		for _, m := range missing {
+	if len(problems) > 0 {
+		fmt.Fprintln(os.Stderr, "refusing to run: these models did not answer one request (the bench never pulls, loads or lists):")
+		for _, m := range problems {
 			fmt.Fprintln(os.Stderr, "  -", m)
 		}
-		fmt.Fprintln(os.Stderr, "pull/load them yourself, or adjust --configs.")
+		fmt.Fprintln(os.Stderr, "start or fix them yourself, export the credential the provider reads, or adjust --configs.")
 		return 3
 	}
 	return 0
+}
+
+func endpointLabel(baseURL string) string {
+	if strings.TrimSpace(baseURL) == "" {
+		return "provider default"
+	}
+	return baseURL
 }
 
 // probeEffectiveCtx measures the effective context window once per distinct model
@@ -260,12 +265,12 @@ func probeEffectiveCtx(ctx context.Context, configs []libbench.Config) {
 
 	cache := map[string]int{}
 	for i := range configs {
-		key := configs[i].BaseURL + "|" + configs[i].Model
+		key := configs[i].Provider + "|" + configs[i].BaseURL + "|" + configs[i].Model
 		if v, ok := cache[key]; ok {
 			configs[i].EffectiveCtx = v
 			continue
 		}
-		probe, err := backendprobe.ProbeContextWindow(pctx, configs[i].BaseURL, configs[i].Model)
+		probe, err := backendprobe.ProbeContextWindow(pctx, configs[i].Provider, configs[i].BaseURL, configs[i].Model)
 		v := 0
 		if err == nil {
 			v = probe.ReportedPromptTokens
