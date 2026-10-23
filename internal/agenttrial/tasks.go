@@ -70,9 +70,12 @@ func OperatorTasks() ([]Task, error) {
 	return f.Tasks, nil
 }
 
-// Framed is the task as the agent reads it: where to look, and what to find out.
+// Framed is the task as the agent reads it: where to look, and what to find out. The namespace and the
+// project are given as the two separate values the tools take. The first full run framed them as
+// "ns/project", and the agent passed that whole string as project_name in 91 calls the tools refused
+// (13 of them to ask_the_librarian): a framing of mine, not the agent's task.
 func (t Task) Framed() string {
-	return fmt.Sprintf("Project: %s/%s\n\nTask: %s", t.Namespace, t.Project, t.Prompt)
+	return fmt.Sprintf("Namespace: %s\nProject: %s\n\nTask: %s", t.Namespace, t.Project, t.Prompt)
 }
 
 // SelectSet picks the tasks of a saved set by a fixed rule, stated so that nothing is chosen by
