@@ -169,6 +169,21 @@ var scopes = []Scope{
 		Build: buildBench,
 	},
 	{
+		Name: "agent",
+		Doc:  "cmd/agent-trial: a client agent, with and without ask_the_librarian, over a real server",
+		Long: "REACHES THE CLIENT MODEL'S API AND THE LOCAL BACKEND the configuration arm names, for as\n" +
+			"long as the tasks take. It starts a real shoka server over a throwaway data directory\n" +
+			"and drives a real agent loop against it, every task in two arms. It is never part of a\n" +
+			"set another scope derives, is asked for by name behind an acknowledgement of its own,\n" +
+			"and refuses to start without the arm file (-agent-configs), the client model\n" +
+			"(-agent-model), the server binary (-agent-bin), a new work directory (-agent-work), an\n" +
+			"output directory (-agent-out) and the sets (-agent-sets): a run whose size nobody stated\n" +
+			"is not run. The command prints the number of tasks and runs before it sends anything.\n" +
+			"The client's credential is the environment's.",
+		Ack:   "i-understand-this-runs-the-agent-trial",
+		Build: buildAgent,
+	},
+	{
 		Name:  "libbench",
 		Doc:   "internal/librariansrc/libbench, the benchmark package's own tests",
 		Long:  "Its own scope because it is the package every timing argument on this branch quotes.",
@@ -504,6 +519,46 @@ func buildBench(e *Env, o options) ([]Unit, error) {
 		argv = append(argv, "--out", o.benchOut)
 	}
 	return []Unit{cmdUnit("bench:cmd/librarian-bench", e.Root, argv)}, nil
+}
+
+// --- agent: cmd/agent-trial as one unit ---------------------------------------
+
+func buildAgent(e *Env, o options) ([]Unit, error) {
+	var missing []string
+	for name, v := range map[string]string{"-agent-configs": o.agentConfigs, "-agent-model": o.agentModel, "-agent-bin": o.agentBin,
+		"-agent-work": o.agentWork, "-agent-out": o.agentOut, "-agent-sets": o.agentSets} {
+		if strings.TrimSpace(v) == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return nil, fmt.Errorf("the agent scope runs a trial the caller sizes, and %s %s not given. "+
+			"A trial whose size nobody stated is not run", strings.Join(missing, ", "),
+			map[bool]string{true: "is", false: "are"}[len(missing) == 1])
+	}
+	argv := []string{"go", "run", "./cmd/agent-trial",
+		"-i-understand-this-runs-the-agent-trial",
+		"-configs", o.agentConfigs,
+		"-client-model", o.agentModel,
+		"-shoka-bin", o.agentBin,
+		"-work", o.agentWork,
+		"-out", o.agentOut,
+		"-sets", o.agentSets,
+	}
+	if o.agentConfigName != "" {
+		argv = append(argv, "-config-name", o.agentConfigName)
+	}
+	if o.agentTasks != "" {
+		argv = append(argv, "-tasks", o.agentTasks)
+	}
+	if o.agentTrials > 0 {
+		argv = append(argv, "-trials", strconv.Itoa(o.agentTrials))
+	}
+	if o.agentReuse {
+		argv = append(argv, "-reuse-work")
+	}
+	return []Unit{cmdUnit("agent:cmd/agent-trial", e.Root, argv)}, nil
 }
 
 // --- haystack: manifest/always-run.md §4b -------------------------------------

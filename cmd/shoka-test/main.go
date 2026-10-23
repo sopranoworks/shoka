@@ -145,6 +145,19 @@ type options struct {
 	benchCases   string
 	benchTrials  int
 	benchOut     string
+
+	// The agent scope's arguments to cmd/agent-trial, and that scope's only.
+	ackAgent        bool
+	agentConfigs    string
+	agentConfigName string
+	agentModel      string
+	agentBin        string
+	agentWork       string
+	agentOut        string
+	agentSets       string
+	agentTasks      string
+	agentTrials     int
+	agentReuse      bool
 	// ackUnbounded is the only way to run with no memory bound: -cgroup=off says the bound is
 	// not wanted, and this says the operator knows what that is.
 	ackUnbounded bool
@@ -186,6 +199,17 @@ func (o *options) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.benchConfigs, "bench-configs", "", "the bench scope's --configs: a YAML matrix, or \"default\"")
 	fs.StringVar(&o.benchCases, "bench-cases", "", "the bench scope's --cases, comma separated")
 	fs.IntVar(&o.benchTrials, "bench-trials", 0, "the bench scope's --trials")
+	fs.BoolVar(&o.ackAgent, "i-understand-this-runs-the-agent-trial", false, "required by the agent scope: a real client agent against a commercial API and the local backend, for as long as the tasks take")
+	fs.StringVar(&o.agentConfigs, "agent-configs", "", "the agent scope's -configs: the arm file naming Shoka's side")
+	fs.StringVar(&o.agentConfigName, "agent-config-name", "", "the agent scope's -config-name")
+	fs.StringVar(&o.agentModel, "agent-model", "", "the agent scope's -client-model: the client agent's model id")
+	fs.StringVar(&o.agentBin, "agent-bin", "", "the agent scope's -shoka-bin: the server binary to start")
+	fs.StringVar(&o.agentWork, "agent-work", "", "the agent scope's -work: a directory that does not exist yet")
+	fs.StringVar(&o.agentOut, "agent-out", "", "the agent scope's -out: where traces and tables are written")
+	fs.StringVar(&o.agentSets, "agent-sets", "", "the agent scope's -sets, comma separated")
+	fs.StringVar(&o.agentTasks, "agent-tasks", "", "the agent scope's -tasks: task ids to run")
+	fs.IntVar(&o.agentTrials, "agent-trials", 0, "the agent scope's -trials (default 1)")
+	fs.BoolVar(&o.agentReuse, "agent-reuse-work", false, "the agent scope's -reuse-work")
 	fs.StringVar(&o.benchOut, "bench-out", "", "the bench scope's --out: where the bench writes its full JSON report")
 }
 

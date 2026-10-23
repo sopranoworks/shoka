@@ -1,0 +1,363 @@
+{
+ "about": "Tasks over the operator's two corpora (test_data snapshot), written by the agent running directive 2026-10-23-what-the-agent-wants after reading the documents named; needed = the documents whose subject is the question, bearing = needed plus every other document (backlog.md excluded) holding all markers, scanned before the run.",
+ "tasks": [
+  {
+   "id": "M01",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "I am picking up work on Shoka's storage layer. Find out how the lost and found worker was made disposable.",
+   "needed": [
+    "directives/2026-06-02-shoka-lost-found-worker-and-disposable.md",
+    "reports/2026-06-02-shoka-lost-found-worker-and-disposable-complete.md"
+   ],
+   "bearing": [
+    "directives/2026-06-02-shoka-lost-found-worker-and-disposable.md",
+    "reports/2026-06-02-shoka-lost-found-worker-and-disposable-complete.md"
+   ],
+   "markers": []
+  },
+  {
+   "id": "M02",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "An OAuth access token that Shoka issued was later rejected when the same client presented it. What did the investigation conclude about why, and what was shipped to find the real cause?",
+   "needed": [
+    "reports/2026-06-12-shoka-b54-issued-token-fails-lookup-complete.md",
+    "reports/progress/2026-06-12-b54-cause-named-fifth-cause.md"
+   ],
+   "bearing": [
+    "directives/2026-06-12-shoka-b54-fix-token-fingerprint-diagnostic.md",
+    "reports/2026-06-12-shoka-b54-fix-token-fingerprint-diagnostic-complete.md",
+    "reports/2026-06-12-shoka-b54-issued-token-fails-lookup-complete.md",
+    "reports/progress/2026-06-12-b54-cause-named-fifth-cause.md"
+   ],
+   "markers": [
+    "fingerprint",
+    "fifth cause"
+   ]
+  },
+  {
+   "id": "M03",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "If I rename a file with move_file, what happens to the links in other documents that point at it? Was that always so?",
+   "needed": [
+    "directives/2026-06-03-shoka-move-file-disable-link-rewrite.md",
+    "reports/2026-06-03-shoka-move-file-disable-link-rewrite-complete.md"
+   ],
+   "bearing": [
+    "directives/2026-06-03-shoka-move-file-disable-link-rewrite.md",
+    "reports/2026-06-03-shoka-move-file-disable-link-rewrite-complete.md",
+    "reports/2026-06-04-shoka-i3-reverse-link-and-fix-links-complete.md"
+   ],
+   "markers": [
+    "links_rewritten",
+    "pure atomic"
+   ]
+  },
+  {
+   "id": "M04",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "get_history sometimes failed with 'reference not found' right after a write. What was the root cause, and how was it fixed?",
+   "needed": [
+    "reports/2026-06-01-shoka-wal-vs-read-race-investigation-complete.md",
+    "reports/2026-06-02-shoka-ref-write-race-fix-complete.md"
+   ],
+   "bearing": [
+    "directives/2026-06-02-shoka-ref-write-race-fix.md",
+    "reports/2026-06-01-shoka-wal-vs-read-race-investigation-complete.md",
+    "reports/2026-06-02-shoka-ref-write-race-fix-complete.md",
+    "reports/progress/2026-06-02-wal-vs-read-race-coldread-and-reframe.md",
+    "reports/progress/2026-06-02-wal-vs-read-race-investigation.md"
+   ],
+   "markers": [
+    "toctou",
+    "o_trunc"
+   ]
+  },
+  {
+   "id": "M05",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "Was there dead SSE or event-stream code left in Shoka that should be removed? What did the investigation find?",
+   "needed": [
+    "reports/2026-06-12-shoka-b60-remove-dead-sse-leftovers-complete.md"
+   ],
+   "bearing": [
+    "reports/2026-06-12-shoka-b60-remove-dead-sse-leftovers-complete.md",
+    "reports/progress/2026-06-12-b60-sse-inventory-and-premise-mismatch.md"
+   ],
+   "markers": [
+    "iseventstream",
+    "premise"
+   ]
+  },
+  {
+   "id": "M06",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "Can write_file overwrite a file that already exists? What was found, and what was changed in the documentation as a result?",
+   "needed": [
+    "reports/2026-06-12-shoka-b68-write-file-overwrite-complete.md",
+    "directives/2026-06-12-shoka-b68-write-file-overwrite-investigation.md"
+   ],
+   "bearing": [
+    "directives/2026-06-12-shoka-b68-write-file-overwrite-investigation.md",
+    "reports/2026-06-12-shoka-b68-write-file-overwrite-complete.md"
+   ],
+   "markers": [
+    "writetransformed",
+    "overwrite"
+   ]
+  },
+  {
+   "id": "M07",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "In what order does the tools/list response return Shoka's tools, and how was that ordering implemented?",
+   "needed": [
+    "reports/2026-06-11-shoka-b49-fix1-core-first-tools-list-complete.md",
+    "directives/2026-06-11-shoka-b49-fix1-core-first-tools-list.md"
+   ],
+   "bearing": [
+    "directives/2026-06-11-shoka-b49-fix1-core-first-tools-list.md",
+    "reports/2026-06-11-shoka-b49-fix1-core-first-tools-list-complete.md",
+    "reports/2026-06-14-shoka-b31-history-p3-getdiff-tool-impl-complete.md",
+    "reports/progress/2026-06-11-b49-fix1-route-decision.md",
+    "reports/progress/2026-06-14-b31-history-p3-getdiff-tool-design-decisions.md"
+   ],
+   "markers": [
+    "core-first",
+    "ordering.go"
+   ]
+  },
+  {
+   "id": "M08",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "claude.ai never reached Shoka's /register endpoint even though both CIMD and DCR were advertised. Why, and what configuration switch was added to deal with it?",
+   "needed": [
+    "reports/2026-06-12-shoka-b63-dcr-registration-endpoint-amendment-complete.md"
+   ],
+   "bearing": [
+    "directives/2026-06-12-shoka-b63-dcr-registration-endpoint.md",
+    "reports/2026-06-12-shoka-b63-dcr-registration-endpoint-amendment-complete.md",
+    "reports/progress/2026-06-12-b63-amendment-mode-switch-design.md"
+   ],
+   "markers": [
+    "registration_mode",
+    "cimd",
+    "dcr"
+   ]
+  },
+  {
+   "id": "M09",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "How is Shoka's log file output kept from growing without bound, and when does it rotate?",
+   "needed": [
+    "reports/2026-06-12-shoka-b66-log-file-rotation-complete.md"
+   ],
+   "bearing": [
+    "reports/2026-06-12-shoka-b66-log-file-rotation-complete.md",
+    "reports/2026-06-14-shoka-backup-snapshot-and-git-push-investigation-complete.md",
+    "reports/progress/2026-06-12-b66-daily-rotation-time-trigger-design.md"
+   ],
+   "markers": [
+    "lumberjack",
+    "24h"
+   ]
+  },
+  {
+   "id": "M10",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "What does the WAL worker do with an entry that can never be committed, for instance because its project's repository is gone?",
+   "needed": [
+    "reports/2026-06-04-shoka-d3-wal-quarantine-complete.md"
+   ],
+   "bearing": [
+    "reports/2026-06-04-shoka-d3-wal-quarantine-complete.md",
+    "reports/progress/2026-06-04-d3-wal-quarantine-baseline.md"
+   ],
+   "markers": [
+    "maxcommitattempts",
+    "quarantin"
+   ]
+  },
+  {
+   "id": "M11",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "Find the completion report for B-45b, the implementation of scoped MCP change notifications.",
+   "needed": [
+    "reports/2026-06-05-shoka-b45b-mcp-notification-impl-complete.md"
+   ],
+   "bearing": [
+    "reports/2026-06-05-shoka-b45b-mcp-notification-impl-complete.md"
+   ],
+   "markers": []
+  },
+  {
+   "id": "M12",
+   "namespace": "shoka",
+   "project": "maintenance",
+   "prompt": "What did the B-46b work build for the CLI foundation, and how does the CLI get its token?",
+   "needed": [
+    "reports/2026-06-05-shoka-b46b-cli-foundation-complete.md",
+    "directives/2026-06-05-shoka-b46b-cli-foundation.md"
+   ],
+   "bearing": [
+    "directives/2026-06-05-shoka-b46b-cli-foundation.md",
+    "reports/2026-06-05-shoka-b46b-cli-foundation-complete.md"
+   ],
+   "markers": []
+  },
+  {
+   "id": "R01",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "Which agent harness is recommended for the Handler role in Rohrpost?",
+   "needed": [
+    "design/2026-07-17-recommended-agent-harness.md"
+   ],
+   "bearing": [
+    "design/2026-07-17-recommended-agent-harness.md"
+   ],
+   "markers": [
+    "recommended agent harness"
+   ]
+  },
+  {
+   "id": "R02",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "How does the GitCote registration UI add a site?",
+   "needed": [
+    "design/2027-07-21-gitcote-registration-ui_ja.md"
+   ],
+   "bearing": [
+    "design/2027-07-21-gitcote-registration-ui_ja.md"
+   ],
+   "markers": []
+  },
+  {
+   "id": "R03",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "After the fix, what does Rohrpost's create_order check about parent_id, and why was the deeper subtree-walk variant not chosen?",
+   "needed": [
+    "directives/2026-07-20-fix-create-order-parent-scope.md",
+    "reports/2026-07-20-fix-create-order-parent-scope-complete.md"
+   ],
+   "bearing": [
+    "design/2026-07-20-outstanding-unimplemented-items.md",
+    "directives/2026-07-20-fix-create-order-parent-scope.md",
+    "reports/2026-07-20-fix-create-order-parent-scope-complete.md",
+    "reports/2026-07-20-verify-create-order-parent-authorization-complete.md"
+   ],
+   "markers": [
+    "create_order",
+    "own-order"
+   ]
+  },
+  {
+   "id": "R04",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "What format do Rohrpost Order IDs have, and what gap about process restarts was found in how they are minted?",
+   "needed": [
+    "reports/2026-07-22-investigate-m1-order-id-minting-complete.md",
+    "reports/2026-07-22-unify-order-id-minting-complete.md",
+    "directives/2026-07-22-unify-order-id-minting.md"
+   ],
+   "bearing": [
+    "directives/2026-07-22-unify-order-id-minting.md",
+    "reports/2026-07-22-investigate-m1-order-id-minting-complete.md",
+    "reports/2026-07-22-unify-order-id-minting-complete.md",
+    "reports/2026-07-24-adopt-rohrpostlink-event-struct-complete.md"
+   ],
+   "markers": [
+    "orderid",
+    "restart"
+   ]
+  },
+  {
+   "id": "R05",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "Did Rohrpost decide to vendor the shoka/pkg modules, and on what grounds?",
+   "needed": [
+    "reports/2026-07-31-reassess-vendoring-complete.md",
+    "directives/2026-07-31-reassess-vendoring.md"
+   ],
+   "bearing": [
+    "directives/2026-05-29-rohrpost-initial.md",
+    "directives/2026-07-31-reassess-vendoring.md",
+    "directives/2026-07-31-restore-build-and-assess-mcpserve.md",
+    "reports/2026-07-31-reassess-vendoring-complete.md",
+    "reports/2026-07-31-restore-build-and-assess-mcpserve-complete.md"
+   ],
+   "markers": [
+    "vendor",
+    "go-sdk"
+   ]
+  },
+  {
+   "id": "R06",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "How deep can Rohrpost sub-orders be nested?",
+   "needed": [
+    "reports/2026-07-20-implement-sub-order-hierarchy-complete.md"
+   ],
+   "bearing": [
+    "design/2026-07-20-outstanding-unimplemented-items.md",
+    "reports/2026-07-20-implement-sub-order-hierarchy-complete.md",
+    "reports/2026-07-20-verify-create-order-parent-authorization-complete.md",
+    "reports/progress/2026-07-20-sub-order-design-decisions.md"
+   ],
+   "markers": [
+    "maxdepth"
+   ]
+  },
+  {
+   "id": "R07",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "For tracking whether a timeline message was consumed, which design option did Rohrpost choose, and what was the alternative?",
+   "needed": [
+    "reports/2026-07-22-design-message-consumption-tracking-complete.md"
+   ],
+   "bearing": [
+    "directives/2026-07-22-implement-message-consumption-tracking.md",
+    "reports/2026-07-22-design-message-consumption-tracking-complete.md",
+    "reports/2026-07-22-implement-message-consumption-tracking-complete.md"
+   ],
+   "markers": [
+    "consumemessage",
+    "event-sourced"
+   ]
+  },
+  {
+   "id": "R08",
+   "namespace": "rohrpost",
+   "project": "rohrpost-dev",
+   "prompt": "What was wrong with bearerTransport in Rohrpost's gitcotemcp.go, and what replaced it?",
+   "needed": [
+    "reports/2026-07-22-fix-bearer-transport-mutation-complete.md",
+    "directives/2026-07-22-fix-bearer-transport-mutation.md"
+   ],
+   "bearing": [
+    "directives/2026-07-22-fix-bearer-transport-mutation.md",
+    "reports/2026-07-22-fix-bearer-transport-mutation-complete.md",
+    "reports/2026-07-22-reverify-stage2-bearer-transport-complete.md"
+   ],
+   "markers": [
+    "bearertransport",
+    "clon"
+   ]
+  }
+ ]
+}
