@@ -143,6 +143,7 @@ type options struct {
 	benchCases   string
 	benchTrials  int
 	benchOut     string
+
 	// ackUnbounded is the only way to run with no memory bound: -cgroup=off says the bound is
 	// not wanted, and this says the operator knows what that is.
 	ackUnbounded bool
