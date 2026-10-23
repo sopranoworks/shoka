@@ -42,7 +42,8 @@ func execute(o options, stdout, stderr *os.File) int {
 		given := (sc.Ack == "i-understand-this-reaches-a-backend" && o.ackBackend) ||
 			(sc.Ack == "i-understand-this-runs-docker" && o.ackDocker) ||
 			(sc.Ack == "i-understand-this-fetches" && o.ackFetch) ||
-			(sc.Ack == "i-understand-this-runs-the-bench" && o.ackBench)
+			(sc.Ack == "i-understand-this-runs-the-bench" && o.ackBench) ||
+			(sc.Ack == "i-understand-this-runs-the-agent-trial" && o.ackAgent)
 		if !given {
 			fmt.Fprintf(stderr, "shoka-test: refusing scope %q: it is asked for by name and by -%s, and that flag "+
 				"was not given. What is missing is the acknowledgement.\n", sc.Name, sc.Ack)

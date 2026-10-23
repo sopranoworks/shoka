@@ -1513,3 +1513,52 @@ func TestTheBenchScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet(t *testing.T
 		}
 	}
 }
+
+// --- the agent scope: named, acknowledged, sized by its caller, and in no set another scope derives -
+
+func TestTheAgentScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAgentScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet")()
+	root, err := repoRoot()
+	if err != nil {
+		t.Skipf("no git worktree here: %v", err)
+	}
+	e, err := newEnv(root)
+	if err != nil {
+		t.Fatalf("newEnv: %v", err)
+	}
+	sc, ok := scopeByName("agent")
+	if !ok || sc.Ack != "i-understand-this-runs-the-agent-trial" {
+		t.Fatalf("the agent scope must exist behind -i-understand-this-runs-the-agent-trial; got %q (found %v)", sc.Ack, ok)
+	}
+	if scopeIsHermetic("agent") {
+		t.Error("the agent scope must not be hermetic: it calls a commercial API and the local backend")
+	}
+	if _, err := buildAgent(e, options{}); err == nil || !strings.Contains(err.Error(), "-agent-configs") || !strings.Contains(err.Error(), "-agent-sets") {
+		t.Errorf("buildAgent with nothing stated: err %v, want a refusal naming what is missing", err)
+	}
+	units, err := buildAgent(e, options{agentConfigs: "arm.yaml", agentModel: "m", agentBin: "/x/shoka", agentWork: "/w", agentOut: "/o", agentSets: "operator", agentTasks: "R01", agentTrials: 2})
+	if err != nil {
+		t.Fatalf("buildAgent: %v", err)
+	}
+	if len(units) != 1 || !units[0].IsCommand() || units[0].Hermetic {
+		t.Fatalf("want one non-hermetic command unit, got %+v", units)
+	}
+	argv := strings.Join(units[0].Argv, " ")
+	for _, want := range []string{"./cmd/agent-trial", "-i-understand-this-runs-the-agent-trial", "-configs arm.yaml", "-client-model m", "-shoka-bin /x/shoka", "-work /w", "-out /o", "-sets operator", "-tasks R01", "-trials 2"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("the agent unit's argv %q lacks %q", argv, want)
+		}
+	}
+	for _, name := range []string{"hermetic", "changed", "always-run", "live", "gates", "ci-script", "bench"} {
+		other, _ := scopeByName(name)
+		us, err := other.Build(e, options{})
+		if err != nil {
+			continue
+		}
+		for _, u := range us {
+			if strings.HasPrefix(u.Name, "agent:") || strings.Contains(strings.Join(u.Argv, " "), "./cmd/agent-trial") {
+				t.Errorf("scope %q holds the agent unit %q", name, u.Name)
+			}
+		}
+	}
+}
