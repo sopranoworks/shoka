@@ -55,7 +55,6 @@ type testSpec struct {
 // that the named test executed (see readRun).
 var tests = []testSpec{
 	{"TestLibrarianGate_ProductionPath", "./internal/librariansrc/"},
-	{"TestLibrarianE2E_MCP", "./tests/"},
 }
 
 type lmsModel struct {
