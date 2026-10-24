@@ -421,7 +421,7 @@ func (c *geminiClient) ContextWindow(ctx context.Context) (int, string, error) {
 		return int(m.InputTokenLimit), WindowSourceAPI, nil
 	}
 	if base := strings.TrimSpace(c.cfg.BaseURL); base != "" {
-		if n := chatWindow(ctx, base, c.cfg.Model, "/v1beta/models"); n > 0 {
+		if n := blindWindow(ctx, base, c.cfg.Model, "/v1beta/models"); n > 0 {
 			return n, WindowSourceAPI, nil
 		}
 	}
