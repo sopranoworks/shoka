@@ -59,15 +59,9 @@ type pooledClient struct {
 }
 
 // pooled puts a provider client behind a door onto the chat pool, with that client's own
-// request ceiling. A provider that reports its context window (ContextWindower) keeps that
-// capability through the door, and one that does not is not made to look as if it had it —
-// the same rule queued applies to a provider's array input.
+// request ceiling.
 func pooled(inner Client, ceiling time.Duration) Client {
-	base := pooledClient{inner: inner, door: chatPool.door(serviceOf, ceiling)}
-	if w, ok := inner.(ContextWindower); ok {
-		return &pooledWindowClient{pooledClient: base, window: w}
-	}
-	return &base
+	return &pooledClient{inner: inner, door: chatPool.door(serviceOf, ceiling)}
 }
 
 func (c *pooledClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
@@ -89,16 +83,4 @@ func (c *pooledClient) Holding() (Failing, bool) { return c.door.holding() }
 func (c *pooledClient) Close() error {
 	c.door.close()
 	return nil
-}
-
-// pooledWindowClient is pooledClient over a provider that reports its window.
-type pooledWindowClient struct {
-	pooledClient
-	window ContextWindower
-}
-
-// ContextWindow forwards the provider's reading. It is a metadata read, not an
-// inference, so it does not go through the pool.
-func (c *pooledWindowClient) ContextWindow(ctx context.Context) (int, string, error) {
-	return c.window.ContextWindow(ctx)
 }

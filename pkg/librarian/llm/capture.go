@@ -2,7 +2,6 @@ package llm
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -204,11 +203,4 @@ func (cc *CapturingClient) exchange(req *http.Request, next func(*http.Request) 
 	cc.mu.Unlock()
 
 	return resp, nil
-}
-
-// ContextWindow forwards the optional capability. Without this the wrapper HIDES
-// it from the type assertion in DeriveWindow, the budget falls to the local floor,
-// and a diagnostic run measures the harness instead of the product.
-func (cc *CapturingClient) ContextWindow(ctx context.Context) (int, string, error) {
-	return cc.Client.(ContextWindower).ContextWindow(ctx)
 }
