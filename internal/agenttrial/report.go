@@ -10,12 +10,11 @@ import (
 	"strings"
 )
 
-// Pair is a task's three arms, each the trials that ran.
+// Pair is a task's two arms, each the trials that ran.
 type Pair struct {
-	Task     Task
-	With     []Run
-	Without  []Run
-	Passages []Run
+	Task    Task
+	With    []Run
+	Without []Run
 }
 
 // Pairs groups runs by task, in the order tasks were given.
@@ -35,8 +34,6 @@ func Pairs(tasks []Task, runs []Run) []Pair {
 		switch r.Arm {
 		case ArmWith:
 			p.With = append(p.With, r)
-		case ArmPassages:
-			p.Passages = append(p.Passages, r)
 		default:
 			p.Without = append(p.Without, r)
 		}
@@ -76,19 +73,18 @@ func wallS(r Run) float64  { return float64(r.WallMS) / 1000 }
 // firstAsk reports whether a run's first tool call was ask_the_librarian.
 func firstAsk(r Run) bool { return r.Derived.FirstTool == ToolAsk }
 
-// TaskTable is the per-task comparison of the three arms: without ask_the_librarian / with it composing /
-// with it returning passages. Each cell is the mean over the task's trials.
+// TaskTable is the per-task comparison of the two arms: without ask_the_librarian / with it. Each cell
+// is the mean over the task's trials.
 func TaskTable(pairs []Pair) string {
 	var b strings.Builder
-	b.WriteString("| task | reached without · composing · passages | calls without / composing / passages | tokens without / composing / passages | wall s without / composing / passages | ask calls composing / passages | first tool (composing · passages) |\n|---|---|---|---|---|---|---|\n")
+	b.WriteString("| task | reached without · with | calls without / with | tokens without / with | wall s without / with | ask calls | first tool (with) |\n|---|---|---|---|---|---|---|\n")
 	for _, p := range pairs {
-		fmt.Fprintf(&b, "| %s | %d/%d · %d/%d · %d/%d | %.1f / %.1f / %.1f | %.0f / %.0f / %.0f | %.1f / %.1f / %.1f | %.1f / %.1f | %s · %s |\n",
-			p.Task.ID, reachedN(p.Without), len(p.Without), reachedN(p.With), len(p.With), reachedN(p.Passages), len(p.Passages),
-			mean(p.Without, calls), mean(p.With, calls), mean(p.Passages, calls),
-			mean(p.Without, tokens), mean(p.With, tokens), mean(p.Passages, tokens),
-			mean(p.Without, wallS), mean(p.With, wallS), mean(p.Passages, wallS),
-			mean(p.With, askCalls), mean(p.Passages, askCalls),
-			firstTools(p.With), firstTools(p.Passages))
+		fmt.Fprintf(&b, "| %s | %d/%d · %d/%d | %.1f / %.1f | %.0f / %.0f | %.1f / %.1f | %.1f | %s |\n",
+			p.Task.ID, reachedN(p.Without), len(p.Without), reachedN(p.With), len(p.With),
+			mean(p.Without, calls), mean(p.With, calls),
+			mean(p.Without, tokens), mean(p.With, tokens),
+			mean(p.Without, wallS), mean(p.With, wallS),
+			mean(p.With, askCalls), firstTools(p.With))
 	}
 	return b.String()
 }
@@ -144,23 +140,13 @@ func anyRun(runs []Run, f func(Run) float64) bool {
 	return false
 }
 
-// AskCostTable is the two ask_the_librarian arms side by side per task: the time inside the tool, the
-// characters the calls returned to the agent, and whether the agent read documents after the tool
-// returned.
+// AskCostTable is the with-arm's ask_the_librarian per task: the time inside the tool, the characters
+// the calls returned to the agent, and whether the agent read documents after the tool returned.
 func AskCostTable(pairs []Pair) string {
 	var b strings.Builder
-	b.WriteString("| task | composing: ask calls | tool s | chars returned | of it answer chars | read_file after ask | passages: ask calls | tool s | chars returned | of it passage chars | read_file after ask |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| task | ask calls | tool s | chars returned | of it passage chars | read_file after ask |\n|---|---|---|---|---|---|\n")
 	for _, p := range pairs {
-		ans := mean(p.With, func(r Run) float64 {
-			n := 0
-			for _, c := range r.Calls {
-				if c.Ask != nil {
-					n += c.Ask.AnswerLen
-				}
-			}
-			return float64(n)
-		})
-		pc := mean(p.Passages, func(r Run) float64 {
+		pc := mean(p.With, func(r Run) float64 {
 			n := 0
 			for _, c := range r.Calls {
 				if c.Ask != nil {
@@ -169,9 +155,8 @@ func AskCostTable(pairs []Pair) string {
 			}
 			return float64(n)
 		})
-		fmt.Fprintf(&b, "| %s | %.1f | %.1f | %.0f | %.0f | %.1f (%v) | %.1f | %.1f | %.0f | %.0f | %.1f (%v) |\n", p.Task.ID,
-			mean(p.With, askCalls), mean(p.With, askToolS), mean(p.With, askChars), ans, mean(p.With, readsAfterAsk), anyRun(p.With, readsAfterAsk),
-			mean(p.Passages, askCalls), mean(p.Passages, askToolS), mean(p.Passages, askChars), pc, mean(p.Passages, readsAfterAsk), anyRun(p.Passages, readsAfterAsk))
+		fmt.Fprintf(&b, "| %s | %.1f | %.1f | %.0f | %.0f | %.1f (%v) |\n", p.Task.ID,
+			mean(p.With, askCalls), mean(p.With, askToolS), mean(p.With, askChars), pc, mean(p.With, readsAfterAsk), anyRun(p.With, readsAfterAsk))
 	}
 	return b.String()
 }
@@ -197,8 +182,8 @@ type ArmTotals struct {
 
 // Totals is the set's total over its tasks, per arm.
 type Totals struct {
-	Tasks                   int
-	Without, With, Passages ArmTotals
+	Tasks         int
+	Without, With ArmTotals
 }
 
 func totalOf(a *ArmTotals, runs []Run) {
@@ -243,7 +228,6 @@ func Sum(pairs []Pair) Totals {
 		t.Tasks++
 		totalOf(&t.Without, p.Without)
 		totalOf(&t.With, p.With)
-		totalOf(&t.Passages, p.Passages)
 	}
 	return t
 }
@@ -256,7 +240,7 @@ func TotalsTable(t Totals) string {
 		name string
 		a    ArmTotals
 		ask  bool
-	}{{"without ask_the_librarian", t.Without, false}, {"with it composing", t.With, true}, {"with it returning passages", t.Passages, true}} {
+	}{{"without ask_the_librarian", t.Without, false}, {"with it", t.With, true}} {
 		if !r.ask {
 			fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | - | - | - | - | - | - |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall)
 			continue
@@ -281,21 +265,10 @@ type Uptake struct {
 	Tasks                           int
 }
 
-// UptakeOf computes Uptake for the composing arm against the arm without ask_the_librarian.
+// UptakeOf computes Uptake for the with-arm against the arm without ask_the_librarian.
 func UptakeOf(pairs []Pair) Uptake {
-	return uptakeOf(pairs, func(p Pair) []Run { return p.With })
-}
-
-// UptakeOfPassages computes Uptake for the passages arm against the arm without ask_the_librarian.
-func UptakeOfPassages(pairs []Pair) Uptake {
-	return uptakeOf(pairs, func(p Pair) []Run { return p.Passages })
-}
-
-func uptakeOf(pairs []Pair, arm func(Pair) []Run) Uptake {
 	var u Uptake
-	for _, p0 := range pairs {
-		p := p0
-		p.With = arm(p0)
+	for _, p := range pairs {
 		if len(p.With) == 0 || len(p.Without) == 0 {
 			continue
 		}
@@ -356,17 +329,6 @@ func AskTable(runs []Run) string {
 			fmt.Fprintf(&b, "| %s | %s·%d | #%d | %s | %s | %s | %d | %s | %v | %v |\n", r.Task, r.Arm, r.Trial, a.Seq, a.Level,
 				strings.Join(a.Got, "<br>"), strings.Join(a.Missed, "<br>"), a.Place, strings.Join(a.LaterCalls, ","), a.LookedElsewhere, a.ReachedAfter)
 		}
-	}
-	return b.String()
-}
-
-// StandingTable lists the replayed standing of every missed document.
-func StandingTable(st []Standing) string {
-	var b strings.Builder
-	b.WriteString("| task | arm·trial | ask | librarian's search | needed document | where it stood | place among rows (of n) | read places | place in wide pool |\n|---|---|---|---|---|---|---|---|---|\n")
-	for _, s := range st {
-		fmt.Fprintf(&b, "| %s | %s·%d | #%d | %s | %s | %s | %d of %d | %d | %d |\n", s.Task, s.Arm, s.Trial, s.AskSeq,
-			strings.ReplaceAll(s.Search, "|", "\\|"), s.Needed, s.Where, s.Place, s.Rows, s.ReadFirst, s.PoolPlace)
 	}
 	return b.String()
 }

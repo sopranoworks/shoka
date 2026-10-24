@@ -14,54 +14,27 @@ func ParseResult(tool, text string) ([]DocRef, *AskResult) {
 	switch tool {
 	case ToolAsk:
 		var o struct {
-			Answer     string                  `json:"answer"`
-			Sources    []struct{ Path string } `json:"sources"`
-			References []struct {
-				Path   string `json:"path"`
-				Status string `json:"status"`
-			} `json:"references"`
 			Passages []struct {
-				Marker string `json:"marker"`
 				Path   string `json:"path"`
 				Status string `json:"status"`
 				Text   string `json:"text"`
 			} `json:"passages"`
-			Uncited   bool   `json:"uncited"`
-			NotFound  bool   `json:"searched_and_not_found"`
-			Unindexed int    `json:"unindexed"`
-			Kind      string `json:"kind"`
+			NotFound  bool `json:"searched_and_not_found"`
+			Unindexed int  `json:"unindexed"`
 		}
 		if err := json.Unmarshal([]byte(text), &o); err != nil {
 			return nil, &AskResult{}
 		}
-		a := &AskResult{Uncited: o.Uncited, NotFound: o.NotFound, Unindexed: o.Unindexed, Kind: o.Kind, AnswerLen: len(o.Answer)}
-		// A passage is a reference with its text: the same {path, status} a composed answer's
-		// reference list carries, so what a result reached is judged the same way for both.
-		var passageRefs []DocRef
+		a := &AskResult{NotFound: o.NotFound, Unindexed: o.Unindexed}
+		var docs []DocRef
 		for i, p := range o.Passages {
 			a.Passages++
 			a.PassageChars += len(p.Text)
 			if p.Path != "" {
-				passageRefs = append(passageRefs, DocRef{Path: p.Path, Place: i + 1, Kind: "reference", Status: p.Status})
+				d := DocRef{Path: p.Path, Place: i + 1, Kind: "reference", Status: p.Status}
+				a.References = append(a.References, d)
+				docs = append(docs, d)
 			}
-		}
-		var docs []DocRef
-		for i, s := range o.Sources {
-			d := DocRef{Path: s.Path, Place: i + 1, Kind: "source"}
-			a.Sources = append(a.Sources, d)
-			docs = append(docs, d)
-		}
-		for i, r := range o.References {
-			if r.Path == "" {
-				continue
-			}
-			d := DocRef{Path: r.Path, Place: i + 1, Kind: "reference", Status: r.Status}
-			a.References = append(a.References, d)
-			docs = append(docs, d)
-		}
-		for _, d := range passageRefs {
-			a.References = append(a.References, d)
-			docs = append(docs, d)
 		}
 		return docs, a
 	case ToolSearch:

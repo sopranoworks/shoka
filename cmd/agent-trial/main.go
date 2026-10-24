@@ -3,10 +3,9 @@
 //
 // A real agent loop (a commercial chat model, credentials in the environment) is given tasks over real
 // corpora and the product's MCP tools from a REAL shoka server this command starts over a throwaway data
-// directory. Every task runs in three arms, the same model and prompt: the full toolset without
-// ask_the_librarian; the full toolset; and the full toolset with ask_the_librarian returning what the search
-// returns for the question instead of an answer (librarian.return_passages, a second server over the same
-// data). The trace is recorded; the composed answer is not graded.
+// directory. Every task runs in two arms, the same model and prompt: the full toolset without
+// ask_the_librarian, and the full toolset. ask_the_librarian is semantic search and returns the ranked
+// passages; nothing is composed. The trace is recorded and nothing is graded by reading prose.
 //
 // It calls the client model's API and the local backend the configuration names, for as long as the tasks
 // take, so it refuses to start without its acknowledgement. Run it through cmd/shoka-test -scope agent.
@@ -29,7 +28,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/agenttrial"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/internal/storage"
 )
 
 const ack = "i-understand-this-runs-the-agent-trial"
@@ -93,8 +91,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logf("SIZE: %d tasks x 3 arms x %d trial(s) = %d agent runs; at most %d model requests each (%d requests at most); client model %q",
-		len(tasks), *trials, len(tasks)*3**trials, *maxTurns, len(tasks)*3**trials**maxTurns, *clientEnv)
+	logf("SIZE: %d tasks x 2 arms x %d trial(s) = %d agent runs; at most %d model requests each (%d requests at most); client model %q",
+		len(tasks), *trials, len(tasks)*2**trials, *maxTurns, len(tasks)*2**trials**maxTurns, *clientEnv)
 	for _, s := range strings.Split(*sets, ",") {
 		n := 0
 		for _, t := range tasks {
@@ -108,7 +106,6 @@ func run() error {
 	// ---- the data directory --------------------------------------------------------------------------
 	base := filepath.Join(*work, "data")
 	cfgPath := filepath.Join(*work, "shoka.yaml")
-	cfgPassagesPath := filepath.Join(*work, "shoka-passages.yaml")
 	if *reuse {
 		if _, err := os.Stat(filepath.Join(*work, ".prepared")); err != nil {
 			return fmt.Errorf("-reuse-work: %s was not prepared by this command", *work)
@@ -117,7 +114,7 @@ func run() error {
 		if _, err := os.Stat(*work); err == nil {
 			return fmt.Errorf("-work %s exists; give a new directory, or -reuse-work", *work)
 		}
-		if err := prepare(ctx, *testData, base, cfgPath, cfgPassagesPath, arm, *httpPort, *mcpPort, *sets, tasks, projects, logf, log); err != nil {
+		if err := prepare(ctx, *testData, base, cfgPath, arm, *httpPort, *mcpPort, *sets, tasks, projects, logf, log); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(*work, ".prepared"), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644); err != nil {
@@ -128,10 +125,7 @@ func run() error {
 		return err
 	}
 
-	// ---- the two servers and the agent ----------------------------------------------------------------
-	if _, err := os.Stat(cfgPassagesPath); err != nil {
-		return fmt.Errorf("%s is missing: -reuse-work needs a work directory prepared by this version", cfgPassagesPath)
-	}
+	// ---- the server and the agent ----------------------------------------------------------------
 	rowsf, err := os.Create(filepath.Join(*out, "runs.jsonl"))
 	if err != nil {
 		return err
@@ -141,7 +135,7 @@ func run() error {
 	var runs []agenttrial.Run
 
 	// phase starts a server from a configuration, runs the given arms of every task against it, and stops it.
-	phase := func(name, cfg, logPath string, confirm bool, armsFor func(i int) []agenttrial.Arm) error {
+	phase := func(name, cfg, logPath string, armsFor func(i int) []agenttrial.Arm) error {
 		// DERIVED: the server probes its declared backends at startup and retries an unreachable one for the
 		// configured probe budget (90s by default); this waits that, plus the time to bind.
 		srv, err := agenttrial.StartServer(ctx, *bin, cfg, logPath, *mcpPort, 3*time.Minute)
@@ -156,36 +150,9 @@ func run() error {
 			return err
 		}
 		defer sess.Close()
-		if confirm {
-			// The window as the product learns it, before any trial (directive 2026-10-24 section 2). When no
-			// step of the ladder states a window the budget starts from the widest documented one and comes
-			// down only when a request is refused or answered empty, i.e. when a conversation outgrows the
-			// backend's window. So the tasks' own questions are put to ask_the_librarian through the MCP
-			// surface, one after another, until the server's log records a correction (or every question
-			// has been put). These asks are not trials and are not counted; the learned window is what the
-			// composing arm's trials then run at. If no question outgrew the window, nothing was learned and
-			// the report says so.
-			for i := 0; i < len(tasks); i++ {
-				t0 := tasks[i]
-				logf("%s: confirming the window with one ask_the_librarian (%s), not a trial", name, t0.ID)
-				start := time.Now()
-				res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: agenttrial.ToolAsk,
-					Arguments: map[string]any{"namespace": t0.Namespace, "project_name": t0.Project, "question": t0.Prompt}})
-				if err != nil {
-					return fmt.Errorf("the confirming ask: %w", err)
-				}
-				w, _ := agenttrial.ReadWindow(logPath)
-				logf("%s: the confirming ask returned after %.0fs, is_error=%v; window in force %d tokens (%s), %d correction step(s)",
-					name, time.Since(start).Seconds(), res.IsError, w.Learned, w.LearnedSource, len(w.Steps))
-				if len(w.Steps) > 0 {
-					break
-				}
-			}
-		}
 		ag, err := agenttrial.NewAgent(ctx, agenttrial.Config{
 			Model: *clientEnv, MaxTurns: *maxTurns, MaxTokens: 4096,
-			// DERIVED: ask_the_librarian answers within the server's own librarian.request_timeout per model
-			// round trip and its step budget; this is a hang bound well above both, never a budget.
+			// DERIVED: a hang bound well above any one tool call, never a budget.
 			CallTimeout: 15 * time.Minute,
 		}, sess)
 		if err != nil {
@@ -208,9 +175,8 @@ func run() error {
 		return nil
 	}
 	logPath := filepath.Join(*out, "server.log")
-	logPassagesPath := filepath.Join(*out, "server-passages.log")
-	// Phase 1, the shipped tool: the order of its two arms alternates by task so that neither always runs second.
-	if err := phase("composing", cfgPath, logPath, true, func(i int) []agenttrial.Arm {
+	// The shipped tool, in both arms: the order of the two arms alternates by task so that neither always runs second.
+	if err := phase("trial", cfgPath, logPath, func(i int) []agenttrial.Arm {
 		if i%2 == 1 {
 			return []agenttrial.Arm{agenttrial.ArmWithout, agenttrial.ArmWith}
 		}
@@ -218,50 +184,11 @@ func run() error {
 	}); err != nil {
 		return err
 	}
-	// Phase 2, the switch on.
-	if err := phase("passages", cfgPassagesPath, logPassagesPath, false, func(int) []agenttrial.Arm {
-		return []agenttrial.Arm{agenttrial.ArmPassages}
-	}); err != nil {
-		return err
-	}
-
-	// ---- the replay and the tables -------------------------------------------------------------------
-	tmap := map[string]agenttrial.Task{}
-	for _, t := range tasks {
-		tmap[t.ID] = t
-	}
-	searches, err := agenttrial.ReadLibrarianSearches(logPath)
-	if err != nil {
-		return err
-	}
-	searchesP, err := agenttrial.ReadLibrarianSearches(logPassagesPath)
-	if err != nil {
-		return err
-	}
-	agenttrial.AttachSearches(runs, append(searches, searchesP...))
-	windows := map[string]agenttrial.Window{}
-	for name, lp := range map[string]string{"composing": logPath, "passages": logPassagesPath} {
-		w, err := agenttrial.ReadWindow(lp)
-		if err != nil {
-			return err
-		}
-		windows[name] = w
-	}
-	standings, err := agenttrial.Replay(ctx,
-		func() (*storage.FSGitStorage, error) { return agenttrial.Configured(ctx, cfgPath, base, log) },
-		func() (*storage.FSGitStorage, error) { return agenttrial.ConfiguredFused(ctx, cfgPath, base, log) },
-		runs, tmap)
-	if err != nil {
-		return err
-	}
 
 	if err := writeJSON(filepath.Join(*out, "runs-final.json"), runs); err != nil {
 		return err
 	}
-	if err := writeJSON(filepath.Join(*out, "standings.json"), standings); err != nil {
-		return err
-	}
-	return writeTables(filepath.Join(*out, "tables.md"), tasks, runs, standings, windows)
+	return writeTables(filepath.Join(*out, "tables.md"), tasks, runs)
 }
 
 func pickConfig(cfgs []libbench.Config, name string) (libbench.Config, error) {
@@ -345,7 +272,7 @@ func buildTasks(sets, only string) ([]agenttrial.Task, [][2]string, error) {
 	return tasks, projectsOf(tasks), nil
 }
 
-func prepare(ctx context.Context, testData, base, cfgPath, cfgPassagesPath string, arm libbench.Config, httpPort, mcpPort int, sets string, tasks []agenttrial.Task, projects [][2]string, logf func(string, ...any), log *slog.Logger) error {
+func prepare(ctx context.Context, testData, base, cfgPath string, arm libbench.Config, httpPort, mcpPort int, sets string, tasks []agenttrial.Task, projects [][2]string, logf func(string, ...any), log *slog.Logger) error {
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return err
 	}
@@ -364,11 +291,6 @@ func prepare(ctx context.Context, testData, base, cfgPath, cfgPassagesPath strin
 		return err
 	}
 	if err := os.WriteFile(cfgPath, []byte(agenttrial.ServerConfigYAML(arm, base, httpPort, mcpPort)), 0o600); err != nil {
-		return err
-	}
-	// The same server with the one switch on: the tool is registered at startup, so the third arm is a
-	// second server over the same data, run after the first has stopped.
-	if err := os.WriteFile(cfgPassagesPath, []byte(agenttrial.ServerConfigYAML(arm, base, httpPort, mcpPort)), 0o600); err != nil {
 		return err
 	}
 	needSet := map[string]string{"where-retrieval-fails": failuresProject, "dataset-questions": datasetsProject}

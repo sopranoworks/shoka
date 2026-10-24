@@ -21,22 +21,13 @@ import (
 
 // Configured opens a store over base and applies the configuration file to it, as the server does.
 func Configured(ctx context.Context, cfgPath, base string, log *slog.Logger) (*storage.FSGitStorage, error) {
-	return configured(ctx, cfgPath, base, log, false)
+	return configured(ctx, cfgPath, base, log)
 }
 
-// ConfiguredFused is Configured with no ranking judge: the same embedder and index, and the fused order
-// as the answer. It is how the candidate pool is read without the judge's view of it.
-func ConfiguredFused(ctx context.Context, cfgPath, base string, log *slog.Logger) (*storage.FSGitStorage, error) {
-	return configured(ctx, cfgPath, base, log, true)
-}
-
-func configured(ctx context.Context, cfgPath, base string, log *slog.Logger, noJudge bool) (*storage.FSGitStorage, error) {
+func configured(ctx context.Context, cfgPath, base string, log *slog.Logger) (*storage.FSGitStorage, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return nil, err
-	}
-	if noJudge {
-		cfg.Librarian.RerankProvider, cfg.Librarian.RerankURL, cfg.Librarian.RerankModel = "", "", ""
 	}
 	s, err := storage.NewFSGitStorage(base)
 	if err != nil {
