@@ -49,16 +49,15 @@ run() {
 # WHAT THIS RUN REACHES, stated because it changes what every result here means
 # (2026-08-28).
 #
-# This list REACHES A BACKEND. The `tests` package holds TestLibrarianE2E_MCP, and
-# the three runs below together reach all THIRTEEN rows manifest/always-hold.md §4
-# holds — one here, two in the pkg run, ten in the narrowed librariansrc run. That
+# This list REACHES A BACKEND. The three runs below together reach all TWELVE rows of
+# the ladder registry — none here, two in the pkg run, ten in the narrowed librariansrc run. That
 # was true before this comment and nothing said it, which is exactly the state
 # `internal/librariansrc/testdata/ladder.yaml` was written to end: the registry
-# names the thirteen and their configuration keys, and
+# names the twelve and their configuration keys, and
 # TestTheOrdinarySuiteSelectsEveryLadderRow (internal/librariansrc) fails if the
 # pattern derived below stops selecting one of them.
 #
-# ON A MACHINE WITH NO BACKEND the red set is the thirteen, each failing on the rung
+# ON A MACHINE WITH NO BACKEND the red set is the twelve, each failing on the rung
 # it fell off and naming what consequently went unchecked. That is livegate's rule
 # and it is the correct output, not a defect of this script; an operator whose host
 # genuinely has no local LLM declares SHOKA_GATE_ALLOW_SKIP=1 in the invocation and
@@ -87,7 +86,7 @@ run go test -C pkg -timeout "$TIMEOUT" "$@" ./...
 # lives in a non-diag file but is an opt-in live reproduction (SHOKA_REPRO=1). Left in,
 # it would contribute a bare skip — a line that confirms nothing — to every CI log.
 #
-# THE LADDER ROWS ARE IN THIS PATTERN, DELIBERATELY. Ten of the thirteen are declared
+# THE LADDER ROWS ARE IN THIS PATTERN, DELIBERATELY. Ten of the twelve are declared
 # in non-diag files of this package, so the derivation selects them and this run asks
 # the configured backend. Which of them the repository's own test configuration
 # ACTIVATES — that is, names the keys for — is printed by TestTheLadderActivationPlan,

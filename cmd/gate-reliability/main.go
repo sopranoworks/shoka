@@ -68,7 +68,6 @@ type testSpec struct {
 // internal/librariansrc/libbench/corpus.go:29 — the only trace left.)
 var tests = []testSpec{
 	{"TestLibrarianGate_ProductionPath", "./internal/librariansrc/"},
-	{"TestLibrarianE2E_MCP", "./tests/"},
 }
 
 type lmsModel struct {

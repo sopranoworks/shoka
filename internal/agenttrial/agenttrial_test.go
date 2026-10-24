@@ -28,7 +28,7 @@ func TestTheServerConfigIsOneTheServerAccepts(t *testing.T) {
 		RerankProvider: "systemone", RerankURL: "http://127.0.0.1:1/v1/systemone", RerankModel: "judge-model",
 	}
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(ServerConfigYAML(arm, "/data", 19311, 19312, false)), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(ServerConfigYAML(arm, "/data", 19311, 19312)), 0o600))
 	cfg, err := config.Load(path) // strict: an unknown or misplaced key is an error
 	require.NoError(t, err)
 	assert.Equal(t, "chat-model", cfg.Librarian.Model)
@@ -36,14 +36,7 @@ func TestTheServerConfigIsOneTheServerAccepts(t *testing.T) {
 	assert.True(t, cfg.Librarian.Classifier.Enabled)
 	assert.Equal(t, "judge-model", cfg.Librarian.RerankModel)
 	assert.Equal(t, "/data", cfg.Storage.BaseDir)
-	assert.False(t, cfg.Librarian.ReturnPassages, "the passages switch is off unless the arm asks for it")
-
-	path2 := filepath.Join(t.TempDir(), "shoka.yaml")
-	require.NoError(t, os.WriteFile(path2, []byte(ServerConfigYAML(arm, "/data", 19311, 19312, true)), 0o600))
-	cfg2, err := config.Load(path2)
-	require.NoError(t, err)
-	assert.True(t, cfg2.Librarian.ReturnPassages)
-	assert.Zero(t, cfg2.Librarian.ContextTokens, "no window is declared to get round the derivation")
+	assert.Zero(t, cfg.Librarian.ContextTokens, "no window is declared to get round the derivation")
 }
 
 func TestASetIsSelectedByAFixedRule(t *testing.T) {

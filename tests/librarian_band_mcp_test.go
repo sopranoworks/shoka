@@ -2,11 +2,11 @@ package tests
 
 // --- band: docs/contracts/mcp-v1.md#clause-ask-band ---------------------------
 //
-// The caller's coarse choice of how far from the question the librarian gathers,
+// The caller's coarse choice of how far from the question the search gathers,
 // asserted through a real MCP session: absent is normal, loose gathers what strong does
 // not, and a fourth value is an error on the wire.
 //
-// # It was search_files' and it is the librarian's (2026-09-04, open.md BB)
+// # It was search_files' and it is ask_the_librarian's (2026-09-04, open.md BB)
 //
 // This file is tests/search_files_band_mcp_test.go moved, and it asserts the same three
 // things it asserted there — the default, the strict direction, and the refusal — at the
@@ -23,10 +23,9 @@ package tests
 //
 // # No model, no endpoint, no network
 //
-// The chat backend is libbench.ServedReader — it issues one search and answers out of
-// what that search served — and the embedder is the marked one below, a pure function of
-// its input. The transport is a pair of in-process pipes. What is observed is which
-// documents the retrieval put in front of the backend, which is what a band decides.
+// The embedder is the marked one below, a pure function of its input. The transport is a
+// pair of in-process pipes. What is observed is which documents the search returned rows
+// for, which is what a band decides.
 
 import (
 	"context"
@@ -36,10 +35,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
@@ -107,8 +104,7 @@ func bandEmbedder() markedEmbedder {
 }
 
 // bandSession is one MCP session over the fixture project, with the production
-// ask_the_librarian handler over the production librarian and the stand-in as its
-// backend.
+// ask_the_librarian handler.
 type bandSession struct {
 	sess *mcp.ClientSession
 	s    *storage.FSGitStorage
@@ -140,8 +136,7 @@ func newBandSession(t *testing.T) *bandSession {
 	require.Zero(t, short, "FIXTURE: every document must be indexed")
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-band", Version: "0.0.0"}, nil)
-	lib := librarian.New(&libbench.ServedReader{Query: bandQuery, Limit: 10}, standInSteps)
-	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s, lib, nil))
+	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s))
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
 	require.NoError(t, err)
@@ -153,15 +148,14 @@ func newBandSession(t *testing.T) *bandSession {
 	return &bandSession{sess: sess, s: s}
 }
 
-// gathered is the documents the librarian READ into its answer, at the given band, as the
-// client decoded them from the wire. Each band gets its own session, because the stand-in
-// holds the turn counter for one ask.
+// gathered is the documents the search read at the given band - the rows whose status is
+// `read` - as the client decoded them from the wire.
 func gathered(t *testing.T, band string) []string {
 	t.Helper()
 	x := newBandSession(t)
 	args := map[string]any{
 		"namespace": "ns", "project_name": "proj",
-		"question": "What does this project say about the topic named in its documents?",
+		"question": bandQuery,
 	}
 	if band != "" {
 		args["band"] = band
@@ -171,7 +165,14 @@ func gathered(t *testing.T, band string) []string {
 	require.False(t, res.IsError, "ask_the_librarian returned an error result: %+v", res.Content)
 	out, ok := res.StructuredContent.(map[string]any)
 	require.True(t, ok, "structured content is %T, not an object", res.StructuredContent)
-	got := pathsOf(t, objects(t, out, "sources"))
+	// The documents the search read for the caller: the rows of the read cut. The listed rows
+	// beyond it come from the term half, which a band does not narrow.
+	var got []string
+	for _, r := range objects(t, out, "passages") {
+		if r["status"] == "read" {
+			got = append(got, r["path"].(string))
+		}
+	}
 	sort.Strings(got)
 	return got
 }
