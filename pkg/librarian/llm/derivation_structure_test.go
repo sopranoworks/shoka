@@ -71,6 +71,7 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 			"/v1/models",           // step 1, the list
 			"/api/show",            // step 2, ollama's probe
 			"/api/v0/models",       // step 2, LM Studio's probe (added 2026-08-05)
+			"/props",
 		}, s.requested())
 	})
 
@@ -86,6 +87,7 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 			"/v1/models",           // ladder step 1, the list
 			"/api/show",            // ladder step 2, ollama
 			"/api/v0/models",       // ladder step 2, LM Studio (added 2026-08-05)
+			"/props",               // ladder step 2, llama.cpp
 		}, s.requested())
 	})
 
@@ -101,6 +103,7 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 			"/v1beta/models",           // ladder step 1, the list
 			"/api/show",                // ladder step 2, ollama
 			"/api/v0/models",           // ladder step 2, LM Studio (added 2026-08-05)
+			"/props",                   // ladder step 2, llama.cpp
 		}, got[1:])
 	})
 }

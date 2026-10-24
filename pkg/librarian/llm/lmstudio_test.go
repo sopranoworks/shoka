@@ -128,7 +128,7 @@ func TestLMStudio_ProbeCostsOneRequestOnAnythingElse(t *testing.T) {
 	assert.Equal(t, FloorLocal, tokens)
 	assert.Equal(t, WindowSourceFallback, source)
 	assert.Equal(t, []string{
-		"/v1/models/the-model", "/v1/models", "/api/show", "/api/v0/models",
+		"/v1/models/the-model", "/v1/models", "/api/show", "/api/v0/models", "/props",
 	}, s.requested(), "exactly one request per probe, no retries")
 }
 
