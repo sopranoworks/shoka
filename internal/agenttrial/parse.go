@@ -20,9 +20,6 @@ func ParseResult(tool, text string) ([]DocRef, *AskResult) {
 				Path   string `json:"path"`
 				Status string `json:"status"`
 			} `json:"references"`
-			Passages []struct {
-				Text string `json:"text"`
-			} `json:"passages"`
 			Uncited   bool   `json:"uncited"`
 			NotFound  bool   `json:"searched_and_not_found"`
 			Unindexed int    `json:"unindexed"`
@@ -32,10 +29,6 @@ func ParseResult(tool, text string) ([]DocRef, *AskResult) {
 			return nil, &AskResult{}
 		}
 		a := &AskResult{Uncited: o.Uncited, NotFound: o.NotFound, Unindexed: o.Unindexed, Kind: o.Kind, AnswerLen: len(o.Answer)}
-		for _, p := range o.Passages {
-			a.Passages++
-			a.PassageChars += len(p.Text)
-		}
 		var docs []DocRef
 		for i, s := range o.Sources {
 			d := DocRef{Path: s.Path, Place: i + 1, Kind: "source"}
