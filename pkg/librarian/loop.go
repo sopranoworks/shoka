@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -182,13 +181,11 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 			slog.Int("approx_chars", approxChars),
 			slog.Int("approx_tokens", approxChars/4))
 
-		stepStart := time.Now()
 		reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
 			System:   system,
 			Messages: messages,
 			Tools:    defs,
 		})
-		stepTook := time.Since(stepStart)
 		if err != nil {
 			log.Debug("librarian: llm call failed",
 				slog.Int("step", step),
@@ -281,11 +278,8 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 			// A run that hands back what it read writes no answer: this reply is the
 			// composition, and it is not returned.
 			if mem.returnsPassages() {
-				// The reply was generated and is not returned; what it took is said, because
-				// a figure for time inside the tool that left it out would understate this mode.
-				log.Info("librarian: the model stopped searching; returning the passages read",
-					slog.Int("step", step), slog.Int("discarded_chars", len(lastText)),
-					slog.Int64("closing_reply_ms", stepTook.Milliseconds()))
+				log.Debug("librarian: the model stopped searching; returning the passages read",
+					slog.Int("step", step), slog.Int("discarded_chars", len(lastText)))
 				return "", calls, tr, nil
 			}
 			// A leaked tool-call argument blob is not an answer, and is treated exactly
