@@ -48,6 +48,10 @@ const (
 type blindBackend struct {
 	mode  string
 	paths []string
+	// silentModels makes the models endpoint state nothing (a 404), as the backends the
+	// vendor-route asks used to serve do: the only place the backend states its window is
+	// then its refusal.
+	silentModels bool
 
 	mu       sync.Mutex
 	requests int      // chat round-trips served
@@ -83,6 +87,10 @@ func (b *blindBackend) handle(w http.ResponseWriter, r *http.Request) {
 	b.seen = append(b.seen, r.URL.Path)
 	b.mu.Unlock()
 
+	if r.Method == http.MethodGet && b.silentModels {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
 		// vLLM-shaped: it states a window, and the window it states is larger than
 		// what it will actually process. Shoka has no way to know that.
@@ -432,5 +440,143 @@ func TestBlindCorrection_TerminatesAtTheFloor(t *testing.T) {
 	if w := l.currentWindow(); w.tokens != 100000 || w.source != SourceAPI {
 		t.Errorf("%+v, want the budget untouched — no retry succeeded, so there is no "+
 			"evidence the smaller budget is the right one", w)
+	}
+}
+
+// --- the resting window (2026-10-24) -------------------------------------------
+
+// newRestingLibrarian is newBlindLibrarian for a backend whose ladder answers nothing: the
+// window the product derives is the resting one, and context_tokens is never set.
+func newRestingLibrarian(t *testing.T, b *blindBackend) *Librarian {
+	t.Helper()
+	t.Setenv("OPENAI_API_KEY", "test")
+	fp := Fingerprint{Provider: "openai", BaseURL: b.baseURL(), Model: "the-model"}
+	c, err := llm.NewClient(llm.LLMConfig{Provider: "openai", BaseURL: b.baseURL(), Model: "the-model"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	l := New(c, 8).WithFingerprint(0, fp)
+	l.DeriveWindow(context.Background())
+	if w := l.currentWindow(); w.tokens != llm.RestingWindowTokens() || w.source != SourceResting {
+		t.Fatalf("precondition: window %+v, want the resting %d from %q - a backend whose ladder answers nothing "+
+			"must NOT land on the floor", w, llm.RestingWindowTokens(), SourceResting)
+	}
+	return l
+}
+
+// TestBlindCorrection_StatesItsWindowOnlyInTheRefusal is the pin the floor was the defect
+// of: a backend whose ladder answers nothing and whose overflow states its window derives
+// that window inside the FIRST Ask, which is answered.
+//
+// At the floor this could never happen - a floor-sized request is never refused for size,
+// so the refusal that carries the number was never provoked. The budget starts from the
+// resting window, the first attempt is refused with the backend's limit named, and the
+// second runs at it.
+func TestBlindCorrection_StatesItsWindowOnlyInTheRefusal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_StatesItsWindowOnlyInTheRefusal")()
+	root, paths := budgetCorpus(t, blindDocs, blindDocChars)
+	b := newBlindBackend(t, "refuse", paths)
+	b.silentModels = true
+	l := newRestingLibrarian(t, b)
+
+	res, err := l.Ask(context.Background(), Request{Question: "who selects the Handler?", Root: root})
+	if err != nil {
+		t.Fatalf("the FIRST query was not answered: %v (attempts=%d reason=%q)", err,
+			res.Trace.BudgetAttempts, res.Trace.BudgetReduceReason)
+	}
+	if res.Trace.BudgetAttempts != 2 || res.Trace.BudgetReduceReason != "overflow-error" {
+		t.Errorf("attempts=%d reason=%q, want 2 attempts and overflow-error", res.Trace.BudgetAttempts, res.Trace.BudgetReduceReason)
+	}
+	if res.Trace.BudgetReducedFrom != llm.RestingWindowTokens() {
+		t.Errorf("reduced_from = %d, want the resting window %d", res.Trace.BudgetReducedFrom, llm.RestingWindowTokens())
+	}
+	if w := l.currentWindow(); w.tokens != blindServed/CharsPerToken || w.source != SourceCorrected {
+		t.Errorf("window learned = %+v, want %d from %q", w, blindServed/CharsPerToken, SourceCorrected)
+	}
+	for _, p := range b.paths_() {
+		if strings.Contains(p, "/api/") {
+			t.Errorf("a vendor-private path was requested: %q", p)
+		}
+	}
+}
+
+// TestBlindCorrection_RestingWindowDescendsWhereNothingIsStated: the backends that state
+// nothing anywhere - not on the models path, not in the refusal (a silent clamp). The
+// descent from the resting window takes as many halvings as it needs, and the first query
+// is still answered.
+func TestBlindCorrection_RestingWindowDescendsWhereNothingIsStated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_RestingWindowDescendsWhereNothingIsStated")()
+	for _, mode := range []string{"clamp", "clamp_silent"} {
+		t.Run(mode, func(t *testing.T) {
+			root, paths := budgetCorpus(t, blindDocs, blindDocChars)
+			b := newBlindBackend(t, mode, paths)
+			b.silentModels = true
+			l := newRestingLibrarian(t, b)
+
+			res, err := l.Ask(context.Background(), Request{Question: "who selects the Handler?", Root: root})
+			if err != nil {
+				t.Fatalf("the FIRST query was not answered: %v (attempts=%d window=%d)", err,
+					res.Trace.BudgetAttempts, res.Trace.BudgetTokens)
+			}
+			if res.Trace.BudgetAttempts < 2 {
+				t.Errorf("attempts = %d, want a descent", res.Trace.BudgetAttempts)
+			}
+			if w := l.currentWindow(); w.source != SourceCapped || w.tokens >= llm.RestingWindowTokens() {
+				t.Errorf("window learned = %+v, want a capped window below the resting one", w)
+			}
+		})
+	}
+}
+
+// TestBlindCorrection_AnswersNothingAtAnySizeEndsAtTheFloor: the floor is what is left
+// for a backend that answers nothing at any size. The descent from the resting window
+// reaches it - and stops there, and says so.
+func TestBlindCorrection_AnswersNothingAtAnySizeEndsAtTheFloor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_AnswersNothingAtAnySizeEndsAtTheFloor")()
+	root, ignore, _ := fixtureCorpus(t)
+	fp := Fingerprint{Provider: "openai", BaseURL: "http://localhost:1/v1", Model: "m"}
+	l := New(&emptyAfter{}, 4).WithFingerprint(0, fp)
+	l.mu.Lock()
+	l.derived, l.derivedSource = llm.RestingWindowTokens(), SourceResting
+	l.mu.Unlock()
+
+	res, err := l.Ask(context.Background(), Request{Question: "q", Root: root, IgnorePatterns: ignore})
+	if err == nil {
+		t.Fatalf("want the empty-answer failure to survive when reducing never helps")
+	}
+	want := retryBound(windowSpec{tokens: llm.RestingWindowTokens(), source: SourceResting}, fp.Floor()) + 1
+	if res.Trace.BudgetAttempts != want {
+		t.Errorf("attempts = %d, want %d: one per halving from the resting window to the floor", res.Trace.BudgetAttempts, want)
+	}
+	if res.Trace.BudgetTokens != fp.Floor() {
+		t.Errorf("the last attempt ran at %d, want the floor %d", res.Trace.BudgetTokens, fp.Floor())
+	}
+}
+
+// retryBound is two for a window something stated, and the halvings to the floor for the
+// resting window - derived from the two numbers.
+func TestRetryBound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRetryBound")()
+	if n := retryBound(windowSpec{tokens: 131072, source: SourceAPI}, 4096); n != maxBudgetRetries {
+		t.Errorf("a stated window: bound %d, want %d", n, maxBudgetRetries)
+	}
+	n := retryBound(windowSpec{tokens: llm.RestingWindowTokens(), source: SourceResting}, 4096)
+	w := llm.RestingWindowTokens()
+	for i := 0; i < n; i++ {
+		w /= 2
+	}
+	if w > 4096 {
+		t.Errorf("bound %d leaves %d above the floor", n, w)
+	}
+	if n < 1 {
+		t.Errorf("bound %d, want at least one halving", n)
+	}
+	// One fewer would not reach the floor.
+	w = llm.RestingWindowTokens()
+	for i := 0; i < n-1; i++ {
+		w /= 2
+	}
+	if w <= 4096 {
+		t.Errorf("bound %d is more than the floor needs", n)
 	}
 }

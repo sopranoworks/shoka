@@ -18,135 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// LM Studio (2026-08-05). Both halves of this were measured against LM Studio
-// 0.4.19+2 before any of it was written — see
-// reports/2026-08-05-verify-lmstudio-vllm-complete.md §1.3, §1.4 and §1.5. The
-// shapes below are transcriptions of what that server actually sent, not
-// reconstructions from documentation.
-
-// lmStudioShapedFull answers the way the real server does: its OpenAI-compatible
-// models endpoint states NOTHING (three fields, loaded or not), while its own
-// /api/v0/models carries the window.
+// LM Studio (2026-08-05). What is left here is the REFUSAL half: the wording LM Studio
+// refuses an oversized request with, measured against LM Studio 0.4.19+2 - see
+// reports/2026-08-05-verify-lmstudio-vllm-complete.md §1.3 and §1.5. The shapes below are
+// transcriptions of what that server actually sent, not reconstructions from documentation.
 //
-// loadedContext <= 0 renders the entry as LM Studio renders a model that is not
-// loaded: the ceiling only, no loaded_context_length.
-func lmStudioShapedFull(loadedContext int) func(http.ResponseWriter, *http.Request) {
-	return func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v0/models":
-			entry := map[string]any{
-				"id": "the-model", "object": "model", "type": "vlm",
-				"publisher": "qwen", "arch": "qwen35", "compatibility_type": "gguf",
-				"quantization": "Q4_K_M", "state": "not-loaded",
-				"max_context_length": 262144,
-			}
-			if loadedContext > 0 {
-				entry["state"] = "loaded"
-				entry["loaded_context_length"] = loadedContext
-			}
-			writeJSON(w, map[string]any{"data": []any{
-				// A second model, to prove the walk selects by identity rather than
-				// taking the first window it sees.
-				map[string]any{"id": "some-other-model", "object": "model",
-					"max_context_length": 999999, "loaded_context_length": 888888},
-				entry,
-			}, "object": "list"})
-		case "/v1/models", "/v1/models/the-model":
-			// Verbatim shape: three fields, nothing else, whatever is loaded.
-			writeJSON(w, map[string]any{"data": []any{
-				map[string]any{"id": "the-model", "object": "model",
-					"owned_by": "organization_owner"},
-			}, "object": "list"})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}
-}
-
-// TestLMStudio_WindowComesFromItsOwnRoute is the defect this change fixes: before
-// it, LM Studio landed on the floor because the only endpoint Shoka asked states
-// nothing.
-func TestLMStudio_WindowComesFromItsOwnRoute(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLMStudio_WindowComesFromItsOwnRoute")()
-	s := newSwapServer(t, lmStudioShapedFull(4096))
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-
-	tokens, source, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 4096, tokens, "the LOADED context, not the 262144 ceiling")
-	assert.Equal(t, WindowSourceAPI, source)
-
-	// The order is the point: the style's own endpoint is asked first and states
-	// nothing, then the compatible probes in turn. /api/v0/models is never asked
-	// before /v1/models.
-	assert.Equal(t, []string{
-		"/v1/models/the-model", // step 1, per-model resource
-		"/v1/models",           // step 1, the list — states nothing
-		"/api/show",            // step 2, ollama's probe — 404s here
-		"/api/v0/models",       // step 2, LM Studio's probe — answers
-	}, s.requested())
-}
-
-// TestLMStudio_LoadedBeatsTheCeiling pins the ordering §1.4 measured. A reload at a
-// different context must move the derived window, and the model's ceiling must never
-// be taken while a loaded value exists — it overstated by 64x on the real server.
-func TestLMStudio_LoadedBeatsTheCeiling(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLMStudio_LoadedBeatsTheCeiling")()
-	for _, loaded := range []int{4096, 16384} {
-		s := newSwapServer(t, lmStudioShapedFull(loaded))
-		c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-		tokens, _, err := c.ContextWindow(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, loaded, tokens, "the derived window must track the loaded context")
-	}
-}
-
-// TestLMStudio_NotLoadedFallsBackToTheCeiling: with no model loaded LM Studio states
-// only max_context_length, and that is then the best available statement — the same
-// position ollama's /api/show occupies, where the reported length is used as
-// reported rather than clamped.
-func TestLMStudio_NotLoadedFallsBackToTheCeiling(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLMStudio_NotLoadedFallsBackToTheCeiling")()
-	s := newSwapServer(t, lmStudioShapedFull(0))
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-	tokens, source, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 262144, tokens)
-	assert.Equal(t, WindowSourceAPI, source)
-}
-
-// TestLMStudio_ProbeCostsOneRequestOnAnythingElse: a server that is neither ollama
-// nor LM Studio pays one 404 per probe and falls through to the floor — the same
-// cost /api/show already had against a non-ollama server.
-func TestLMStudio_ProbeCostsOneRequestOnAnythingElse(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLMStudio_ProbeCostsOneRequestOnAnythingElse")()
-	s := newSwapServer(t, openAIShaped) // answers the models path, 404s everything else
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-
-	tokens, source, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, FloorLocal, tokens)
-	assert.Equal(t, WindowSourceFallback, source)
-	assert.Equal(t, []string{
-		"/v1/models/the-model", "/v1/models", "/api/show", "/api/v0/models",
-	}, s.requested(), "exactly one request per probe, no retries")
-}
-
-// TestLMStudio_OllamaStillAnswersFirst: adding a probe must not change what an
-// ollama deployment does. /api/show answers, so LM Studio's route is never asked.
-func TestLMStudio_OllamaStillAnswersFirst(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLMStudio_OllamaStillAnswersFirst")()
-	s := newSwapServer(t, ollamaShaped(131072))
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-
-	tokens, _, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 131072, tokens)
-	for _, p := range s.requested() {
-		assert.NotEqual(t, "/api/v0/models", p,
-			"a probe that answered must stop the ladder; nothing after it may be asked")
-	}
-}
+// The other half - its own /api/v0/models route, asked after the models path stated
+// nothing - is removed (2026-10-24): a request built for one server. Its backend is covered
+// by the refusal below, which states the loaded window (TestRefusalLearning_LMStudio).
 
 // --- the oracle -------------------------------------------------------------
 
@@ -260,11 +139,11 @@ func TestLMStudio_Live(t *testing.T) {
 		ContextWindow(context.Background())
 	t.Logf("derivation: tokens=%d source=%s err=%v", tokens, source, err)
 	require.NoError(t, err)
-	assert.Equal(t, WindowSourceAPI, source,
-		"before this change LM Studio stated nothing on /v1/models and landed on the floor")
-	if wantCtx > 0 {
-		assert.Equal(t, wantCtx, tokens, "the derived window must be the LOADED context")
-	}
+	// LM Studio's /v1/models states nothing, and its own route is no longer asked
+	// (2026-10-24): the ladder lands on the resting window and the REFUSAL below is what
+	// states the loaded window.
+	assert.Equal(t, WindowSourceResting, source)
+	assert.Equal(t, RestingWindowTokens(), tokens)
 
 	// The refusal, classified. The prompt is deliberately far over whatever is
 	// loaded, and LM Studio refuses without evaluating it.

@@ -190,6 +190,14 @@ var overflowMarkers = []string{
 	// ("Try to load the model with a larger context length") and on any error merely
 	// mentioning the setting.
 	"is greater than the context length",
+	// The gemini style (2026-10-24): INVALID_ARGUMENT, "The input token count (N) exceeds
+	// the maximum number of tokens allowed (M)." The CONDITION only - no number is taken
+	// from it, which is the rule for a marker with no parser behind it, and halving does
+	// not need one. Without it the one style this list did not cover fails its first query
+	// at the resting window and is never retried (TestRefusalLearning_PerStyle).
+	// UNVERIFIED against a real Gemini service: none exists in this environment; the
+	// wording is the documented one.
+	"exceeds the maximum number of tokens allowed",
 }
 
 // ClassifyOverflow reports whether err is a context-length failure, and extracts

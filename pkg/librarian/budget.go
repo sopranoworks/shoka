@@ -87,6 +87,10 @@ const (
 	// not provisional. It mirrors llm.WindowSourceAPI, which is what DeriveWindow
 	// converts into this type.
 	SourceAPI BudgetSource = "api"
+	// SourceResting is where the budget STARTS when no step stated a window: the widest
+	// documented chat window (llm.RestingWindowTokens), from which every correction
+	// descends. It is not a claim that the backend serves that much.
+	SourceResting BudgetSource = "resting"
 	// SourceCapped is a window LOWERED BY EXPERIENCE: Shoka asked at a larger
 	// budget, got no answer, asked again with less, and was answered. It is not a
 	// claim about the backend's window — nothing here knows that number — only a
