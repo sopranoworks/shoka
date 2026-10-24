@@ -350,12 +350,17 @@ catalog: {}
 #     events: [file_written, file_deleted, project_created]
 #     secret: "shared-secret"
 
-# Optional: ask_the_librarian (B-73). When configured, Shoka registers an
-# `ask_the_librarian` MCP tool: an internal LLM reads a project's documents
-# through read-only, root-confined, ignore-filtered tools and returns just the
-# ANSWER, so a consulting agent's context is not filled by the corpus. Read
-# access to the target namespace/project is still required (it rides the authz
-# middleware). Omit this block (or provider/model) to leave the tool unregistered.
+# Optional: ask_the_librarian. When enabled, Shoka registers an `ask_the_librarian`
+# MCP tool: semantic search over a project's documents. It takes a question and
+# returns the ranked passages that bear on it, each with its [[ref:N]] marker, path
+# and text, as the search found them. No chat model reads the documents or writes an
+# answer. Read access to the target namespace/project is still required (it rides the
+# authz middleware). Omit this block, or set `enabled: false`, to leave the tool
+# unregistered.
+#
+# provider/model/base_url/temperature/request_timeout/in_flight below name a CHAT
+# endpoint, which is used only by a chat-wire ranking judge (rerank_provider:
+# anthropic|openai|gemini); none of them is needed to enable the tool.
 #
 # The API KEY IS AN ENVIRONMENT VARIABLE, NOT A CONFIG KEY:
 #   provider: anthropic  ->  set ANTHROPIC_API_KEY in the server's environment
@@ -365,16 +370,18 @@ catalog: {}
 #
 # DECLARE enablement explicitly with `enabled`. It is independent of the
 # embedding's own `enabled` below, so all four combinations work:
-#   librarian on  + embedding on  -> ask_the_librarian with semantic search
+#   librarian on  + embedding on  -> ask_the_librarian, ranked passages by meaning
 #   librarian on  + embedding off -> ask_the_librarian, full-text corpus only
 #   librarian off + embedding on  -> semantic search only (search_files
 #                                     mode:"hybrid"); ask_the_librarian is NOT
 #                                     registered. Embedding then needs its
 #                                     own provider (or one on this block) plus an
-#                                     embedding_model — no chat `model` required.
+#                                     embedding_model.
 #   librarian off + embedding off -> neither; hybrid degrades to exact matches
 #
-# `enabled: true` also means DECLARED: at startup Shoka verifies the backend
+# `enabled: true` also means DECLARED: ask_the_librarian is semantic search and
+# needs no chat model, so no provider or model is required to enable it. At
+# startup Shoka verifies the EMBEDDING backend (when `embedding.enabled` is true)
 # BEFORE opening any port, and REFUSES TO START if it is unusable (a wrong model,
 # a bad key or a malformed config aborts immediately; a merely unreachable backend
 # is retried for startup_probe_timeout, then aborts). Nothing serves until every
@@ -390,43 +397,28 @@ catalog: {}
 # uses an LLM gets its own config key, no collision):
 # librarian:
 #   enabled: true                      # (bool) DECLARE it; see the note above
-#   provider: "anthropic"
-#   model: "claude-3-5-haiku-latest"   # a current Anthropic model id
+#   provider: "anthropic"              # (optional) the chat wire of a chat-wire ranking judge
+#   model: "claude-3-5-haiku-latest"   # (optional) the model that judge's writer uses; a current id
 #   base_url: ""                       # (string) OMIT for production — the SDK's own
 #                                      # endpoint. Set it only for a proxy, or for the
 #                                      # local-ollama dev path described below.
-#   max_steps: 12                      # tool-call loop budget (model round-trips); defaults to 12
-#   temperature: 0                     # (float) sampling temperature sent on EVERY request.
+#   temperature: 0                     # (float) sampling temperature sent on EVERY chat request.
 #                                      # 0 — the default — pins sampling to greedy, as
 #                                      # deterministic as the backend allows, which is what a
-#                                      # tool answering factual questions from a corpus wants.
+#                                      # chat-wire ranking judge wants.
 #                                      # Absent, Shoka would send no temperature at all and
 #                                      # inherit the backend's own default, which is not
 #                                      # neutral: ollama's gpt-oss:20b Modelfile pins
 #                                      # temperature 1.0, and the same question then answers
 #                                      # differently (occasionally emptily) each call. Raise
 #                                      # it deliberately; otherwise leave it unset.
-#   context_tokens: 0                  # (int) OVERRIDE of what Shoka BELIEVES the model's
-#                                      # context window to be. It does NOT change the
-#                                      # backend's window — nothing Shoka sends can — it
-#                                      # changes the number Shoka budgets against. Leave it
-#                                      # unset: the window is derived from the backend and
-#                                      # corrects itself from the limit a backend states when
-#                                      # a request overflows; where nothing states one it
-#                                      # starts from the widest documented window and comes
-#                                      # down on the first refusal. Set it only where that is
-#                                      # known wrong: a
-#                                      # proxy that rewrites the window or the usage counters;
-#                                      # or a num_ctx capped BELOW everything the backend
-#                                      # reports, where your number is the truth. It is first
-#                                      # in the priority order, so it always wins.
 #   startup_probe_timeout: "90s"       # how long an UNREACHABLE declared backend is
 #                                      # retried before startup aborts; default 90s.
 #                                      # A one-shot startup wait, never a health poll.
-#   request_timeout: "90s"             # CEILING on ONE model round-trip of the
-#                                      # tool-call loop. A caller's own shorter
+#   request_timeout: "90s"             # CEILING on ONE chat round-trip (today the
+#                                      # chat-wire ranking judge's hypothetical answer). A caller's own shorter
 #                                      # deadline still wins; this only ever cuts a
-#                                      # call short. Per REQUEST, not per question.
+#                                      # call short. Per REQUEST.
 #                                      # Absent/0/negative => 90s. There is no way to
 #                                      # spell "unbounded" — that was the state this
 #                                      # key was added to end.
@@ -446,12 +438,9 @@ catalog: {}
 #   in_flight: 2                       # (int, optional) How many CHAT requests this
 #                                      # process has at the chat endpoint at once —
 #                                      # the consumer count of the chat role's pool
-#                                      # (pkg/librarian/llm). Within one question the
-#                                      # loop is sequential, so this bounds how many
-#                                      # agents' QUESTIONS are at the endpoint at once;
-#                                      # until 2026-09-07 nothing did. Absent/0 => the
-#                                      # argued default of 2 (a second client's question
-#                                      # beside a running call); negative is rejected.
+#                                      # (pkg/librarian/llm); today a chat-wire ranking
+#                                      # judge's writes. Absent/0 => the default of 2;
+#                                      # negative is rejected.
 #                                      # A property of the ENDPOINT: state what yours
 #                                      # serves. A step that finds the bound full
 #                                      # waits, in arrival order, and that wait is NOT
