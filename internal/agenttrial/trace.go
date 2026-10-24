@@ -31,6 +31,9 @@ const (
 	ArmWith Arm = "with-ask"
 	// ArmWithout is the full toolset minus ask_the_librarian.
 	ArmWithout Arm = "without-ask"
+	// ArmPassages is the full toolset, with ask_the_librarian returning the passages the librarian read
+	// and no composed answer (the server's librarian.return_passages; a second server over the same data).
+	ArmPassages Arm = "passages-ask"
 )
 
 // DocRef is one document a tool result named, and where.
@@ -73,6 +76,9 @@ type AskResult struct {
 	Unindexed  int      `json:"unindexed,omitempty"`
 	Kind       string   `json:"kind,omitempty"`
 	AnswerLen  int      `json:"answer_chars"`
+	// Passages and PassageChars are what a passages result carried (zero for a composing one).
+	Passages     int `json:"passages,omitempty"`
+	PassageChars int `json:"passage_chars,omitempty"`
 	// Searches are the queries the librarian's own model issued while answering, read from the server's
 	// debug log by time; filled after the run.
 	Searches []string `json:"librarian_searches,omitempty"`
@@ -172,6 +178,8 @@ type AskOutcome struct {
 	LookedElsewhere bool `json:"looked_elsewhere"`
 	// ReachedAfter: a needed document was read by a later call.
 	ReachedAfter bool `json:"reached_after"`
+	// ReadsAfter is how many read_file calls the agent made after this call returned.
+	ReadsAfter int `json:"reads_after"`
 }
 
 // Analyze fills Derived from the calls and the final text.
@@ -260,6 +268,9 @@ func (r *Run) Analyze(t Task) {
 		o.Level, o.Got, o.Missed, o.Place = judgeAsk(c.Ask, t.Needed)
 		for _, later := range r.Calls[i+1:] {
 			o.LaterCalls = append(o.LaterCalls, later.Tool)
+			if later.Tool == ToolRead {
+				o.ReadsAfter++
+			}
 			if later.Tool != ToolAsk {
 				if o.Level != LevelYes {
 					o.LookedElsewhere = true
