@@ -464,6 +464,16 @@ func (l *Librarian) DeriveWindow(ctx context.Context) {
 		// that was quietly composed against a small budget.
 		l.warnFallback(source, nil)
 	}
+	if BudgetSource(source) == SourceResting {
+		// Not a gap to warn about: nothing stated a window, so the budget starts from the
+		// widest documented one and the first refusal or empty reply brings it down. The
+		// WARN is for the backend that is still wrong at the floor (Ask).
+		l.logger().Info("librarian: no source stated a context window; starting from the widest documented and correcting downward",
+			slog.Int("resting_tokens", tokens),
+			slog.String("model", l.Fingerprint().Model),
+			slog.String("style", string(l.Fingerprint().Provider)),
+			slog.String("base_url", l.Fingerprint().BaseURL))
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.derived, l.derivedSource = tokens, BudgetSource(source)
@@ -654,7 +664,7 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			return res, nil
 		}
 		reason = unansweredReason(err)
-		if reason == "" || attempt >= maxBudgetRetries {
+		if reason == "" || attempt >= retryBound(first, l.Fingerprint().Floor()) {
 			return res, err
 		}
 		// THE GATE (2026-08-05). An empty answer is evidence that the budget was too
@@ -686,7 +696,13 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		next := l.reducedWindow(window)
 		if next.tokens <= 0 || next.tokens >= window.tokens {
 			// Already as small as this backend's floor allows. Report the failure
-			// rather than spending another round-trip on the same budget.
+			// rather than spending another round-trip on the same budget. This is the
+			// one place the floor is a verdict: a backend that answered nothing at any
+			// size the correction could ask.
+			l.logger().Warn("librarian: no answer at any budget down to the floor",
+				slog.String("reason", reason),
+				slog.Int("floor_tokens", window.tokens),
+				slog.Int("attempts", attempt+1))
 			return res, err
 		}
 		l.logger().Warn("librarian: no answer at this budget; asking again with less",
@@ -709,6 +725,27 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 // which covers every over-derivation observed — 131,072 against a served 65,536 is
 // corrected by the first.
 const maxBudgetRetries = 2
+
+// retryBound is how many retries the correction may spend. From a window the backend or
+// a published table stated, two (above). From the RESTING window, as many halvings as it
+// takes to reach the floor: the resting window is the widest documented figure, nothing
+// says how far below it the backend sits, and a bound that stopped two halvings down
+// would leave a 32k backend unreached from 1M. Derived from the two numbers, not chosen:
+// a backend that states its window in the refusal needs one of them, and one that states
+// nothing descends one halving at a time to the floor and no further.
+func retryBound(first windowSpec, floor int) int {
+	if first.source != SourceResting {
+		return maxBudgetRetries
+	}
+	n := 0
+	for w := first.tokens; w > floor && floor > 0; w /= 2 {
+		n++
+	}
+	if n < maxBudgetRetries {
+		n = maxBudgetRetries
+	}
+	return n
+}
 
 // unansweredReason names what was observed, or "" when the failure is not one that
 // sending less could fix.

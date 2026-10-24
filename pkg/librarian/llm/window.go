@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -31,6 +30,11 @@ const (
 	WindowSourceCeiling = "ceiling"
 	// WindowSourceFallback is "nothing answered".
 	WindowSourceFallback = "fallback"
+	// WindowSourceResting is "no step stated a window, so the budget starts from the widest
+	// documented chat window and every correction descends" (RestingWindowTokens). It is the
+	// chat counterpart of the embedding input bound's resting width, and it is not a claim
+	// that the backend serves that much: it is where the descent starts.
+	WindowSourceResting = "resting"
 )
 
 // Floors. The universal 4096 that preceded this was right for a bare local runtime
@@ -190,182 +194,54 @@ func modelsEndpointWindow(ctx context.Context, base, model, modelsPath string) i
 }
 
 // blindWindow is the ladder every style shares once its OWN typed answer has
-// yielded nothing: the style's models path read by field name, then each
-// compatible implementation's documented way. It returns 0 when nothing stated a
-// window, and the caller must then fall back rather than invent one.
+// yielded nothing: the style's models path read by field name. It returns 0 when
+// nothing stated a window, and the caller must then START FROM THE RESTING WINDOW
+// and let the overflow correction descend (RestingWindowTokens) rather than fall to a
+// floor or invent a number.
 //
-// It exists because until 2026-08-05 only the openai client ran any of this. The
-// gemini and anthropic clients called their SDK's typed Models.Get and, when that
-// carried no window, went straight to the floor — so `9524047` §1's account of
-// step 1 answering "for gemini (inputTokenLimit), for anthropic … max_input_tokens"
-// described a code path those two providers did not take
-// (reports/2026-08-05-what-can-this-environment-verify-complete.md §3.4).
+// # What this ladder no longer asks (2026-10-24)
 //
-// The concrete cost of that asymmetry, on the machine this was found on: ollama
-// serves an Anthropic-style /v1/messages alongside its openai style, and its models
-// metadata carries no max_input_tokens. So `provider: anthropic` against it derived
-// the 4,096 floor while `provider: openai` against the SAME server, model and
-// served window derived 131,072 from /api/show. Two budgets differing by 32x,
-// decided by nothing but which wire format the operator configured.
+// It used to ask, after the models path, each compatible implementation's OWN route —
+// ollama's /api/show, LM Studio's /api/v0/models. Both are removed. Each was a request
+// built for one server and made of every other: the shape the blind-window design
+// rejects ("no path for one server named as the cause"), kept only because nothing else
+// covered those backends. Something does now. A backend that states its window only in
+// its refusal is covered by the correction in the librarian's Ask — the budget starts
+// from the resting window, the refusal (ClassifyOverflow) or the empty reply is the
+// observation, and the next attempt is smaller — and the blind swap pins the backends
+// those two routes used to serve (TestRefusalLearning_*, window_blind_test.go).
 //
 // modelsPath is the style's own documented models path: "/models" for the openai
 // style (whose base already ends in /v1), "/v1/models" for the anthropic style and
 // "/v1beta/models" for the gemini style, because those two SDKs take a bare host as
 // their base URL and append the version themselves.
 func blindWindow(ctx context.Context, base, model, modelsPath string) int {
-	if n := modelsEndpointWindow(ctx, base, model, modelsPath); n > 0 {
-		return n
-	}
-	if n, _ := askCompatible(ctx, base, model); n > 0 {
-		return n
-	}
-	return 0
+	return modelsEndpointWindow(ctx, base, model, modelsPath)
 }
 
-// compatibleProbe is one compatible implementation's documented way of stating a
-// window, for use only after the configured style's own endpoint has failed to
-// answer.
-type compatibleProbe struct {
-	name string
-	ask  func(ctx context.Context, hc *http.Client, root, model string) int
-}
-
-// compatibleProbes are asked IN ORDER, and the order is the point.
+// RestingWindowTokens is the chat RESTING WINDOW: the widest context window this
+// repository documents for a chat model, read off the published table above
+// (managedWindows) rather than restated, so there is no second spelling of it and
+// adding a row cannot leave this behind. It is the chat counterpart of
+// RestingInputTokens, and it is taken from the same kind of source for the same reason.
 //
-// Reaching them at all is an observation, not an inference: the style's own
-// endpoint was asked first and stated nothing, so whatever is listening is not the
-// vendor's own service. Nothing here is derived from the address — each probe is a
-// request that either answers or does not, which is why a proxy or a DNS entry
-// cannot defeat it.
+// Why the widest: every correction in the design descends — the in-call budget
+// correction halves on a refusal that states nothing and takes the stated number when it
+// states one, and nothing ascends. So an overstatement is corrected automatically and an
+// understatement never is: a floor-sized budget refuses before it ever overflows, so the
+// correction can never fire. That is the defect this replaces — a backend that stated
+// nothing was given the floor, and a floor-sized request is never refused for size.
 //
-// vLLM states its window on the models endpoint itself, so it is already answered by
-// the first ask — MEASURED 2026-08-05 against vLLM 0.26.0: max_model_len sits at the
-// top level of each /v1/models entry and tracked --max-model-len across restarts
-// (1024, then 777, against a model whose own maximum is 2048).
-//
-// LM Studio does NOT, and that was the correction of 2026-08-05. Its /v1/models
-// returns id, object and owned_by and nothing else — with a model loaded and
-// without one — while loaded_context_length and max_context_length live on
-// /api/v0/models, its own REST route. So it needs a probe here for exactly the
-// reason ollama does: the vendor's own endpoint carries what the compatible surface
-// omits. Within that response the field order in windowFields puts
-// loaded_context_length ahead of max_context_length, and 2026-08-05 measured that
-// ordering rather than assuming it: reloading the same model at -c 4096 and then
-// -c 16384 moved loaded_context_length to match while max_context_length stayed at
-// the model's 262144 ceiling — a 64x overstatement if the ceiling were taken.
-//
-// Both are asked LAST, after the style's own endpoint has stated nothing, because
-// they are the only sources needing a request outside that surface. A server that is
-// neither costs one 404 per probe and falls through.
-var compatibleProbes = []compatibleProbe{
-	{"ollama /api/show", ollamaShowWindow},
-	{"lmstudio /api/v0/models", lmStudioModelsWindow},
-}
-
-// lmStudioModelsWindow asks LM Studio's own model-metadata route.
-//
-// The LIST form alone is sufficient and is all that is requested: /api/v0/models
-// returns every model with its own id, and windowIn already selects the entry whose
-// identity matches the configured model before reading any field — the same walk
-// that serves every other source. The per-model form (/api/v0/models/{model})
-// carries the identical object, so asking it too would be a second request for the
-// same answer.
-//
-// Nothing here parses LM Studio's schema: the response is handed to the same
-// field-name walk as any other, which is why loaded_context_length and
-// max_context_length needed no new code once the endpoint was reachable. A server
-// that is not LM Studio answers 404 and readWindowFrom returns 0.
-func lmStudioModelsWindow(ctx context.Context, hc *http.Client, root, model string) int {
-	return readWindowFrom(ctx, hc, root+"/api/v0/models", model)
-}
-
-// ollamaShowWindow asks ollama's documented model-metadata endpoint and returns the
-// architecture's context_length AS REPORTED.
-//
-// The number is deliberately NOT clamped to FloorLocal. That clamp is what made the
-// previous implementation useless: it turned every answer into 4,096 and then relied
-// on an "error oracle will raise it" that cannot fire, because a too-small budget
-// refuses before it can overflow. A model served by a hosted or cloud backend is not
-// shipped with a deliberately narrowed window, so the reported length is the served
-// window in the overwhelming majority of deployments. The one case where it
-// overstates — a local model whose operator set a smaller num_ctx — is exactly the
-// case the overflow error corrects, and it corrects DOWNWARD, which is the safe
-// direction.
-//
-// Unlike /api/ps, which is deleted, this answers regardless of whether the model is
-// resident, so a cloud-served model derives correctly instead of never at all.
-func ollamaShowWindow(ctx context.Context, hc *http.Client, root, model string) int {
-	body, err := json.Marshal(map[string]string{"model": model})
-	if err != nil {
-		return 0
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, root+"/api/show", bytes.NewReader(body))
-	if err != nil {
-		return 0
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0
-	}
-	var out struct {
-		ModelInfo map[string]any `json:"model_info"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
-		return 0
-	}
-	// The key is architecture-prefixed — llama.context_length, gptoss.context_length
-	// — so it is matched by suffix rather than by a table of architectures.
-	//
-	// Sibling keys can also end in "context_length" without being the window:
-	// gpt-oss reports gptoss.rope.scaling.original_context_length (4096, the
-	// pre-scaling length) alongside gptoss.context_length (131072). Requiring the
-	// dot immediately before the field excludes those, and the shortest remaining
-	// key wins so the result cannot depend on Go's map iteration order.
-	best, bestKey := 0, ""
-	for k, v := range out.ModelInfo {
-		if k != "context_length" && !strings.HasSuffix(k, ".context_length") {
-			continue
-		}
-		n := positiveInt(v)
-		if n <= 0 {
-			continue
-		}
-		if bestKey == "" || len(k) < len(bestKey) || (len(k) == len(bestKey) && k < bestKey) {
-			best, bestKey = n, k
+// It is NOT a claim that any endpoint takes this many tokens and it is not a
+// measurement: it is documentation, and nothing in this repository measured it.
+func RestingWindowTokens() int {
+	widest := 0
+	for _, e := range managedWindows {
+		if e.tokens > widest {
+			widest = e.tokens
 		}
 	}
-	return best
-}
-
-// askCompatible runs the compatible-implementation probes in order, returning the
-// first answer and which probe gave it.
-func askCompatible(ctx context.Context, base, model string) (int, string) {
-	root := trimAPIRoot(base)
-	hc := &http.Client{Timeout: windowHTTPTimeout}
-	for _, p := range compatibleProbes {
-		if n := p.ask(ctx, hc, root, model); n > 0 {
-			return n, p.name
-		}
-	}
-	return 0, ""
-}
-
-// trimAPIRoot strips a style's path suffix so a sibling endpoint can be addressed.
-// This is string handling, not an inference about who is listening: the request
-// still either answers or does not.
-func trimAPIRoot(base string) string {
-	b := strings.TrimRight(base, "/")
-	for _, suffix := range []string{"/v1beta", "/v1"} {
-		if strings.HasSuffix(b, suffix) {
-			return strings.TrimSuffix(b, suffix)
-		}
-	}
-	return b
+	return widest
 }
 
 func readWindowFrom(ctx context.Context, hc *http.Client, u, model string) int {

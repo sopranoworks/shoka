@@ -340,29 +340,27 @@ func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
 // deliberately LAST. A name is weaker evidence than a response — anything can
 // answer to the name "gpt-4o" — so it never overrides a number the backend stated,
 // and it is reported as source "table" so a wrong budget is diagnosable. An
-// unrecognised name yields the floor, never a guess.
+// unrecognised name yields the resting window, from which the correction descends.
 func (c *openaiClient) ContextWindow(ctx context.Context) (int, string, error) {
 	base := strings.TrimSpace(c.baseURL)
 	if base == "" {
 		base = defaultOpenAIBase
 	}
-	// 1 and 2. The style's own endpoint read by field name — which also carries LM
-	//    Studio's and vLLM's fields — then, if nothing answered (which OBSERVES that
-	//    this is not the vendor's own service), each compatible implementation asked
-	//    its documented way. Since 2026-08-05 that ladder is `blindWindow`, shared
-	//    with the anthropic and gemini clients; the behaviour here is unchanged.
+	// 1. The style's own endpoint read by field name — which also carries LM Studio's
+	//    and vLLM's fields. That ladder is `blindWindow`, shared with the anthropic and
+	//    gemini clients; since 2026-10-24 it asks nothing beyond the style's own models
+	//    path (the routes of one server it used to ask next are gone).
 	if n := blindWindow(ctx, base, c.model, "/models"); n > 0 {
 		return n, WindowSourceAPI, nil
 	}
 	if n, ok := ManagedWindow(c.model); ok {
 		return n, WindowSourceTable, nil
 	}
-	// Nothing stated and no recognised name. The floor depends on what kind of
-	// backend stayed silent, and with no base_url the caller is on a managed API.
-	if strings.TrimSpace(c.baseURL) == "" {
-		return FloorManaged, WindowSourceFallback, nil
-	}
-	return FloorLocal, WindowSourceFallback, nil
+	// Nothing stated and no recognised name. There is no floor to fall to here: a
+	// floor-sized budget is never refused for size, so the correction in Ask could never
+	// fire, and the window would stay wrong for ever. The budget starts from the resting
+	// window instead and comes down (RestingWindowTokens).
+	return RestingWindowTokens(), WindowSourceResting, nil
 }
 
 // defaultOpenAIBase is where the SDK points when no base_url is configured. It is

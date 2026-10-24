@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -55,36 +53,6 @@ func TestFloors_HostedNoLongerGets4096(t *testing.T) {
 }
 
 // --- §7.1 / §7.2 the local-runtime derivation --------------------------------
-
-// fakeOllama serves the two metadata endpoints, so the preference between them is
-// exercised against real wire shapes rather than asserted.
-func fakeOllama(t *testing.T, psCtx int, showTrained int) string {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, r *http.Request) {
-		if psCtx <= 0 {
-			_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{
-			map[string]any{"name": "gpt-oss:20b", "model": "gpt-oss:20b", "context_length": psCtx},
-		}})
-	})
-	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
-		if showTrained <= 0 {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"model_info": map[string]any{
-			"general.architecture":                        "gptoss",
-			"gptoss.context_length":                       showTrained,
-			"gptoss.rope.scaling.original_context_length": 4096,
-		}})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv.URL + "/v1"
-}
 
 // windowerClient is a Client that also reports a window, so the Librarian's
 // derivation path can be driven without a backend.

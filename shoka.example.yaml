@@ -412,11 +412,10 @@ catalog: {}
 #                                      # changes the number Shoka budgets against. Leave it
 #                                      # unset: the window is derived from the backend and
 #                                      # corrects itself from the limit a backend states when
-#                                      # a request overflows. Set it only where that cannot
-#                                      # work or is known wrong: an OpenAI-compatible server
-#                                      # that is neither ollama nor LM Studio and exposes no
-#                                      # metadata endpoint; a server that states no window on
-#                                      # its models endpoint (OpenAI and ollama both do); a
+#                                      # a request overflows; where nothing states one it
+#                                      # starts from the widest documented window and comes
+#                                      # down on the first refusal. Set it only where that is
+#                                      # known wrong: a
 #                                      # proxy that rewrites the window or the usage counters;
 #                                      # or a num_ctx capped BELOW everything the backend
 #                                      # reports, where your number is the truth. It is first

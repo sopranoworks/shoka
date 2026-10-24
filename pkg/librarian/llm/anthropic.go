@@ -3,7 +3,6 @@ package llm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -222,17 +221,16 @@ func fromSDKMessage(resp *anthropic.Message) Message {
 // read would request — there is nothing further to ask. With a base_url set there
 // may be, so it is asked.
 func (c *anthropicClient) ContextWindow(ctx context.Context) (int, string, error) {
-	info, err := c.client.Models.Get(ctx, string(c.model), anthropic.ModelGetParams{})
-	switch {
-	case err == nil && info != nil && info.MaxInputTokens > 0:
+	if info, err := c.client.Models.Get(ctx, string(c.model), anthropic.ModelGetParams{}); err == nil && info != nil && info.MaxInputTokens > 0 {
 		return int(info.MaxInputTokens), WindowSourceAPI, nil
-	case err == nil && (info == nil || info.MaxInputTokens <= 0):
-		err = fmt.Errorf("anthropic model %q reported no max_input_tokens", c.model)
 	}
 	if base := strings.TrimSpace(c.baseURL); base != "" {
 		if n := blindWindow(ctx, base, string(c.model), "/v1/models"); n > 0 {
 			return n, WindowSourceAPI, nil
 		}
 	}
-	return 0, WindowSourceFallback, err
+	// Nothing stated: the budget starts from the resting window and the correction
+	// descends. The typed read's own error is not returned as one - it would leave the
+	// caller at a floor that can never be refused for size (RestingWindowTokens).
+	return RestingWindowTokens(), WindowSourceResting, nil
 }

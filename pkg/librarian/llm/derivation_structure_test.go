@@ -67,11 +67,9 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 		c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 		_, _, _ = c.ContextWindow(context.Background())
 		assert.Equal(t, []string{
-			"/v1/models/the-model", // step 1, per-model resource
-			"/v1/models",           // step 1, the list
-			"/api/show",            // step 2, ollama's probe
-			"/api/v0/models",       // step 2, LM Studio's probe (added 2026-08-05)
-		}, s.requested())
+			"/v1/models/the-model", // the models path, per-model resource
+			"/v1/models",           // the models path, the list
+		}, s.requested(), "nothing of one server's own is asked after the models path (2026-10-24)")
 	})
 
 	t.Run("anthropic", func(t *testing.T) {
@@ -82,10 +80,8 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 		// ladder, which this style did not reach at all before 2026-08-05.
 		assert.Equal(t, []string{
 			"/v1/models/the-model", // the SDK's typed ModelInfo read
-			"/v1/models/the-model", // ladder step 1, per-model resource
-			"/v1/models",           // ladder step 1, the list
-			"/api/show",            // ladder step 2, ollama
-			"/api/v0/models",       // ladder step 2, LM Studio (added 2026-08-05)
+			"/v1/models/the-model", // ladder, per-model resource
+			"/v1/models",           // ladder, the list
 		}, s.requested())
 	})
 
@@ -97,10 +93,8 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 		require.NotEmpty(t, got)
 		assert.Equal(t, "/v1beta/models/the-model", got[0], "the SDK's typed Models.Get")
 		assert.Equal(t, []string{
-			"/v1beta/models/the-model", // ladder step 1, per-model resource
-			"/v1beta/models",           // ladder step 1, the list
-			"/api/show",                // ladder step 2, ollama
-			"/api/v0/models",           // ladder step 2, LM Studio (added 2026-08-05)
+			"/v1beta/models/the-model", // ladder, per-model resource
+			"/v1beta/models",           // ladder, the list
 		}, got[1:])
 	})
 }
@@ -139,31 +133,16 @@ func TestContextWindow_TypedAnswerWins(t *testing.T) {
 	})
 }
 
-// TestContextWindow_CompatibleServerReachesTheLadder is the defect this change
-// exists for, in the shape it was actually found in.
-//
-// ollama serves an Anthropic-style /v1/messages while its models metadata is
-// OpenAI-shaped — no max_input_tokens anywhere — and states its window only on
-// /api/show. Before this change `provider: anthropic` against such a server ended
-// at the 4,096 floor while `provider: openai` against the SAME server derived
-// 131,072. Both styles must now reach the same number, because it is the same
-// server, the same model and the same served window.
-func TestContextWindow_CompatibleServerReachesTheLadder(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestContextWindow_CompatibleServerReachesTheLadder")()
-	// The Anthropic/Gemini styles take a bare host, so the shaped handler has to
-	// answer their versioned models paths as well as ollama's own /api/show.
-	shaped := func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/show" {
-			writeJSON(w, map[string]any{"model_info": map[string]any{
-				"gptoss.context_length":                       131072,
-				"gptoss.rope.scaling.original_context_length": 4096,
-			}})
-			return
-		}
-		// Whatever models path is asked, answer as ollama does: no window field.
-		openAIShaped(w, r)
-	}
-
+// TestContextWindow_CompatibleServerStatesNothingSoEveryStyleRests: a server that serves
+// an Anthropic-style /v1/messages (or any other style) beside OpenAI-shaped models
+// metadata and states its window only on a route of its own. Until 2026-10-24 that route
+// was asked and the three styles agreed on the number it gave; it is not asked now, and
+// they still agree - on the resting window, from which the first refusal descends
+// (TestRefusalLearning_*). What is pinned is the AGREEMENT: the same server, model and
+// configuration yield the same start whichever wire format is configured, which is the
+// defect `anthropic` against ollama used to show (4,096 against 131,072).
+func TestContextWindow_CompatibleServerStatesNothingSoEveryStyleRests(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_CompatibleServerStatesNothingSoEveryStyleRests")()
 	for _, tc := range []struct {
 		style string
 		run   func(t *testing.T, base string) (int, string, error)
@@ -179,38 +158,41 @@ func TestContextWindow_CompatibleServerReachesTheLadder(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.style, func(t *testing.T) {
-			s := newSwapServer(t, shaped)
+			s := newSwapServer(t, ollamaShaped(131072))
 			tokens, source, err := tc.run(t, s.srv.URL)
 			require.NoError(t, err)
-			assert.Equal(t, 131072, tokens,
-				"every style must derive the same window from the same server")
-			assert.Equal(t, WindowSourceAPI, source)
+			assert.Equal(t, RestingWindowTokens(), tokens,
+				"every style must start from the same place on the same server")
+			assert.Equal(t, WindowSourceResting, source)
+			for _, p := range s.requested() {
+				assert.NotContains(t, p, "/api/")
+			}
 		})
 	}
 }
 
-// TestContextWindow_DegradesWhenNothingAnswers is §1.3's question: with the typed
-// answer empty AND the ladder silent, both clients must report the fallback and an
-// error rather than inventing a number. DeriveWindow then leaves the floor in
-// place.
-func TestContextWindow_DegradesWhenNothingAnswers(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestContextWindow_DegradesWhenNothingAnswers")()
+// TestContextWindow_NothingAnsweringIsTheRestingWindow: with the typed answer empty AND
+// the ladder silent, the clients report the resting window with no error. Before
+// 2026-10-24 they reported the fallback and an error, and DeriveWindow left the floor in
+// place - a budget no request is ever refused for, so the correction could not fire.
+func TestContextWindow_NothingAnsweringIsTheRestingWindow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_NothingAnsweringIsTheRestingWindow")()
 	silent := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }
 
 	t.Run("anthropic", func(t *testing.T) {
 		s := newSwapServer(t, silent)
 		tokens, source, err := anthropicClientForTest(t, s.srv.URL, "the-model").ContextWindow(context.Background())
-		assert.Equal(t, 0, tokens)
-		assert.Equal(t, WindowSourceFallback, source)
-		assert.Error(t, err, "a silent backend must be reported, never guessed at")
+		require.NoError(t, err)
+		assert.Equal(t, RestingWindowTokens(), tokens)
+		assert.Equal(t, WindowSourceResting, source)
 	})
 
 	t.Run("gemini", func(t *testing.T) {
 		s := newSwapServer(t, silent)
 		tokens, source, err := geminiClientForTest(t, s.srv.URL, "the-model").ContextWindow(context.Background())
-		assert.Equal(t, 0, tokens)
-		assert.Equal(t, WindowSourceFallback, source)
-		assert.Error(t, err)
+		require.NoError(t, err)
+		assert.Equal(t, RestingWindowTokens(), tokens)
+		assert.Equal(t, WindowSourceResting, source)
 	})
 }
 
@@ -220,19 +202,15 @@ func TestContextWindow_DegradesWhenNothingAnswers(t *testing.T) {
 func TestContextWindow_LadderNeverWidensOnNonsense(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestContextWindow_LadderNeverWidensOnNonsense")()
 	nonsense := func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/show" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
 		writeJSON(w, map[string]any{"object": "list", "data": []any{
 			map[string]any{"id": "the-model", "max_model_len": "not a number", "n_ctx": -5},
 		}})
 	}
 	s := newSwapServer(t, nonsense)
 	tokens, source, err := anthropicClientForTest(t, s.srv.URL, "the-model").ContextWindow(context.Background())
-	assert.Equal(t, 0, tokens)
-	assert.Equal(t, WindowSourceFallback, source)
-	assert.Error(t, err)
+	require.NoError(t, err)
+	assert.Equal(t, RestingWindowTokens(), tokens)
+	assert.Equal(t, WindowSourceResting, source)
 }
 
 // TestContextWindow_NoKeyMeansTheLadderIsTheOnlyRead records a path that matters
@@ -251,9 +229,9 @@ func TestContextWindow_NoKeyMeansTheLadderIsTheOnlyRead(t *testing.T) {
 
 	tokens, source, err := c.ContextWindow(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, 131072, tokens)
-	assert.Equal(t, WindowSourceAPI, source)
-	assert.Equal(t, []string{"/v1/models/the-model", "/v1/models", "/api/show"}, s.requested(),
+	assert.Equal(t, RestingWindowTokens(), tokens)
+	assert.Equal(t, WindowSourceResting, source)
+	assert.Equal(t, []string{"/v1/models/the-model", "/v1/models"}, s.requested(),
 		"no typed read was issued at all — the SDK refused before sending")
 }
 
@@ -306,5 +284,5 @@ func TestContextWindow_LiveOllamaAnthropicStyle(t *testing.T) {
 	require.NoError(t, aerr)
 	assert.Equal(t, ot, at, "the same server and model must yield the same window whichever "+
 		"wire format is configured — that equality is the defect this change fixes")
-	assert.Equal(t, WindowSourceAPI, as)
+	assert.Equal(t, WindowSourceResting, as, "ollama's models metadata states no window and its own route is not asked")
 }

@@ -87,7 +87,7 @@ func TestBlindSwap_OpenAIStyle(t *testing.T) {
 		tokens  int
 		source  string
 	}{
-		{"openai-or-ollama shaped (states nothing)", openAIShaped, FloorLocal, WindowSourceFallback},
+		{"openai-or-ollama shaped (states nothing)", openAIShaped, RestingWindowTokens(), WindowSourceResting},
 		{"vLLM shaped", vLLMShaped, 32768, WindowSourceAPI},
 		{"LM Studio shaped", lmStudioShaped, 65536, WindowSourceAPI},
 	} {
@@ -101,16 +101,10 @@ func TestBlindSwap_OpenAIStyle(t *testing.T) {
 			assert.Equal(t, tc.tokens, tokens)
 			assert.Equal(t, tc.source, source)
 
-			// /api/ps stays deleted — it reports only RESIDENT models, so it fails
-			// permanently for a cloud model and needs a re-derivation hook to
-			// compensate. /api/show is a legitimate step-2 ask (see TestOrderedSwap),
-			// but it must not be reached when the style's own endpoint answered.
+			// No route of one server's own is ever asked, whichever answered
+			// (TestOrderedSwap_NoServersOwnRouteIsEverAsked).
 			for _, p := range s.requested() {
-				assert.NotEqual(t, "/api/ps", p, "/api/ps must never be requested")
-			}
-			if tc.source == WindowSourceAPI {
-				assert.NotContains(t, s.requested(), "/api/show",
-					"step 2 must not be asked when step 1 answered")
+				assert.NotContains(t, p, "/api/", "a vendor-private route must never be requested")
 			}
 		})
 	}
@@ -150,8 +144,9 @@ func TestBlindRead_PrefersThePerModelResource(t *testing.T) {
 }
 
 // A backend that is simply down, or that 404s the documented path, yields the
-// floor with an honest source — never a guess, never an error the caller has to
-// interpret as a number.
+// resting window with an honest source - the start of a descent the correction
+// makes, never a floor that could not be refused for size, never an error the caller
+// has to interpret as a number.
 func TestBlindRead_SilentBackendLandsOnTheFloorHonestly(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestBlindRead_SilentBackendLandsOnTheFloorHonestly")()
 	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -160,8 +155,8 @@ func TestBlindRead_SilentBackendLandsOnTheFloorHonestly(t *testing.T) {
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "unrecognised-model")
 	tokens, source, err := c.ContextWindow(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, FloorLocal, tokens)
-	assert.Equal(t, WindowSourceFallback, source, "the operator override is the documented remedy")
+	assert.Equal(t, RestingWindowTokens(), tokens)
+	assert.Equal(t, WindowSourceResting, source)
 }
 
 // Garbage must not become a window.
@@ -180,8 +175,8 @@ func TestBlindRead_NeverWidensOnNonsense(t *testing.T) {
 		c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 		tokens, source, err := c.ContextWindow(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, FloorLocal, tokens, "body %q", body)
-		assert.Equal(t, WindowSourceFallback, source)
+		assert.Equal(t, RestingWindowTokens(), tokens, "body %q", body)
+		assert.Equal(t, WindowSourceResting, source)
 	}
 }
 
@@ -250,13 +245,14 @@ func newOpenAIClientForWindowTest(baseURL, model string) *openaiClient {
 
 // --- the ORDERED derivation ---------------------------------------------------
 //
-// Vendor endpoint first; only when it states nothing are the compatible
-// implementations asked, each its own documented way. Reaching step 2 is an
-// observation — the style's own endpoint answered nothing, so this is not the
-// vendor's service — never an inference from the address.
+// The style's own models path read by field name; then the published-name table
+// where the name is a stable identifier; then the resting window, from which the
+// correction in the librarian's Ask descends. No route of one server's own is asked
+// at any step (2026-10-24): the ollama and LM Studio asks that used to follow the
+// models path are gone, and TestRefusalLearning_* is what covers those backends.
 
 // ollamaShaped answers the openai models path with no window (as ollama does) and
-// serves its own /api/show.
+// serves its own /api/show - a route nothing asks any more.
 func ollamaShaped(contextLength int) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/show" {
@@ -264,6 +260,21 @@ func ollamaShaped(contextLength int) func(http.ResponseWriter, *http.Request) {
 				"gptoss.context_length":                       contextLength,
 				"gptoss.rope.scaling.original_context_length": 4096, // NOT the window
 			}})
+			return
+		}
+		openAIShaped(w, r)
+	}
+}
+
+// lmStudioOwnRoute answers the openai models path with no window and serves LM
+// Studio's own /api/v0/models - a route nothing asks any more.
+func lmStudioOwnRoute(loaded int) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v0/models" {
+			writeJSON(w, map[string]any{"data": []any{map[string]any{
+				"id": "the-model", "object": "model", "state": "loaded",
+				"max_context_length": 262144, "loaded_context_length": loaded,
+			}}})
 			return
 		}
 		openAIShaped(w, r)
@@ -281,11 +292,14 @@ func TestOrderedSwap(t *testing.T) {
 		source  string
 	}{
 		{"vendor-shaped, states a window", vLLMShaped, 32768, WindowSourceAPI},
-		{"LM Studio-shaped", lmStudioShaped, 65536, WindowSourceAPI},
-		{"ollama-shaped, answers only /api/show", ollamaShaped(131072), 131072, WindowSourceAPI},
+		{"LM Studio-shaped models list", lmStudioShaped, 65536, WindowSourceAPI},
+		// The two shapes whose window sits on the server's OWN route. The route is not
+		// asked; the window is learned from the refusal (TestRefusalLearning_*).
+		{"ollama-shaped, window only on /api/show", ollamaShaped(131072), RestingWindowTokens(), WindowSourceResting},
+		{"LM Studio-shaped, window only on /api/v0/models", lmStudioOwnRoute(65536), RestingWindowTokens(), WindowSourceResting},
 		{"answers nothing at all", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
-		}, FloorLocal, WindowSourceFallback},
+		}, RestingWindowTokens(), WindowSourceResting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSwapServer(t, tc.handler)
@@ -298,69 +312,66 @@ func TestOrderedSwap(t *testing.T) {
 	}
 }
 
-// TestOrderedSwap_ShowIsUsedAsReported is the behaviour faab784 got wrong: the
-// reported length is the window, not an upper bound to be clamped to the floor.
-// A hosted or cloud-served model is not shipped with a narrowed window, and the one
-// case where this overstates — a local num_ctx — is what the overflow error
-// corrects, downward.
-func TestOrderedSwap_ShowIsUsedAsReported(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_ShowIsUsedAsReported")()
-	s := newSwapServer(t, ollamaShaped(131072))
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-	tokens, source, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 131072, tokens, "as reported")
-	assert.NotEqual(t, FloorLocal, tokens, "the clamp is gone")
-	assert.Equal(t, WindowSourceAPI, source)
-}
-
-// A model the runtime has not loaded still derives: /api/show answers regardless of
-// residency, which is the case /api/ps could never serve and which left a cloud
-// model permanently at the floor.
-func TestOrderedSwap_NonResidentOrCloudModelStillDerives(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_NonResidentOrCloudModelStillDerives")()
-	s := newSwapServer(t, ollamaShaped(131072))
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "a-cloud-model-never-resident")
-	tokens, _, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 131072, tokens)
-	for _, p := range s.requested() {
-		assert.NotEqual(t, "/api/ps", p, "/api/ps stays deleted")
+// TestOrderedSwap_NoServersOwnRouteIsEverAsked: whatever is behind the address, and
+// whether or not it serves a route of its own, nothing under /api/ is requested by
+// any style. A request built for one server and made of every other is the shape the
+// blind design rejects, however it is ordered.
+func TestOrderedSwap_NoServersOwnRouteIsEverAsked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_NoServersOwnRouteIsEverAsked")()
+	for name, h := range map[string]func(http.ResponseWriter, *http.Request){
+		"ollama-shaped":   ollamaShaped(131072),
+		"lmstudio-shaped": lmStudioOwnRoute(65536),
+		"states a window": vLLMShaped,
+		"states nothing":  openAIShaped,
+		"answers nothing": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for style, run := range map[string]func(base string) error{
+				"openai": func(base string) error {
+					_, _, err := newOpenAIClientForWindowTest(base+"/v1", "the-model").ContextWindow(context.Background())
+					return err
+				},
+				"anthropic": func(base string) error {
+					_, _, err := anthropicClientForTest(t, base, "the-model").ContextWindow(context.Background())
+					return err
+				},
+				"gemini": func(base string) error {
+					_, _, err := geminiClientForTest(t, base, "the-model").ContextWindow(context.Background())
+					return err
+				},
+			} {
+				s := newSwapServer(t, h)
+				require.NoError(t, run(s.srv.URL), style)
+				for _, p := range s.requested() {
+					assert.NotContains(t, p, "/api/", "%s: %s asked a route of one server's own", name, style)
+				}
+			}
+		})
 	}
 }
 
-// The order is respected: a server that answers at step 1 is never asked step 2's
-// endpoints.
-func TestOrderedSwap_StepTwoIsNotAskedWhenStepOneAnswers(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_StepTwoIsNotAskedWhenStepOneAnswers")()
-	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/show" {
-			t.Error("/api/show must not be asked when the models endpoint answered")
-		}
-		vLLMShaped(w, r)
-	})
+// The order is respected: a server that states a window on the models path is read
+// there and nothing further is asked.
+func TestOrderedSwap_AStatedWindowEndsTheDerivation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_AStatedWindowEndsTheDerivation")()
+	s := newSwapServer(t, vLLMShaped)
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 	tokens, _, err := c.ContextWindow(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 32768, tokens)
-	assert.NotContains(t, s.requested(), "/api/show")
+	assert.Equal(t, []string{"/v1/models/the-model"}, s.requested()[:1])
 }
 
-// A sibling key ending in "context_length" is not the window.
-func TestOrderedSwap_IgnoresTheRopeOriginalLength(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_IgnoresTheRopeOriginalLength")()
-	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/show" {
-			writeJSON(w, map[string]any{"model_info": map[string]any{
-				"gptoss.rope.scaling.original_context_length": 4096,
-				"gptoss.context_length":                       131072,
-			}})
-			return
+// The resting window is read off the published table: the widest figure it holds, so
+// there is no second spelling of it, and it is not a number written for this purpose.
+func TestRestingWindow_IsTheWidestDocumentedFigure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestingWindow_IsTheWidestDocumentedFigure")()
+	widest := 0
+	for _, e := range managedWindows {
+		if e.tokens > widest {
+			widest = e.tokens
 		}
-		openAIShaped(w, r)
-	})
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-	tokens, _, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 131072, tokens, "the architecture's own context_length, not the pre-scaling one")
+	}
+	assert.Equal(t, widest, RestingWindowTokens())
+	assert.Greater(t, RestingWindowTokens(), FloorManaged)
 }

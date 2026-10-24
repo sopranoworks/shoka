@@ -410,20 +410,17 @@ func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*vector.Evalua
 // server: neither exists in the environment this was written in, which serves no
 // /v1beta route at all. Only the hermetic tests exercise this path.
 func (c *geminiClient) ContextWindow(ctx context.Context) (int, string, error) {
-	var err error
-	if cl, cerr := c.ensure(ctx); cerr != nil {
-		err = cerr
-	} else if m, gerr := cl.Models.Get(ctx, c.cfg.Model, nil); gerr != nil {
-		err = gerr
-	} else if m == nil || m.InputTokenLimit <= 0 {
-		err = fmt.Errorf("gemini model %q reported no inputTokenLimit", c.cfg.Model)
-	} else {
-		return int(m.InputTokenLimit), WindowSourceAPI, nil
+	if cl, cerr := c.ensure(ctx); cerr == nil {
+		if m, gerr := cl.Models.Get(ctx, c.cfg.Model, nil); gerr == nil && m != nil && m.InputTokenLimit > 0 {
+			return int(m.InputTokenLimit), WindowSourceAPI, nil
+		}
 	}
 	if base := strings.TrimSpace(c.cfg.BaseURL); base != "" {
 		if n := blindWindow(ctx, base, c.cfg.Model, "/v1beta/models"); n > 0 {
 			return n, WindowSourceAPI, nil
 		}
 	}
-	return 0, WindowSourceFallback, err
+	// Nothing stated: the budget starts from the resting window and the correction
+	// descends (see anthropicClient.ContextWindow).
+	return RestingWindowTokens(), WindowSourceResting, nil
 }
