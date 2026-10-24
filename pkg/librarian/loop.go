@@ -274,13 +274,6 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 		// No tool calls => the model has answered (or tried to).
 		if len(toolUses) == 0 {
 			tr.Steps = step + 1
-			// A run that hands back what it read writes no answer: this reply is the
-			// composition, and it is not returned.
-			if mem.returnsPassages() {
-				log.Debug("librarian: the model stopped searching; returning the passages read",
-					slog.Int("step", step), slog.Int("discarded_chars", len(lastText)))
-				return "", calls, tr, nil
-			}
 			// A leaked tool-call argument blob is not an answer, and is treated exactly
 			// like the empty one it stands beside: force a synthesis. See
 			// answerIsToolArguments for what it is and why the strip patterns miss it.
@@ -486,9 +479,6 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 				slog.Int("searches", searches),
 				slog.Int("distinct_documents", distinct),
 				slog.Int("suppressed_readmissions", redundant))
-			if mem.returnsPassages() {
-				return "", calls, tr, nil
-			}
 			tr.ForcedFinal = true
 			forced, ferr := forceFinalAnswer(ctx, client, system,
 				convergedTranscript(messages, verbatim, log), defs, log)
@@ -534,10 +524,6 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 				// query whose answering document may have been auto-read by the FIRST
 				// search. Synthesise from what is held instead; refuse only if that
 				// comes back with nothing.
-				if why != reduceTooManyDocuments && mem.returnsPassages() {
-					tr.Steps = step + 1
-					return "", calls, tr, nil
-				}
 				if why != reduceTooManyDocuments {
 					tr.Steps = step + 1
 					tr.ForcedFinal = true
@@ -592,9 +578,6 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 	// Step budget exhausted.
 	tr.Steps = maxSteps
 	tr.BudgetExhausted = true
-	if mem.returnsPassages() {
-		return "", calls, tr, nil
-	}
 	tr.ForcedFinal = true
 	log.Debug("librarian: step budget exhausted",
 		slog.Int("max_steps", maxSteps),
