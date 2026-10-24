@@ -34,6 +34,10 @@ import (
 
 const ack = "i-understand-this-runs-the-agent-trial"
 
+// confirmWindowAsks bounds how many of the tasks' questions are put to the composing server, before any
+// trial, to let it learn its window; the first that outgrows the backend's window ends it.
+const confirmWindowAsks = 8
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "agent-trial:", err)
@@ -157,20 +161,30 @@ func run() error {
 		}
 		defer sess.Close()
 		if confirm {
-			// The window as the product learns it, before any trial (directive 2026-10-24 section 2): one
-			// ask_the_librarian through the MCP surface, the first task's question, which is not a trial and
-			// is not counted. The learned window is read from the server's log afterwards. If the ladder
-			// states none the budget starts from the widest documented window and this ask is where it
-			// comes down, so the composing arm's trials run at the window it learned.
-			t0 := tasks[0]
-			logf("%s: confirming the window with one ask_the_librarian (%s), not a trial", name, t0.ID)
-			start := time.Now()
-			res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: agenttrial.ToolAsk,
-				Arguments: map[string]any{"namespace": t0.Namespace, "project_name": t0.Project, "question": t0.Prompt}})
-			if err != nil {
-				return fmt.Errorf("the confirming ask: %w", err)
+			// The window as the product learns it, before any trial (directive 2026-10-24 section 2). When no
+			// step of the ladder states a window the budget starts from the widest documented one and comes
+			// down only when a request is refused or answered empty, i.e. when a conversation outgrows the
+			// backend's window. So the tasks' own questions are put to ask_the_librarian through the MCP
+			// surface, one after another, until the server's log records a correction (or confirmWindowAsks
+			// are spent). These asks are not trials and are not counted; the learned window is what the
+			// composing arm's trials then run at. If no question outgrew the window, nothing was learned and
+			// the report says so.
+			for i := 0; i < len(tasks) && i < confirmWindowAsks; i++ {
+				t0 := tasks[i]
+				logf("%s: confirming the window with one ask_the_librarian (%s), not a trial", name, t0.ID)
+				start := time.Now()
+				res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: agenttrial.ToolAsk,
+					Arguments: map[string]any{"namespace": t0.Namespace, "project_name": t0.Project, "question": t0.Prompt}})
+				if err != nil {
+					return fmt.Errorf("the confirming ask: %w", err)
+				}
+				w, _ := agenttrial.ReadWindow(logPath)
+				logf("%s: the confirming ask returned after %.0fs, is_error=%v; window in force %d tokens (%s), %d correction step(s)",
+					name, time.Since(start).Seconds(), res.IsError, w.Learned, w.LearnedSource, len(w.Steps))
+				if len(w.Steps) > 0 {
+					break
+				}
 			}
-			logf("%s: the confirming ask returned after %.0fs, is_error=%v", name, time.Since(start).Seconds(), res.IsError)
 		}
 		ag, err := agenttrial.NewAgent(ctx, agenttrial.Config{
 			Model: *clientEnv, MaxTurns: *maxTurns, MaxTokens: 4096,
