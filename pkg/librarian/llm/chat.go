@@ -5,11 +5,9 @@ import (
 	"time"
 )
 
-// The chat role's surface over the pool (pool.go): what NewClient returns. A chat client
-// used to issue every request directly — it was the one role with no bound at all, and
-// the one where the fan-out multiplies: an MCP client that calls ask_the_librarian five
-// times at once puts five tool-call loops on the endpoint, each of them max_steps round
-// trips (progress/2026-09-07-one-request-pool.md §3.1).
+// The chat role's surface over the pool (pool.go): what NewClient returns. The chat role has
+// one consumer left, the writer of a chat-wire ranking judge, and its requests are bounded
+// by the pool like every other role's (progress/2026-09-07-one-request-pool.md §3.1).
 
 // DefaultChatInFlight is how many chat requests this process has at the chat endpoint at
 // once when the configuration does not say. The setting is `librarian.in_flight`
@@ -28,14 +26,9 @@ import (
 // ability to use a server with parallel slots without configuration; the level answers it
 // without giving up anything, so the default stands as a ceiling.
 //
-// Within one call the loop is
-// sequential — it issues a step, waits, reads files, searches, issues the next — so the
-// embedding argument's first clause ("the endpoint is never idle between two of our
-// requests") does not apply: there is no next request already there within one call. The
-// second clause is the whole case: two is the smallest count at which a SECOND client's
-// question is at the endpoint beside a running call. At one the pool serialises MCP
-// clients behind whichever call is running, and a call is max_steps round trips; at three
-// and above the number is a claim about the endpoint's slots that this package has no
+// Two is the smallest count at which a SECOND search's judge write is at the endpoint beside
+// a running one. At one the pool serialises searches behind whichever write is running; at
+// three and above the number is a claim about the endpoint's slots that this package has no
 // basis for. A one-slot server queues the second request itself, at the cost of
 // request_timeout ticking while it waits, which is the price the embedding role already
 // pays. The operator has the basis, and the key.
