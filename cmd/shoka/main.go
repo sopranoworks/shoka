@@ -36,13 +36,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/internal/ui"
-	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/internal/version"
 	"github.com/sopranoworks/shoka/internal/webhooks"
 	"github.com/sopranoworks/shoka/pkg/applog"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authapi"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/mcpserve"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
@@ -267,33 +265,10 @@ func main() {
 
 	uim := ui.NewManager(s, dm, notifyCenter)
 
-	// Librarian UI-settings store: persists WebUI-set overrides (max_steps,
-	// base_url) so they survive restarts. Loaded before the health checker so
-	// the startup LLM config reflects any persisted override.
-	libSettingsPath := filepath.Join(cfg.Storage.BaseDir, ".librarian-settings.json")
-	libSettings, err := uisettings.New(libSettingsPath)
-	if err != nil {
-		log.Fatalf("failed to open librarian settings store: %v", err)
-	}
 	// The owner of the librarian's configuration and of everything derived from it: the
-	// chat loop's client and budget, the ranking judge, the classifier's embedder. It is
-	// built here because the persisted overrides are needed before any LLM wiring reads
-	// the config, and the chat loop is handed to it (Attach) once the MCP registration
-	// has built it.
-	// Three destinations and nothing else: WHICH librarian (attached below, once the MCP
-	// registration has built it), WHICH store, WHICH settings file. It used to be handed
-	// the three constructors as well, which meant building a client, an embedder and a
-	// judge still lived here and the owner called out to it.
-	libOwner := libconfig.New(*configPath, nil, s, libSettings, logger)
-
-	// The web UI's saved values win over the file's. This is the ONE statement of that
-	// rule; it was written out three times, in three different words, in this function
-	// and in the two UI write paths.
-	if cfg.Librarian.IsConfigured() {
-		resolved := libOwner.Resolve(cfg)
-		cfg.Librarian.MaxSteps = resolved.MaxSteps
-		cfg.Librarian.BaseURL = resolved.BaseURL
-	}
+	// classifier's embedder and vector index and the ranking judge. It takes ONE destination,
+	// the store.
+	libOwner := libconfig.New(*configPath, s, logger)
 
 	// Migration (warn-then-require): a configured librarian block with NO explicit
 	// `librarian.enabled` still runs, but says so loudly. Presence-implies-enabled
@@ -564,32 +539,21 @@ func main() {
 		startMetricsServer(ctx, cfg.Metrics.Addr, cfg.Server.ShutdownGrace.Std(), s, logger, extras...)
 	}
 
-	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter)
+	mcpServer := setupMCPServer(ctx, cfg, s, logger, notifyCenter)
 
-	// The chat loop, once the MCP registration has built it, goes to its owner — and
-	// then the whole configuration is installed, exactly once, through the one call that
-	// installs it. This nil check is about CONSTRUCTION (was a loop built at all), never
-	// about configuration: whether a librarian, a judge or a classifier is configured is
-	// the owner's answer, read from the configuration it holds.
-	if librarianInst != nil {
-		libOwner.Attach(librarianInst)
-	}
+	// The whole configuration is installed, exactly once, through the one call that installs it:
+	// whether a judge or a classifier is configured is the owner's answer, read from the
+	// configuration it holds.
 	libOwner.Apply(ctx, cfg)
 
-	// What the startup probe already established about the backend goes to the owner,
-	// which is where "is it usable, and how do we know" is answered. For a DECLARED
-	// librarian the probe above passed, so nothing is asked twice; the legacy inferred
-	// case keeps its non-blocking probe.
+	// What the startup probe already established about the classifier goes to the owner, which is
+	// where "is it usable, and how do we know" is answered: a DECLARED classifier passed the probe
+	// above, so nothing is asked twice.
 	libOwner.SeedStartupHealth(ctx, cfg)
 
-	// The web UI's librarian surface: status, refresh, reload from the config file, the
-	// endpoint override and the step budget. ONE collaborator, wired UNCONDITIONALLY.
-	//
-	// It used to be four, inside `if librarianInst != nil` — so a server with the chat
-	// tool switched off could not reconfigure its ranking judge or its classifier from
-	// the UI at all, though those capabilities are independent of the chat tool
-	// everywhere else and all four combinations are documented as expressible. The
-	// reload's meaning with the chat tool off is the owner's to state, and it states it.
+	// The web UI's librarian surface: status, refresh and reload from the config file. ONE
+	// collaborator, wired UNCONDITIONALLY, so a server with the tool switched off can still
+	// reconfigure its ranking judge or its classifier from the UI.
 	uim.SetLibrarian(libOwner)
 
 	// WebUI multi-user login (B-28 stage 1): a server-level user/session store
@@ -877,12 +841,10 @@ func toWebhookConfigs(in []config.WebhookConfig) []webhooks.Config {
 // ask internal/libconfig.Owner.Resolve now, which is the one statement of what a librarian
 // block means.
 
-// setupMCPServer builds the MCP server and returns it together with the
-// ask_the_librarian Librarian (nil when the LLM is not configured at startup).
-// The caller uses the Librarian to wire the live config-reload swap; the MCP tool
-// itself is registered here and cannot be added live, so a reload can only swap an
-// already-registered librarian's client, never enable a never-configured one.
-func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center) (*mcp.Server, *librarian.Librarian) {
+// setupMCPServer builds the MCP server and registers its tools. ask_the_librarian is registered
+// here when the librarian is active and cannot be added live: a reload reconfigures the
+// classifier and the ranking judge, never the tool's registration.
+func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center) *mcp.Server {
 	mcpServer := mcp.NewServer(
 		&mcp.Implementation{
 			Name:    "shoka",
@@ -1082,22 +1044,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	//   librarian on  + classifier off → ask_the_librarian over the full-text corpus
 	//   librarian off + classifier on  → semantic search only, no ask_the_librarian
 	//   librarian off + classifier off → neither; hybrid degrades to exact
-	var lib *librarian.Librarian
 	if cfg.Librarian.LibrarianActive() {
-		// CONSTRUCTED here, CONFIGURED by its owner — and construction is now all it
-		// is. The client, the step budget, the fingerprint, the context window and the
-		// window derivation were all applied here as well: a second place that
-		// installed part of what a librarian configuration determines, and one the
-		// UI's base-URL change never reached. Every one of them is
-		// internal/libconfig.Owner.Apply's, which the caller runs on the loop this
-		// returns, before any listener is bound.
-		//
-		// So nothing here builds an llm.Client. A provider this server cannot build a
-		// client for is rejected by config validation at load; if one ever reached
-		// here it would be reported by the owner, in the one place that reports what a
-		// configuration installed, rather than by a log line beside a tool that was
-		// then silently not registered.
-		lib = librarian.New(nil, 0).WithLogger(logger)
 		mcp.AddTool(mcpServer, &mcp.Tool{
 			Name:        "ask_the_librarian",
 			Description: "Ask a natural-language question about a project's documents and get back the passages that bear on it. The project's files are searched (read-only) and the ranked results come back as they are, in rank order, each with its [[ref:N]] marker and path - the top ones as the text found in the document, the rest as the snippet they matched with - and no answer is written over them. Requires read access to the namespace/project.",
@@ -1113,7 +1060,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	subMgr.SetServer(mcpServer)
 	subMgr.StartReaper(ctx)
 
-	return mcpServer, lib
+	return mcpServer
 }
 
 // webAuthConfig returns the auth.Config for the Web/non-MCP routes (/drafts/,

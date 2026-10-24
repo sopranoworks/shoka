@@ -42,7 +42,7 @@ func configured(ctx context.Context, cfgPath, base string, log *slog.Logger, noJ
 	if err != nil {
 		return nil, err
 	}
-	owner := libconfig.New(cfgPath, nil, s, nil, log)
+	owner := libconfig.New(cfgPath, s, log)
 	st := owner.Apply(ctx, cfg)
 	if len(st.Failures) > 0 {
 		_ = s.Close()

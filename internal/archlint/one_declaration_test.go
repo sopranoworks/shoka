@@ -449,4 +449,3 @@ var rubricConstructors = map[string]int{
 	"anyOf":       0,
 	"ContainsAny": 1,
 }
-

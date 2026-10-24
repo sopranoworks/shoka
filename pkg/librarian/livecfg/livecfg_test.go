@@ -25,7 +25,6 @@ librarian:
   provider: "openai"
   model: "a-model:20b"
   base_url: "http://127.0.0.1:65500/v1"
-  max_steps: 4
   embedding:
     enabled: true
     embedding_model: an-embedder
@@ -46,7 +45,7 @@ func TestReadTakesTheLibrarianBlockOutOfAWholeDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	if b.Provider != "openai" || b.Model != "a-model:20b" || b.BaseURL != "http://127.0.0.1:65500/v1" || b.MaxSteps != 4 {
+	if b.Provider != "openai" || b.Model != "a-model:20b" || b.BaseURL != "http://127.0.0.1:65500/v1" {
 		t.Errorf("backend = %+v", b)
 	}
 	// The classifier's endpoint and provider are omitted in the document and
@@ -178,7 +177,7 @@ func TestTheCeilingIsResolvedNotPassedThrough(t *testing.T) {
 
 	t.Run("a stated value is that value", func(t *testing.T) {
 		b, err := livecfg.Read(write(t, strings.Replace(liveDoc,
-			"  max_steps: 4\n", "  max_steps: 4\n  request_timeout: \"7s\"\n", 1)))
+			"  base_url: \"http://127.0.0.1:65500/v1\"\n", "  base_url: \"http://127.0.0.1:65500/v1\"\n  request_timeout: \"7s\"\n", 1)))
 		if err != nil {
 			t.Fatalf("Read: %v", err)
 		}
@@ -190,7 +189,7 @@ func TestTheCeilingIsResolvedNotPassedThrough(t *testing.T) {
 	t.Run("zero and negative resolve like absent", func(t *testing.T) {
 		for _, spelling := range []string{"0", "\"0s\"", "\"-1s\""} {
 			b, err := livecfg.Read(write(t, strings.Replace(liveDoc,
-				"  max_steps: 4\n", "  max_steps: 4\n  request_timeout: "+spelling+"\n", 1)))
+				"  base_url: \"http://127.0.0.1:65500/v1\"\n", "  base_url: \"http://127.0.0.1:65500/v1\"\n  request_timeout: "+spelling+"\n", 1)))
 			if err != nil {
 				t.Fatalf("Read(%s): %v", spelling, err)
 			}
@@ -210,8 +209,8 @@ func TestTheCeilingIsResolvedNotPassedThrough(t *testing.T) {
 			t.Errorf("a document naming no reranker produced %q/%q; absent must stay absent, "+
 				"because a nil judge is a deployment's own shipped ranking", b.RerankURL, b.RerankModel)
 		}
-		withCE := strings.Replace(liveDoc, "  max_steps: 4\n",
-			"  max_steps: 4\n  rerank_url: \"http://127.0.0.1:65501/v1/rerank\"\n  rerank_model: \"a-judge\"\n", 1)
+		withCE := strings.Replace(liveDoc, "  base_url: \"http://127.0.0.1:65500/v1\"\n",
+			"  base_url: \"http://127.0.0.1:65500/v1\"\n  rerank_url: \"http://127.0.0.1:65501/v1/rerank\"\n  rerank_model: \"a-judge\"\n", 1)
 		b2, err2 := livecfg.Read(write(t, withCE))
 		if err2 != nil {
 			t.Fatalf("Read: %v", err2)

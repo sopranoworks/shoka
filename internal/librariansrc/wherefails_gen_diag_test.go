@@ -61,8 +61,6 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // ---- the prompts (every one is kept in chat.jsonl with its output) -------------------------------
@@ -441,24 +439,6 @@ func wfWindow(s string, fromFrac float64, n int) string {
 }
 
 func wfHash(s string) uint32 { h := fnv.New32a(); h.Write([]byte(s)); return h.Sum32() }
-
-// wfLibrarianProbe records the first search a librarian run issues and ends the run there.
-type wfLibrarianProbe struct {
-	cancel context.CancelFunc
-	query  string
-}
-
-func (p *wfLibrarianProbe) Search(_ context.Context, query string, _ int) ([]librarian.Hit, error) {
-	if p.query == "" {
-		p.query = query
-	}
-	p.cancel()
-	return nil, fmt.Errorf("probe: the first search is all that is wanted")
-}
-func (p *wfLibrarianProbe) Read(context.Context, string, int, int) ([]byte, error) {
-	return nil, fmt.Errorf("probe: nothing to read")
-}
-func (p *wfLibrarianProbe) List(context.Context, string) ([]librarian.Entry, error) { return nil, nil }
 
 // wfLatestSpec is one family of latest-fix groups.
 type wfLatestSpec struct {
@@ -881,50 +861,9 @@ func TestDiagGenerateFailureMaterial(t *testing.T) {
 		}
 	}
 
-	// ---- the librarian's query for each question ------------------------------------------------
-	libPath := filepath.Join(out, "libquery.jsonl")
-	libDone := map[string]string{}
-	if b, err := os.ReadFile(libPath); err == nil {
-		for _, ln := range strings.Split(string(b), "\n") {
-			var r struct{ ID, Query string }
-			if json.Unmarshal([]byte(ln), &r) == nil && r.ID != "" {
-				libDone[r.ID] = r.Query
-			}
-		}
-	}
-	lq, err := os.OpenFile(libPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatalf("DIAG FAIL: %v", err)
-	}
-	defer lq.Close()
-	client, err := llm.NewClient(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: 0, RequestTimeout: cfg.RequestTimeout})
-	if err != nil {
-		t.Fatalf("DIAG FAIL: chat client: %v", err)
-	}
-	lib := librarian.New(client, 1)
-	noQuery := 0
-	for _, m := range []*wfMaterial{&mat, &six} {
-		for i := range m.Questions {
-			q := &m.Questions[i]
-			if v, ok := libDone[q.ID]; ok {
-				q.LibQuery = v
-				continue
-			}
-			// DERIVED: a hang bound over one librarian run that is stopped at its first search: at most one
-			// chat request, which the configured request ceiling bounds, and the run's own wrapper, so twice that ceiling.
-			actx, acancel := context.WithTimeout(ctx, cfg.RequestTimeout*2)
-			probe := &wfLibrarianProbe{cancel: acancel}
-			_, _ = lib.Ask(actx, librarian.Request{Question: q.Query, Root: "/", IgnorePatterns: []string{".shoka*"}, Corpus: probe})
-			acancel()
-			q.LibQuery = strings.TrimSpace(probe.query)
-			line, _ := json.Marshal(map[string]string{"id": q.ID, "question": q.Query, "query": q.LibQuery})
-			_, _ = lq.Write(append(line, '\n'))
-			if q.LibQuery == "" {
-				noQuery++
-			}
-		}
-	}
-	t.Logf("the librarian's first search query: recorded for %d questions, %d without one", len(mat.Questions)+len(six.Questions), noQuery)
+	// The librarian's first search query is no longer recorded: ask_the_librarian searches with
+	// the question itself, so there is no second query to record. Material generated earlier
+	// keeps the one it was recorded with (LibQuery).
 
 	// ---- write -----------------------------------------------------------------------------------
 	for _, m := range []*wfMaterial{&mat, &six} {

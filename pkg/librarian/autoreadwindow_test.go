@@ -2,7 +2,6 @@ package librarian
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,20 +141,24 @@ func TestAutoRead_TheCorrectiveArrivesWithItsStatement(t *testing.T) {
 		{Path: "superseded.md", Offset: 0, Snippet: "PlainInit(projPath, false)"},
 		{Path: "corrective.md", Offset: trailerLine, Snippet: "convert repositories to bare"},
 	}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
-	res := search(context.Background(), json.RawMessage(`{"query":"bare"}`))
-	require.False(t, res.isError)
+	rows, _, err := searchRows(context.Background(), NewGuard(root, nil), c, "bare", 0)
+	require.NoError(t, err)
+	var text strings.Builder
+	for _, r := range rows {
+		text.WriteString(r.Text + "\n")
+	}
+	all := text.String()
 
-	assert.Contains(t, res.content, "PlainInit(projPath, true)",
-		"the corrective's statement of the CURRENT value must reach the model")
-	assert.Contains(t, res.content, "convert repositories to bare",
+	assert.Contains(t, all, "PlainInit(projPath, true)",
+		"the corrective's statement of the CURRENT value must reach the reader")
+	assert.Contains(t, all, "convert repositories to bare",
 		"and so must the passage it matched on")
-	assert.Contains(t, res.content, "lines omitted]", "with the gap between them stated")
-	assert.Contains(t, res.content, "status: active",
+	assert.Contains(t, all, "lines omitted]", "with the gap between them stated")
+	assert.Contains(t, all, "status: active",
 		"the frontmatter status survives without a second read")
 
 	// Both values are now present exactly once each; before this change the corrective
 	// contributed neither.
-	assert.Equal(t, 1, strings.Count(res.content, "PlainInit(projPath, true)"))
-	assert.Equal(t, 1, strings.Count(res.content, "PlainInit(projPath, false)"))
+	assert.Equal(t, 1, strings.Count(all, "PlainInit(projPath, true)"))
+	assert.Equal(t, 1, strings.Count(all, "PlainInit(projPath, false)"))
 }

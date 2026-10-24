@@ -2,8 +2,8 @@ package librarian
 
 // What a written path names (2026-08-26).
 //
-// corpusPath is the one definition of which document a written path names. Admit, Holds and
-// Mark all key by it, so `./README.md` and `README.md` are one document with one marker.
+// corpusPath is the one definition of which document a written path names. The marker table
+// keys by it, so `./README.md` and `README.md` are one document with one marker.
 // These pin the rule and every case around it, hermetically: no model, no network.
 //
 // The tests that put a written name through the citation check - the match being exact and
@@ -15,7 +15,6 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // TestCorpusPath_TheRule states what corpusPath folds and what it refuses to.
@@ -43,23 +42,4 @@ func TestCorpusPath_TheRule(t *testing.T) {
 	assert.Equal(t, "../other/x.md", corpusPath("../other/x.md"),
 		"a traversal is left as written; the extraction refuses it and the guard refuses it")
 	assert.Equal(t, "", corpusPath(""), "and nothing names nothing")
-}
-
-// TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor pins the other half of the
-// one definition: the READ tool admits the path the MODEL asked for, so the folding has to
-// happen where the document is keyed, not only where the citation is looked up.
-func TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor")()
-	p := NewProvenance()
-	require.True(t, p.Admit("./docs/x.md", "body"), "first admission")
-	assert.False(t, p.Admit("docs/x.md", "body"),
-		"the same bytes of the same document, spelled differently, is not a second admission")
-
-	assert.True(t, p.Holds("docs/x.md"))
-	assert.True(t, p.Holds("./docs/x.md"))
-	assert.True(t, p.Holds("/docs/x.md"))
-	assert.Equal(t, []string{"docs/x.md"}, p.Paths(),
-		"and the source a caller is shown is the document, not the spelling that reached it")
-	assert.Equal(t, []string{"body"}, p.Served("/docs/x.md"),
-		"what it served is reachable by any spelling of it")
 }

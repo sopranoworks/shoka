@@ -47,7 +47,6 @@ librarian:
   enabled: true
   provider: openai
   model: gpt-4o
-  context_tokens: 111111
   rerank_url: "http://127.0.0.1:8090/v1/rerank"
   rerank_model: bge-reranker
   rerank_input_tokens: 2222
@@ -58,8 +57,6 @@ librarian:
 `)
 	require.NoError(t, err)
 
-	assert.Equal(t, 111111, cfg.Librarian.ContextTokens,
-		"the chat window override is the chat role's, and it already existed")
 	assert.Equal(t, 2222, cfg.Librarian.RerankInputTokens,
 		"the rerank passage bound is the rerank role's")
 	assert.Equal(t, 3333, cfg.Librarian.Classifier.EmbeddingInputTokens,
@@ -74,28 +71,23 @@ func TestABoundPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_OneRolesKeySetAloneMovesNoOther")()
 	for _, tc := range []struct {
 		role, key string
-		read      func(*Config) (int, int, int)
+		read      func(*Config) (int, int)
 	}{
 		{"embedder", "  classifier:\n    enabled: true\n    embedding_model: m\n    embedding_input_tokens: 4444",
-			func(c *Config) (int, int, int) {
-				return c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.RerankInputTokens, c.Librarian.ContextTokens
+			func(c *Config) (int, int) {
+				return c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.RerankInputTokens
 			}},
 		{"rerank", "  rerank_url: \"http://127.0.0.1:8090/v1/rerank\"\n  rerank_model: bge-reranker\n  rerank_input_tokens: 4444",
-			func(c *Config) (int, int, int) {
-				return c.Librarian.RerankInputTokens, c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.ContextTokens
-			}},
-		{"chat", "  context_tokens: 4444",
-			func(c *Config) (int, int, int) {
-				return c.Librarian.ContextTokens, c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.RerankInputTokens
+			func(c *Config) (int, int) {
+				return c.Librarian.RerankInputTokens, c.Librarian.Classifier.EmbeddingInputTokens
 			}},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
 			cfg, err := loadYAML(t, aboundPerRoleBase+"librarian:\n  enabled: true\n  provider: openai\n  model: gpt-4o\n"+tc.key+"\n")
 			require.NoError(t, err)
-			set, otherA, otherB := tc.read(cfg)
+			set, other := tc.read(cfg)
 			assert.Equal(t, 4444, set, "the %s's own key did not land in the %s's field", tc.role, tc.role)
-			assert.Zero(t, otherA, "setting the %s's key moved another role's bound", tc.role)
-			assert.Zero(t, otherB, "setting the %s's key moved another role's bound", tc.role)
+			assert.Zero(t, other, "setting the %s's key moved another role's bound", tc.role)
 		})
 	}
 }

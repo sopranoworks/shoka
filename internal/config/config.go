@@ -478,138 +478,72 @@ type IdentityConfig struct {
 	} `yaml:"agent_default"`
 }
 
-// LLMConfig configures the ask_the_librarian module (B-73). It is the Shoka
-// config that maps to pkg/librarian/llm.LLMConfig and is keyed `librarian:` in
-// YAML — scoped to this module, NOT a generic `llm:` key, so a future module
-// that also calls an LLM gets its own config namespace without colliding.
-// provider selects the SDK (anthropic|openai|gemini); model is REQUIRED (the SDKs
-// have no model env var); base_url is OPTIONAL (omitted ⇒ the SDK's production
-// endpoint; set only for ollama/proxy).
+// LLMConfig configures the ask_the_librarian module (B-73). It is keyed `librarian:` in YAML -
+// scoped to this module, NOT a generic `llm:` key, so a future module that also calls an LLM
+// gets its own config namespace without colliding.
 //
-// There is DELIBERATELY no api_key field: the API key is read from the
-// environment by the SDK (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY or
-// GOOGLE_API_KEY), never from config. With strict KnownFields decoding, an
-// `api_key:` line is a hard config
-// error — the intended guardrail against putting a secret in the config file.
-// When unset (IsConfigured false), the ask_the_librarian tool is not registered.
+// ask_the_librarian is SEMANTIC SEARCH: it returns the passages the search ranks for the
+// question and composes nothing, so the tool needs no chat model. What this block configures
+// is the tool being on (`enabled`), the search's two model-backed stages (the `embedding`
+// sub-block and the `rerank_*` keys) and - for the one use of a chat model that is left, the
+// writer of a CHAT-WIRE ranking judge (`rerank_provider` of anthropic, openai or gemini) -
+// the chat endpoint: `provider`, `base_url`, `model`, `request_timeout`, `in_flight` and
+// `temperature` are that writer's, and the writer falls back to them key by key. Keys that
+// governed the composing loop (`max_steps`, `context_tokens`, `return_passages`) are gone, and
+// a file that still carries one is refused at load, naming it.
+//
+// There is DELIBERATELY no api_key field: the API key is read from the environment by the SDK
+// (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY or GOOGLE_API_KEY), never from config.
+// With strict KnownFields decoding, an `api_key:` line is a hard config error - the intended
+// guardrail against putting a secret in the config file.
 type LLMConfig struct {
-	// Enabled DECLARES whether the librarian chat tool is wanted. It is a pointer
-	// so "absent" is distinguishable from an explicit false, which is what the
-	// warn-then-require migration turns on:
-	//   - true    → DECLARED. ask_the_librarian is registered and the backend MUST
-	//               pass the startup probe or the server refuses to start.
-	//   - false   → declared off. Not wired, not probed, tool not registered. The
-	//               classifier may still run (they are independent).
-	//   - absent  → legacy inference: a configured block (provider+model) is active,
-	//               but a deprecation warning is emitted and fail-fast does NOT
-	//               apply (an existing deployment is never broken by this change).
-	// Use LibrarianActive/LibrarianDeclared/LibrarianInferred rather than reading
-	// this field directly.
-	Enabled  *bool  `yaml:"enabled"`
+	// Enabled DECLARES whether ask_the_librarian is wanted. It is a pointer so "absent" is
+	// distinguishable from an explicit false, which is what the warn-then-require migration
+	// turns on:
+	//   - true    → DECLARED. ask_the_librarian is registered.
+	//   - false   → declared off. Not registered. The classifier and the ranking judge may
+	//               still run (they are independent).
+	//   - absent  → legacy inference: a block naming a provider and a model is active, but a
+	//               deprecation warning is emitted.
+	// Use LibrarianActive/LibrarianDeclared/LibrarianInferred rather than reading this field
+	// directly.
+	Enabled *bool `yaml:"enabled"`
+	// Provider, BaseURL and Model are the CHAT endpoint's, read only by the writer of a chat-wire
+	// ranking judge (see the type comment) and by the classifier, which inherits the provider and
+	// base URL when it names none of its own.
 	Provider string `yaml:"provider"`
 	BaseURL  string `yaml:"base_url"`
 	Model    string `yaml:"model"`
-	MaxSteps int    `yaml:"max_steps"`
-	// ContextTokens is an OPTIONAL OVERRIDE of the model's context window, in
-	// tokens. Leave it unset. Shoka DERIVES the window from the backend — Gemini's
-	// models.get and Anthropic's models endpoint both report it outright, hosted
-	// OpenAI resolves from a published-name table, and a local runtime is asked via
-	// a blind read of the configured API style's models endpoint — and corrects itself from the limit
-	// a backend states when a request overflows.
-	//
-	// Set it only when the derivation cannot work or is known to be wrong:
-	//
-	//   - an OpenAI-compatible server that is neither ollama nor LM Studio, which
-	//     exposes no metadata endpoint Shoka can ask;
-	//   - a server that states no window on its models endpoint (OpenAI and ollama
-	//     both do exactly this);
-	//   - a proxy or gateway in front of the backend that rewrites the effective
-	//     window or the usage counters;
-	//   - a num_ctx deliberately capped BELOW every value the backend would report,
-	//     where the operator's number is the truth.
-	//
-	// It is first in the priority order, so an explicit value always wins.
-	//
-	// # Why it is not called chat_context_tokens
-	//
-	// It is one of three per-role input bounds — this one, RerankInputTokens and
-	// ClassifierConfig.EmbeddingInputTokens — and since 2026-09-05 all three are stated
-	// in TOKENS, which is the unit a backend states a limit in and the unit an operator
-	// knows. What makes them one shape is not a shared prefix, though: under `librarian:`
-	// the keys `provider`, `base_url`, `model`, `max_steps`, `temperature` and
-	// `request_timeout` are ALL the chat model's, unprefixed. The file's rule is that an
-	// unprefixed key under `librarian:` is the chat model's and a key for another role
-	// names its role. Prefixing this one alone would make it the only chat key that says
-	// "chat", which reads as though its six neighbours were somebody else's.
-	//
-	// Their relative position is one rule too: each role's limit sits beside that role's
-	// model key — this one by `model`, RerankInputTokens by `rerank_model`,
-	// EmbeddingInputTokens by `embedding_model`.
-	//
-	// It differs from the other two in WHAT it bounds, and the name says so: they bound
-	// what Shoka SENDS in one request, this bounds the WINDOW Shoka budgets prompt and
-	// completion against. That is why it is `context_` and they are `input_`.
-	ContextTokens int `yaml:"context_tokens"`
-	// StartupProbeTimeout bounds the startup connectivity retry for a DECLARED
-	// capability whose backend is merely unreachable (see the per-HealthKind abort
-	// table): a backend still coming up after a host reboot is waited for, a
-	// permanently-down one aborts startup. Only "unreachable" is retried —
-	// model_not_found / auth_failed / misconfigured abort immediately, since they
-	// never self-heal. 0/unset resolves to defaultStartupProbeTimeout (90s).
+	// StartupProbeTimeout bounds the startup connectivity retry for a DECLARED capability whose
+	// backend is merely unreachable (see the per-HealthKind abort table): a backend still coming
+	// up after a host reboot is waited for, a permanently-down one aborts startup. Only
+	// "unreachable" is retried - model_not_found / auth_failed / misconfigured abort immediately,
+	// since they never self-heal. 0/unset resolves to defaultStartupProbeTimeout (90s). It
+	// applies to the classifier, the one declared capability that has a backend.
 	StartupProbeTimeout Duration `yaml:"startup_probe_timeout"`
-	// RequestTimeout is the CEILING on ONE model round-trip of the librarian's
-	// tool-call loop — the generation itself, which is the longest request on the
-	// path and the only one whose duration is unpredictable.
+	// RequestTimeout is the CEILING on ONE request to a model behind this block: the writer of a
+	// chat-wire judge, and the ranking service's request. It is a CEILING, not a budget: a caller
+	// whose own deadline is sooner keeps it, and it can only ever cut a call short. It applies PER
+	// REQUEST.
 	//
-	// **What it is for.** It releases what an agent that has GONE is still
-	// occupying. That job was assumed when the key was added on 2026-08-21 and
-	// measured on the same day: an agent's disconnect does not reach this server.
-	// Neither closing the TCP connection nor abandoning it closes the tool handler's
-	// context (measured over 30 seconds in pkg/mcpserve/disconnect_test.go), and the
-	// idle-session reap cannot help because session.Close WAITS for an active request
-	// rather than cutting it. Only MCP's own cancellation notification reaches a
-	// handler, and only a client that sends one. Without this ceiling, a generation
-	// whose agent gave up runs to completion — holding a slot of the chat pool and,
-	// while it searches, the rerank pool's worker (pkg/librarian/llm, pool.go) and a
-	// share of the backend's throughput — and, against a backend that accepted the
-	// request and then stopped answering, runs forever.
-	//
-	// It is a CEILING, not a budget: a caller whose own deadline is sooner keeps it,
-	// and it can only ever cut a call short. It applies PER REQUEST — a loop of eight
-	// round-trips gets it eight times — because what it exists to catch is one
-	// request that stopped, not a question that legitimately needs several minutes of
-	// model time.
-	//
-	// **An absent, zero or negative value resolves to defaultLibrarianRequestTimeout
-	// (90s).** There is deliberately no way to spell "unbounded": that was the state
-	// this field was added to end. An operator whose CLIENT waits longer than the
-	// default must raise this with it — see defaultLibrarianRequestTimeout, which
-	// takes its number from how long a client waits, not from how fast a model is.
+	// **An absent, zero or negative value resolves to defaultLibrarianRequestTimeout (90s).**
+	// There is deliberately no way to spell "unbounded": a request that stopped would otherwise
+	// hold its slot in the pool forever.
 	RequestTimeout Duration `yaml:"request_timeout"`
-	// InFlight is how many chat requests Shoka has at the chat endpoint at once — the
-	// consumer count of the chat role's pool (pkg/librarian/llm, pool.go, chat.go). It is
-	// a property of the ENDPOINT, which is why it sits beside the endpoint's address and
-	// model and is unprefixed like every other chat key under `librarian:`; the rerank
-	// role's is `rerank_in_flight` beside `rerank_model`, and the embedder's is
-	// `classifier.in_flight` beside `embedding_model`.
+	// InFlight is how many chat requests Shoka has at the chat endpoint at once - the consumer
+	// count of the chat role's pool (pkg/librarian/llm, pool.go, chat.go), which the writer of a
+	// chat-wire judge queues on. It is a property of the ENDPOINT, which is why it sits beside
+	// the endpoint's address and model; the rerank role's is `rerank_in_flight` beside
+	// `rerank_model`, and the embedder's is `classifier.in_flight` beside `embedding_model`.
 	//
-	// Within one call the librarian's loop is sequential — one round trip at a time —
-	// so this bounds CALLS: how many agents' questions are at the endpoint at once. An
-	// MCP client that asks five questions at once puts five loops on the endpoint, and
-	// until 2026-09-07 nothing bounded that. Absent or zero resolves to the client's
-	// argued default (llm.DefaultChatInFlight, 2 — the smallest count at which a second
-	// client's question is at the endpoint beside a running call); the resolution is
-	// the configuration owner's (internal/libconfig). Negative is rejected at load.
-	//
-	// What a caller sees when the bound is full: its step waits, in arrival order, and
-	// that wait is NOT under request_timeout — the ceiling starts when the request is
-	// issued — so the only bound on it is the caller's own deadline, and the error a
-	// caller gets when that ends names the queued interval.
+	// Absent or zero resolves to the client's argued default (llm.DefaultChatInFlight, 2); the
+	// resolution is the configuration owner's (internal/libconfig). Negative is rejected at load.
 	InFlight int `yaml:"in_flight"`
-	// Temperature is the sampling temperature for the librarian's LLM. The zero
-	// value (0, the default when the key is absent) keeps the deterministic,
-	// greedy behavior every existing deployment already has; set it deliberately
-	// only when variance is wanted.
+	// Temperature is the sampling temperature for the writer of a chat-wire judge. The zero value
+	// (0, the default when the key is absent) keeps the deterministic, greedy behavior; set it
+	// deliberately only when variance is wanted. Absent, Shoka would send no temperature at all
+	// and inherit the backend's own default, which is not neutral: ollama's gpt-oss:20b Modelfile
+	// pins temperature 1.0.
 	Temperature float64 `yaml:"temperature"`
 	// RerankProvider names the ranking judge, and **the name is the WIRE** — the API
 	// shape the request is made in — never the vendor it came from. There are eight, in
@@ -735,8 +669,7 @@ type LLMConfig struct {
 	// In TOKENS, and reached through the CEILING: a token spans at least one byte, so a
 	// passage of N bytes is at most N tokens, and cutting at N bytes satisfies a bound
 	// of N tokens exactly — for every tokeniser and every script, with nothing estimated
-	// and so nothing discounted. See LLMConfig.ContextTokens for why the key is not
-	// prefixed with its role and this one is.
+	// and so nothing discounted. Unlike the chat keys, this one is prefixed with its role.
 	//
 	// Negative is rejected at load. It is not a build condition — nothing stored depends
 	// on it.
@@ -843,7 +776,7 @@ type ClassifierConfig struct {
 // startup fail-fast; an inferred one keeps the legacy non-blocking behaviour.
 func (c LLMConfig) LibrarianDeclared() bool { return c.Enabled != nil }
 
-// LibrarianActive reports whether the librarian chat tool should be wired at all:
+// LibrarianActive reports whether ask_the_librarian should be registered at all:
 // the explicit declaration when present, else the legacy presence-implies-enabled
 // inference. This is the single gate for registering ask_the_librarian; the
 // classifier has its own independent gate (Classifier.Enabled), so all four
@@ -865,7 +798,7 @@ func (c LLMConfig) LibrarianInferred() bool { return c.Enabled == nil && c.IsCon
 // classifier sub-block. It distinguishes an untouched block from a
 // half-configured one so the latter can still be rejected.
 func (c LLMConfig) librarianFieldsSet() bool {
-	return c.Provider != "" || c.BaseURL != "" || c.Model != "" || c.MaxSteps != 0 || c.Temperature != 0
+	return c.Provider != "" || c.BaseURL != "" || c.Model != "" || c.Temperature != 0
 }
 
 // IsConfigured reports whether the librarian tool should be registered: a
@@ -875,16 +808,13 @@ func (c LLMConfig) IsConfigured() bool {
 	return c.Provider != "" && c.Model != ""
 }
 
-// Validate checks a configured librarian for internal consistency: a known
-// provider and a non-empty model. It is only meaningful when some librarian
-// field is set; an entirely-empty LLMConfig is "not configured" and skipped by
-// callers.
+// Validate checks a configured librarian for internal consistency. ask_the_librarian needs no chat
+// model, so nothing about the chat endpoint is required of it: a provider, when one is named, must
+// be a known one, and the model a chat-wire ranking judge's writer needs is checked with the
+// judge's own keys (validateRerank).
 func (c LLMConfig) Validate() error {
-	if c.Provider != llmProviderAnthropic && c.Provider != llmProviderOpenAI && c.Provider != llmProviderGemini {
+	if c.Provider != "" && c.Provider != llmProviderAnthropic && c.Provider != llmProviderOpenAI && c.Provider != llmProviderGemini {
 		return fmt.Errorf("librarian.provider must be %q, %q or %q, got %q", llmProviderAnthropic, llmProviderOpenAI, llmProviderGemini, c.Provider)
-	}
-	if c.Model == "" {
-		return fmt.Errorf("librarian.model is required (the provider has no model environment variable)")
 	}
 	if c.RerankInputTokens < 0 {
 		return fmt.Errorf("librarian.rerank_input_tokens must not be negative, got %d", c.RerankInputTokens)
@@ -1023,6 +953,10 @@ func (c LLMConfig) validateRerank() error {
 			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q when librarian.provider is not %q: "+
 				"set it to the model that writes the hypothetical answer — it falls back to librarian.model only when "+
 				"that is the same wire", prov, prov)
+		}
+		if !model && strings.TrimSpace(c.Model) == "" {
+			return fmt.Errorf("librarian.rerank_model (or librarian.model, when librarian.provider is %q) is required for "+
+				"rerank_provider %q: the model that writes the hypothetical answer has to be named", prov, prov)
 		}
 		// A chat wire sends no ranking request (open.md items DE/ES): it ranks by the
 		// cosine between the hypothetical answer and a vector the index already holds,
@@ -1421,16 +1355,6 @@ func (c *Config) applyDefaults() {
 	if c.Storage.Backup.RetentionCount == nil {
 		seven := 7
 		c.Storage.Backup.RetentionCount = &seven
-	}
-	// ask_the_librarian (B-73): a sensible tool-call loop budget when the
-	// librarian is configured but max_steps is left unset. Broad, multi-document
-	// synthesis questions spend several steps searching/listing before they begin
-	// reading, then need one step per document plus a final synthesis step; a live
-	// trace of a six-document query exhausted a budget of 8 after reading only two
-	// documents. 12 (matching the loop's own hardcoded fallback) leaves room to
-	// gather several sources and still synthesize.
-	if c.Librarian.IsConfigured() && c.Librarian.MaxSteps <= 0 {
-		c.Librarian.MaxSteps = 12
 	}
 }
 

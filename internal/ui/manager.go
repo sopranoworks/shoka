@@ -92,22 +92,19 @@ const (
 	// re-exported here as an alias so the document handlers/tests reference it
 	// unqualified while the literal "NOTIFY" is declared exactly once.
 	MsgNotify = uiws.MsgNotify
-	// MsgLibrarianStatus returns the cached ask_the_librarian health snapshot
-	// (B-73 config-and-validation); MsgRefreshLibrarianStatus re-runs the one-call
-	// health-check and returns the fresh snapshot. Both carry a LibrarianStatus
-	// payload and are admin-only (they expose config validity, never the API key).
+	// MsgLibrarianStatus returns the cached ask_the_librarian snapshot - whether the tool is
+	// on, and the embedding and ranking roles' health; MsgRefreshLibrarianStatus re-probes the
+	// two roles and returns the fresh snapshot. Both carry a LibrarianStatus payload and are
+	// admin-only (they expose config validity, never the API key).
 	MsgLibrarianStatus        MessageType = "LIBRARIAN_STATUS"
 	MsgRefreshLibrarianStatus MessageType = "REFRESH_LIBRARIAN_STATUS"
-	// MsgReloadLibrarianConfig re-reads the config FILE and, on a passing
-	// connection test, swaps the librarian's LLM client live (a new model/
-	// provider) without a restart — the operator's edit to the authoritative YAML
-	// is the persistence (Shoka never WRITES config). It mutates server-global
-	// runtime state, so it is super-user-gated (stricter than the admin reads
-	// above). Returns a LibrarianStatus payload: the new snapshot on success, or
-	// the attempted config + the typed failure detail (old client kept) on failure.
+	// MsgReloadLibrarianConfig re-reads the config FILE and installs the classifier and the
+	// ranking judge from it without a restart - the operator's edit to the authoritative YAML
+	// is the persistence (Shoka never WRITES config). It mutates server-global runtime state,
+	// so it is super-user-gated (stricter than the admin reads above). Returns a
+	// LibrarianStatus payload: the new snapshot on success, or the detail of why the file could
+	// not be applied.
 	MsgReloadLibrarianConfig MessageType = "RELOAD_LIBRARIAN_CONFIG"
-	MsgSetLibrarianMaxSteps  MessageType = "SET_LIBRARIAN_MAX_STEPS"
-	MsgSetLibrarianBaseURL   MessageType = "SET_LIBRARIAN_BASE_URL"
 	// MsgServerNetworkInfo returns the server's network endpoints (listen addresses,
 	// external URLs, protocols, status). Read-level, global — any authenticated user
 	// may see how to connect.
@@ -416,8 +413,6 @@ var wsLevels = map[MessageType]uiws.Op{
 	// gated the same as the read.
 	MsgLibrarianStatus:        {Level: authz.LevelAdmin, Global: true},
 	MsgRefreshLibrarianStatus: {Level: authz.LevelAdmin, Global: true},
-	MsgSetLibrarianMaxSteps:   {Level: authz.LevelAdmin, Global: true},
-	MsgSetLibrarianBaseURL:    {Level: authz.LevelAdmin, Global: true},
 
 	MsgServerNetworkInfo: {Level: authz.LevelRead, Global: true},
 }
@@ -587,10 +582,6 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			m.handleRefreshLibrarianStatus(client)
 		case MsgReloadLibrarianConfig:
 			m.handleReloadLibrarianConfig(client)
-		case MsgSetLibrarianMaxSteps:
-			m.handleSetLibrarianMaxSteps(client, wsMsg.Payload)
-		case MsgSetLibrarianBaseURL:
-			m.handleSetLibrarianBaseURL(client, wsMsg.Payload)
 		case MsgServerNetworkInfo:
 			m.handleServerNetworkInfo(client)
 		default:
@@ -891,20 +882,16 @@ func (m *Manager) handleNamespaceHealth(client *uiws.Client) {
 // internal/libconfig.Owner, which holds that configuration and applies it; the manager
 // neither derives one nor decides anything about it.
 //
-// Every method answers with a whole snapshot — the configuration in force, its last health
-// observation and the classifier's live state — because the card is one thing. The manager
-// used to build it from three collaborators and overlay a fourth's step budget onto it.
+// Every method answers with a whole snapshot - the configuration in force, the last
+// observation of each role and the classifier's live state - because the card is one thing.
 type Librarian interface {
 	// Status is the cached view: no call is originated.
 	Status() libstatus.Snapshot
-	// RefreshStatus re-checks the backend — one real (tiny) call, never the API key.
+	// RefreshStatus re-probes the embedding and ranking roles - one real (tiny) call each,
+	// never the API key.
 	RefreshStatus(context.Context) libstatus.Snapshot
 	// Reload re-reads the config FILE and installs it.
 	Reload(context.Context) libstatus.Snapshot
-	// SetBaseURL persists the operator's endpoint override and installs it.
-	SetBaseURL(context.Context, string) libstatus.Snapshot
-	// SetMaxSteps persists and installs the tool-call loop budget.
-	SetMaxSteps(int) libstatus.Snapshot
 }
 
 // SetLibrarian wires the librarian's configuration owner. Called once at startup from
@@ -919,18 +906,13 @@ type unwiredLibrarian struct{}
 
 func (unwiredLibrarian) unconfigured() libstatus.Snapshot {
 	return libstatus.Snapshot{
-		Kind:   "unconfigured",
-		Detail: "the librarian was not configured at startup; add an llm block and restart to enable it",
+		Detail: "the librarian was not configured at startup; set librarian.enabled and restart to enable it",
 	}
 }
 
 func (u unwiredLibrarian) Status() libstatus.Snapshot                       { return u.unconfigured() }
 func (u unwiredLibrarian) RefreshStatus(context.Context) libstatus.Snapshot { return u.unconfigured() }
 func (u unwiredLibrarian) Reload(context.Context) libstatus.Snapshot        { return u.unconfigured() }
-func (u unwiredLibrarian) SetBaseURL(context.Context, string) libstatus.Snapshot {
-	return u.unconfigured()
-}
-func (u unwiredLibrarian) SetMaxSteps(int) libstatus.Snapshot { return u.unconfigured() }
 
 // lib is the ONE place the manager asks whether it has a librarian.
 func (m *Manager) lib() Librarian {
@@ -960,7 +942,7 @@ func (m *Manager) handleServerNetworkInfo(client *uiws.Client) {
 	}{Elements: elements})
 }
 
-// librarianCall is the shape of all five librarian handlers: ask the owner, send what it
+// librarianCall is the shape of the librarian handlers: ask the owner, send what it
 // answers. The 30-second bound is the UI's, not the owner's — a websocket handler must not
 // wait forever on a backend, and the owner's own request timeout is the configuration's.
 //
@@ -990,37 +972,6 @@ func (m *Manager) handleReloadLibrarianConfig(client *uiws.Client) {
 // read, NOT a fresh API call (the WebUI shows the last cached result on load).
 func (m *Manager) handleLibrarianStatus(client *uiws.Client) {
 	client.SendResponse(MsgLibrarianStatus, m.lib().Status())
-}
-
-func (m *Manager) handleSetLibrarianMaxSteps(client *uiws.Client, payload json.RawMessage) {
-	var req struct {
-		MaxSteps int `json:"maxSteps"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		client.SendError("invalid payload")
-		return
-	}
-	if req.MaxSteps < 1 || req.MaxSteps > 20 {
-		client.SendError("maxSteps must be between 1 and 20")
-		return
-	}
-	// One writer. The owner persists the value as well as installing it, and answers
-	// with the whole card: this used to persist it a second time here, and then overlay
-	// the number onto a snapshot read from a different collaborator.
-	client.SendResponse(MsgLibrarianStatus, m.lib().SetMaxSteps(req.MaxSteps))
-}
-
-func (m *Manager) handleSetLibrarianBaseURL(client *uiws.Client, payload json.RawMessage) {
-	var req struct {
-		BaseURL string `json:"baseUrl"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		client.SendError("invalid payload")
-		return
-	}
-	m.librarianCall(client, func(ctx context.Context) libstatus.Snapshot {
-		return m.lib().SetBaseURL(ctx, req.BaseURL)
-	})
 }
 
 // handleRefreshLibrarianStatus re-runs the one-call health-check on demand (the

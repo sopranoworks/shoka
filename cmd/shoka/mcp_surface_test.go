@@ -69,7 +69,6 @@ func librarianConfigured() *config.Config {
 		Provider: "anthropic",
 		BaseURL:  unroutableBackend,
 		Model:    "placeholder-not-a-deployment-model",
-		MaxSteps: 2,
 	}
 	return cfg
 }
@@ -92,7 +91,7 @@ func surfaceSession(t *testing.T, cfg *config.Config, scope string) *mcp.ClientS
 	require.NoError(t, s.CreateProject(surfaceNS, surfaceProj))
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, _ := setupMCPServer(ctx, cfg, s, logger, notify.NewCenter(100))
+	srv := setupMCPServer(ctx, cfg, s, logger, notify.NewCenter(100))
 
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(auth.WithPrincipal(ctx, auth.Principal{Scope: scope}), st, nil)

@@ -27,54 +27,36 @@ export interface RankingStatus {
   checkedAt?: string
 }
 
-// LibrarianStatus is the ask_the_librarian health snapshot (B-73). It carries
-// only config validity — provider, model, a kind/detail — NEVER the API key.
+// LibrarianStatus is the ask_the_librarian snapshot. ask_the_librarian is semantic search - it
+// returns the passages the search ranks for a question and composes nothing - so it has no model
+// of its own to be unwell: it is on or off, and what it searches with is the embedding and
+// ranking roles below. It carries only config validity, NEVER the API key.
 export interface LibrarianStatus {
+  // configured: ask_the_librarian is switched on (librarian.enabled).
   configured: boolean
-  provider?: string
-  model?: string
-  baseUrl?: string
-  // kind: ready | model_not_found | auth_failed | unreachable | misconfigured
-  //       | unconfigured | unknown
-  kind: string
+  // detail: a short, secret-free sentence about the last operation (what a reload applied, or
+  // why it could not).
   detail?: string
-  checkedAt?: string
-  maxSteps?: number
   classifier?: ClassifierStatus
   ranking?: RankingStatus
 }
 
-// librarianStatus reads the cached snapshot (a cheap read; does NOT make an LLM
-// call). The server runs the real check at startup and on explicit refresh.
+// librarianStatus reads the cached snapshot (a cheap read; does NOT make a backend call).
+// The server probes the embedding and ranking roles at startup and on explicit refresh.
 export function librarianStatus(): Promise<LibrarianStatus> {
   return wsClient().request('LIBRARIAN_STATUS', {})
 }
 
-// refreshLibrarianStatus re-runs the one-call health-check on the server and
-// returns the fresh snapshot (one real, tiny API call per invocation).
+// refreshLibrarianStatus re-probes the embedding and ranking roles on the server and returns the
+// fresh snapshot (one real, tiny request per configured role per invocation).
 export function refreshLibrarianStatus(): Promise<LibrarianStatus> {
   return wsClient().request('REFRESH_LIBRARIAN_STATUS', {})
 }
 
-// reloadLibrarianConfig re-reads the server's config FILE, connection-tests the
-// new llm block, and on success swaps the live LLM client (a new model/provider)
-// WITHOUT a restart — the returned snapshot reflects the new config. On failure
-// the previous setting is kept and the snapshot carries the typed detail. Shoka
-// never writes config: persistence is the operator's own edit to the YAML.
-// Super-user only.
+// reloadLibrarianConfig re-reads the server's config FILE and installs the classifier and the
+// ranking judge from it WITHOUT a restart - the returned snapshot reflects the new config. Whether
+// ask_the_librarian is registered is decided at startup and is not changed by a reload. Shoka
+// never writes config: persistence is the operator's own edit to the YAML. Super-user only.
 export function reloadLibrarianConfig(): Promise<LibrarianStatus> {
   return wsClient().request('RELOAD_LIBRARIAN_CONFIG', {})
-}
-
-// setLibrarianMaxSteps updates the tool-call loop budget on the running server
-// and returns the updated librarian status snapshot. Admin-only.
-export function setLibrarianMaxSteps(maxSteps: number): Promise<LibrarianStatus> {
-  return wsClient().request('SET_LIBRARIAN_MAX_STEPS', { maxSteps })
-}
-
-// setLibrarianBaseURL changes the LLM endpoint on the running server (persisted
-// across restarts). The server recreates the LLM client and runs a health-check;
-// the returned snapshot reflects the new config. Admin-only.
-export function setLibrarianBaseURL(baseUrl: string): Promise<LibrarianStatus> {
-  return wsClient().request('SET_LIBRARIAN_BASE_URL', { baseUrl })
 }

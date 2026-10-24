@@ -44,9 +44,11 @@ import (
 	"time"
 )
 
-// writeFailFastConfig writes a config whose librarian is DECLARED enabled against
-// an endpoint that cannot answer, with a short retry budget so the bounded wait
-// completes inside a test.
+// writeFailFastConfig writes a config whose classifier is DECLARED enabled against an embedding
+// endpoint that cannot answer, with a short retry budget so the bounded wait completes inside a
+// test. (The classifier is the one declared capability with a backend: ask_the_librarian is
+// semantic search and probes nothing of its own. `declared` is whether the librarian block says
+// `enabled: true`; the classifier is declared by its own `enabled`.)
 func writeFailFastConfig(t *testing.T, baseDir string, httpPort, mcpPort int, declared bool, probeTimeout string) string {
 	t.Helper()
 	enabled := "false"
@@ -70,9 +72,11 @@ storage:
 librarian:
   enabled: %s
   provider: "openai"
-  model: "gpt-failfast-test"
-  base_url: "http://127.0.0.1:1/v1"
   startup_probe_timeout: %q
+  embedding:
+    enabled: true
+    embedding_model: "embed-failfast-test"
+    embedding_base_url: "http://127.0.0.1:1/v1"
 `, httpPort, mcpPort, baseDir, enabled, probeTimeout)
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
@@ -134,7 +138,7 @@ func foreignListener(port int) bool {
 	return false
 }
 
-// TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero is the core proof.
+// TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero is the core proof, for the classifier.
 func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero")()
 	baseDir := t.TempDir()
@@ -206,9 +210,9 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 		"attempt=",
 		"remaining_budget=",
 		"fatal:",
-		"librarian declared enabled but not usable",
+		"classifier declared enabled but not usable",
 		"unreachable",
-		"gpt-failfast-test",
+		"embed-failfast-test",
 		"http://127.0.0.1:1/v1",
 	} {
 		if !strings.Contains(o, want) {
@@ -236,7 +240,7 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	hosted := regexp.MustCompile(`(?m)^  base_url: .*\n`).ReplaceAllString(string(cfgBytes), "")
+	hosted := regexp.MustCompile(`(?m)^    embedding_base_url: .*\n`).ReplaceAllString(string(cfgBytes), "")
 	if hosted == string(cfgBytes) {
 		t.Fatalf("the failfast config no longer names a base_url to remove:\n%s", cfgBytes)
 	}
@@ -284,7 +288,7 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 		t.Fatalf("a permanent kind must NOT be retried; took %s of a 60s budget", elapsed)
 	}
 	o := out.String()
-	for _, want := range []string{"fatal:", "librarian declared enabled but not usable", "auth_failed", "OPENAI_API_KEY"} {
+	for _, want := range []string{"fatal:", "classifier declared enabled but not usable", "auth_failed", "OPENAI_API_KEY"} {
 		if !strings.Contains(o, want) {
 			t.Fatalf("abort output missing %q.\noutput:\n%s", want, o)
 		}

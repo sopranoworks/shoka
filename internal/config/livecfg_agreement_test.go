@@ -112,7 +112,7 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 	// bounds the generation; a gate missing either grades something the deployment
 	// does not run, which is what happened until 2026-08-26.
 	for _, key := range []string{
-		"provider", "base_url", "model", "max_steps",
+		"provider", "base_url", "model",
 		"rerank_url", "rerank_model", "rerank_provider", "rerank_project", "request_timeout",
 	} {
 		if _, ok := gate[key]; !ok {

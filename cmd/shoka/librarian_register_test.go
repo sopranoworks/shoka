@@ -28,7 +28,7 @@ func listToolNames(t *testing.T, cfg *config.Config) map[string]bool {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	nc := notify.NewCenter(100)
 
-	srv, _ := setupMCPServer(ctx, cfg, s, logger, nc)
+	srv := setupMCPServer(ctx, cfg, s, logger, nc)
 
 	ct, st := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, st, nil); err != nil {
@@ -50,40 +50,36 @@ func listToolNames(t *testing.T, cfg *config.Config) map[string]bool {
 	return names
 }
 
-// TestAskTheLibrarian_ConditionalRegistration: the tool is ABSENT when the LLM is
-// not configured and PRESENT when it is (the translate_file/OAuth conditional
-// pattern, B-73 Stage 5).
-//
-// The on-config points at unroutableBackend rather than at a plausible local
-// endpoint. "Registration builds the client but never calls it" was not quite true:
-// setupMCPServer also calls DeriveWindow, which ASKS the backend for its context
-// window, so a placeholder aimed at the port a local Ollama listens on made this
-// test send a request to whatever was running on the machine. Nothing about
-// registration depends on the answer — the derivation falls back and logs — so the
-// address is now one nothing can be listening on, and the test is the same test
-// without the network.
+// TestAskTheLibrarian_ConditionalRegistration: the tool is ABSENT when the librarian is not
+// configured and PRESENT when it is (the translate_file/OAuth conditional pattern, B-73 Stage 5).
+// Registration builds no client and makes no request: the tool is semantic search and needs no
+// chat model, so enabling it names none.
 func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAskTheLibrarian_ConditionalRegistration")()
-	// Off: no llm block.
+	// Off: no librarian block.
 	off := &config.Config{}
 	if listToolNames(t, off)["ask_the_librarian"] {
-		t.Error("ask_the_librarian must be ABSENT when the LLM is not configured")
+		t.Error("ask_the_librarian must be ABSENT when the librarian is not configured")
 	}
 
-	// On: a configured LLM, at an address nothing listens on.
+	// On: enabled, with nothing else named.
+	enabled := true
 	on := &config.Config{}
-	on.Librarian = config.LLMConfig{
-		Provider: "anthropic",
-		BaseURL:  unroutableBackend,
-		Model:    "placeholder-not-a-deployment-model",
-		MaxSteps: 4,
-	}
+	on.Librarian = config.LLMConfig{Enabled: &enabled}
 	names := listToolNames(t, on)
 	if !names["ask_the_librarian"] {
-		t.Error("ask_the_librarian must be PRESENT when the LLM is configured")
+		t.Error("ask_the_librarian must be PRESENT when the librarian is enabled")
 	}
 	// Core tools remain registered either way.
 	if !names["read_file"] || !names["search_files"] {
 		t.Error("core tools should always be present")
+	}
+
+	// Declared off beside a filled block: absent.
+	disabled := false
+	offDeclared := &config.Config{}
+	offDeclared.Librarian = config.LLMConfig{Enabled: &disabled, Provider: "anthropic", Model: "m"}
+	if listToolNames(t, offDeclared)["ask_the_librarian"] {
+		t.Error("ask_the_librarian must be ABSENT when the librarian is declared off")
 	}
 }
