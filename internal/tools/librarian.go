@@ -128,6 +128,13 @@ type AskTheLibrarianOutput struct {
 	// sweep pass has concluded, or the deployment has no semantic half at all. A caller
 	// reading it absent is not being told the index is whole.
 	Unindexed int `json:"unindexed,omitempty"`
+
+	// Passages is what the search returned for the question, in rank order - each with its
+	// marker, its path, whether the text is a read of the document or the snippet it was
+	// listed with, and the text - present only when the server is configured to return
+	// passages (librarian.return_passages). Nothing in it, or in the rest of that result, was
+	// written by the chat model, and none was consulted.
+	Passages []librarian.Passage `json:"passages,omitempty"`
 }
 
 // CallHealthReporter receives the classification of a REAL call's outcome so the
@@ -157,6 +164,13 @@ func retryableKind(k llm.HealthKind) bool { return k == llm.HealthUnreachable }
 // call rides AuthzMiddleware, so the caller still needs the namespace/project
 // scope; the inner tools are in-process Go, not separately MCP-exposed.
 func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, health CallHealthReporter) func(context.Context, *mcp.CallToolRequest, AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
+	return AskTheLibrarianHandlerReturning(s, lib, health, false)
+}
+
+// AskTheLibrarianHandlerReturning is AskTheLibrarianHandler for a server that may be configured
+// to return what the search returns instead of the answer the chat model would write
+// (librarian.return_passages). With returnPassages false it is AskTheLibrarianHandler.
+func AskTheLibrarianHandlerReturning(s *storage.FSGitStorage, lib *librarian.Librarian, health CallHealthReporter, returnPassages bool) func(context.Context, *mcp.CallToolRequest, AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, input AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 		errResult := func(msg string) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 			return &mcp.CallToolResult{
@@ -232,6 +246,24 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			WithBand(band)
 		if s.VectorConfigured() {
 			corpus.WithVectorSearch(s)
+		}
+		if returnPassages {
+			// No model: the search tool's own result for the question. A failure of the
+			// search is not a backend failure, so it is not classified as one.
+			found, serr := librarian.Search(ctx, librarian.Request{
+				Question:       question,
+				Root:           root,
+				IgnorePatterns: librarianIgnore,
+				Corpus:         corpus,
+			})
+			if serr != nil {
+				return errResult(fmt.Sprintf("search failed: %v", serr))
+			}
+			return nil, AskTheLibrarianOutput{
+				Passages:            found.Passages,
+				SearchedAndNotFound: len(found.Passages) == 0,
+				Unindexed:           found.Unindexed,
+			}, nil
 		}
 		res, err := lib.Ask(ctx, librarian.Request{
 			Question:       question,
