@@ -262,32 +262,46 @@ var compatibleProbes = []compatibleProbe{
 	{"lmstudio /api/v0/models", lmStudioModelsWindow},
 }
 
-// chatWindow is blindWindow for a CHAT model's window: the shared ladder, then the server's own
-// statement of the context it serves. It is not part of blindWindow because the embedding read
-// shares that ladder and must not ask /props, where the same server's n_ctx belongs to the chat
-// model (statedInputCapacity, pinned by TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext).
+// chatWindow is blindWindow for a CHAT model's window: the shared ladder, then the
+// compatible implementations whose documented answer is about the server's served context
+// and not about a model (chatOnlyProbes).
+//
+// It is not part of blindWindow because the embedding read shares that ladder and must not
+// ask those: a server-level context is the chat model's, and an embedder reading it was
+// sixty-four times wrong (statedInputCapacity, pinned by
+// TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext).
 func chatWindow(ctx context.Context, base, model, modelsPath string) int {
 	if n := blindWindow(ctx, base, model, modelsPath); n > 0 {
 		return n
 	}
-	return llamaCppPropsWindow(ctx, &http.Client{Timeout: windowHTTPTimeout}, trimAPIRoot(base), model)
+	root := trimAPIRoot(base)
+	hc := &http.Client{Timeout: windowHTTPTimeout}
+	for _, p := range chatOnlyProbes {
+		if n := p.ask(ctx, hc, root, model); n > 0 {
+			return n
+		}
+	}
+	return 0
 }
 
-// llamaCppPropsWindow asks llama.cpp's server for the context it is serving.
+// chatOnlyProbes are asked after every compatibleProbe, in order, and only for a chat window.
+// Like the others each is a request that answers or does not; nothing is inferred from the
+// address, and a server that does not serve the route costs one 404.
+var chatOnlyProbes = []compatibleProbe{
+	{"server properties /props", serverPropsWindow},
+}
+
+// serverPropsWindow asks the route a server documents for its own properties - llama.cpp's
+// server documents GET /props, whose default_generation_settings.n_ctx is the context each
+// slot is served with, the window a request can actually use and not the model's ceiling.
 //
-// llama-server states the window on neither of the style's own paths: its /v1/models
-// lists id, object, owned_by and nothing else (recorded 2026-10-24), and /v1/models/{id} is not
-// found. What it does state is /props, the server's own properties, whose
-// default_generation_settings.n_ctx is the context each slot is served with — the
-// window a request can actually use, not the model's ceiling. The recorded answer of
-// the server this product is used with most is testdata/llamacpp-props.json.
-//
-// The response is read as any other: a model_alias, when the response names one, must
-// be THIS model (a proxy that routes /props to another instance answers about another
-// model), and the n_ctx is taken from the settings object, never from a key searched
-// for anywhere in the document. A server with no /props answers 404 and costs one
-// request.
-func llamaCppPropsWindow(ctx context.Context, hc *http.Client, root, model string) int {
+// This is a compatible implementation's documented way, asked in the same position and by
+// the same rule as ollama's /api/show: the style's own endpoint stated nothing, so
+// whatever is listening is not the vendor's service. It is read for what it says and not
+// for who said it - a response that names a model_alias must name THIS model (a proxy may
+// route the path to another instance), and the n_ctx is taken from the settings object,
+// never from a key found anywhere in the document.
+func serverPropsWindow(ctx context.Context, hc *http.Client, root, model string) int {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/props", nil)
 	if err != nil {
 		return 0
