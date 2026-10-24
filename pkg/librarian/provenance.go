@@ -90,13 +90,7 @@ type Provenance struct {
 	// was put in front of the model (docs, above) or only its name was.
 	handed []string
 	marked map[string]int
-
-	// order is every text Admit took as new, in the order it did: the passages as they were
-	// read (Passages).
-	order []admission
 }
-
-type admission struct{ path, text string }
 
 // Document is one document an answer could have drawn on.
 //
@@ -199,39 +193,7 @@ func (p *Provenance) Admit(docPath, text string) bool {
 		p.docs = append(p.docs, Document{Path: docPath})
 	}
 	p.served[docPath] = append(p.served[docPath], text)
-	p.order = append(p.order, admission{docPath, text})
 	return true
-}
-
-// Passage is one text a document put in front of the model, with the marker the model was
-// handed for that document: what the librarian READ, as it read it. It is the wire shape of
-// a passages answer (internal/tools.AskTheLibrarianOutput.Passages).
-type Passage struct {
-	Marker string `json:"marker"`
-	Path   string `json:"path"`
-	Text   string `json:"text"`
-}
-
-// Passages is every text some document put in front of the model, in the order they were
-// put there, each with its document's marker (the one the run handed out, assigned here for
-// a document the run read without ever handing it a marker). Nothing in it is generated.
-func (p *Provenance) Passages() []Passage {
-	if p == nil {
-		return nil
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := make([]Passage, 0, len(p.order))
-	for _, a := range p.order {
-		n, ok := p.marked[a.path]
-		if !ok {
-			p.handed = append(p.handed, a.path)
-			n = len(p.handed)
-			p.marked[a.path] = n
-		}
-		out = append(out, Passage{Marker: MarkerOf(n), Path: a.path, Text: a.text})
-	}
-	return out
 }
 
 // Surface records the paths one search returned and reports how many retrieval had never

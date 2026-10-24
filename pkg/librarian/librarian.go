@@ -87,11 +87,6 @@ type Request struct {
 	Root           string
 	IgnorePatterns []string
 	Corpus         Corpus
-	// Passages makes the run hand back what it read instead of an answer: the search, the
-	// ranking and the reading are what they are, and where the loop would ask the model to
-	// compose an answer it returns, so Result.Answer is empty and Result.Passages holds the
-	// texts read, in the order read, each with its marker. Off, the librarian answers.
-	Passages bool
 }
 
 // ErrEmptySynthesis reports that the loop finished without an error but produced
@@ -135,9 +130,6 @@ type Result struct {
 	// never handed out is a false citation, and is the only verdict there is. The answer text
 	// is not modified; the list is returned beside it.
 	References []Reference
-	// Passages is what the run read, in the order read, when Request.Passages asked for it
-	// in place of an answer (nil otherwise).
-	Passages []Passage
 	// Uncited reports that the answer contains no marker. It is not a false citation and it
 	// is not an all-clear: the answer made no claim of the kind.
 	Uncited bool
@@ -634,7 +626,6 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		// second attempt look consolidated purely because the first had already
 		// returned everything.
 		mem := newServedMemo()
-		mem.passages = req.Passages
 		tools := buildTools(guard, corpus, mem)
 		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, mem, corpus, guard)
 		res.Trace.BudgetAttempts = attempt + 1
@@ -917,10 +908,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	// The Result is returned fully populated alongside the error: Calls still names
 	// the sources that were read (retrieval typically succeeded — it is synthesis
 	// that failed), and RawAnswer keeps any pre-strip text.
-	if mem.returnsPassages() && err == nil {
-		res.Passages = mem.provenance().Passages()
-	}
-	if err == nil && strings.TrimSpace(stripped) == "" && !mem.returnsPassages() {
+	if err == nil && strings.TrimSpace(stripped) == "" {
 		l.logger().Warn("librarian: synthesis produced an empty answer",
 			slog.Int("steps", lt.Steps),
 			slog.Bool("budget_exhausted", lt.BudgetExhausted),
