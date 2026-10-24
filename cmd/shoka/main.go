@@ -564,7 +564,7 @@ func main() {
 		startMetricsServer(ctx, cfg.Metrics.Addr, cfg.Server.ShutdownGrace.Std(), s, logger, extras...)
 	}
 
-	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libOwner))
+	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter)
 
 	// The chat loop, once the MCP registration has built it, goes to its owner — and
 	// then the whole configuration is installed, exactly once, through the one call that
@@ -882,7 +882,7 @@ func toWebhookConfigs(in []config.WebhookConfig) []webhooks.Config {
 // The caller uses the Librarian to wire the live config-reload swap; the MCP tool
 // itself is registered here and cannot be added live, so a reload can only swap an
 // already-registered librarian's client, never enable a never-configured one.
-func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center, callHealth tools.CallHealthReporter) (*mcp.Server, *librarian.Librarian) {
+func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center) (*mcp.Server, *librarian.Librarian) {
 	mcpServer := mcp.NewServer(
 		&mcp.Implementation{
 			Name:    "shoka",
@@ -1068,13 +1068,11 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		Description: "Remove a change-notification pattern previously registered with subscribe; omit the pattern to clear ALL of this session's subscriptions (Redis UNSUBSCRIBE semantics)",
 	}, tools.LoggedTool(logger, "unsubscribe", subMgr.UnsubscribeHandler()))
 
-	// ask_the_librarian (B-73): registered ONLY when the LLM is configured (the
-	// translate_file/OAuth conditional-registration pattern). An internal,
-	// constraint-bearing LLM reads the project through read-only, root-confined,
-	// ignore-filtered tools and returns just the answer, so a consulting agent's
-	// context is never filled by the corpus. It rides AuthzMiddleware above
-	// (read-level), so the caller still needs the namespace/project scope; the
-	// inner read/list/search tools are in-process Go, not separately MCP-exposed.
+	// ask_the_librarian: registered ONLY when the librarian is configured (the
+	// translate_file/OAuth conditional-registration pattern). It is semantic search
+	// asked in a sentence: the ranked passages come back as the search produces them,
+	// with their markers, and nothing is composed over them. It rides AuthzMiddleware
+	// above (read-level), so the caller still needs the namespace/project scope.
 	// The librarian and the classifier are INDEPENDENT capabilities with their own
 	// gates (2026-07-30 enablement directive). The classifier is no longer nested
 	// inside the librarian's gate, so semantic search (search_files mode:"hybrid",
@@ -1100,16 +1098,10 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		// configuration installed, rather than by a log line beside a tool that was
 		// then silently not registered.
 		lib = librarian.New(nil, 0).WithLogger(logger)
-		askDescription := "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project."
-		if cfg.Librarian.ReturnPassages {
-			// librarian.return_passages: what the search returns comes back as it is, and the
-			// description says so - a caller told it gets an answer would look for one.
-			askDescription = "Ask a natural-language question about a project's documents and get back the passages that bear on it. The project's files are searched (read-only) and the ranked results come back as they are, in rank order, each with its [[ref:N]] marker and path - the top ones as the text found in the document, the rest as the snippet they matched with - and no answer is written over them. Requires read access to the namespace/project."
-		}
 		mcp.AddTool(mcpServer, &mcp.Tool{
 			Name:        "ask_the_librarian",
-			Description: askDescription,
-		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandlerReturning(s, lib, callHealth, cfg.Librarian.ReturnPassages)))
+			Description: "Ask a natural-language question about a project's documents and get back the passages that bear on it. The project's files are searched (read-only) and the ranked results come back as they are, in rank order, each with its [[ref:N]] marker and path - the top ones as the text found in the document, the rest as the snippet they matched with - and no answer is written over them. Requires read access to the namespace/project.",
+		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s)))
 	}
 
 	// The classifier's embedder and vector index were installed here, and again in the

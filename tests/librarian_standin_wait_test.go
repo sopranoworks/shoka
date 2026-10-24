@@ -88,7 +88,7 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 
 	// The site: the same case through the builder, over a counting embedder.
 	e := &libbench.CountingEmbedder{}
-	x, xerr := newStandInSessionWith(t, caseName, &libbench.ServedReader{Query: "unused", Limit: 10}, at, e)
+	x, xerr := newStandInSessionWith(t, caseName, at, e)
 	require.NoError(t, xerr)
 	require.Equal(t, built, e.Calls.Load(),
 		"the stand-in session builder sent %d embedding request(s) beyond the %d its corpus build needs; "+
@@ -114,7 +114,7 @@ func TestLibrarianStandIn_ARefusedDocumentIsObservable(t *testing.T) {
 	at := time.Now().Truncate(time.Second)
 	e := &libbench.CountingEmbedder{Refuse: "fuigo"}
 
-	x, err := newStandInSessionWith(t, "smoke", &libbench.ServedReader{Query: "unused", Limit: 10}, at, e)
+	x, err := newStandInSessionWith(t, "smoke", at, e)
 	require.Error(t, err, "a refused document must be observable as an error, not silently absorbed")
 	require.Nil(t, x, "a session must not be handed back over a short index")
 	require.Contains(t, err.Error(), "short", "the error should name the shortfall")

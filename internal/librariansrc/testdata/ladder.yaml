@@ -177,16 +177,6 @@ rows:
       refusal — under the queries a model actually writes, which is the half no stand-in can
       stand in for.
 
-  - row: TestLibrarianE2E_MCP
-    module: root
-    package: tests
-    file: tests/librarian_e2e_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model]
-    answers: >-
-      that the whole stack answers over MCP against a live model — real HTTP transport, the
-      production tool handler, librariansrc.Corpus over FSGitStorage.
-
   - row: TestAsk_ConfiguredBackendEndToEnd
     module: pkg
     package: pkg/librarian

@@ -363,12 +363,12 @@ func prepare(ctx context.Context, testData, base, cfgPath, cfgPassagesPath strin
 	if err := agenttrial.CheckNeeded(base, tasks); err != nil {
 		return err
 	}
-	if err := os.WriteFile(cfgPath, []byte(agenttrial.ServerConfigYAML(arm, base, httpPort, mcpPort, false)), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(agenttrial.ServerConfigYAML(arm, base, httpPort, mcpPort)), 0o600); err != nil {
 		return err
 	}
 	// The same server with the one switch on: the tool is registered at startup, so the third arm is a
 	// second server over the same data, run after the first has stopped.
-	if err := os.WriteFile(cfgPassagesPath, []byte(agenttrial.ServerConfigYAML(arm, base, httpPort, mcpPort, true)), 0o600); err != nil {
+	if err := os.WriteFile(cfgPassagesPath, []byte(agenttrial.ServerConfigYAML(arm, base, httpPort, mcpPort)), 0o600); err != nil {
 		return err
 	}
 	needSet := map[string]string{"where-retrieval-fails": failuresProject, "dataset-questions": datasetsProject}

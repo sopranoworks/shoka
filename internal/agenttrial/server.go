@@ -25,7 +25,7 @@ import (
 // embedder, the ranking judge, two loopback ports, no authentication, and the log at debug so that the
 // librarian's own searches can be read afterwards. Values come from the arm; nothing is a constant here
 // but the shape.
-func ServerConfigYAML(c libbench.Config, baseDir string, httpPort, mcpPort int, returnPassages bool) string {
+func ServerConfigYAML(c libbench.Config, baseDir string, httpPort, mcpPort int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "server:\n  http:\n    listen: %q\n  mcp:\n    plain:\n      listen: %q\n  auth:\n    enabled: false\n  log:\n    level: \"debug\"\n    format: \"json\"\n",
 		fmt.Sprintf("127.0.0.1:%d", httpPort), fmt.Sprintf("127.0.0.1:%d", mcpPort))
@@ -33,9 +33,6 @@ func ServerConfigYAML(c libbench.Config, baseDir string, httpPort, mcpPort int, 
 	fmt.Fprintf(&b, "librarian:\n  enabled: true\n  provider: %q\n  model: %q\n", c.Provider, c.Model)
 	if c.BaseURL != "" {
 		fmt.Fprintf(&b, "  base_url: %q\n", c.BaseURL)
-	}
-	if returnPassages {
-		b.WriteString("  return_passages: true\n")
 	}
 	if c.ContextTokens > 0 {
 		fmt.Fprintf(&b, "  context_tokens: %d\n", c.ContextTokens)

@@ -279,7 +279,7 @@ of being handed a static one.
 ## 4. Tool catalog
 
 v1 exposes **32 tools**: 31 always registered, plus `ask_the_librarian`, which is
-registered **only when the LLM is configured** (§ 4.33). (Source:
+registered **only when the librarian is configured** (§ 4.33). (Source:
 `cmd/shoka/main.go`.)
 
 ```
@@ -1277,19 +1277,21 @@ Apply to every tool unless noted:
 
 ### 4.33 `ask_the_librarian`
 - **Purpose:** ask a natural-language question about a project's documents and get
-  back just an answer, so the calling agent's context is not filled by the corpus.
-- **Registration condition:** **registered only when the LLM is configured**
-  (`services`/librarian config); absent otherwise (the retired-`translate_file`
+  back the passages that bear on it: **what semantic search returns for the question**,
+  the ranked results as the search produces them, with nothing written over them. No
+  model composes an answer, and none is consulted.
+- **Registration condition:** **registered only when the librarian is configured**
+  (`librarian.enabled`); absent otherwise (the retired-`translate_file`
   conditional-registration pattern). If the tool is not in the session's tool list,
-  the server has no LLM configured.
+  the server has the librarian switched off.
 - **Input:** `namespace` (opt), `project_name` (**required**), `question`
   (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval),
   `band` (string, opt — `strong` | `normal` (default) | `loose`).
 <a id="clause-ask-band"></a>
 
-- **`band` — how far from the question a document may sit and still be gathered for
-  the answer.** Three values and no number: the caller says which, the product maps it,
-  and the ranking's own seats bound what any of them admits.
+- **`band` — how far from the question a document may sit and still be gathered.**
+  Three values and no number: the caller says which, the product maps it, and the
+  ranking's own seats bound what any of them admits.
   - **`normal`** is what a request that names no band gets. It is the floor the vector
     half always had, now the caller's default rather than the product's constant.
   - **`strong`** narrows. Fewer documents is acceptable — that is the point of asking
@@ -1298,18 +1300,17 @@ Apply to every tool unless noted:
     could measure is a candidate, and the seats are what stop it flooding. So an ask at
     `loose` gathers documents an ask at `strong` does not, and never the reverse.
   - **Any other value is an error**, never silently the default.
-  - **It bounds GATHERING, not the answer.** What it changes is which documents reach
-    the judge and, through it, the model — never how the answer is written, what is
-    cited, or how `sources`, `references` and `unindexed` are computed. A narrower band
-    can leave the corpus without the material a question needs, and the honest outcome
-    of that is `searched_and_not_found`, not a worse answer presented as a good one.
+  - **It bounds GATHERING.** What it changes is which documents reach the judge and,
+    through it, the rows — never how a row is written or how `unindexed` is computed. A
+    narrower band can leave the corpus without the material a question needs, and the
+    honest outcome of that is `searched_and_not_found`, not a worse result presented as a
+    good one.
   - **Why this tool carries it and `search_files` does not.** `search_files` returns
-    rows: its caller sees each row's score and provenance and decides for itself what to
-    open, so a floor there only removes material that caller could have judged. This
-    tool's reader never sees a row — candidates go to the judge, the judge's order goes
-    to a model, and prose comes back — so nothing downstream can tell that a weak
+    rows with each row's score and provenance, so its caller sees them and decides for
+    itself what to open; a floor there only removes material that caller could have
+    judged. This tool's rows carry no score, so nothing in them can tell that a weak
     candidate was in the set, or that a good one was left out. That asymmetry is the
-    whole reason the parameter exists, and it exists at one door.
+    reason the parameter exists, and it exists at one door.
   - **Why three values and not a number.** Vector search gathers candidates; it does
     not choose the answer. The ranked halves already bound what reaches the judge, so a
     cosine threshold in front of them costs the judge nothing and removes material it
@@ -1324,105 +1325,59 @@ Apply to every tool unless noted:
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)
-- **Output:** ten fields — `answer` always present, the other nine `omitempty` and
-  present only when they apply:
-  - `answer` (string) — the synthesized answer.
-  - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
-  - `references` (array of `{marker, path?, status}`, `status` ∈ `read | listed | false`) —
-    the reference list the machine writes from the **markers** the answer contains.
-    - **The marker.** Every document the librarian hands its answering model — in a search
-      result (an auto-read section, an "Other results" line), in a read, in a listing — carries
-      a marker `[[ref:N]]`, N the digits of a number with no leading zero, assigned the first
-      time the document is handed over and the same for the rest of the run, whichever tool
-      hands it over again and however its path is spelled. The answering model is told to cite
-      the source of a statement with that marker, written exactly as it appears, and not to
-      write file paths as citations.
-    - **The form is parsed, not read.** The list is built by finding every `[[ref:N]]` in the
-      answer text (`[[ref:` then the digits then `]]`, nothing looser: `[[ref:01]]`, `[[ref:1, 2]]`,
-      `[ref:1]`, `[1]` are not markers). A parse of a format the server defined; no file name
-      is cut out of the answer, matched, resolved or judged, and no model is asked.
-    - **A document's own text that has the form** is rewritten on its way to the answering
-      model — `[[ref:` becomes `[[ ref:` (one space) in every piece of document-derived text a
-      tool hands over: a body, a snippet, a path, a listing entry — so nothing in the material
-      is mistaken for a marker the server attached. The question is not rewritten.
-    - **The entries.** `marker` is the text as the answer carries it. Entries are in order of
-      first appearance, each marker once. `read`: the document's text was put in front of the
-      model in this run. `listed`: only its name was (a search result's "Other results" line, a
-      listing, a document whose read failed). `false`: **the run never handed that marker
-      out** — no `path` — the only verdict there is, exact, from the run's own table.
-    - **What it does not say.** Nothing about whether the statement a marker follows is
-      supported by the document it names. The `answer` text is **never modified**; the list is
-      returned beside it, and the markers stay in the text as written.
-    - **A file name in the prose is not a citation** and is not looked at: an instruction such
-      as "add this to README.md", a name carried from the material, a path in another script,
-      a name in any script of any language.
-  - `uncited` (bool) — `true` when the answer contains no marker. It is not a false citation
-    and it is not an all-clear: the answer made no claim of this kind. Absent otherwise.
-  - `kind` (string) — the classification when the call did not produce a clean
-    answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
-    empty_answer`.
-  - `detail` (string) — a short, secret-free explanation of `kind`; never carries
-    an API key.
-  - `retryable` (bool) — `true` only for a transient failure (`unreachable`).
-  - `searched_and_not_found` (bool) — `true` when retrieval ran, returned nothing to
-    answer from, and `answer` is Shoka's statement of what was searched rather than a
-    synthesis. It said "`true` when retrieval ran and the corpus genuinely does not
-    answer the question" until 2026-09-09; that was a claim about the corpus's
-    contents, which nothing in this design is entitled to make, and the predicate that
-    made it is deleted.
+- **Output:** three fields, all `omitempty`, present only when they apply:
+  - `passages` (array of `{marker, path, status, text}`) — **what the search returned for
+    the question.** Each entry is one row of the search, in rank order, as the search path
+    produces it (retrieval, the bonus ranking, the read cut):
+    - `marker` — `[[ref:N]]`, N the digits of a number with no leading zero, assigned the
+      first time the search hands the document over. A document's own text that has the form
+      is rewritten on its way out — `[[ref:` becomes `[[ ref:` (one space) in every piece of
+      document-derived text (a body, a snippet) — so nothing in the text is mistaken for a
+      marker the server attached.
+    - `path` — the document.
+    - `status` — `read` when `text` is the excerpt found in the document (the rows of the
+      read cut: the top rows the ranking promoted, read at the match and bounded), `listed`
+      when `text` is only the snippet the row matched with.
+    - `text` — the excerpt or the snippet.
+    - **Nothing in a row was written by a model**, and the order is the search's: a consumer
+      does not re-sort it.
+  - `searched_and_not_found` (bool) — `true` when the search returned no row for the
+    question. It is not a failure and not a verdict about the corpus's contents: it says the
+    search returned nothing to show. Absent otherwise.
 <a id="clause-ask-unindexed"></a>
 
-  - `unindexed` (int, omitted when zero) — **how many of the project's documents
-    the semantic index did not hold** when this answer was synthesized. It is the
-    same count `search_files` reports as [`unindexed`](#clause-search-unindexed),
-    read from the search this tool ran and carried out; nothing here recounts it.
-    - **It is a fact about the CORPUS the answer was made from**, not about the
-      answer: the synthesis is what it always was, over the documents the meaning
-      half held. What it tells a caller is that the retrieval which chose the
-      documents the model read chose from fewer than the project has.
-    - **A reader of this tool is owed it more than a reader of `search_files`
-      is**, and that is why the field exists here at all: this tool never returns
-      the corpus — that is its purpose — so a caller cannot notice a missing
-      document the way a caller reading rows can. The absence is invisible to them
-      by design.
-    - **Absent means nothing to report**, and the two cases are not distinguished:
-      the index holds every document, or no build has concluded, or the deployment
-      has no semantic half. Absent is never a statement that the index is whole.
-    - **It does not weaken `searched_and_not_found`, and is not folded into it.**
-      That flag is not a verdict about the corpus: it says retrieval returned nothing
-      to answer from. A short index cannot weaken a statement about what came back,
-      and the two are reported side by side for a caller to read both.
-    - **Which documents are missing is not in the answer**, for the reason
-      [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
-      known. It is the embedding backend refusing a document, reported where an
-      operator reads (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
+  - `unindexed` (int, omitted when zero) — **how many of the project's documents the
+    semantic index did not hold** when this search ran. It is the same count
+    `search_files` reports as [`unindexed`](#clause-search-unindexed), read from the search
+    this tool ran and carried out; nothing here recounts it.
+    - **It is a fact about the CORPUS the rows were drawn from**: the search chose from the
+      documents the meaning half held, which is fewer than the project has.
+    - **Absent means nothing to report**, and the cases are not distinguished: the index
+      holds every document, or no build has concluded, or the deployment has no semantic
+      half. Absent is never a statement that the index is whole.
+    - **It does not weaken `searched_and_not_found`, and is not folded into it**; the two
+      are reported side by side for a caller to read both. An `unindexed` result can be
+      re-asked of the term half through `search_files` in `exact` mode.
+    - **Which documents are missing is not in the result**, for the reason
+      [`unindexed`](#clause-search-unindexed) gives: a search is not where that is known.
+      It is the embedding backend refusing a document, reported where an operator reads
+      (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
 
-  - `passages` (array of `{marker, path, status, text}`, omitted unless the server is configured
-    with `librarian.return_passages: true`) — **what the search returned for the question, instead
-    of an answer.** Each entry is one row of the librarian's own search, in rank order: the
-    `[[ref:N]]` marker the document was handed, its path, `status` (`read` when `text` is the
-    document's excerpt - the rows of the read cut - and `listed` when it is the snippet the row
-    matched with), and `text`. **No chat model is consulted and nothing in the result is written
-    by one**: `answer` is empty, `sources`, `references` and `uncited` are absent, and the tool's
-    description says what comes back. `searched_and_not_found` is true when the search returned no
-    row. The switch is off by default and is read when the tool is registered, at startup.
-
-  The five before `passages` exist so a calling agent can **branch** rather than parse prose: a
-  `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,
-  and an `unindexed` answer can be re-asked of the term half through `search_files`
-  in `exact` mode. (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`,
-  `AskTheLibrarianOutput`); `pkg/librarian/references.go` (`ReferencesOf`, `MarkerOf`, `EscapeMarkers`); `pkg/librarian/librarian.go` (`Trace`);
-  `pkg/librarian/corpus.go` (`IndexShortfall`);
+  A request that fails before the search — a missing `project_name` or `question`, an
+  invalid name, a `band` that is none of the three — is an error result with a message; the
+  search itself has no backend whose failure could be classified.
+  (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`);
+  `pkg/librarian/passages.go` (`Search`, `Passage`); `pkg/librarian/references.go`
+  (`MarkerOf`, `EscapeMarkers`); `pkg/librarian/corpus.go` (`IndexShortfall`);
   `internal/librariansrc/corpus.go` (`Corpus.UnindexedOfLastSearch`).)
-- **What it is (and is not):** the answer is **synthesized from retrieved
-  documents**; retrieval is relevance-ordered with a bounded recency preference. It
-  is a fast **reader** of the corpus, **not** an authority on current state — treat
-  it as a starting point and verify specifics against the cited `sources`. Detail:
+- **What it is (and is not):** the rows are **what retrieval found**; retrieval is
+  relevance-ordered with a bounded recency preference. It is a fast **finder** of passages,
+  **not** an authority on current state — treat the rows as a starting point and read the
+  documents they name before relying on specifics. Detail:
   `design/2026-07-25-embedding-and-semantic-search-findings.md` **in the Shoka
   `shoka/maintenance` project** (`shoka/maintenance/design/…`), not a path in this
   repository.
-- **Permission:** **read** (`LevelRead`) on the target namespace/project; the inner
-  read/list/search tools it uses are in-process, not separately MCP-exposed.
+- **Permission:** **read** (`LevelRead`) on the target namespace/project.
 - **Side effects:** none on storage (read-only consultation). (Source:
   `internal/tools/librarian.go`; `cmd/shoka/main.go`.)
 

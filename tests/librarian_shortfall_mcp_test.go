@@ -12,8 +12,7 @@ package tests
 //
 // # No model, no endpoint, no network
 //
-// The store is real and the handler is the production handler. The chat backend is
-// libbench.ServedReader, which answers out of what the search served. The embedder is a
+// The store is real and the handler is the production handler. The embedder is a
 // bag-of-words stand-in that REFUSES one document, which is what makes the index short —
 // no ollama, no probe, no build against anything. The transport is
 // mcp.NewInMemoryTransports, so this file does not open a socket at all.
@@ -28,7 +27,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -98,9 +96,8 @@ func newShortfallSession(t *testing.T, refuse string) (*mcp.ClientSession, int) 
 	short, err := s.WaitVectorReady(t.Context(), shortfallNS, shortfallProject)
 	require.NoError(t, err, "the offline vector index never concluded a pass")
 
-	lib := librarian.New(&libbench.ServedReader{Query: shortfallQuery, Limit: 10}, standInSteps)
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-shortfall", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s, lib, nil))
+	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s))
 
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
@@ -145,10 +142,8 @@ func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
 
 	out := askShortfall(t, sess)
 
-	// The answer is still an answer: this field describes the CORPUS, not a failure.
-	answer, ok := out["answer"].(string)
-	require.True(t, ok, "answer is %T, not a string", out["answer"])
-	require.NotEmpty(t, strings.TrimSpace(answer), "a short corpus still produces an answer")
+	// The rows are still rows: this field describes the CORPUS, not a failure.
+	require.NotEmpty(t, objects(t, out, "passages"), "a short corpus still returns the rows it has")
 
 	raw, ok := out["unindexed"]
 	require.True(t, ok, "the answer over a short project carries `unindexed`; the caller got: %+v", out)

@@ -69,7 +69,7 @@ const ciScriptPath = ladderRepoRoot + "/scripts/ci/go-test.sh"
 // theThirteen is the count `manifest/always-hold.md` §4 holds. It is asserted rather than
 // derived so that a row quietly leaving the registry is a failure and not a smaller number
 // nobody compared against anything.
-const theThirteen = 13
+const theThirteen = 12
 
 func loadLadderRegistry(t *testing.T) libbench.LadderFile {
 	t.Helper()
@@ -363,12 +363,8 @@ func TestTheOrdinarySuiteSelectsEveryLadderRow(t *testing.T) {
 			"package does not reach them and its green is a green of fewer than %d:\n  %s",
 		ciScriptPath, theThirteen, strings.Join(unreached, "\n  "))
 
-	// The other two packages are reached by a plain package run, and the script must not be
-	// excluding them. `tests` is in the root module's `go list`; `pkg/librarian` is in the
-	// pkg module's own `./...`.
-	require.NotContainsf(t, script, "/tests$",
-		"%s must not exclude the tests package: TestLibrarianE2E_MCP is a ladder row and a plain "+
-			"package run is what reaches it", ciScriptPath)
+	// The other package is reached by a plain package run, and the script must not be
+	// excluding it: `pkg/librarian` is in the pkg module's own `./...`.
 	require.Containsf(t, script, "go test -C pkg",
 		"%s must still run the pkg module, which is the only thing that reaches the two rows there",
 		ciScriptPath)
@@ -901,105 +897,6 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	}
 	require.NotZerof(t, pkgRows, "no %s-module row was examined; a scan that finds nothing is not a check",
 		libbench.LadderModulePkg)
-}
-
-// mcpRoundTripRow is the row item C is about: the MCP round-trip, whose leak assertion reads
-// one form of `pkg/librarian/chatleak`'s catalogue and which the plan called GENERAL until
-// 2026-09-04. It is spelled here so a rename fails the check below rather than emptying it.
-const mcpRoundTripRow = "TestLibrarianE2E_MCP"
-
-// TestTheMCPRoundTripIsTunedAndThePlanSaysSo is item C's pin, and it NAMES the row.
-//
-// # Why a named pin, when the plan is already checked
-//
-// `TestThePlanSaysWhatEachRowWillDoOnAMismatch` walks all thirteen and asserts the shape of
-// each verdict, but its GENERAL branch asserts only that no registry entry claims a row it
-// calls general — which is exactly what is true again the moment the entry is deleted. So the
-// generic check is CONSISTENT with the defect: take the two entries out and the plan says
-// GENERAL, the GENERAL branch agrees, and everything is green. What must be pinned is the
-// classification itself, of this row, and that can only be written down by name.
-//
-// Deleting either entry is red here. Deleting both is red here. Registering the row against a
-// model nothing has in scope is red in the committed-arm direction below.
-//
-// Offline: two committed registries and the committed arm. Nothing dials, nothing is set.
-func TestTheMCPRoundTripIsTunedAndThePlanSaysSo(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestTheMCPRoundTripIsTunedAndThePlanSaysSo")()
-	l := loadLadderRegistry(t)
-	cal := loadCalibrationRegistry(t)
-
-	var row libbench.LadderRow
-	found := false
-	for _, r := range l.Rows {
-		if r.Row == mcpRoundTripRow {
-			row, found = r, true
-		}
-	}
-	require.Truef(t, found, "%s names no row %s; the pin is reading the wrong registry or the row "+
-		"was renamed", testLadderPath, mcpRoundTripRow)
-
-	// The classification, at its source: the registry claims this row for the LLM role. Its
-	// leak assertion is a catalogue of measured chat templates, so a model outside the
-	// catalogue passes it without it having asked anything — which is why it is not general.
-	entry, declared := cal.RowEntry(mcpRoundTripRow, libbench.RoleLLM)
-	require.Truef(t, declared,
-		"%s is a ladder row whose leak assertion reads pkg/librarian/chatleak — a catalogue of the "+
-			"chat templates that have been MEASURED — and %s declares it tuned to no model. A model "+
-			"whose scaffolding is in no entry of that catalogue passes the assertion vacuously, so "+
-			"an unregistered row here is the plan calling a silent check a general one",
-		row.Site(), testCalibrationPath)
-	require.Equalf(t, "control-token-leak", entry.Property,
-		"%s: the property this row is tuned to is the one whose text already says the PROPERTY "+
-			"carries over to another model and the PATTERNS do not", row.Site())
-
-	// Every model in scope for the role, so that adding one and leaving this row behind is red
-	// here as well as in the skew check — which reports a count and does not say which row.
-	rc, ok := cal.Role(libbench.RoleLLM)
-	require.True(t, ok, "the LLM role is declared")
-	for _, m := range rc.Models {
-		_, has := entryFor(cal, mcpRoundTripRow, m.Model)
-		require.Truef(t, has,
-			"%s carries no entry for the model %s has in scope named %q: a catalogue is per template, "+
-				"so a model in scope with no entry for this row is a row asserting about a spelling "+
-				"nobody measured against it", row.Site(), testCalibrationPath, m.Model)
-	}
-
-	// And what the plan says, in both directions — the classification is only worth writing if
-	// it changes what the row does.
-	configs, err := libbench.LoadConfigs(testBackendConfigPath)
-	require.NoErrorf(t, err, "the committed test configuration %s must load", testBackendConfigPath)
-	require.Lenf(t, configs, 1, "%s holds exactly one arm", testBackendConfigPath)
-
-	on, why := ladderCalibrationVerdicts(cal, row, configs[0])
-	require.Lenf(t, on, 1, "%s: one role, the LLM's (%s)", row.Site(), why)
-	require.Equalf(t, planCalibrated, on[0].Label,
-		"%s on the committed arm: %s", row.Site(), on[0].Detail)
-
-	// RECORDED here is the CLAIM's, not the row's — 2026-09-04, the split; since 2026-10-22 the
-	// claim is recorded rather than refused, and the split keeps the transport's verdict apart. The plan's verdict is
-	// a statement about the row's registry entry, and this row applies its rung inside a subtest
-	// around the tuned claim, so on a mismatched arm the transport runs to completion and the
-	// leak claim is what refuses. The plan has no vocabulary for that distinction and is not
-	// given one: item AQ removed a fourth verdict, and a verdict is not what decides this — the
-	// body is. What reads the body is TestTheTransportRunsUncalibratedAndTheLeakClaimDoesNot in
-	// the `tests` package, and it is where the distinction is pinned.
-	off, _ := ladderCalibrationVerdicts(cal, row, mismatchedArm(configs[0]))
-	require.Lenf(t, off, 1, "%s: one role on the mismatched arm too", row.Site())
-	require.Equalf(t, planRecorded, off[0].Label,
-		"%s on an arm naming a model nothing has in scope: the plan must say its tuned claim is "+
-			"RECORDED, because its patterns are not that model's and its red would say only that", row.Site())
-	t.Logf("%s: %s on the committed arm, %s on an arm naming a model nothing has in scope",
-		row.Site(), planCalibrated, planRecorded)
-}
-
-// entryFor is the registry's row entry for one function and one model, whichever role it names.
-func entryFor(cal libbench.CalibrationFile, fn, model string) (libbench.TunedEntry, bool) {
-	for _, e := range cal.Tuned {
-		if e.Kind == libbench.KindRow && e.Func == fn && e.Model == model {
-			return e, true
-		}
-	}
-	return libbench.TunedEntry{}, false
 }
 
 // toolRungCall is the rung a chat ladder head must walk before it hands a backend to a row

@@ -404,63 +404,6 @@ tuned:
   # whose assertion is about a REAL observed shape rather than the pattern/diagnostic
   # mapping, that case's own test should move to this file's registered company.
 
-  # --- llm / control-token-leak, the MCP round-trip — ADDED 2026-09-04, open.md item C ---
-  #
-  # The FOURTH row entry for this property, and the first that is a LADDER row. The three
-  # above are hermetic and do not refuse; this one reaches a backend, so it refuses, and the
-  # rung is in its body.
-  #
-  # WHY IT IS HERE NOW. It was not registered at all, so the activation plan called it
-  # GENERAL — model-independent — while its leak assertion read one form of the catalogue
-  # (`chatleak.Answer.ControlToken`, the control-token form) against whatever the configured
-  # model emits. Measured against the committed catalogue on 2026-09-04, three uncatalogued
-  # scaffolding spellings are not seen at all and a fourth is seen only because ChatML spells
-  # its markers in the same `<|…|>` shape the harmony sweep was anchored on. A row that cannot
-  # fail for a model outside the catalogue is not general; it is silent — and `open.md`'s AP
-  # forbids keeping the registration and writing a note beside it.
-  #
-  # WHAT IT COSTS — CORRECTED 2026-09-04, the same day. This said: "The whole row refuses on a
-  # mismatch, its general half — the MCP round-trip itself — with it. That is the bargain every
-  # case-graded ladder row already makes." **Stating a cost is not paying it.** That row is the
-  # only one of the thirteen whose subject is the TRANSPORT, and refusing it for this claim
-  # stopped the path's own reachability check running against every model the catalogue does
-  # not know. The row is SPLIT now: the transport runs unconditionally and the rung is applied
-  # inside a subtest around this claim alone, so a mismatch costs the claim and nothing else.
-  # These entries are unchanged by that — what a claim is tuned to does not depend on how
-  # widely its refusal reaches.
-  #
-  # It is NOT the shape item AQ removed. `skip_on_mismatch: false` let a row assert TUNED
-  # content while exempt from calibration; here the tuned assertion is exactly what refuses,
-  # and what still runs was never tuned. And `tool-call-shape`'s two entries were written word
-  # for word the same for both models, which is what an entry looks like when it is not about a
-  # model at all. These two are not, and the paragraph below each is why.
-  - kind: row
-    role: llm
-    model: "gpt-oss:20b"
-    property: control-token-leak
-    file: tests/librarian_e2e_test.go
-    func: TestLibrarianE2E_MCP
-    reason: >-
-      NOT hermetic, unlike the three above: it is a ladder row, it asks the configured backend
-      a real question over a real MCP transport, and the reachability rungs it walks decide
-      ACCESS and never calibration — so without the rung in its body it runs against any model
-      that is up and calls tools. What it asserts about the answer is that no chat-template
-      control token reached the caller, read out of a catalogue of the templates that have been
-      measured. Against this model that assertion is this template's harmony syntax; against a
-      model in no entry of the catalogue it is not a weaker check, it is one with nothing to
-      ask. The claim refuses instead — in a subtest of its own, so the row's transport half
-      runs whatever this decides (CORRECTED 2026-09-04: this said "The row refuses instead",
-      which was true for a few hours and was the damage the split undid).
-    measured: >-
-      reports/2026-07-24-investigate-harmony-leak-origin-complete.md enumerates this model's
-      real leak forms, and the catalogue is anchored on that enumeration and cites it at
-      `forms`. The row's own history is the second measurement: its probe was
-      `t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))` over the RAW MCP payload,
-      which is JSON, so a leaked `<|end|>` arrived as `\u003c|end|\u003e` and the substring was
-      never there to find — the leak this row exists to catch was catchable only after the
-      answer was decoded, which is what makes the assertion this model's rather than the
-      transport's.
-
   # --- llm / filler-spelling ---------------------------------------------------------
   - kind: element
     role: llm
@@ -687,35 +630,6 @@ tuned:
       the other side — there an accepted false alarm, here a refused one.
     measured: >-
       reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
-
-  # --- llm / control-token-leak, the MCP round-trip — ADDED 2026-09-04, open.md item C ---
-  #
-  # The same site for this model, and NOT the same assertion: what the row's probe reads for
-  # this template is the reasoning channel, which is in the control-token form because it was
-  # measured into it on 2026-09-01 and for no other reason. Step 5 of the procedure at the top
-  # of this file — the same property, the same number of entries, and not the same patterns.
-  - kind: row
-    role: llm
-    model: "qwen3.8-27b"
-    property: control-token-leak
-    file: tests/librarian_e2e_test.go
-    func: TestLibrarianE2E_MCP
-    reason: >-
-      A claim on a ladder row, so it refuses — the claim, not the row (CORRECTED 2026-09-04,
-      as above). The argument is the first model's and holds for the same reason. What differs is what the row can actually catch here, and it is worth writing
-      down: this model emits no `<|…|>` at all, and the deployment as configured parses its
-      reasoning block out into a sibling field Shoka never reads — so on the serving default
-      the assertion passes because nothing leaks, and it is the server-side setting rather
-      than the model that decides. That is exactly why the entry belongs to a MODEL and to a
-      catalogue rather than to the path: change either and the row is asserting about a
-      spelling nobody measured.
-    measured: >-
-      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1 — the same request answered twice
-      against the configured backend, once as the deployment serves it (the reasoning arrives
-      as a sibling `reasoning_content` field and `content` is clean) and once with the server
-      asked not to parse the channel out (`content` opens `<think>` and runs 2010 bytes
-      through `</think>`). The catalogue carries that block as of the same day, in the
-      control-token form this row's probe reads.
 
   # --- llm / filler-spelling ---------------------------------------------------------
   - kind: element
