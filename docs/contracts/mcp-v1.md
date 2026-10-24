@@ -1324,7 +1324,7 @@ Apply to every tool unless noted:
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)
-- **Output:** nine fields — `answer` always present, the other eight `omitempty` and
+- **Output:** ten fields — `answer` always present, the other nine `omitempty` and
   present only when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
@@ -1396,6 +1396,16 @@ Apply to every tool unless noted:
       [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
       known. It is the embedding backend refusing a document, reported where an
       operator reads (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
+  - `passages` (array of `{marker, path, text}`, omitted unless the server is configured with
+    `librarian.return_passages: true`) — **what the librarian read, instead of an answer.** Each
+    entry is a text a document put in front of the librarian's model, in the order it was put
+    there, with the `[[ref:N]]` marker that document was handed and its path. **Nothing in the
+    result is written by the chat model**: `answer` is empty (a sentence Shoka itself writes —
+    nothing found, or a refusal — is still in it), `references` and `uncited` are absent, and
+    the tool's description says what comes back. The search, the ranking, the reading and the
+    window are exactly what they are with the switch off; the loop is the same, and where it
+    would ask the model to compose an answer it returns instead. The switch is off by default
+    and is read when the tool is registered, at startup.
 
   The last five exist so a calling agent can **branch** rather than parse prose: a
   `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,
