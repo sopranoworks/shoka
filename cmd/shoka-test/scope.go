@@ -158,7 +158,7 @@ var scopes = []Scope{
 		Doc:  "cmd/agent-trial: a client agent, with and without ask_the_librarian, over a real server",
 		Long: "REACHES THE CLIENT MODEL'S API AND THE LOCAL BACKEND the configuration arm names, for as\n" +
 			"long as the tasks take. It starts a real shoka server over a throwaway data directory\n" +
-			"and drives a real agent loop against it, every task in three arms. It is never part of a\n" +
+			"and drives a real agent loop against it, every task in two arms. It is never part of a\n" +
 			"set another scope derives, is asked for by name behind an acknowledgement of its own,\n" +
 			"and refuses to start without the arm file (-agent-configs), the client model\n" +
 			"(-agent-model), the server binary (-agent-bin), a new work directory (-agent-work), an\n" +

@@ -95,13 +95,12 @@ func TestANeededDocumentThatIsNotThereRefusesTheRun(t *testing.T) {
 
 func TestResultsAreReadForTheDocumentsTheyName(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestResultsAreReadForTheDocumentsTheyName")()
-	docs, ask := ParseResult(ToolAsk, `{"answer":"abc [[ref:1]]","sources":[{"path":"a.md","snippet":"s"},{"path":"b.md"}],`+
-		`"references":[{"marker":"[[ref:1]]","path":"a.md","status":"read"},{"marker":"[[ref:2]]","path":"c.md","status":"listed"}],"unindexed":3}`)
+	docs, ask := ParseResult(ToolAsk, `{"passages":[{"marker":"[[ref:1]]","path":"a.md","status":"read","text":"abc"},`+
+		`{"marker":"[[ref:2]]","path":"c.md","status":"listed","text":"d"}],"unindexed":3}`)
 	require.NotNil(t, ask)
-	assert.Len(t, ask.Sources, 2)
 	assert.Len(t, ask.References, 2)
 	assert.Equal(t, 3, ask.Unindexed)
-	assert.Len(t, docs, 4)
+	assert.Len(t, docs, 2)
 	assert.Equal(t, "listed", ask.References[1].Status)
 
 	docs, ask = ParseResult(ToolSearch, `{"matches":[{"path":"x.md","match":"exact"},{"path":"y.md","match":"semantic","similarity":0.5}]}`)
@@ -120,7 +119,7 @@ func TestResultsAreReadForTheDocumentsTheyName(t *testing.T) {
 func TestACallIsJudgedAgainstTheNeededDocuments(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestACallIsJudgedAgainstTheNeededDocuments")()
 	needed := []string{"d/a.md", "r/a.md"}
-	lvl, got, missed, place := judgeAsk(&AskResult{Sources: []DocRef{{Path: "z.md"}, {Path: "./d/a.md"}}}, needed)
+	lvl, got, missed, place := judgeAsk(&AskResult{References: []DocRef{{Path: "z.md", Status: "read"}, {Path: "./d/a.md", Status: "read"}}}, needed)
 	assert.Equal(t, LevelYes, lvl)
 	assert.Equal(t, []string{"d/a.md"}, got)
 	assert.Equal(t, []string{"r/a.md"}, missed)
@@ -130,7 +129,7 @@ func TestACallIsJudgedAgainstTheNeededDocuments(t *testing.T) {
 	assert.Equal(t, LevelPartly, lvl, "a document only listed was not read")
 	assert.Equal(t, 1, place)
 
-	lvl, got, missed, place = judgeAsk(&AskResult{Sources: []DocRef{{Path: "z.md"}}}, needed)
+	lvl, got, missed, place = judgeAsk(&AskResult{References: []DocRef{{Path: "z.md", Status: "read"}}}, needed)
 	assert.Equal(t, LevelNo, lvl)
 	assert.Empty(t, got)
 	assert.Equal(t, needed, missed)
@@ -141,10 +140,10 @@ func TestARunIsAnalysedByStringComparisonOnly(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestARunIsAnalysedByStringComparisonOnly")()
 	task := Task{ID: "t", Needed: []string{"d/a.md"}, Bearing: []string{"d/a.md", "d/b.md"}}
 	in := func(s string) json.RawMessage { return json.RawMessage(s) }
-	miss := &AskResult{Sources: []DocRef{{Path: "other.md"}}}
+	miss := &AskResult{References: []DocRef{{Path: "other.md", Status: "read"}}}
 
 	r := Run{Calls: []Call{
-		{Seq: 1, Tool: ToolAsk, Input: in(`{"question":"q"}`), Ask: miss, Docs: miss.Sources},
+		{Seq: 1, Tool: ToolAsk, Input: in(`{"question":"q"}`), Ask: miss, Docs: miss.References},
 		{Seq: 2, Tool: ToolSearch, Input: in(`{"query":"q"}`), Docs: []DocRef{{Path: "d/a.md", Place: 1}}},
 		{Seq: 3, Tool: ToolRead, Input: in(`{"path":"d/a.md"}`)},
 	}, Final: "nothing to score here"}
@@ -185,34 +184,11 @@ func TestARunIsAnalysedByStringComparisonOnly(t *testing.T) {
 	assert.False(t, r.Derived.Reached)
 
 	// A call that returned what was needed is not a miss, whatever the agent does next.
-	hit := &AskResult{Sources: []DocRef{{Path: "d/a.md"}}}
+	hit := &AskResult{References: []DocRef{{Path: "d/a.md", Status: "read"}}}
 	r = Run{Calls: []Call{{Seq: 1, Tool: ToolAsk, Input: in(`{"question":"q"}`), Ask: hit}, {Seq: 2, Tool: ToolSearch, Input: in(`{}`)}}}
 	r.Analyze(task)
 	assert.Equal(t, LevelYes, r.Derived.Asks[0].Level)
 	assert.False(t, r.Derived.Asks[0].LookedElsewhere)
-}
-
-func TestTheLibrariansSearchesAreReadFromTheServerLogByTime(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestTheLibrariansSearchesAreReadFromTheServerLogByTime")()
-	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
-	line := func(at time.Time, msg, tool, input string) string {
-		b, _ := json.Marshal(map[string]any{"time": at, "level": "DEBUG", "msg": msg, "tool": tool, "input": input})
-		return string(b) + "\n"
-	}
-	log := line(t0.Add(time.Second), "librarian: tool call", "search", `{"query":"inside the call"}`) +
-		line(t0.Add(2*time.Second), "librarian: tool call", "read", `{"path":"x.md"}`) +
-		line(t0.Add(time.Minute), "librarian: tool call", "search", `{"query":"outside the call"}`) +
-		line(t0.Add(3*time.Second), "something else", "search", `{"query":"not a tool call"}`) +
-		"not json at all\n"
-	path := filepath.Join(t.TempDir(), "server.log")
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	ss, err := ReadLibrarianSearches(path)
-	require.NoError(t, err)
-	require.Len(t, ss, 2, "only the librarian's search tool calls are searches")
-
-	runs := []Run{{Calls: []Call{{Tool: ToolAsk, Ask: &AskResult{}, StartedAt: t0, EndedAt: t0.Add(10 * time.Second)}}}}
-	AttachSearches(runs, ss)
-	assert.Equal(t, []string{"inside the call"}, runs[0].Calls[0].Ask.Searches)
 }
 
 func TestTheArmsDifferByExactlyOneTool(t *testing.T) {
@@ -240,11 +216,12 @@ type fakeIn struct {
 	Path        string `json:"path,omitempty"`
 }
 type fakeOut struct {
-	Answer  string `json:"answer,omitempty"`
-	Content string `json:"content,omitempty"`
-	Sources []struct {
-		Path string `json:"path"`
-	} `json:"sources,omitempty"`
+	Content  string `json:"content,omitempty"`
+	Passages []struct {
+		Path   string `json:"path"`
+		Status string `json:"status"`
+		Text   string `json:"text"`
+	} `json:"passages,omitempty"`
 }
 
 // fakeMessages is a stand-in for the Messages endpoint: it asks for a tool on the first request and ends
@@ -294,10 +271,11 @@ func TestTheLoopRunsATaskThroughARealMCPSessionAndRecordsTheTrace(t *testing.T) 
 			out := fakeOut{}
 			switch name {
 			case ToolAsk:
-				out.Answer = "an answer"
-				out.Sources = append(out.Sources, struct {
-					Path string `json:"path"`
-				}{Path: "other.md"})
+				out.Passages = append(out.Passages, struct {
+					Path   string `json:"path"`
+					Status string `json:"status"`
+					Text   string `json:"text"`
+				}{Path: "other.md", Status: "read", Text: "text"})
 			case ToolRead:
 				out.Content = "the text of " + in.Path
 			}
@@ -363,52 +341,35 @@ func TestTheTablesKeepTheArmsApartAndCountFromTheTrace(t *testing.T) {
 		}
 		return r
 	}
-	passages := mk(ArmPassages, ToolAsk, 1, 1500, true)
-	passages.Calls[0].Tool = ToolAsk
-	passages.Calls = append(passages.Calls, Call{Tool: ToolRead})
-	runs := []Run{mk(ArmWith, ToolAsk, 2, 1000, true), mk(ArmWithout, ToolSearch, 5, 4000, true), passages}
+	with := mk(ArmWith, ToolAsk, 1, 1000, true)
+	with.Calls = append(with.Calls, Call{Tool: ToolRead})
+	runs := []Run{with, mk(ArmWithout, ToolSearch, 5, 4000, true)}
 	pairs := Pairs([]Task{task}, runs)
 	u := UptakeOf(pairs)
 	assert.Equal(t, 1, u.CheaperByTokens)
 	assert.Equal(t, 1, u.FirstCallAskTokens)
 	assert.Equal(t, 1, u.AskAnywhereTokens)
-	up := UptakeOfPassages(pairs)
-	assert.Equal(t, 1, up.CheaperByTokens, "the passages arm is set against the without arm, not the composing one")
 	tot := Sum(pairs)
 	assert.Equal(t, 1, tot.With.Reached)
 	assert.Equal(t, 1, tot.Without.Reached)
-	assert.Equal(t, 1, tot.Passages.Reached)
 	assert.InDelta(t, 2, tot.With.Calls, 0)
 	assert.InDelta(t, 5, tot.Without.Calls, 0)
-	assert.InDelta(t, 2, tot.Passages.Calls, 0)
-	assert.Equal(t, 1, tot.Passages.TasksReadAfter, "a read_file after the ask is counted")
-	assert.Equal(t, 0, tot.With.TasksReadAfter)
-	assert.Contains(t, TaskTable(pairs), "| t | 1/1 · 1/1 · 1/1 |")
+	assert.Equal(t, 1, tot.With.TasksReadAfter, "a read_file after the ask is counted")
+	assert.Equal(t, 0, tot.Without.TasksReadAfter)
+	assert.Contains(t, TaskTable(pairs), "| t | 1/1 · 1/1 |")
 }
 
-func TestAPassagesResultIsCountedAndTheServersLogIsRead(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestAPassagesResultIsCountedAndTheServersLogIsRead")()
-	_, a := ParseResult(ToolAsk, `{"answer":"","passages":[{"marker":"[[ref:1]]","path":"d/a.md","status":"read","text":"abcd"},{"marker":"[[ref:2]]","path":"d/b.md","status":"listed","text":"ef"}]}`)
+func TestAPassagesResultIsCounted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAPassagesResultIsCounted")()
+	_, a := ParseResult(ToolAsk, `{"passages":[{"marker":"[[ref:1]]","path":"d/a.md","status":"read","text":"abcd"},{"marker":"[[ref:2]]","path":"d/b.md","status":"listed","text":"ef"}]}`)
 	require.NotNil(t, a)
 	assert.Equal(t, 2, a.Passages)
 	assert.Equal(t, 6, a.PassageChars)
-	assert.Zero(t, a.AnswerLen)
-	lvl, got, _, _ := judgeAsk(a, []string{"d/a.md"})
+	lvl, got, _, place := judgeAsk(a, []string{"d/a.md"})
 	assert.Equal(t, LevelYes, lvl, "a needed document among the passages' read rows is returned")
 	assert.Equal(t, []string{"d/a.md"}, got)
-	lvl, _, _, _ = judgeAsk(a, []string{"d/b.md"})
+	assert.Equal(t, 1, place)
+	lvl, _, _, place = judgeAsk(a, []string{"d/b.md"})
 	assert.Equal(t, LevelPartly, lvl, "a needed document only listed with its snippet is partly returned")
-
-	log := filepath.Join(t.TempDir(), "server.log")
-	require.NoError(t, os.WriteFile(log, []byte(
-		`{"time":"2026-10-24T10:00:00Z","level":"DEBUG","msg":"librarian: context window derived","tokens":1047576,"source":"resting"}`+"\n"+
-			`{"time":"2026-10-24T10:00:05Z","level":"WARN","msg":"librarian: no answer at this budget; asking again with less","reason":"overflow-error","budget_tokens":1047576,"next_tokens":32768,"next_source":"corrected"}`+"\n"), 0o600))
-	w, err := ReadWindow(log)
-	require.NoError(t, err)
-	assert.Equal(t, 1047576, w.Tokens)
-	assert.Equal(t, "resting", w.Source)
-	assert.Equal(t, 32768, w.Learned)
-	assert.Equal(t, "corrected", w.LearnedSource)
-	require.Len(t, w.Steps, 1)
-	assert.Equal(t, "overflow-error", w.Steps[0].Reason)
+	assert.Equal(t, 2, place)
 }

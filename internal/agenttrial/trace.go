@@ -27,13 +27,10 @@ const (
 type Arm string
 
 const (
-	// ArmWith is the full toolset.
+	// ArmWith is the full toolset; ask_the_librarian returns the ranked passages.
 	ArmWith Arm = "with-ask"
 	// ArmWithout is the full toolset minus ask_the_librarian.
 	ArmWithout Arm = "without-ask"
-	// ArmPassages is the full toolset, with ask_the_librarian returning the passages the librarian read
-	// and no composed answer (the server's librarian.return_passages; a second server over the same data).
-	ArmPassages Arm = "passages-ask"
 )
 
 // DocRef is one document a tool result named, and where.
@@ -41,7 +38,7 @@ type DocRef struct {
 	Path string `json:"path"`
 	// Place is the 1-based position in the result's own order.
 	Place int `json:"place"`
-	// Kind says what the result called it: match | source | reference | file | read.
+	// Kind says what the result called it: match | reference | file | read.
 	Kind string `json:"kind"`
 	// Status is a reference's status (read | listed | false), or a match's label (exact | semantic | both).
 	Status string `json:"status,omitempty"`
@@ -69,19 +66,13 @@ type Call struct {
 
 // AskResult is the part of an ask_the_librarian result that says what it returned.
 type AskResult struct {
-	Sources    []DocRef `json:"sources"`
+	// References are the passages' documents, in the order the result ranked them.
 	References []DocRef `json:"references"`
-	Uncited    bool     `json:"uncited,omitempty"`
 	NotFound   bool     `json:"searched_and_not_found,omitempty"`
 	Unindexed  int      `json:"unindexed,omitempty"`
-	Kind       string   `json:"kind,omitempty"`
-	AnswerLen  int      `json:"answer_chars"`
-	// Passages and PassageChars are what a passages result carried (zero for a composing one).
+	// Passages and PassageChars are the passages the result carried and the characters of their text.
 	Passages     int `json:"passages,omitempty"`
 	PassageChars int `json:"passage_chars,omitempty"`
-	// Searches are the queries the librarian's own model issued while answering, read from the server's
-	// debug log by time; filled after the run.
-	Searches []string `json:"librarian_searches,omitempty"`
 }
 
 // Usage is the model's token accounting for a run, summed over its requests.
@@ -291,22 +282,13 @@ func (r *Run) Analyze(t Task) {
 	r.Derived = d
 }
 
-// judgeAsk sets one ask result against the needed documents: yes when the librarian READ a needed
-// document, partly when it only listed one, no otherwise.
+// judgeAsk sets one ask result against the needed documents: yes when the result READ a needed
+// document (a passage carrying its text), partly when it only listed one, no otherwise.
 func judgeAsk(a *AskResult, needed []string) (Level, []string, []string, int) {
 	want := pathSet(needed)
 	got := map[string]bool{}
 	read := false
 	place := 0
-	for i, s := range a.Sources {
-		if p := NormPath(s.Path); want[p] {
-			got[p] = true
-			read = true
-			if place == 0 {
-				place = i + 1
-			}
-		}
-	}
 	listed := false
 	for i, ref := range a.References {
 		p := NormPath(ref.Path)
@@ -319,7 +301,7 @@ func judgeAsk(a *AskResult, needed []string) (Level, []string, []string, int) {
 		} else {
 			listed = true
 		}
-		if place == 0 || (len(a.Sources) == 0 && i+1 < place) {
+		if place == 0 || i+1 < place {
 			place = i + 1
 		}
 	}
