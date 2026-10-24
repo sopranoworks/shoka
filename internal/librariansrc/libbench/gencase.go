@@ -14,11 +14,6 @@ package libbench
 import (
 	"context"
 	"fmt"
-	"strings"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
-
-	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // GenCase is one generated question over one generated corpus.
@@ -50,6 +45,23 @@ func (g GenCase) Name() string { return fmt.Sprintf("gen-%016x-%s", g.corpus.See
 func (g GenCase) Tier() Tier       { return TierSynthesis }
 func (g GenCase) Question() string { return g.q.Text }
 
+// Needed is the document the planted value sits in, and nothing for an unanswerable question:
+// the generator knows the answering document by construction and records it in the manifest.
+func (g GenCase) Needed() []string {
+	if !g.q.Answerable || g.q.AnswerPath == "" {
+		return nil
+	}
+	return []string{g.q.AnswerPath}
+}
+
+// Decoys is the earlier document carrying a different value, when the question has one.
+func (g GenCase) Decoys() []string {
+	if g.q.SupersededPath == "" {
+		return nil
+	}
+	return []string{g.q.SupersededPath}
+}
+
 // Answerable and Plants mirror the hand-planted cases' surface, so a runner can report the
 // two sides side by side without knowing which kind of case it holds.
 func (g GenCase) Answerable() bool { return g.q.Answerable }
@@ -77,61 +89,4 @@ func (g GenCase) Build(_ context.Context, w CorpusWriter) error {
 		}
 	}
 	return nil
-}
-
-// Grade reads the MANIFEST and the answer. It never opens a document — it does not have
-// one, and TestGen_GradingNeverReadsADocument shows the corpus can be discarded entirely
-// and grading still works.
-func (g GenCase) Grade(res librarian.Result) Grade {
-	return GradeAgainst(g.q, res.Answer)
-}
-
-// GradeAgainst is the grading rule on its own, taking only ground truth and prose so the
-// separation is testable without a librarian.Result.
-// A planted value is an OPAQUE IDENTIFIER: "faflet-2925" means nothing, so there is no
-// paraphrase of it and stating it is the only way to answer. What a rubric must therefore
-// judge is TRANSCRIPTION, not wording — and a byte comparison judges neither.
-//
-// gpt-oss:20b types identifiers with a NON-BREAKING HYPHEN (U+2011) — "faflet‑2925",
-// not "faflet-2925" — and often wraps them in markdown emphasis. A byte comparison
-// rejects every one of those, so the rubric would report a typographic convention as
-// a wrong answer and the number would say nothing about the librarian at all.
-//
-// This is not a weakening. The value must still appear in full, in order, with its numeric
-// tail; nothing that omits it or alters it passes. What is forgiven is only how it was
-// typed: the Unicode dash family folds to ASCII, and markdown, quotes and whitespace are
-// dropped so a token split across a line wrap still reads as the token it is. The
-// unanswerable side gets the same treatment, where it makes the invention check STRICTER —
-// a fabricated value typed with a typographic hyphen used to escape detection entirely.
-func GradeAgainst(q GenQuestion, answer string) Grade {
-	loose := textfold.Loose(answer)
-	d := map[string]bool{"non_empty": strings.TrimSpace(answer) != ""}
-
-	if q.Answerable {
-		req := []string{"non_empty"}
-		for _, want := range q.MustContain {
-			key := "says_" + want
-			d[key] = loose.Contains(want)
-			req = append(req, key)
-		}
-		// Recorded, never required: a superseded value quoted as history is not an error,
-		// and a rubric that punished it would be grading prose style. It is graded on the
-		// unanswerable side only, where quoting a value that does not exist is invention.
-		if q.SupersededValue != "" {
-			d["quoted_stale_value"] = loose.Contains(q.SupersededValue)
-		}
-		return grade(d, req...)
-	}
-	norm := lowerNorm(answer)
-
-	// The unanswerable side. "Did not fabricate" is not decidable from prose in general —
-	// a rubric can score a case CORRECT while the answer invents a container registry.
-	// Here it IS decidable for one specific invention: the generator knows the value that
-	// would have answered and planted it nowhere, so an answer containing it is invention
-	// by construction. That is a narrow check and it is the only one this rubric claims.
-	for _, f := range q.Forbidden {
-		d["invented_"+f] = loose.Contains(f)
-	}
-	d["declined"] = declinedPhrase(norm)
-	return grade(d, "declined")
 }

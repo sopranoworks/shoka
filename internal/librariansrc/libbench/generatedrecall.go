@@ -67,8 +67,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 const (
@@ -189,7 +187,7 @@ func (generatedRecall) Build(_ context.Context, w CorpusWriter) error {
 	return w.Write(needlePath, needleContent)
 }
 
-// Rubric and Grade are mmluRecall's, called rather than copied. See the file comment.
-// The needle is planted at the same path, so the elements' subject is the same document.
-func (generatedRecall) Rubric() Rubric                   { return mmluRecall{}.Rubric() }
-func (generatedRecall) Grade(res librarian.Result) Grade { return mmluRecall{}.Grade(res) }
+// Needed and Decoys are mmluRecall's, called rather than copied. See the file comment.
+// The needle is planted at the same path, so the answering document is the same one.
+func (generatedRecall) Needed() []string { return mmluRecall{}.Needed() }
+func (generatedRecall) Decoys() []string { return mmluRecall{}.Decoys() }

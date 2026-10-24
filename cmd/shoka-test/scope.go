@@ -103,7 +103,7 @@ var scopes = []Scope{
 	},
 	{
 		Name: "haystack",
-		Doc:  "the four opt-in diagnostics over the DOWNLOADED haystack",
+		Doc:  "the opt-in diagnostics over the DOWNLOADED haystack",
 		Long: "THESE FETCH. Their corpora are downloaded datasets, which is why CI's -run pattern\n" +
 			"excludes them (the classification is the filename: *_diag_test.go) and why they are\n" +
 			"behind an acknowledgement of their own rather than behind the backend one — what\n" +
@@ -117,7 +117,7 @@ var scopes = []Scope{
 		Doc:  "one or more diagnostics of internal/librariansrc, named with -diag, as one unit",
 		Long: "REACHES A BACKEND, and fetches wherever the diagnostic does. A diagnostic is entered by\n" +
 			"name and no other scope names one: `hermetic` refuses them, `live` runs the ladder rows,\n" +
-			"and `haystack` runs its four. Without this scope a measurement would be\n" +
+			"and `haystack` runs its three. Without this scope a measurement would be\n" +
 			"`go test -run` typed by hand, which is the bare invocation this program stands against.\n" +
 			"-diag takes the Test function names, comma separated. A name is refused unless it\n" +
 			"begins `TestDiag`, is declared in a *_diag_test.go file of internal/librariansrc, and\n" +
@@ -459,12 +459,13 @@ func buildCIScript(e *Env, o options) ([]Unit, error) {
 
 // --- haystack ------------------------------------------------------------------
 
-// haystackDiags are the four diagnostics that fetch a dataset, by name. They are NOT derived from the tree:
-// exactly these four fetch one, so the registry here is an explicit list and a test added to
-// a *_diag_test.go file tomorrow is not silently pulled
-// into a fetching scope.
+// haystackDiags are the diagnostics that fetch the downloaded haystack, by name. They
+// are NOT derived from the tree: the registry here is an explicit list, so a test
+// added to a *_diag_test.go file tomorrow is not silently pulled into a fetching scope. A
+// fourth, TestDiagElementAmbiguityOverTheDownloadedHaystack, asked whether a rubric
+// element's prose predicate was satisfied by one document only; the rubric
+// elements went with the composed answers, and so did it.
 var haystackDiags = []string{
-	"TestDiagElementAmbiguityOverTheDownloadedHaystack",
 	"TestDiagTheMovedGatesOverTheDownloadedHaystack",
 	"TestDiagSubjectReachOverTheDownloadedHaystack",
 	"TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack",

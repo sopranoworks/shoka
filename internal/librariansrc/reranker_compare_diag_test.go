@@ -12,17 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
-)
-
-const (
-	// These mirror pkg/librarian/rerank.go's rerankCandidates / rerankPassageLines /
-	// rerankPassageChars. They are repeated rather than exported because this measures
-	// the shipped shape; it must not change it.
-	xrerankCandidates   = 30
-	xrerankPassageLines = 30
-	xrerankPassageChars = 700
 )
 
 type xrerankHit struct {
@@ -262,56 +251,6 @@ func (c xrerankConfig) scoreRerankOne(ctx context.Context, query, doc string) (f
 		return 0, took, fmt.Errorf("index %d out of range for 1 passage", reply.Results[0].Index)
 	}
 	return reply.Results[0].Score, took, nil
-}
-
-// xrerankOrder returns the candidate indices sorted by descending score, ties broken by
-// the retrieval order so a backend that scores everything equally reproduces the input
-// ranking rather than an arbitrary one.
-func xrerankOrder(scores []float64) []int {
-	idx := make([]int, len(scores))
-	for i := range idx {
-		idx[i] = i
-	}
-	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
-	return idx
-}
-
-// xrerankDistinctSorted returns the distinct positions in ascending order, so a passage
-// reads the way its document does.
-func xrerankDistinctSorted(in []int) []int {
-	seen := map[int]bool{}
-	out := in[:0:0]
-	for _, n := range in {
-		if !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	sort.Ints(out)
-	return out
-}
-
-func xrerankHas(ss []string, s string) bool {
-	for _, x := range ss {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// xrerankPassageAt is xrerankPassage at an arbitrary line, so the two windows differ in
-// nothing but where they start.
-func xrerankPassageAt(ctx context.Context, c librarian.Corpus, h librarian.Hit, offset, limit int) string {
-	text := h.Snippet
-	if data, err := c.Read(ctx, h.Path, offset, xrerankPassageLines); err == nil && len(data) > 0 {
-		text = string(data)
-	}
-	text = strings.Join(strings.Fields(text), " ")
-	if trimmed, dropped := librarian.TruncateToChars(text, limit); dropped > 0 {
-		return trimmed + "…"
-	}
-	return text
 }
 
 // --- wire capture, for locating a cross-process difference ----------------

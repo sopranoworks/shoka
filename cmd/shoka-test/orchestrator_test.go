@@ -538,9 +538,6 @@ func TestTheDerivationsComeFromTheCIScriptsOwnText(t *testing.T) {
 	if !strings.HasPrefix(pat, "^(") || !strings.HasSuffix(pat, ")$") {
 		t.Fatalf("the derived pattern is not anchored: %q", pat)
 	}
-	if strings.Contains(pat, "TestReproSynthesisFiller") {
-		t.Fatal("the derivation must honour the script's own LIBSRC_SKIP")
-	}
 }
 
 // --- the census ----------------------------------------------------------------

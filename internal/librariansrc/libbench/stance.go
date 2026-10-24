@@ -21,7 +21,6 @@ package libbench
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -110,70 +109,6 @@ func (s Stance) Claim(t Reporter, role Role, name string, held bool, failure str
 	}
 	t.Logf("%s role=%s claim=%q did not hold on a model it was not calibrated against: recorded, "+
 		"not a verdict of the gate (%s)", OutcomeTag, role, name, oneLine(failure))
-}
-
-// TunedElements names the elements of the case's rubric that are tuned to the role.
-func TunedElements(c Case, role Role) []string {
-	rk, ok := c.(Rubricked)
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, e := range rk.Rubric().Elements {
-		if e.Tuned.Declared() && e.Tuned.Role == role {
-			out = append(out, e.Name)
-		}
-	}
-	return out
-}
-
-// CorrectExcept is the grade's headline with the named elements not counted. A grade that
-// does not know which elements it required answers with its own Correct.
-func (g Grade) CorrectExcept(excluded []string) bool {
-	if len(g.Required) == 0 {
-		return g.Correct
-	}
-	skip := make(map[string]bool, len(excluded))
-	for _, n := range excluded {
-		skip[n] = true
-	}
-	for _, r := range g.Required {
-		if !skip[r] && !g.Details[r] {
-			return false
-		}
-	}
-	return true
-}
-
-// Grade is the headline of a trial's grade under this stance. Every tuned element of the
-// case is logged with its outcome, whichever model answered; the ones tuned to a role whose
-// model is not the calibrated one are then left out of the headline, so the gate decides on
-// what is not a model's spelling.
-func (s Stance) Grade(t Reporter, caseName string, c Case, g Grade) bool {
-	t.Helper()
-	var excluded []string
-	for _, role := range Roles() {
-		for _, el := range TunedElements(c, role) {
-			outcome := "held"
-			if !g.Details[el] {
-				outcome = "not-held"
-			}
-			cal := s.Calibrated(role)
-			t.Logf("%s role=%s calibrated=%t configured=%q claim=%q outcome=%s",
-				OutcomeTag, role, cal, s.configured(role), caseName+"/"+el, outcome)
-			if !cal {
-				excluded = append(excluded, el)
-			}
-		}
-	}
-	if len(excluded) == 0 {
-		return g.Correct
-	}
-	sort.Strings(excluded)
-	ok := g.CorrectExcept(excluded)
-	t.Logf("%s case=%s headline without the uncalibrated element(s) [%s]: correct=%t (the grade's own: correct=%t)",
-		OutcomeTag, caseName, strings.Join(excluded, " "), ok, g.Correct)
-	return ok
 }
 
 // String is the stance for a log line.

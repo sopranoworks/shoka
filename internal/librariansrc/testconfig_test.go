@@ -40,7 +40,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
@@ -205,131 +204,6 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	// guaranteed is this: the head asks for the model the configuration names and
 	// no other.
 	return bcfg, source
-}
-
-// testConfiguredBackend is the CHAT ladder over the same configuration, and it returns a
-// `livecfg.Backend` because that is the shape every gate in this package already consumes.
-//
-// # Why this exists
-//
-// A test must not read that file, so a live gate that walked them
-// there could not run at all — it would fail on the first rung, in every session,
-// for a reason that has nothing to do with what it measures. This walks the same rungs, in
-// the same order, over the repository's own configuration.
-//
-// # The rungs are livegate.Backend's, deliberately
-//
-// A configured model, an endpoint for it, a credential (or, at a loopback address that
-// authorises nothing, the inert placeholder — see testBackendCredential), reachability, and
-// whether the backend will call a tool at all (`livegate.ToolsUsable`).
-// Dropping or reordering one here would make a gate's failure mean something different from
-// the same gate's failure at another time, which is the thing a ladder is for.
-//
-// # Two fields are RESOLVED rather than read
-//
-//   - RequestTimeout: an omitted value becomes `livecfg.DefaultRequestTimeout`, which is the
-//     resolution `internal/config.applyDefaults` performs for the server. A gate that graded
-//     an unbounded generation would be grading something the deployment cannot deliver.
-//   - Classifier: the embedding backend is the same arm — same provider, same endpoint —
-//     because the configuration holds one arm and that arm names both models.
-//
-// # RerankURL and RerankModel come from the file, and the file leaves them empty
-//
-// `RerankModel` stays empty: a rerank request carries `query`, `documents` and
-// `top_n` and needs no model field, and the server names its own in the response.
-// `internal/config/config.go` — "A single-model rerank server needs no model
-// and may reject one, so it is omitted when empty."
-//
-// A gate reading this file therefore installs a REAL cross-encoder now, not a nil judge, and
-// what the rows that consume it measure has changed accordingly. Empty remains a shipped
-// configuration (`cmd/shoka/main.go`, "Absent means absent") for a deployment that has no
-// such endpoint.
-func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
-	t.Helper()
-	livegate.RefuseInHermeticScope(t, "testConfiguredBackend") // before the configuration is read or anything dialled
-
-	bcfg, source := testBackendConfig(t, unchecked)
-
-	if strings.TrimSpace(bcfg.Model) == "" {
-		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
-			unchecked)
-	}
-	if strings.TrimSpace(bcfg.BaseURL) == "" && !bcfg.HostedChat() {
-		livegate.Unmet(t, fmt.Sprintf(
-			"%s names no base_url, so provider %q would be called at ITS OWN hosted endpoint; "+
-				"this gate calls local endpoints only, and issued no request",
-			source, bcfg.Provider), unchecked)
-	}
-	testBackendCredential(t, bcfg, source, unchecked)
-
-	host := livecfg.HostPort(bcfg.BaseURL)
-	var conn net.Conn
-	var derr error
-	if !bcfg.HostedChat() { // a hosted vendor's endpoint is not dialled: the tool rung below is the first request
-		// DERIVED. This is a TCP connect to the address the configuration names, and the
-		// claim is only "something is listening there". One
-		// second is far above that whole round trip, so it can only be reached by an address that
-		// is not answering — which is the finding. It is the same number, for the same reason,
-		// as pkg/librarian/livegate's Reachable.
-		conn, derr = net.DialTimeout("tcp", host, 1*time.Second)
-	}
-	if derr != nil {
-		livegate.Unmet(t, fmt.Sprintf(
-			"the backend %s names is unreachable at %s: %v — ask_the_librarian cannot work without it",
-			source, host, derr), unchecked)
-	} else if conn != nil {
-		_ = conn.Close()
-	}
-
-	// There is no residency rung here.
-	//
-	// Reading `GET {origin}/api/ps` and refusing the run when the endpoint states
-	// residency and is not holding the model this head resolves would rest on the premise
-	// that a gate causing a load evicts what the deployment is serving.
-	//
-	// Nor do these rows claim to PRODUCE evidence that they evicted nothing. What is
-	// guaranteed is this: the head asks for the model the configuration names and
-	// no other.
-
-	timeout := bcfg.RequestTimeout
-	if timeout <= 0 {
-		timeout = livecfg.DefaultRequestTimeout
-	}
-	backend := livecfg.Backend{
-		Source:         source,
-		Provider:       bcfg.Provider,
-		BaseURL:        bcfg.BaseURL,
-		Model:          bcfg.Model,
-		MaxSteps:       bcfg.MaxSteps,
-		Window:         bcfg.Window,
-		ContextTokens:  bcfg.ContextTokens,
-		RerankURL:      bcfg.RerankURL,
-		RerankModel:    bcfg.RerankModel,
-		RerankProvider: bcfg.RerankProvider,
-		RequestTimeout: timeout,
-		Classifier: livecfg.Embeddings{
-			Enabled:  bcfg.EmbedModel != "",
-			Provider: bcfg.EmbedderProvider(),
-			BaseURL:  bcfg.EmbedderBaseURL(),
-			Model:    bcfg.EmbedModel,
-		},
-	}
-
-	// The rung that follows the dial is `livegate.ToolsUsable`. It asks the configured
-	// backend one question it cannot answer without the one
-	// tool it is given, and fails when no tool is asked for: a backend whose tools cannot be
-	// used is unusable for the librarian in the same way one that will not connect is, and
-	// both are access facts rather than calibrations. **It is the first rung that is itself a
-	// generation** — every rung before it reads or dials — and that is deliberate: the
-	// question cannot be answered without asking it.
-	//
-	// It is applied HERE and not in `testEmbedderBackend`: a row that contacts the embedding
-	// endpoint and never a chat model is not downstream of a tool call and must not fail for
-	// one.
-	if !livegate.ToolsUsable(t, backend, unchecked) {
-		return livecfg.Backend{}
-	}
-	return backend
 }
 
 // # No residency evidence
