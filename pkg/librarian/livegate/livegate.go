@@ -162,12 +162,11 @@ func Unmet(t Reporter, missing, unchecked string) {
 // unchecked names what the CALLING gate confirms when it runs; it travels into
 // the message so the log says what the absence costs.
 //
-// It deliberately does NOT walk [ToolsUsable]. This function resolves from PathEnv — the
-// file the SERVER is started with — and a test must not read it,
-// so this path has no caller and a test in `pkg/librarian` asserts that it acquires none. A
-// rung added here would be a rung nothing runs. The three ladder heads that DO resolve the
-// repository's own configuration call [ToolsUsable] after [Reachable], which is where the
-// rows downstream of a tool call actually walk it.
+// It resolves from PathEnv — the file the SERVER is started with — which a test must
+// not read, so this path has no caller and a test in `pkg/librarian`
+// asserts that it acquires none. A rung added here would be a rung nothing runs. (A rung
+// that asked a chat model to call a tool stood after [Reachable] until ask_the_librarian
+// stopped composing answers; no row has a chat model to ask.)
 func Backend(t Reporter, unchecked string) livecfg.Backend {
 	t.Helper()
 	if RefuseInHermeticScope(t, "livegate.Backend") {
@@ -232,7 +231,7 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 
 	// No BaseURL is the vendor's own hosted endpoint (the heads admit it only for an arm that
 	// states it, beside an embedder of its own): there is no address of the operator's to
-	// connect to, and the next rung, ToolsUsable, is the first request.
+	// connect to.
 	if strings.TrimSpace(backend.BaseURL) == "" {
 		return true
 	}
