@@ -128,12 +128,6 @@ type AskTheLibrarianOutput struct {
 	// sweep pass has concluded, or the deployment has no semantic half at all. A caller
 	// reading it absent is not being told the index is whole.
 	Unindexed int `json:"unindexed,omitempty"`
-
-	// Passages is what the librarian read, in the order it read it, each with the marker it
-	// was handed and the document's path - present only when the server is configured to
-	// return passages (librarian.return_passages), in which case Answer is empty, References
-	// and Uncited are absent, and nothing in the result was written by the chat model.
-	Passages []librarian.Passage `json:"passages,omitempty"`
 }
 
 // CallHealthReporter receives the classification of a REAL call's outcome so the
@@ -163,13 +157,6 @@ func retryableKind(k llm.HealthKind) bool { return k == llm.HealthUnreachable }
 // call rides AuthzMiddleware, so the caller still needs the namespace/project
 // scope; the inner tools are in-process Go, not separately MCP-exposed.
 func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, health CallHealthReporter) func(context.Context, *mcp.CallToolRequest, AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
-	return AskTheLibrarianHandlerReturning(s, lib, health, false)
-}
-
-// AskTheLibrarianHandlerReturning is AskTheLibrarianHandler for a server that may be configured
-// to return the passages the librarian read instead of the answer it would write
-// (librarian.return_passages). With returnPassages false it is AskTheLibrarianHandler.
-func AskTheLibrarianHandlerReturning(s *storage.FSGitStorage, lib *librarian.Librarian, health CallHealthReporter, returnPassages bool) func(context.Context, *mcp.CallToolRequest, AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, input AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 		errResult := func(msg string) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 			return &mcp.CallToolResult{
@@ -251,7 +238,6 @@ func AskTheLibrarianHandlerReturning(s *storage.FSGitStorage, lib *librarian.Lib
 			Root:           root,
 			IgnorePatterns: librarianIgnore,
 			Corpus:         corpus,
-			Passages:       returnPassages,
 		})
 		// The files the librarian actually read are the provenance object's, and this
 		// layer READS it (2026-08-26). It used to walk Result.Calls and build its own
@@ -317,15 +303,6 @@ func AskTheLibrarianHandlerReturning(s *storage.FSGitStorage, lib *librarian.Lib
 					"unindexed", res.Trace.Unindexed,
 					"sources", len(res.Provenance.Documents()))
 			}
-		}
-		if returnPassages {
-			return nil, AskTheLibrarianOutput{
-				Answer:              res.Answer, // empty unless Shoka itself wrote the statement (nothing found, refused)
-				Sources:             res.Provenance.Documents(),
-				Passages:            res.Passages,
-				SearchedAndNotFound: res.Trace.SearchExhausted,
-				Unindexed:           res.Trace.Unindexed,
-			}, nil
 		}
 		return nil, AskTheLibrarianOutput{
 			Answer:              res.Answer,

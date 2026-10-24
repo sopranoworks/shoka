@@ -611,12 +611,6 @@ type LLMConfig struct {
 	// greedy behavior every existing deployment already has; set it deliberately
 	// only when variance is wanted.
 	Temperature float64 `yaml:"temperature"`
-	// ReturnPassages makes ask_the_librarian return what the librarian read instead of an
-	// answer it wrote: each passage with its marker and path, in the order read
-	// (docs/contracts/mcp-v1.md, 4.33). The search, the ranking, the reading and the window are
-	// unchanged, and no answer is composed. Off by default, so the shipped tool answers; it is
-	// read when the tool is registered, which is at startup, so changing it takes a restart.
-	ReturnPassages bool `yaml:"return_passages"`
 	// RerankProvider names the ranking judge, and **the name is the WIRE** — the API
 	// shape the request is made in — never the vendor it came from. There are eight, in
 	// two kinds:
