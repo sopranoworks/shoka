@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -49,18 +50,48 @@ librarian:
 	require.NoError(t, err)
 	assert.True(t, cfg.Librarian.IsConfigured())
 	assert.Equal(t, "openai", cfg.Librarian.Provider)
-	assert.Equal(t, 12, cfg.Librarian.MaxSteps, "max_steps defaults to 12 when configured")
 }
 
-// TestLLM_ModelRequired: provider set but model empty is a config error.
-func TestLLM_ModelRequired(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestLLM_ModelRequired")()
+// TestLLM_NoChatModelIsRequired: ask_the_librarian is semantic search and composes nothing, so
+// enabling it asks for no provider and no model.
+func TestLLM_NoChatModelIsRequired(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_NoChatModelIsRequired")()
+	cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  enabled: true
+`)
+	require.NoError(t, err)
+	assert.True(t, cfg.Librarian.LibrarianActive())
+	assert.False(t, cfg.Librarian.IsConfigured(), "no chat model is named, and none is needed")
+}
+
+// TestLLM_AChatWireJudgeNeedsTheModelThatWritesItsAnswer: the one use of a chat model that is
+// left is the writer of a chat-wire ranking judge, and that model has to be named - by
+// rerank_model, or by librarian.model when the judge's wire is the chat block's own.
+func TestLLM_AChatWireJudgeNeedsTheModelThatWritesItsAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_AChatWireJudgeNeedsTheModelThatWritesItsAnswer")()
 	_, err := loadYAML(t, llmBaseYAML+`
 librarian:
-  provider: anthropic
+  enabled: true
+  provider: openai
+  rerank_provider: openai
+  classifier:
+    enabled: true
+    embedding_model: embed-x
 `)
-	require.Error(t, err, "provider set without a model must fail validation")
+	require.Error(t, err, "a chat-wire judge with no model anywhere must fail validation")
 	assert.Contains(t, err.Error(), "model")
+}
+
+// TestLLM_KeysThatGovernedTheLoopAreRefused: the composing loop is gone, and a file that still
+// sets a key of its own is refused, naming the key, rather than silently ignored.
+func TestLLM_KeysThatGovernedTheLoopAreRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_KeysThatGovernedTheLoopAreRefused")()
+	for _, key := range []string{"max_steps: 12", "context_tokens: 32768", "return_passages: true"} {
+		_, err := loadYAML(t, llmBaseYAML+"\nlibrarian:\n  enabled: true\n  "+key+"\n")
+		require.Errorf(t, err, "%s must be refused", key)
+		assert.Contains(t, err.Error(), strings.SplitN(key, ":", 2)[0])
+	}
 }
 
 // TestLLM_UnknownProvider: an unknown provider is a config error.

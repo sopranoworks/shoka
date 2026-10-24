@@ -110,10 +110,10 @@ func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 //
 // Degraded means the SEMANTIC derivation did not run, and
 // the TERM derivation — the one that measures coverage — ran and measured. Discarding a
-// measurement it had made left the not-found detector structurally inert wherever the vector
+// measurement it had made the not-found detector structurally inert wherever the vector
 // half is absent (an embedder-less deployment, an unreadable index, the degrade route).
-// It now asserts the rule: a degraded answer whose Terms were measured (`Known`) carries that
-// measurement through, and one whose Terms were NOT measured still reports unknown.
+// It now
+// asserts the rule: a degraded answer is still an answer, and its degrade facts are carried.
 func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSearch_ADegradedAnswerIsStillAnAnswer")()
 	s := newStore(t)
@@ -137,19 +137,9 @@ func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 	require.NoError(t, err, "a degraded search must not propagate as a failure")
 	require.Len(t, hits, 1)
 	assert.Equal(t, "x.md", hits[0].Path)
-	cov := corpus.CoverageOfLastSearch()
-	assert.True(t, cov.Known,
-		"a degraded search whose term half was MEASURED carries the measurement: degradation "+
-			"is the semantic derivation not running, and coverage is the term derivation's")
-	assert.Equal(t, []string{"findable"}, cov.Present, "the measured terms come through as measured")
-
-	// And the other direction, so the rule is pinned from both sides: a degraded answer
-	// whose Terms were NOT measured is unknown, never uncovered.
-	hs.res.Answer.Terms = storage.TermCoverage{}
-	_, err = corpus.Search(context.Background(), "findable content", 10)
-	require.NoError(t, err)
-	assert.False(t, corpus.CoverageOfLastSearch().Known,
-		"unmeasured coverage is UNKNOWN — the refusal must never fire on a measurement that was not taken")
+	degraded, notice, _ := corpus.DegradedLastSearch()
+	assert.True(t, degraded, "the answer's own degrade fact is carried, not re-derived")
+	assert.Contains(t, notice, "Semantic search backend is unavailable")
 }
 
 // TestSearch_ResultLimit: the librarian's own bound, which is the one thing this adapter

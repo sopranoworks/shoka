@@ -69,11 +69,11 @@ func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
 	}
 }
 
-// TestOneShape_EachRolesBoundSitsBesideThatRolesModel is the static pin of the
-// second rule, and it is the answer to "why would a reader looking for the
-// embedder's limit look under `embedding`": because that is where the embedder's
-// model is, and they cannot have configured the endpoint without having been
-// there.
+// TestOneShape_EachRolesBoundSitsBesideThatRolesModel is the static pin, second rule (the
+// chat role's context_tokens went with the composing loop; two roles keep a bound), and
+// it is the answer to "why would a reader looking for the embedder's limit look under
+// `embedding`": because that is where the embedder's model is, and they cannot have
+// configured the endpoint without having been there.
 //
 // A key moved to another block — the embedder's limit hoisted to the root, say — passes
 // every other pin in this repository and fails this one.
@@ -86,7 +86,6 @@ func TestOneShape_EachRolesBoundSitsBesideThatRolesModel(t *testing.T) {
 		role, bound, model string
 		keys               []string
 	}{
-		{"chat", "context_tokens", "model", llmKeys},
 		{"rerank", "rerank_input_tokens", "rerank_model", llmKeys},
 		{"embedder", "embedding_input_tokens", "embedding_model", classifierKeys},
 	} {

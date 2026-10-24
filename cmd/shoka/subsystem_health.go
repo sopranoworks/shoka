@@ -5,10 +5,10 @@ import (
 )
 
 // subsystemHealthAdapter reports each subsystem's current health kind for the
-// GENERAL shoka_subsystem_health metric family. It reads only CACHED state — the
-// librarian's last status snapshot and the live vector config — so a Prometheus
-// scrape never originates an LLM or embedding call. It carries names and enum
-// kinds only, never an endpoint or a secret.
+// GENERAL shoka_subsystem_health metric family. It reads only CACHED state - the
+// owner's configuration and the live vector config - so a Prometheus scrape never
+// originates an LLM or embedding call. It carries names and enum kinds only, never an
+// endpoint or a secret.
 //
 // It used to hold a captured config and the store as well, and answer "is this
 // capability switched off" from them. Both are the librarian configuration's owner's,
@@ -34,10 +34,13 @@ func (a *subsystemHealthAdapter) SubsystemHealth() map[string]string {
 	snap := a.owner.Status()
 	out := make(map[string]string, 2)
 
+	// ask_the_librarian is semantic search and has no backend of its own to be unwell: it is
+	// switched off, or it is ready. What can be unwell is the two roles it searches with, and
+	// the classifier is reported below.
 	if !st.LibrarianConfigured {
 		out["librarian"] = "disabled"
 	} else {
-		out["librarian"] = snap.Kind
+		out["librarian"] = "ready"
 	}
 
 	switch {
