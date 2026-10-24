@@ -119,7 +119,7 @@ type Owner struct {
 	// applyMu serializes a whole OPERATION — read the file, check the backend, install
 	// — so two reloads cannot interleave their halves and install a mixture. It is not
 	// mu: a health check against a hanging backend can take the whole request timeout,
-	// and a reader asking what the step budget is must not wait for it.
+	// and a reader asking for the status must not wait for it.
 	applyMu sync.Mutex
 
 	// mu covers `at`, `inForce` and the health observation, AND the installation, so a
