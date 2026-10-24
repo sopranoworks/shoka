@@ -172,11 +172,6 @@ func toSDKTools(tools []ToolDef) []anthropic.ToolUnionParam {
 // only the text and tool_use blocks the loop acts on.
 func fromSDKMessage(resp *anthropic.Message) Message {
 	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
-	// This SDK nests differently: StopReason is a TYPED value on the Message
-	// itself, not per-choice, and the count is Usage.InputTokens.
-	// (anthropic-sdk-go@v1.51.0 message.go:3528, :8313.)
-	out.Overflow.Truncated = truncatedFromStop(string(resp.StopReason))
-	out.Overflow.PromptTokens = int(resp.Usage.InputTokens)
 	for _, blk := range resp.Content {
 		switch blk.Type {
 		case "text":
@@ -191,46 +186,4 @@ func fromSDKMessage(resp *anthropic.Message) Message {
 		}
 	}
 	return out
-}
-
-// ContextWindow implements ContextWindower.
-//
-// Anthropic's models endpoint DOES carry the window: ModelInfo.MaxInputTokens,
-// documented as "Maximum input context window size in tokens for this model"
-// (confirmed 2026-08-01 — an earlier design assumed it did not and reached for a
-// table, which was wrong). Authoritative, one cheap GET, no inference.
-//
-// A zero is treated as "not reported" rather than as a window of zero, since the
-// field is required-but-may-be-unset for some entries.
-//
-// # When the typed answer is empty (2026-08-05)
-//
-// Models.Get requests {base}/v1/models/{model} and reads exactly one field. Until
-// this change, a response without max_input_tokens ended the derivation at the
-// floor — which is what an Anthropic-COMPATIBLE server produces, because the field
-// belongs to Anthropic's own ModelInfo and nothing obliges anyone else to serve it.
-// Measured on the machine this was found on: ollama serves an Anthropic-style
-// /v1/messages, its models metadata is OpenAI-shaped, and so `provider: anthropic`
-// derived 4,096 while `provider: openai` against the SAME server and model derived
-// 131,072.
-//
-// So an empty typed answer now falls through to the shared blind ladder, and only
-// when a base_url is configured. That gate is not an inference about who is
-// listening: with no base_url this IS Anthropic's own service, its ModelInfo is the
-// definitive statement, and Models.Get has already requested the one URL a blind
-// read would request — there is nothing further to ask. With a base_url set there
-// may be, so it is asked.
-func (c *anthropicClient) ContextWindow(ctx context.Context) (int, string, error) {
-	if info, err := c.client.Models.Get(ctx, string(c.model), anthropic.ModelGetParams{}); err == nil && info != nil && info.MaxInputTokens > 0 {
-		return int(info.MaxInputTokens), WindowSourceAPI, nil
-	}
-	if base := strings.TrimSpace(c.baseURL); base != "" {
-		if n := blindWindow(ctx, base, string(c.model), "/v1/models"); n > 0 {
-			return n, WindowSourceAPI, nil
-		}
-	}
-	// Nothing stated: the budget starts from the resting window and the correction
-	// descends. The typed read's own error is not returned as one - it would leave the
-	// caller at a floor that can never be refused for size (RestingWindowTokens).
-	return RestingWindowTokens(), WindowSourceResting, nil
 }

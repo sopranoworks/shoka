@@ -35,16 +35,10 @@ import (
 //     owner, and it is named here rather than left to a reader's judgement.
 //   - pkg/librarian DEFINES the loop's own setters, and WithContextWindow calls
 //     SetContextWindow one line below it. A type may use its own methods.
-//   - internal/librariansrc/backendprobe is the bench's context-window probe: one
-//     generation against an already-present model, built with llm.NewClient since
-//     2026-09-07 so that it goes through the chat pool like every other request
-//     (internal/archlint/pool_only_test.go) rather than posting with a bare http client.
-//     It installs nothing and serves nobody; it is a measurement, like the two above.
 var judgeOwners = []string{
 	"internal/libconfig",
 	"internal/librariansrc/libbench",
 	"pkg/librarian",
-	"internal/librariansrc/backendprobe",
 }
 
 // clientConstructors are the ways a librarian's derived clients come into existence, and —

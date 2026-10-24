@@ -261,17 +261,6 @@ func redactSignatures(s string) string {
 // any signature riding on one is not needed.
 func fromGeminiResponse(resp *genai.GenerateContentResponse) Message {
 	out := Message{Role: RoleAssistant, RawResponse: redactSignatures(rawSnapshot(resp))}
-	// A third shape again: a TYPED FinishReason per CANDIDATE, whose "cut off"
-	// value is the shouted "MAX_TOKENS", and UsageMetadata as a nullable pointer.
-	// (genai@v1.61.0 types.go:339-356, :3364, :3449.)
-	if resp != nil {
-		if resp.UsageMetadata != nil {
-			out.Overflow.PromptTokens = int(resp.UsageMetadata.PromptTokenCount)
-		}
-		if len(resp.Candidates) > 0 {
-			out.Overflow.Truncated = truncatedFromStop(string(resp.Candidates[0].FinishReason))
-		}
-	}
 	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil {
 		return out
 	}
@@ -388,39 +377,4 @@ func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*vector.Evalua
 	}
 	// The norm is settled when the embedder answers; see openaiEmbedder.Embed.
 	return vector.New(vals)
-}
-
-// ContextWindow implements ContextWindower.
-//
-// Gemini exposes the window outright: models.get returns InputTokenLimit.
-// Authoritative and cheap — one GET, no inference.
-//
-// # When the typed answer is empty (2026-08-05)
-//
-// Models.Get requests {base}/v1beta/models/{model} and reads exactly one field.
-// Until this change, anything else — a construction failure, a transport error, a
-// response without inputTokenLimit — ended the derivation at the floor, which is
-// what a Gemini-COMPATIBLE server produces, since inputTokenLimit belongs to
-// Google's own Model resource. It now falls through to the same blind ladder the
-// openai and anthropic clients use, gated on a configured base_url for the reason
-// given in anthropic.go: with none, this is Google's own service and Models.Get has
-// already asked the only URL a blind read would ask.
-//
-// UNVERIFIED against a real Gemini service and against any Gemini-compatible
-// server: neither exists in the environment this was written in, which serves no
-// /v1beta route at all. Only the hermetic tests exercise this path.
-func (c *geminiClient) ContextWindow(ctx context.Context) (int, string, error) {
-	if cl, cerr := c.ensure(ctx); cerr == nil {
-		if m, gerr := cl.Models.Get(ctx, c.cfg.Model, nil); gerr == nil && m != nil && m.InputTokenLimit > 0 {
-			return int(m.InputTokenLimit), WindowSourceAPI, nil
-		}
-	}
-	if base := strings.TrimSpace(c.cfg.BaseURL); base != "" {
-		if n := blindWindow(ctx, base, c.cfg.Model, "/v1beta/models"); n > 0 {
-			return n, WindowSourceAPI, nil
-		}
-	}
-	// Nothing stated: the budget starts from the resting window and the correction
-	// descends (see anthropicClient.ContextWindow).
-	return RestingWindowTokens(), WindowSourceResting, nil
 }

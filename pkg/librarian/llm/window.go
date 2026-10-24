@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// Context-window derivation (2026-08-01). The window is a property of the MODEL,
-// and Shoka changes the model and the endpoint at runtime, so it cannot be a
-// startup constant. This is where each provider answers "what is my window", using
-// whatever its own API actually offers — which differs sharply.
+// The models-endpoint read (2026-08-01): a model's stated limit, read blind from the configured API
+// style's models endpoint. It once answered "what is my chat window" for the librarian's loop; the
+// loop is gone, and what remains is the embedding endpoint's input limit (inputcapacity.go), which
+// is read the same way.
 
 // Window sources, in the order they are preferred. Reported alongside the number so
 // a wrong budget can be diagnosed without guessing which layer supplied it.
@@ -25,16 +25,8 @@ const (
 	// WindowSourceTable is a published-name lookup — valid only where the model
 	// name is a stable identifier, i.e. a managed API.
 	WindowSourceTable = "table"
-	// WindowSourceCeiling is a reported UPPER BOUND clamped to a conservative
-	// floor. Never the raw ceiling: see ContextWindow on the openai client.
-	WindowSourceCeiling = "ceiling"
 	// WindowSourceFallback is "nothing answered".
 	WindowSourceFallback = "fallback"
-	// WindowSourceResting is "no step stated a window, so the budget starts from the widest
-	// documented chat window and every correction descends" (RestingWindowTokens). It is the
-	// chat counterpart of the embedding input bound's resting width, and it is not a claim
-	// that the backend serves that much: it is where the descent starts.
-	WindowSourceResting = "resting"
 )
 
 // Floors. The universal 4096 that preceded this was right for a bare local runtime
@@ -49,17 +41,6 @@ const (
 	// default, and a local runtime genuinely may be serving that little.
 	FloorLocal = 4096
 )
-
-// ContextWindower is an OPTIONAL capability a Client may implement to report its
-// model's context window. Following the pattern established by BudgetedCorpus and
-// the overflow seam: the consumer type-asserts, and a client without it still works
-// — it simply falls to the caller's floor.
-//
-// source is one of the WindowSource constants. A returned error means "I could not
-// determine it"; the caller uses its floor and must NOT invent a number.
-type ContextWindower interface {
-	ContextWindow(ctx context.Context) (tokens int, source string, err error)
-}
 
 // managedWindows maps a published model name to its context window, for the ONE
 // provider that exposes nothing: hosted OpenAI, whose /v1/models returns only id,
@@ -219,31 +200,6 @@ func blindWindow(ctx context.Context, base, model, modelsPath string) int {
 	return modelsEndpointWindow(ctx, base, model, modelsPath)
 }
 
-// RestingWindowTokens is the chat RESTING WINDOW: the widest context window this
-// repository documents for a chat model, read off the published table above
-// (managedWindows) rather than restated, so there is no second spelling of it and
-// adding a row cannot leave this behind. It is the chat counterpart of
-// RestingInputTokens, and it is taken from the same kind of source for the same reason.
-//
-// Why the widest: every correction in the design descends — the in-call budget
-// correction halves on a refusal that states nothing and takes the stated number when it
-// states one, and nothing ascends. So an overstatement is corrected automatically and an
-// understatement never is: a floor-sized budget refuses before it ever overflows, so the
-// correction can never fire. That is the defect this replaces — a backend that stated
-// nothing was given the floor, and a floor-sized request is never refused for size.
-//
-// It is NOT a claim that any endpoint takes this many tokens and it is not a
-// measurement: it is documentation, and nothing in this repository measured it.
-func RestingWindowTokens() int {
-	widest := 0
-	for _, e := range managedWindows {
-		if e.tokens > widest {
-			widest = e.tokens
-		}
-	}
-	return widest
-}
-
 func readWindowFrom(ctx context.Context, hc *http.Client, u, model string) int {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -328,12 +284,4 @@ func sameModel(a, b string) bool {
 		return strings.TrimSuffix(s, ":latest")
 	}
 	return norm(a) != "" && norm(a) == norm(b)
-}
-
-// NewOpenAICompatibleForTest builds an openai-provider client pointed at a local
-// base URL, for exercising the local-runtime derivation against a fake server. It
-// is exported for the librarian package's hermetic tests; nothing in production
-// calls it.
-func NewOpenAICompatibleForTest(baseURL, model string) Client {
-	return pooled(newOpenAIClient(LLMConfig{Provider: ProviderOpenAI, BaseURL: baseURL, Model: model}), 0)
 }

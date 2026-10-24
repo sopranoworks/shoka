@@ -297,14 +297,9 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vec
 // keeping the text and the function tool_calls the loop acts on.
 func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
 	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
-	// The verdict, reached with THIS SDK's field names and types: a plain-string
-	// FinishReason nested per-choice, and CompletionUsage.PromptTokens.
-	// (openai-go/v3@v3.41.0 chatcompletion.go:258, completion.go:177.)
-	out.Overflow.PromptTokens = int(resp.Usage.PromptTokens)
 	if len(resp.Choices) == 0 {
 		return out
 	}
-	out.Overflow.Truncated = truncatedFromStop(resp.Choices[0].FinishReason)
 	msg := resp.Choices[0].Message
 	if msg.Content != "" {
 		out.Content = append(out.Content, Block{Type: BlockText, Text: msg.Content})
@@ -321,46 +316,6 @@ func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
 		})
 	}
 	return out
-}
-
-// ContextWindow implements ContextWindower, blind.
-//
-// It reads the ONE thing the openai style documents about a model — GET /v1/models
-// and /v1/models/{id} — and takes a window from whatever field the response
-// carries. It does not ask who is on the other end, and it must not: an operator
-// may swap ollama, LM Studio, vLLM or OpenAI itself behind one address without
-// telling Shoka, and a proxy makes the address say nothing about the backend at
-// all.
-//
-// What that yields in practice, measured and cited in window.go: OpenAI's own
-// service and ollama both return id/object/created/owned_by and no window, so the
-// read finds nothing; LM Studio and vLLM add fields that state it, so it does.
-//
-// When the read finds nothing the published-name table is tried, and it is
-// deliberately LAST. A name is weaker evidence than a response — anything can
-// answer to the name "gpt-4o" — so it never overrides a number the backend stated,
-// and it is reported as source "table" so a wrong budget is diagnosable. An
-// unrecognised name yields the resting window, from which the correction descends.
-func (c *openaiClient) ContextWindow(ctx context.Context) (int, string, error) {
-	base := strings.TrimSpace(c.baseURL)
-	if base == "" {
-		base = defaultOpenAIBase
-	}
-	// 1. The style's own endpoint read by field name — which also carries LM Studio's
-	//    and vLLM's fields. That ladder is `blindWindow`, shared with the anthropic and
-	//    gemini clients; since 2026-10-24 it asks nothing beyond the style's own models
-	//    path (the routes of one server it used to ask next are gone).
-	if n := blindWindow(ctx, base, c.model, "/models"); n > 0 {
-		return n, WindowSourceAPI, nil
-	}
-	if n, ok := ManagedWindow(c.model); ok {
-		return n, WindowSourceTable, nil
-	}
-	// Nothing stated and no recognised name. There is no floor to fall to here: a
-	// floor-sized budget is never refused for size, so the correction in Ask could never
-	// fire, and the window would stay wrong for ever. The budget starts from the resting
-	// window instead and comes down (RestingWindowTokens).
-	return RestingWindowTokens(), WindowSourceResting, nil
 }
 
 // defaultOpenAIBase is where the SDK points when no base_url is configured. It is

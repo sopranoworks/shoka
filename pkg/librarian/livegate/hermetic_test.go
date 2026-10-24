@@ -1,6 +1,7 @@
 package livegate_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
@@ -13,7 +14,7 @@ import (
 // from configuration FAILS and returns before reading a configuration or dialling anything. It
 // is never a skip: it calls Fatalf directly and does not route through Unmet, so the opt-out
 // cannot reach it (this test cannot export the opt-out to prove it, because
-// TestTheOptOutIsReadAndNeverWritten forbids that). Reachable and ToolsUsable are not in the
+// TestTheOptOutIsReadAndNeverWritten forbids that). Reachable is not in the
 // list: hermetic tests drive them against local fakes, and they take an address the caller
 // supplies.
 func TestEveryFunctionThatReachesABackendRefusesInTheHermeticScope(t *testing.T) {
@@ -43,4 +44,26 @@ func TestOutsideTheHermeticScopeTheRefusalDoesNothing(t *testing.T) {
 		assert.False(t, livegate.RefuseInHermeticScope(r, "a test head"), "%q", v)
 		assert.False(t, r.fatal || r.skipped, "%q", v)
 	}
+}
+
+// probeReporter is a [livegate.Reporter] that records rather than failing, so both branches can
+// be observed in one test binary.
+//
+// It exists for the reason `livegate.Reporter` exists at all: `testing.TB` cannot be implemented
+// outside the testing package, and a test that reached the failing branch by failing itself could
+// not then assert anything about what the failure said.
+type probeReporter struct {
+	fatal   bool
+	skipped bool
+	msg     string
+}
+
+func (p *probeReporter) Helper() {}
+func (p *probeReporter) Fatalf(format string, args ...any) {
+	p.fatal = true
+	p.msg = fmt.Sprintf(format, args...)
+}
+func (p *probeReporter) Skipf(format string, args ...any) {
+	p.skipped = true
+	p.msg = fmt.Sprintf(format, args...)
 }

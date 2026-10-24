@@ -117,19 +117,6 @@ type Message struct {
 	// object, populated by the from* conversion functions for debug logging.
 	// It is never used in the conversation — only for diagnostics.
 	RawResponse string
-
-	// Overflow is the conclusion about this response: was it cut short by a token
-	// limit, and what counts did the backend supply. Its zero value is "nothing is
-	// known", so a provider that fills nothing degrades correctly.
-	//
-	// It rides on the Message — per CALL — rather than being fetched afterwards
-	// from the client. A LastOverflow() accessor would mean per-client mutable
-	// state, and the client is shared: Librarian snapshots one reference and runs
-	// concurrent Asks against it, so two in-flight calls would overwrite each
-	// other's verdict and each could read the other's. That is a data race, and it
-	// would be a race whose symptom is a WRONG budget rather than a crash. The
-	// value belongs to the response that produced it.
-	Overflow Overflow
 }
 
 // ToolDef is a tool definition handed to the model. Properties and Required
@@ -152,13 +139,8 @@ type CreateMessageParams struct {
 
 	// MaxTokens bounds THIS call's output, overriding the client's own
 	// defaultMaxTokens. Zero (the ordinary case) means "use the client's
-	// default" — it is a per-call override, not a second declaration of the
-	// fact: nothing in LLMConfig sets it, and every caller but one leaves it
-	// zero. It exists for backendprobe.ProbeContextWindow (open.md item CI),
-	// which asks for a context-window READING and needs no completion at
-	// all — the request just has to be well-formed enough to draw a
-	// prompt_tokens count back, so bounding it to one token stops a probe
-	// from paying up to defaultMaxTokens of generation it never reads.
+	// default" - it is a per-call override, not a second declaration of the
+	// fact: nothing in LLMConfig sets it.
 	MaxTokens int
 }
 

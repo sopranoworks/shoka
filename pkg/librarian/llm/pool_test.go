@@ -873,8 +873,7 @@ func TestNewEmbedderIsQueued(t *testing.T) {
 }
 
 // TestNewClientIsPooled is the same for the chat role: every provider's client comes
-// back behind a door onto the chat pool, a provider that reports its window keeps that
-// through the door, and the capturing client is that same door.
+// back behind a door onto the chat pool, and the capturing client is that same door.
 func TestNewClientIsPooled(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestNewClientIsPooled")()
 	for _, prov := range []string{ProviderOpenAI, ProviderAnthropic, ProviderGemini} {
@@ -883,20 +882,17 @@ func TestNewClientIsPooled(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = c.(io.Closer).Close() })
-		pw, ok := c.(*pooledWindowClient)
+		pw, ok := c.(*pooledClient)
 		if !ok {
-			t.Fatalf("%s: NewClient returned %T, want *pooledWindowClient (every provider reports a window)", prov, c)
+			t.Fatalf("%s: NewClient returned %T, want *pooledClient", prov, c)
 		}
 		if pw.door.p != chatPool {
 			t.Fatalf("%s: the client's door is not onto the chat pool", prov)
 		}
 	}
 	cc := NewCapturingClient(LLMConfig{Provider: ProviderOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m"})
-	if pw, ok := cc.Client.(*pooledWindowClient); !ok || pw.door.p != chatPool {
+	if pw, ok := cc.Client.(*pooledClient); !ok || pw.door.p != chatPool {
 		t.Fatalf("the capturing client is %T, want the pooled door every other chat client is", cc.Client)
-	}
-	if _, ok := Client(cc).(ContextWindower); !ok {
-		t.Fatalf("the capturing client hides the window capability")
 	}
 }
 
