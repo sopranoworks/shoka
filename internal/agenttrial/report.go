@@ -185,13 +185,12 @@ func firstTools(runs []Run) string {
 
 // ArmTotals is one arm's total over a set's tasks.
 type ArmTotals struct {
-	Runs, Reached       int
-	Calls, Tokens       float64
-	Wall, AskTool       float64
-	Closing             float64
-	AskCalls, AskErrors int // ask_the_librarian calls, and those that came back as an error result
-	TasksAsked          int // tasks where the arm called ask_the_librarian at least once
-	TasksReadAfter      int
+	Runs, Reached  int
+	Calls, Tokens  float64
+	Wall, AskTool  float64
+	Closing        float64
+	TasksAsked     int // tasks where the arm called ask_the_librarian at least once
+	TasksReadAfter int
 }
 
 // Totals is the set's total over its tasks, per arm.
@@ -212,14 +211,6 @@ func totalOf(a *ArmTotals, runs []Run) {
 		a.Wall += wallS(r)
 		a.AskTool += askToolS(r)
 		a.Closing += closingS(r)
-		for _, c := range r.Calls {
-			if c.Tool == ToolAsk {
-				a.AskCalls++
-				if c.IsError {
-					a.AskErrors++
-				}
-			}
-		}
 		if r.Derived.AskCalls > 0 {
 			asked = true
 		}
@@ -250,17 +241,17 @@ func Sum(pairs []Pair) Totals {
 // TotalsTable renders Totals as a row per arm.
 func TotalsTable(t Totals) string {
 	var b strings.Builder
-	b.WriteString("| arm | runs | reached a needed document | calls | tokens | wall s | seconds inside ask_the_librarian | of it, closing replies not returned | ask calls | of them errors | tasks that called ask | tasks that read_file after an ask |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| arm | runs | reached a needed document | calls | tokens | wall s | seconds inside ask_the_librarian | of it, closing replies not returned | tasks that called ask | tasks that read_file after an ask |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range []struct {
 		name string
 		a    ArmTotals
 		ask  bool
 	}{{"without ask_the_librarian", t.Without, false}, {"with it composing", t.With, true}, {"with it returning passages", t.Passages, true}} {
 		if !r.ask {
-			fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | - | - | - | - | - | - |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall)
+			fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | - | - | - | - |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall)
 			continue
 		}
-		fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %d | %d | %d | %d |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall, r.a.AskTool, r.a.Closing, r.a.AskCalls, r.a.AskErrors, r.a.TasksAsked, r.a.TasksReadAfter)
+		fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %d | %d |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall, r.a.AskTool, r.a.Closing, r.a.TasksAsked, r.a.TasksReadAfter)
 	}
 	return b.String()
 }
