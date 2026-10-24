@@ -80,12 +80,10 @@ type Corpus struct {
 	// every search of this corpus always has.
 	band search.Band
 
-	// lastCoverage is the lexical coverage of the most recent Search, for
-	// librarian.LexicalCoverage. Guarded because Search may be called from the tool
-	// layer while a caller reads it; see the interface's doc comment for why holding
-	// this on the corpus at all is acceptable only while one corpus serves one Ask.
-	covMu        sync.Mutex
-	lastCoverage librarian.SearchCoverage
+	// covMu guards the facts of the most recent Search below. Guarded because Search may be called
+	// from the tool layer while a caller reads them; holding them on the corpus at all is
+	// acceptable only while one corpus serves one search.
+	covMu sync.Mutex
 	// lastTruncated is whether the most recent search stopped at the answer's ceiling
 	// rather than at the end of what matched. Same lock, same lifetime, same reason.
 	lastTruncated bool
@@ -104,15 +102,6 @@ type Corpus struct {
 	lastDegraded bool
 	lastNotice   string
 	lastCause    error
-}
-
-// CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
-// the loop acts on it; it is recorded so the real-corpus distribution can be collected
-// before any rule is written against it.
-func (c *Corpus) CoverageOfLastSearch() librarian.SearchCoverage {
-	c.covMu.Lock()
-	defer c.covMu.Unlock()
-	return c.lastCoverage
 }
 
 // TruncatedLastSearch reports whether the last search this corpus ran STOPPED rather
@@ -206,76 +195,6 @@ func (c *Corpus) noteDegraded(degraded bool, notice string, cause error) {
 	c.covMu.Unlock()
 }
 
-// noteCoverage records one search's coverage. UNKNOWN is the default and the important
-// case: it is what a path with no BM25 half reports, and what a degraded lexical half
-// reports, so neither can masquerade as "found nothing lexically".
-func (c *Corpus) noteCoverage(cov librarian.SearchCoverage) {
-	c.covMu.Lock()
-	c.lastCoverage = cov
-	c.covMu.Unlock()
-}
-
-// CoverageOfLastSearchTop implements librarian.LexicalCoverageWindow.
-//
-// n is IGNORED, and that is the answer rather than a stub. The window existed because the
-// previous statistic counted returned documents, so it changed with how many the caller
-// asked for; per-term coverage is a statement about the query and the corpus, identical at
-// every limit and under every ordering. Keeping the method means a caller that asks for a
-// window still gets a correct answer instead of falling back to a different one.
-func (c *Corpus) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
-	return c.CoverageOfLastSearch()
-}
-
-// coverageOf turns storage's term coverage into the librarian's.
-//
-// UNKNOWN is the default and the important case: it is what a path with no BM25 half
-// reports, and what a degraded lexical half reports, so neither can masquerade as "none of
-// the query's words are in this corpus" — which is the firing condition.
-//
-// # It used to discard a measurement it had (2026-08-28)
-//
-// The guard read `if degraded || !tc.Known`, and `degraded` is HybridSearchResult.Degraded
-// — which means the SEMANTIC derivation did not run, not that the term coverage is
-// unmeasured. On the degrade route the door runs `search.Q.ToClex`, a whole derivation,
-// and that derivation is the one that measures coverage (search/derive.go, corpus.Terms);
-// so `Terms` came back fully measured, with Known true, and this threw it away.
-//
-// The cost was that the not-found detector was structurally INERT wherever the vector half
-// was absent or unavailable — an embedder-less deployment, an unreadable index, and the
-// named degrade-route gate — because every search reported "not measurable" and an
-// unmeasurable search never counts as uncovered. Two independent conditions were being
-// spelled with one flag, and only one of them is this function's business.
-//
-// `tc.Known` is the whole safety property and it already answers the question precisely:
-// it is set by the term source that computed the split, and by nothing else. A corpus with
-// no lexical half never reaches it.
-//
-// The term lists are bounded before they reach a trace: naming which words were absent is
-// what makes a refusal reconstructable, but a pathological query must not put an unbounded
-// list in a log line.
-func coverageOf(tc storage.TermCoverage) librarian.SearchCoverage {
-	if !tc.Known {
-		return librarian.SearchCoverage{}
-	}
-	return librarian.SearchCoverage{
-		Covered: len(tc.Present),
-		Total:   len(tc.Present) + len(tc.Absent),
-		Known:   true,
-		Present: boundTerms(tc.Present),
-		Absent:  boundTerms(tc.Absent),
-	}
-}
-
-// coverageTermsInTrace bounds how many terms of each kind the trace names.
-const coverageTermsInTrace = 12
-
-func boundTerms(in []string) []string {
-	if len(in) <= coverageTermsInTrace {
-		return append([]string(nil), in...)
-	}
-	return append([]string(nil), in[:coverageTermsInTrace]...)
-}
-
 // NewCorpus binds the adapter to a single namespace/project on the given store.
 func NewCorpus(store Store, namespace, project string) *Corpus {
 	return &Corpus{store: store, namespace: namespace, project: project}
@@ -354,19 +273,16 @@ var (
 // limit. It is a named constant because the not-found detector's observation window has
 // to be the same number — a limit-less search must be observed over the same window
 // whether or not a reranker widened the underlying fetch — and two copies of it would
-// drift into exactly the deployment-dependent verdict CoverageOfLastSearchTop exists to
-// prevent.
+// drift into exactly the deployment-dependent verdict a second copy exists to produce.
 const defaultSearchLimit = 20
 
 func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
-	// Reset coverage to UNKNOWN before every search. Only the hybrid path can measure
-	// it, and without this reset a fulltext-only or degraded search would report the
-	// PREVIOUS search's coverage — a stale positive is worse than no signal, and this
-	// is the one place it could happen.
-	c.noteCoverage(librarian.SearchCoverage{})
+	// Reset the last-search facts before every search. Only the hybrid path can measure them, and
+	// without this reset a fulltext-only or degraded search would report the PREVIOUS search's -
+	// a stale positive is worse than no signal, and this is the one place it could happen.
 	c.noteTruncated(false)
 	c.noteSpread(nil)
 	c.noteUnindexed(0)
@@ -403,7 +319,6 @@ func (c *Corpus) SearchReading(ctx context.Context, query string, limit, places 
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
-	c.noteCoverage(librarian.SearchCoverage{})
 	c.noteTruncated(false)
 	c.noteSpread(nil)
 	c.noteUnindexed(0)
@@ -446,7 +361,6 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	if err != nil {
 		return nil, nil, err
 	}
-	c.noteCoverage(coverageOf(res.Terms))
 	c.noteTruncated(res.Truncated)
 	// The answer's own figure, carried as the answer reported it — absence
 	// included. Carried, not read: librarian.Hit.Resembles' standing, at the

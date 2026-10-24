@@ -156,25 +156,23 @@ func TestVerify_NoDeclaredCapabilities(t *testing.T) {
 }
 
 // TestDeclaredProbes covers which capabilities fail-fast: only EXPLICIT
-// declarations. An inferred-active librarian (the migration path) must NOT be
-// probed here — it keeps the legacy non-blocking behaviour and never aborts.
+// declarations that have a backend of their own - the classifier. The librarian has none.
 func TestDeclaredProbes(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestDeclaredProbes")()
 	yes, no := true, false
 
-	t.Run("explicit librarian is probed", func(t *testing.T) {
+	t.Run("an explicit librarian has no backend of its own to probe", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
-		got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil))
-		if len(got) != 1 || got[0].name != "librarian" {
-			t.Fatalf("want a librarian probe, got %+v", got)
+		if got := declaredProbes(cfg, libconfig.New("", nil, nil)); len(got) != 0 {
+			t.Fatalf("ask_the_librarian is semantic search and needs no chat backend, got %+v", got)
 		}
 	})
 
-	t.Run("inferred librarian is NOT probed (migration keeps legacy behaviour)", func(t *testing.T) {
+	t.Run("inferred librarian is NOT probed", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Provider: "openai", Model: "gpt-x"} // no Enabled
-		if got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil)); len(got) != 0 {
+		if got := declaredProbes(cfg, libconfig.New("", nil, nil)); len(got) != 0 {
 			t.Fatalf("an inferred librarian must not fail-fast, got %+v", got)
 		}
 	})
@@ -183,7 +181,7 @@ func TestDeclaredProbes(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &no, Provider: "openai"}
 		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
-		got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil))
+		got := declaredProbes(cfg, libconfig.New("", nil, nil))
 		if len(got) != 1 || got[0].name != "classifier" {
 			t.Fatalf("want only a classifier probe, got %+v", got)
 		}
@@ -192,12 +190,13 @@ func TestDeclaredProbes(t *testing.T) {
 		}
 	})
 
-	t.Run("both declared are probed", func(t *testing.T) {
+	t.Run("librarian on + classifier on probes only the classifier", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
 		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
-		if got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil)); len(got) != 2 {
-			t.Fatalf("want both probes, got %+v", got)
+		got := declaredProbes(cfg, libconfig.New("", nil, nil))
+		if len(got) != 1 || got[0].name != "classifier" {
+			t.Fatalf("want only the classifier probe, got %+v", got)
 		}
 	})
 }

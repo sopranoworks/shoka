@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { librarianStatus, refreshLibrarianStatus, reloadLibrarianConfig, setLibrarianMaxSteps, setLibrarianBaseURL } from '../lib/librarianStatus'
+import { librarianStatus, refreshLibrarianStatus, reloadLibrarianConfig } from '../lib/librarianStatus'
 import styles from './LibrarianStatusPage.module.css'
 
-// Human labels for the server's health kinds (B-73). Never shows the API key.
+// Human labels for the server's health kinds, for the classifier and the ranking judge. Never
+// shows the API key.
 const KIND_LABEL: Record<string, string> = {
   ready: 'Ready',
   model_not_found: 'Model not found',
@@ -14,26 +15,15 @@ const KIND_LABEL: Record<string, string> = {
   unknown: 'Not checked yet',
 }
 
-// LibrarianStatusPage shows the ask_the_librarian LLM health (provider, model,
-// connectivity) and a manual Refresh that re-runs the one-call check on demand.
-// The page reads the CACHED snapshot on load — only Refresh makes a real call.
+// LibrarianStatusPage shows whether ask_the_librarian is on and the health of the two roles it
+// searches with (the embedding classifier and the ranking judge), and a manual Refresh that
+// re-probes them on demand. The page reads the CACHED snapshot on load - only Refresh makes a real
+// call.
 export function LibrarianStatusPage() {
   const qc = useQueryClient()
   const [refreshing, setRefreshing] = useState(false)
   const [reloading, setReloading] = useState(false)
-  const [savingSteps, setSavingSteps] = useState(false)
-  const [savingBaseURL, setSavingBaseURL] = useState(false)
-  const [maxStepsInput, setMaxStepsInput] = useState('')
-  const [baseURLInput, setBaseURLInput] = useState('')
   const q = useQuery({ queryKey: ['librarian-status'], queryFn: librarianStatus })
-
-  useEffect(() => {
-    if (q.data?.maxSteps) setMaxStepsInput(String(q.data.maxSteps))
-  }, [q.data?.maxSteps])
-
-  useEffect(() => {
-    setBaseURLInput(q.data?.baseUrl ?? '')
-  }, [q.data?.baseUrl])
 
   async function onRefresh() {
     setRefreshing(true)
@@ -56,15 +46,16 @@ export function LibrarianStatusPage() {
   }
 
   const s = q.data
-  const kind = s?.kind ?? 'unknown'
-  const ok = kind === 'ready'
+  const on = !!s?.configured
 
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>Librarian</h1>
       <p className={styles.intro}>
-        Health of the ask_the_librarian LLM — its provider, model, and connectivity. The API key is read
-        from the server environment and is never shown here.
+        ask_the_librarian is semantic search: it returns the passages the search ranks for a question,
+        and no model writes an answer over them. It needs no chat model of its own; what it searches
+        with is the classifier&apos;s embedding model and the ranking judge below. API keys are read
+        from the server environment and are never shown here.
       </p>
 
       {q.isLoading ? (
@@ -72,39 +63,15 @@ export function LibrarianStatusPage() {
       ) : (
         <div className={styles.card}>
           <div className={styles.row}>
-            <span className={styles.label}>Status</span>
-            <span className={ok ? styles.ok : styles.bad} data-testid="librarian-kind">
-              {KIND_LABEL[kind] ?? kind}
+            <span className={styles.label}>ask_the_librarian</span>
+            <span className={on ? styles.ok : styles.bad} data-testid="librarian-kind">
+              {on ? 'On' : 'Off'}
             </span>
           </div>
-          {s?.provider && (
-            <div className={styles.row}>
-              <span className={styles.label}>Provider</span>
-              <span>{s.provider}</span>
-            </div>
-          )}
-          {s?.model && (
-            <div className={styles.row}>
-              <span className={styles.label}>Model</span>
-              <span>{s.model}</span>
-            </div>
-          )}
-          {s?.configured && (
-            <div className={styles.row}>
-              <span className={styles.label}>Base URL</span>
-              <span data-testid="librarian-base-url">{s.baseUrl || 'Provider default'}</span>
-            </div>
-          )}
           {s?.detail && (
             <div className={styles.row}>
               <span className={styles.label}>Detail</span>
               <span data-testid="librarian-detail">{s.detail}</span>
-            </div>
-          )}
-          {s?.checkedAt && (
-            <div className={styles.row}>
-              <span className={styles.label}>Last checked</span>
-              <span>{s.checkedAt}</span>
             </div>
           )}
         </div>
@@ -213,75 +180,6 @@ export function LibrarianStatusPage() {
         </>
       )}
 
-      {s?.configured && (
-        <>
-          <h2 className={styles.title} style={{ marginTop: '1.5rem' }}>Settings</h2>
-          <div className={styles.card} data-testid="librarian-settings">
-            <div className={styles.row}>
-              <span className={styles.label}>Librarian Base URL</span>
-              <span className={styles.settingsControl}>
-                <input
-                  type="text"
-                  value={baseURLInput}
-                  onChange={(e) => setBaseURLInput(e.target.value)}
-                  placeholder="Provider default"
-                  className={styles.textInput}
-                  data-testid="base-url-input"
-                />
-                <button
-                  className={styles.refresh}
-                  disabled={savingBaseURL}
-                  data-testid="base-url-save"
-                  onClick={async () => {
-                    setSavingBaseURL(true)
-                    try {
-                      const fresh = await setLibrarianBaseURL(baseURLInput)
-                      qc.setQueryData(['librarian-status'], fresh)
-                    } finally {
-                      setSavingBaseURL(false)
-                    }
-                  }}
-                >
-                  {savingBaseURL ? 'Saving…' : 'Save'}
-                </button>
-              </span>
-            </div>
-            <div className={styles.row}>
-              <span className={styles.label}>Max steps</span>
-              <span className={styles.settingsControl}>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={maxStepsInput}
-                  onChange={(e) => setMaxStepsInput(e.target.value)}
-                  className={styles.numberInput}
-                  data-testid="max-steps-input"
-                />
-                <button
-                  className={styles.refresh}
-                  disabled={savingSteps || !maxStepsInput}
-                  data-testid="max-steps-save"
-                  onClick={async () => {
-                    const n = parseInt(maxStepsInput, 10)
-                    if (isNaN(n) || n < 1 || n > 20) return
-                    setSavingSteps(true)
-                    try {
-                      const fresh = await setLibrarianMaxSteps(n)
-                      qc.setQueryData(['librarian-status'], fresh)
-                    } finally {
-                      setSavingSteps(false)
-                    }
-                  }}
-                >
-                  {savingSteps ? 'Saving…' : 'Save'}
-                </button>
-              </span>
-            </div>
-          </div>
-        </>
-      )}
-
       <div className={styles.actions}>
         <button
           className={styles.refresh}
@@ -301,11 +199,12 @@ export function LibrarianStatusPage() {
         </button>
       </div>
       <p className={styles.intro}>
-        To change the librarian's model or provider (or the classifier's embedding endpoint) without
-        restarting Shoka, edit the server's config file (the <code>librarian</code> block), then Reload.
-        Shoka re-reads the file and runs a connection test;
-        on success the change takes effect immediately and persists because it lives in the file you edited
-        (Shoka never writes the config). On failure the previous setting stays and the reason is shown above.
+        To change the classifier&apos;s embedding endpoint or the ranking judge without restarting Shoka,
+        edit the server&apos;s config file (the <code>librarian</code> block), then Reload. Shoka re-reads
+        the file and probes each role once; the change takes effect immediately and persists because it
+        lives in the file you edited (Shoka never writes the config). A role that does not answer is
+        still installed, and the reason is shown above. Whether ask_the_librarian is on is decided when
+        the server starts.
       </p>
     </div>
   )

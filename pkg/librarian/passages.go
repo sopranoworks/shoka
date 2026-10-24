@@ -1,11 +1,6 @@
 package librarian
 
-import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"strings"
-)
+import "context"
 
 // What semantic search returns for a question, with no model (2026-10-24).
 //
@@ -40,26 +35,17 @@ type SearchResult struct {
 	Unindexed int
 }
 
-// Search runs the librarian's search tool once over the request's corpus, for the request's
-// question, and returns its rows in rank order. No client is consulted: nothing here is
-// generated, and the librarian's window, its loop and its backend play no part.
+// Search runs the search once over the request's corpus, for the request's question, and returns
+// its rows in rank order. No model is consulted: nothing here is generated.
 func Search(ctx context.Context, req Request) (SearchResult, error) {
 	guard := NewGuard(req.Root, req.IgnorePatterns)
 	corpus := req.Corpus
 	if corpus == nil {
 		corpus = NewFSCorpus(req.Root)
 	}
-	input, err := json.Marshal(searchArgs{Query: req.Question})
+	rows, unindexed, err := searchRows(ctx, guard, corpus, req.Question, 0)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	r := searchDispatch(guard, corpus, newServedMemo())(ctx, input)
-	if r.isError {
-		return SearchResult{}, fmt.Errorf("%s", strings.TrimSpace(r.content))
-	}
-	out := SearchResult{Unindexed: r.unindexed}
-	for _, p := range r.passages {
-		out.Passages = append(out.Passages, p)
-	}
-	return out, nil
+	return SearchResult{Passages: rows, Unindexed: unindexed}, nil
 }

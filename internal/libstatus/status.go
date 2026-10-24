@@ -17,23 +17,24 @@
 package libstatus
 
 // Snapshot is the JSON-safe view of the librarian's health for the WebUI.
+//
+// ask_the_librarian is semantic search, so what it depends on is the embedding backend and the
+// ranking judge and not a chat model: the two roles below are its status. (A chat role had its
+// own kind/detail/provider/model/maxSteps here until the tool stopped composing answers.)
 type Snapshot struct {
-	Configured bool   `json:"configured"`          // an llm block is present (provider+model)
-	Provider   string `json:"provider,omitempty"`  // the configured provider (not a secret)
-	Model      string `json:"model,omitempty"`     // the configured model (not a secret)
-	BaseURL    string `json:"baseUrl,omitempty"`   // custom endpoint (blank = provider default)
-	Kind       string `json:"kind"`                // "ready"/"model_not_found"/… or "unconfigured" / "unknown"
-	Detail     string `json:"detail,omitempty"`    // short, secret-free explanation
-	CheckedAt  string `json:"checkedAt,omitempty"` // RFC3339 UTC of the last check, "" if never run
-	MaxSteps   int    `json:"maxSteps,omitempty"`  // tool-call loop budget (0 = not configured)
+	// Configured is whether ask_the_librarian is switched on (`librarian.enabled`). It is read
+	// from the configuration, never from what happens to be built.
+	Configured bool `json:"configured"`
+	// Detail is a short, secret-free sentence about the last operation - a reload that could not
+	// load the file, or what a reload applied. Empty when there is nothing to say.
+	Detail string `json:"detail,omitempty"`
 
-	// Classifier fields — populated when the classifier is wired.
+	// Classifier fields - populated when the classifier is wired.
 	Classifier *ClassifierStatus `json:"classifier,omitempty"`
 
-	// Ranking is the ranking judge's own health, alongside the chat and classifier
-	// roles above (2026-09-12, every-role-is-probed): nil answers "is a judge
-	// configured" the way Classifier==nil never does for the classifier, because an
-	// absent judge is absent — not a role reporting "unconfigured" about itself.
+	// Ranking is the ranking judge's own health, alongside the classifier role: nil answers "is
+	// a judge configured" the way Classifier==nil never does for the classifier, because an
+	// absent judge is absent - not a role reporting "unconfigured" about itself.
 	Ranking *RankingStatus `json:"ranking,omitempty"`
 }
 
@@ -44,10 +45,8 @@ type ClassifierStatus struct {
 	Model        string `json:"model,omitempty"`
 	BaseURL      string `json:"baseUrl,omitempty"`
 	ProjectCount int    `json:"projectCount"` // projects with vector indices
-	// Kind and CheckedAt are the embedding role's own probe outcome, on the same terms
-	// as Snapshot's own Kind/CheckedAt for the chat role — populated at start and on
-	// every reload (2026-09-12, every-role-is-probed). Kind is "" until the first
-	// observation.
+	// Kind and CheckedAt are the embedding role's own probe outcome, populated at start and on
+	// every reload (2026-09-12, every-role-is-probed). Kind is "" until the first observation.
 	Kind      string `json:"kind,omitempty"`
 	CheckedAt string `json:"checkedAt,omitempty"`
 	Error     string `json:"error,omitempty"`

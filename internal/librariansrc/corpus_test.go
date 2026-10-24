@@ -9,7 +9,6 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -140,29 +139,11 @@ func TestCorpus_ListAndRead(t *testing.T) {
 	}
 }
 
-// scriptedClient is a minimal fake llm.Client for driving the full librarian
-// over the Shoka corpus.
-type scriptedClient struct {
-	replies []llm.Message
-	step    int
-	seen    []llm.CreateMessageParams
-}
-
-func (c *scriptedClient) CreateMessage(_ context.Context, p llm.CreateMessageParams) (llm.Message, error) {
-	c.seen = append(c.seen, p)
-	if c.step >= len(c.replies) {
-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "done"}}}, nil
-	}
-	r := c.replies[c.step]
-	c.step++
-	return r, nil
-}
-
-// TestCorpus_IgnoredExcludedThroughLibrarian proves that, wired through the
-// librarian with Shoka's ignore patterns, a search never surfaces an ignored
-// file even though it contains the query — the guard drops the hit.
-func TestCorpus_IgnoredExcludedThroughLibrarian(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestCorpus_IgnoredExcludedThroughLibrarian")()
+// TestCorpus_IgnoredExcludedThroughSearch proves that, wired through the search ask_the_librarian
+// runs with Shoka's ignore patterns, a search never surfaces an ignored file even though it
+// contains the query - the guard drops the hit.
+func TestCorpus_IgnoredExcludedThroughSearch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpus_IgnoredExcludedThroughSearch")()
 	s := newStore(t)
 	ns, proj := "ns", "mixed"
 	project(t, s, ns, proj)
@@ -177,42 +158,27 @@ func TestCorpus_IgnoredExcludedThroughLibrarian(t *testing.T) {
 		t.Fatalf("ProjectPath: %v", err)
 	}
 
-	client := &scriptedClient{replies: []llm.Message{
-		{Role: llm.RoleAssistant, Content: []llm.Block{{
-			Type: llm.BlockToolUse, ID: "s1", Name: "search",
-			Input: mustJSON(map[string]any{"query": "FINDME"}),
-		}}},
-		{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "answered"}}},
-	}}
-
-	lib := librarian.New(client, 4)
-	_, err = lib.Ask(context.Background(), librarian.Request{
-		Question:       "where is FINDME?",
+	found, err := librarian.Search(context.Background(), librarian.Request{
+		Question:       "FINDME",
 		Root:           root,
 		IgnorePatterns: []string{"*.shoka"},
 		Corpus:         NewCorpus(s, ns, proj),
 	})
 	if err != nil {
-		t.Fatalf("Ask: %v", err)
+		t.Fatalf("Search: %v", err)
 	}
 
-	// Inspect the tool_result fed back: it must mention public.md but NOT the
-	// ignored *.shoka file.
-	var searchResult string
-	for _, p := range client.seen {
-		for _, m := range p.Messages {
-			for _, blk := range m.Content {
-				if blk.Type == llm.BlockToolResult {
-					searchResult = blk.Content
-				}
-			}
+	var paths []string
+	for _, p := range found.Passages {
+		paths = append(paths, p.Path)
+	}
+	if !strings.Contains(strings.Join(paths, " "), "public.md") {
+		t.Errorf("the rows are missing the in-policy hit: %v", paths)
+	}
+	for _, p := range found.Passages {
+		if strings.Contains(p.Path, ".shoka") || strings.Contains(p.Text, "ignored file") {
+			t.Errorf("a row surfaced an ignored file: %+v", p)
 		}
-	}
-	if !strings.Contains(searchResult, "public.md") {
-		t.Errorf("search result missing the in-policy hit: %q", searchResult)
-	}
-	if strings.Contains(searchResult, ".shoka") {
-		t.Errorf("search result surfaced an ignored file: %q", searchResult)
 	}
 }
 

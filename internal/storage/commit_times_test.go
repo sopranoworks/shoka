@@ -295,7 +295,7 @@ func TestSearchOrdersIdenticallyFromRecordAndWalk(t *testing.T) {
 	walk, err := walkLastCommitTimes(filepath.Join(dir, "ns", "proj"), paths)
 	require.NoError(t, err)
 
-	orderingOf := func(times map[string]time.Time) ([]string, []int, []string) {
+	orderingOf := func(times map[string]time.Time) ([]string, []string) {
 		hits := make([]librarian.Hit, 0, len(paths))
 		for _, p := range paths {
 			hits = append(hits, librarian.Hit{Path: p, Snippet: "s", Modified: times[p]})
@@ -311,22 +311,19 @@ func TestSearchOrdersIdenticallyFromRecordAndWalk(t *testing.T) {
 		for _, h := range sorted {
 			order = append(order, h.Path)
 		}
-		ranks, dated := librarian.TemporalRanks(hits)
-		require.Equal(t, len(paths), dated)
 		var kept []string
 		for _, h := range keepNewest(hits, 2) {
 			kept = append(kept, h.Path)
 		}
-		return order, ranks, kept
+		return order, kept
 	}
 
-	recOrder, recRanks, recKept := orderingOf(rec)
-	walkOrder, walkRanks, walkKept := orderingOf(walk)
+	recOrder, recKept := orderingOf(rec)
+	walkOrder, walkKept := orderingOf(walk)
 	require.Equal(t, walkOrder, recOrder, "the temporal order is identical from either source")
-	require.Equal(t, walkRanks, recRanks, "the temporal ranks are identical from either source")
 	require.Equal(t, walkKept, recKept, "the truncation guarantee keeps the same newest hit")
-	// And the ordering is real: four distinct instants give four distinct ranks.
-	require.ElementsMatch(t, []int{1, 2, 3, 4}, recRanks)
+	// And the ordering is real: four distinct instants give four distinct places.
+	require.Len(t, recOrder, 4)
 }
 
 // keepNewest is the reservation the ranking applies at the answer's cut, over hits: the

@@ -36,7 +36,6 @@ func TestTheServerConfigIsOneTheServerAccepts(t *testing.T) {
 	assert.True(t, cfg.Librarian.Classifier.Enabled)
 	assert.Equal(t, "judge-model", cfg.Librarian.RerankModel)
 	assert.Equal(t, "/data", cfg.Storage.BaseDir)
-	assert.Zero(t, cfg.Librarian.ContextTokens, "no window is declared to get round the derivation")
 }
 
 func TestASetIsSelectedByAFixedRule(t *testing.T) {

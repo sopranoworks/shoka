@@ -2,7 +2,6 @@ package librarian
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +18,13 @@ type offsetCorpus struct {
 	inner Corpus
 	hits  []Hit
 	reads []readArgs
+}
+
+// readArgs is one read the corpus was asked for.
+type readArgs struct {
+	Path   string
+	Offset int
+	Limit  int
 }
 
 func (c *offsetCorpus) List(ctx context.Context, dir string) ([]Entry, error) {
@@ -56,20 +62,20 @@ func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
 		"the needle must be beyond the truncation point, or this proves nothing")
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "big.md", Offset: needleLine, Snippet: needle}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
-	res := search(context.Background(), json.RawMessage(`{"query":"haiku"}`))
+	rows, _, err := searchRows(context.Background(), NewGuard(root, nil), c, "haiku", 0)
 
-	assert.False(t, res.isError)
-	assert.Contains(t, res.content, needle,
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, ReferenceRead, rows[0].Status)
+	assert.Contains(t, rows[0].Text, needle,
 		"the auto-read must deliver the passage the hit points at")
 	require.NotEmpty(t, c.reads)
-	require.Len(t, c.reads, 3, "whole-document read, then the seek, then the head for the status")
+	require.Len(t, c.reads, 3, "whole-document read, then the seek, then the opening the allowance leaves")
 	assert.Equal(t, 0, c.reads[0].Offset, "the whole document is tried first")
 	assert.Equal(t, needleLine, c.reads[1].Offset, "it did not fit, so seek to the match")
 
-	// The annotation still carries the frontmatter status, which a ranged read
-	// starts past — a superseded document must still say so.
-	assert.Contains(t, res.content, "status: superseded")
+	// The opening still carries the frontmatter, which a ranged read starts past.
+	assert.Contains(t, rows[0].Text, "status: superseded")
 }
 
 // A hit with no determined position keeps the whole-document read: offset 0 means
@@ -81,14 +87,15 @@ func TestAutoRead_ZeroOffsetStillReadsTheWholeDocument(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\nstatus: active\n---\nbody text here\n"), 0o644))
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "a.md", Offset: 0, Snippet: "body"}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
-	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
+	rows, _, err := searchRows(context.Background(), NewGuard(root, nil), c, "body", 0)
 
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 	require.NotEmpty(t, c.reads)
 	assert.Equal(t, 0, c.reads[0].Offset)
 	assert.Equal(t, 0, c.reads[0].Limit, "whole document, so a corpus can filter it")
-	assert.Contains(t, res.content, "body text here")
-	assert.Contains(t, res.content, "status: active")
+	assert.Contains(t, rows[0].Text, "body text here")
+	assert.Contains(t, rows[0].Text, "status: active")
 	assert.Len(t, c.reads, 1, "a document that fits is read once, whole")
 }
 
@@ -103,11 +110,12 @@ func TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset(t *testing.T) {
 	require.Less(t, len(body), autoReadMaxChars)
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "small.md", Offset: 5, Snippet: "more lines"}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
-	res := search(context.Background(), json.RawMessage(`{"query":"layout"}`))
+	rows, _, err := searchRows(context.Background(), NewGuard(root, nil), c, "layout", 0)
 
-	assert.Contains(t, res.content, "The current layout is bare.", "the opening survives")
-	assert.Contains(t, res.content, "status: active")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Contains(t, rows[0].Text, "The current layout is bare.", "the opening survives")
+	assert.Contains(t, rows[0].Text, "status: active")
 	require.Len(t, c.reads, 1, "one whole read; no seek, no head re-read")
 	assert.Equal(t, 0, c.reads[0].Offset)
 }

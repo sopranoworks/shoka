@@ -51,7 +51,7 @@ func (c Config) HostedChat() bool {
 
 // Config is one matrix CELL and the baseline/diff key. Every field that can change
 // the outcome is here, so a config change can never masquerade as a regression
-// (the confound guard, design §1b). EffectiveCtx is measured (probed), not set.
+// (the confound guard, design §1b).
 type Config struct {
 	Name       string `yaml:"name" json:"name"`
 	Provider   string `yaml:"provider" json:"provider"`
@@ -76,11 +76,6 @@ type Config struct {
 	// needs one chunk per document cannot leave that to a fallback that moves.
 	EmbedInputTokens int  `yaml:"embed_input_tokens" json:"embed_input_tokens"`
 	Vector           bool `yaml:"vector" json:"vector"`
-
-	// Window selects the context window the trial's librarian budgets against: "floor" (empty
-	// is floor) or "own" — see WindowFloor and WindowOwn in window.go. ContextTokens is the
-	// operator's declared window for an "own" arm whose backend states none the product's
-	// derivation can read; it is the product's `librarian.context_tokens`, spelled as it is.
 
 	RerankURL   string `yaml:"rerank_url" json:"rerank_url"`
 	RerankModel string `yaml:"rerank_model" json:"rerank_model"`

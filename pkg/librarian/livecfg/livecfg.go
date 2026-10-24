@@ -107,7 +107,6 @@ type Doc struct {
 		Provider    string `yaml:"provider"`
 		BaseURL     string `yaml:"base_url"`
 		Model       string `yaml:"model"`
-		MaxSteps    int    `yaml:"max_steps"`
 		RerankURL   string `yaml:"rerank_url"`
 		RerankModel string `yaml:"rerank_model"`
 		// RerankProvider / RerankProject name the ranking WIRE and its project, agreed
@@ -138,13 +137,6 @@ type Backend struct {
 	Provider string
 	BaseURL  string
 	Model    string
-	MaxSteps int
-
-	// Window and ContextTokens are the arm's choice of context window (libbench's `window` and
-	// `context_tokens`): "floor" or "own", empty being floor, and the operator's declared window
-	// for an "own" arm. They are carried to the bench configuration unread.
-	Window        string
-	ContextTokens int
 
 	// RerankURL / RerankModel address the optional cross-encoder rerank endpoint.
 	// It is a THIRD API shape, neither chat nor embeddings, so it has its own
@@ -215,7 +207,6 @@ func Read(path string) (Backend, error) {
 		Provider:       lib.Provider,
 		BaseURL:        lib.BaseURL,
 		Model:          lib.Model,
-		MaxSteps:       lib.MaxSteps,
 		RerankURL:      lib.RerankURL,
 		RerankModel:    lib.RerankModel,
 		RerankProvider: lib.RerankProvider,
