@@ -154,21 +154,6 @@ var scopes = []Scope{
 		Build: buildRepeatable,
 	},
 	{
-		Name: "bench",
-		Doc:  "cmd/librarian-bench over a matrix of arms, as one unit",
-		Long: "REACHES EVERY BACKEND THE MATRIX NAMES, and spends real inference for as long as the\n" +
-			"matrix takes. It is never part of a set another scope derives: `hermetic` and `changed`\n" +
-			"do not hold it, `always-run` does not, and `live` is the thirteen ladder rows. It is\n" +
-			"asked for by name, behind an acknowledgement of its own, and refuses to start without\n" +
-			"the matrix (-bench-configs), the cases (-bench-cases) and the trials (-bench-trials) it\n" +
-			"is to run: a bench with defaults is a bench whose cost the caller did not state. The\n" +
-			"bench binary's own acknowledgement is passed by this scope because this scope's is the\n" +
-			"caller's. A bench outlasts the default deadlines, so -unit-deadline and -total-deadline\n" +
-			"are the caller's to state. The arms' credentials are the environment's, as ever.",
-		Ack:   "i-understand-this-runs-the-bench",
-		Build: buildBench,
-	},
-	{
 		Name: "agent",
 		Doc:  "cmd/agent-trial: a client agent, with and without ask_the_librarian, over a real server",
 		Long: "REACHES THE CLIENT MODEL'S API AND THE LOCAL BACKEND the configuration arm names, for as\n" +
@@ -485,40 +470,6 @@ func buildCIScript(e *Env, o options) ([]Unit, error) {
 		return nil, fmt.Errorf("manifest/always-run.md §5 is about %s and it is not there: %w", rel, err)
 	}
 	return []Unit{cmdUnit("ci-script:"+rel, e.Root, []string{"./" + rel})}, nil
-}
-
-// --- bench: cmd/librarian-bench as one unit -----------------------------------
-
-func buildBench(e *Env, o options) ([]Unit, error) {
-	var missing []string
-	if strings.TrimSpace(o.benchConfigs) == "" {
-		missing = append(missing, "-bench-configs")
-	}
-	if strings.TrimSpace(o.benchCases) == "" {
-		missing = append(missing, "-bench-cases")
-	}
-	if o.benchTrials <= 0 {
-		missing = append(missing, "-bench-trials")
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("the bench scope runs a matrix the caller states, and %s %s not given. "+
-			"A bench with defaults is a bench whose cost nobody stated", strings.Join(missing, ", "),
-			map[bool]string{true: "is", false: "are"}[len(missing) == 1])
-	}
-	argv := []string{"go", "run", "./cmd/librarian-bench",
-		"--i-understand-this-hits-a-live-backend",
-		"--configs", o.benchConfigs,
-		"--cases", o.benchCases,
-		"--trials", strconv.Itoa(o.benchTrials),
-		// A measurement run through the orchestrator records no failure into the tree: the
-		// bench's default writes the regression file under internal/librariansrc/libbench and
-		// refuses to start without a date. A figure's run leaves the working tree as it found it.
-		"--regressions=",
-	}
-	if o.benchOut != "" {
-		argv = append(argv, "--out", o.benchOut)
-	}
-	return []Unit{cmdUnit("bench:cmd/librarian-bench", e.Root, argv)}, nil
 }
 
 // --- agent: cmd/agent-trial as one unit ---------------------------------------

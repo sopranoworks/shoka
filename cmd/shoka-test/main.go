@@ -138,13 +138,6 @@ type options struct {
 	ackBackend bool
 	ackDocker  bool
 	ackFetch   bool
-	ackBench   bool
-	// benchConfigs, benchCases, benchTrials and benchOut are the bench scope's arguments to
-	// cmd/librarian-bench (--configs, --cases, --trials, --out), and that scope's only.
-	benchConfigs string
-	benchCases   string
-	benchTrials  int
-	benchOut     string
 
 	// The agent scope's arguments to cmd/agent-trial, and that scope's only.
 	ackAgent        bool
@@ -195,10 +188,6 @@ func (o *options) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.ackBackend, "i-understand-this-reaches-a-backend", false, "required by the scopes that ask a real endpoint")
 	fs.BoolVar(&o.ackDocker, "i-understand-this-runs-docker", false, "required by the browser scope")
 	fs.BoolVar(&o.ackFetch, "i-understand-this-fetches", false, "required by the haystack scope, whose corpora are downloaded datasets")
-	fs.BoolVar(&o.ackBench, "i-understand-this-runs-the-bench", false, "required by the bench scope: real inference, at the matrix's backends, for as long as the matrix takes")
-	fs.StringVar(&o.benchConfigs, "bench-configs", "", "the bench scope's --configs: a YAML matrix, or \"default\"")
-	fs.StringVar(&o.benchCases, "bench-cases", "", "the bench scope's --cases, comma separated")
-	fs.IntVar(&o.benchTrials, "bench-trials", 0, "the bench scope's --trials")
 	fs.BoolVar(&o.ackAgent, "i-understand-this-runs-the-agent-trial", false, "required by the agent scope: a real client agent against a commercial API and the local backend, for as long as the tasks take")
 	fs.StringVar(&o.agentConfigs, "agent-configs", "", "the agent scope's -configs: the arm file naming Shoka's side")
 	fs.StringVar(&o.agentConfigName, "agent-config-name", "", "the agent scope's -config-name")
@@ -210,7 +199,6 @@ func (o *options) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.agentTasks, "agent-tasks", "", "the agent scope's -tasks: task ids to run")
 	fs.IntVar(&o.agentTrials, "agent-trials", 0, "the agent scope's -trials (default 1)")
 	fs.BoolVar(&o.agentReuse, "agent-reuse-work", false, "the agent scope's -reuse-work")
-	fs.StringVar(&o.benchOut, "bench-out", "", "the bench scope's --out: where the bench writes its full JSON report")
 }
 
 func printScopes(w *os.File) {

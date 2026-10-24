@@ -33,8 +33,6 @@ import (
 //   - internal/librariansrc/libbench builds a store of its OWN, for a benchmark, from a
 //     configuration of its own that never reaches a server. It is a harness, not a second
 //     owner, and it is named here rather than left to a reader's judgement.
-//   - cmd/gate-multimodel is the same thing as a command: a measurement harness that
-//     builds one client per model it compares and serves nobody.
 //   - pkg/librarian DEFINES the loop's own setters, and WithContextWindow calls
 //     SetContextWindow one line below it. A type may use its own methods.
 //   - internal/librariansrc/backendprobe is the bench's context-window probe: one
@@ -42,15 +40,9 @@ import (
 //     2026-09-07 so that it goes through the chat pool like every other request
 //     (internal/archlint/pool_only_test.go) rather than posting with a bare http client.
 //     It installs nothing and serves nobody; it is a measurement, like the two above.
-//   - cmd/librarian-bench is the bench: its preflight asks each model one real request through the
-//     product's own health check (llm.CheckHealth, llm.CheckEmbedHealth) instead of listing the
-//     backend's models. It installs nothing and serves nobody; it is a measurement, like the
-//     others (2026-10-22).
 var judgeOwners = []string{
-	"cmd/librarian-bench",
 	"internal/libconfig",
 	"internal/librariansrc/libbench",
-	"cmd/gate-multimodel",
 	"pkg/librarian",
 	"internal/librariansrc/backendprobe",
 }
