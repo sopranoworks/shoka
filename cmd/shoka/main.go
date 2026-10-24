@@ -1100,10 +1100,16 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		// configuration installed, rather than by a log line beside a tool that was
 		// then silently not registered.
 		lib = librarian.New(nil, 0).WithLogger(logger)
+		askDescription := "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project."
+		if cfg.Librarian.ReturnPassages {
+			// librarian.return_passages: what the search returns comes back as it is, and the
+			// description says so - a caller told it gets an answer would look for one.
+			askDescription = "Ask a natural-language question about a project's documents and get back the passages that bear on it. The project's files are searched (read-only) and the ranked results come back as they are, in rank order, each with its [[ref:N]] marker and path - the top ones as the text found in the document, the rest as the snippet they matched with - and no answer is written over them. Requires read access to the namespace/project."
+		}
 		mcp.AddTool(mcpServer, &mcp.Tool{
 			Name:        "ask_the_librarian",
-			Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
-		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib, callHealth)))
+			Description: askDescription,
+		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandlerReturning(s, lib, callHealth, cfg.Librarian.ReturnPassages)))
 	}
 
 	// The classifier's embedder and vector index were installed here, and again in the

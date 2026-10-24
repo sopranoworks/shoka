@@ -611,6 +611,12 @@ type LLMConfig struct {
 	// greedy behavior every existing deployment already has; set it deliberately
 	// only when variance is wanted.
 	Temperature float64 `yaml:"temperature"`
+	// ReturnPassages makes ask_the_librarian return what the search returns for the question -
+	// the ranked rows, each with its marker, path and text, as the search path produces them -
+	// instead of an answer the chat model writes (docs/contracts/mcp-v1.md, 4.33). No chat
+	// model is consulted for it. Off by default, so the shipped tool answers; it is read when
+	// the tool is registered, which is at startup, so changing it takes a restart.
+	ReturnPassages bool `yaml:"return_passages"`
 	// RerankProvider names the ranking judge, and **the name is the WIRE** — the API
 	// shape the request is made in — never the vendor it came from. There are eight, in
 	// two kinds:

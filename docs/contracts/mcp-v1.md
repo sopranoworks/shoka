@@ -1324,7 +1324,7 @@ Apply to every tool unless noted:
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)
-- **Output:** nine fields — `answer` always present, the other eight `omitempty` and
+- **Output:** ten fields — `answer` always present, the other nine `omitempty` and
   present only when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
@@ -1397,7 +1397,17 @@ Apply to every tool unless noted:
       known. It is the embedding backend refusing a document, reported where an
       operator reads (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
 
-  The last five exist so a calling agent can **branch** rather than parse prose: a
+  - `passages` (array of `{marker, path, status, text}`, omitted unless the server is configured
+    with `librarian.return_passages: true`) — **what the search returned for the question, instead
+    of an answer.** Each entry is one row of the librarian's own search, in rank order: the
+    `[[ref:N]]` marker the document was handed, its path, `status` (`read` when `text` is the
+    document's excerpt - the rows of the read cut - and `listed` when it is the snippet the row
+    matched with), and `text`. **No chat model is consulted and nothing in the result is written
+    by one**: `answer` is empty, `sources`, `references` and `uncited` are absent, and the tool's
+    description says what comes back. `searched_and_not_found` is true when the search returned no
+    row. The switch is off by default and is read when the tool is registered, at startup.
+
+  The five before `passages` exist so a calling agent can **branch** rather than parse prose: a
   `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,
   and an `unindexed` answer can be re-asked of the term half through `search_files`
   in `exact` mode. (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`,
