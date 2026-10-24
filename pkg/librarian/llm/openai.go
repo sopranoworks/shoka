@@ -351,7 +351,7 @@ func (c *openaiClient) ContextWindow(ctx context.Context) (int, string, error) {
 	//    this is not the vendor's own service), each compatible implementation asked
 	//    its documented way. That ladder is `blindWindow`, shared
 	//    with the anthropic and gemini clients.
-	if n := blindWindow(ctx, base, c.model, "/models"); n > 0 {
+	if n := chatWindow(ctx, base, c.model, "/models"); n > 0 {
 		return n, WindowSourceAPI, nil
 	}
 	if n, ok := ManagedWindow(c.model); ok {
