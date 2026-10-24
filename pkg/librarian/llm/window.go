@@ -262,6 +262,59 @@ var compatibleProbes = []compatibleProbe{
 	{"lmstudio /api/v0/models", lmStudioModelsWindow},
 }
 
+// chatWindow is blindWindow for a CHAT model's window: the shared ladder, then the server's own
+// statement of the context it serves. It is not part of blindWindow because the embedding read
+// shares that ladder and must not ask /props, where the same server's n_ctx belongs to the chat
+// model (statedInputCapacity, pinned by TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext).
+func chatWindow(ctx context.Context, base, model, modelsPath string) int {
+	if n := blindWindow(ctx, base, model, modelsPath); n > 0 {
+		return n
+	}
+	return llamaCppPropsWindow(ctx, &http.Client{Timeout: windowHTTPTimeout}, trimAPIRoot(base), model)
+}
+
+// llamaCppPropsWindow asks llama.cpp's server for the context it is serving.
+//
+// llama-server states the window on neither of the style's own paths: its /v1/models
+// lists id, object, owned_by and nothing else (recorded 2026-10-24), and /v1/models/{id} is not
+// found. What it does state is /props, the server's own properties, whose
+// default_generation_settings.n_ctx is the context each slot is served with — the
+// window a request can actually use, not the model's ceiling. The recorded answer of
+// the server this product is used with most is testdata/llamacpp-props.json.
+//
+// The response is read as any other: a model_alias, when the response names one, must
+// be THIS model (a proxy that routes /props to another instance answers about another
+// model), and the n_ctx is taken from the settings object, never from a key searched
+// for anywhere in the document. A server with no /props answers 404 and costs one
+// request.
+func llamaCppPropsWindow(ctx context.Context, hc *http.Client, root, model string) int {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/props", nil)
+	if err != nil {
+		return 0
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0
+	}
+	var out struct {
+		ModelAlias string `json:"model_alias"`
+		Settings   struct {
+			NCtx any `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out) != nil {
+		return 0
+	}
+	if out.ModelAlias != "" && !sameModel(out.ModelAlias, model) {
+		return 0
+	}
+	return positiveInt(out.Settings.NCtx)
+}
+
 // lmStudioModelsWindow asks LM Studio's own model-metadata route.
 //
 // The LIST form alone is sufficient and is all that is requested: /api/v0/models
