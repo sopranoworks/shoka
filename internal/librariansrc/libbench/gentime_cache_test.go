@@ -1,21 +1,11 @@
 package libbench
 
-// Build once; tables, not git (2026-08-09).
-//
-// Three properties, each checked against the thing it is about rather than a proxy:
-//
-//  1. the librarian reads back exactly the times the generator chose — measured through the
-//     real corpus adapter's real search path, not by inspecting the table;
-//  2. a cached vector is the same vector, and the index built with the cache is the same
-//     index — same spans, same scores, same order;
-//  3. one build and one indexing pass however many questions and trials are asked.
-//
-// All hermetic: a real FSGitStorage, a deterministic embedder, a scripted client.
+// The times a generated corpus carries reach the search as the generator chose them, and a
+// cached vector is the same vector (2026-08-09). Hermetic: a real FSGitStorage and a
+// deterministic embedder.
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,14 +13,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// --- deterministic backends ------------------------------------------------------------
 
 // runnerEmbedder is a deterministic embedder that also counts what it was ASKED to compute,
 // so "was this text embedded twice" is answerable.
@@ -80,47 +67,6 @@ func (e *runnerEmbedder) computedCount() int {
 	return len(e.computed)
 }
 
-// answeringClient replies in one step with the answer the question's manifest row names, so
-// the runner's grading is exercised end to end rather than only its plumbing.
-type answeringClient struct {
-	byQuestion map[string]string
-
-	mu    sync.Mutex
-	calls int
-}
-
-func (c *answeringClient) CreateMessage(_ context.Context, p llm.CreateMessageParams) (llm.Message, error) {
-	c.mu.Lock()
-	c.calls++
-	c.mu.Unlock()
-
-	question := ""
-	for _, m := range p.Messages {
-		if m.Role != llm.RoleUser {
-			continue
-		}
-		for _, b := range m.Content {
-			if b.Type == llm.BlockText && b.Text != "" {
-				question = b.Text
-			}
-		}
-	}
-	answer := "I could not find that in the documents."
-	for q, val := range c.byQuestion {
-		if strings.Contains(question, q) {
-			answer = "The recorded value is " + val + "."
-			break
-		}
-	}
-	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: answer}}}, nil
-}
-
-func (c *answeringClient) callCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.calls
-}
-
 // runnerSpec is small enough for the gate and still carries every planted shape.
 func runnerSpec(seed uint64) Spec {
 	s := DefaultSpec()
@@ -131,192 +77,12 @@ func runnerSpec(seed uint64) Spec {
 	return s
 }
 
-func clientFor(t *testing.T, c *GenCorpus) *answeringClient {
-	t.Helper()
-	m := map[string]string{}
-	for _, q := range c.Questions {
-		if q.Answerable {
-			m[q.Text] = q.MustContain[0]
-		}
-	}
-	return &answeringClient{byQuestion: m}
-}
-
-// --- §3: one build, one indexing pass ----------------------------------------------------
-
-// THE PROPERTY THE RUNNER EXISTS FOR. Four questions at three trials is twelve asks, and it
-// must still be one corpus written once and embedded once. If the corpus were rebuilt per
-// trial these counts would be twelve times larger, so they are the property rather than a
-// stand-in for it.
-func TestGenRunner_OneBuildOneIndexHoweverManyTrials(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestGenRunner_OneBuildOneIndexHoweverManyTrials")()
-	spec := runnerSpec(0xB011D0)
-	corpus, err := Generate(spec)
-	require.NoError(t, err)
-
-	emb := &runnerEmbedder{dims: 8}
-	cli := clientFor(t, corpus)
-
-	const trials = 3
-	rep, err := RunGenerated(t.Context(), runnerConfig(), spec, trials, GenRunOptions{
-		Client: cli, Embedder: emb, IndexTimeout: 2 * time.Minute, AskTimeout: time.Minute,
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, 1, rep.Builds, "one corpus, generated once")
-	assert.Equal(t, 1, rep.IndexPasses, "and indexed once")
-	assert.Equal(t, len(corpus.Docs), rep.DocumentsWritten,
-		"each document written exactly once, not once per trial")
-	assert.Equal(t, len(corpus.Questions)*trials, len(rep.Rows),
-		"one row per question per trial")
-
-	// The embedder is the expensive half: it must have seen the corpus once. The extra
-	// texts are the queries — the readiness probe and one chunk-filter/search embed per
-	// ask — which scale with the ASKS, not with the corpus, and that is the distinction
-	// that matters.
-	assert.Less(t, emb.computedCount(), 2*rep.EmbedComputed,
-		"the corpus was embedded once; only per-question query embeds are on top")
-	assert.Greater(t, cli.callCount(), 0)
-}
-
-// The rows carry the grade AND the question's varied properties, so a result slices without
-// re-deriving anything from the corpus.
-func TestGenRunner_RowsCarryTheVariedProperties(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestGenRunner_RowsCarryTheVariedProperties")()
-	spec := runnerSpec(0x511CE)
-	corpus, err := Generate(spec)
-	require.NoError(t, err)
-	byID := map[string]GenQuestion{}
-	for _, q := range corpus.Questions {
-		byID[q.ID] = q
-	}
-
-	rep, err := RunGenerated(t.Context(), runnerConfig(), spec, 2, GenRunOptions{
-		Client: clientFor(t, corpus), Embedder: &runnerEmbedder{dims: 8},
-		IndexTimeout: 2 * time.Minute, AskTimeout: time.Minute,
-	})
-	require.NoError(t, err)
-	require.NotEmpty(t, rep.Rows)
-
-	seenTrials := map[int]bool{}
-	answerable, correct := 0, 0
-	for _, row := range rep.Rows {
-		q, ok := byID[row.QuestionID]
-		require.True(t, ok, "row names a question that is not in the manifest: %s", row.QuestionID)
-		seenTrials[row.Trial] = true
-		assert.Equal(t, corpus.Seed, row.Seed)
-		assert.Equal(t, q.Answerable, row.Answerable)
-		assert.Equal(t, q.AnswerPath, row.AnswerPath)
-		assert.Equal(t, q.AnswerLine, row.AnswerLine)
-		assert.Equal(t, q.AnswerGapLines, row.AnswerGapLines)
-		assert.Equal(t, q.Shape, row.Shape)
-		assert.Equal(t, q.NearMisses, row.NearMisses)
-		assert.Equal(t, q.Overlap, row.Overlap)
-		assert.Equal(t, q.Facets, row.Facets)
-		assert.Equal(t, q.SupersededPath != "", row.Superseded)
-		assert.Equal(t, q.AnswerTime, row.AnswerTime)
-		if row.Answerable {
-			answerable++
-			if row.Correct {
-				correct++
-			}
-		}
-	}
-	assert.Equal(t, map[int]bool{0: true, 1: true}, seenTrials)
-	assert.Equal(t, answerable, correct,
-		"a client that answers with the planted value must grade correct on every answerable row")
-
-	ac, at, dec, nf, exc := rep.Summary()
-	assert.Zero(t, exc)
-	assert.Equal(t, at, ac)
-	assert.Equal(t, nf, dec, "and a client that declines must grade correct on every not-found row")
-}
-
-// §2.3 — A RESULT SLICES BY CONDITION WITHOUT A SECOND CORPUS.
-//
-// This is the whole directive in one test. One corpus, one write, one indexing pass, one set
-// of trials — and the rows group by two different conditions, each of which used to be a
-// property of the corpus and so used to cost a second 1000-document build and a second index
-// pass to compare across.
-//
-// What is asserted is the INSTRUMENT, not a mechanism: that both groupings partition the same
-// rows, that each carries more than one condition value, and that the two groupings are
-// genuinely different cuts of the same trials. What the grades mean is not asked here and
-// could not be answered by a scripted client anyway.
-func TestGenRunner_ResultSlicesByTwoConditionsFromOneCorpus(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestGenRunner_ResultSlicesByTwoConditionsFromOneCorpus")()
-	spec := runnerSpec(0x511CE2)
-	spec.Documents = 90
-	spec.Questions = 8
-	corpus, err := Generate(spec)
-	require.NoError(t, err)
-
-	const trials = 2
-	rep, err := RunGenerated(t.Context(), runnerConfig(), spec, trials, GenRunOptions{
-		Client: clientFor(t, corpus), Embedder: &runnerEmbedder{dims: 8},
-		IndexTimeout: 2 * time.Minute, AskTimeout: time.Minute,
-	})
-	require.NoError(t, err)
-
-	// One corpus. Everything below is read off it.
-	require.Equal(t, 1, rep.Builds)
-	require.Equal(t, 1, rep.IndexPasses)
-	require.Equal(t, len(corpus.Questions)*trials, len(rep.Rows))
-
-	axes := map[string]GenAxis{}
-	for _, a := range GenAxes() {
-		axes[a.Name] = a
-	}
-
-	// The two conditions: one that was a corpus-wide constant (near-misses per question) and
-	// one that was a corpus-wide constant recorded nowhere at all (shared-vocabulary level).
-	for _, name := range []string{"near_misses", "overlap"} {
-		axis, ok := axes[name]
-		require.True(t, ok)
-
-		slices := rep.SliceBy(axis)
-		total := 0
-		for _, s := range slices {
-			total += s.Rows
-			assert.Equal(t, s.Rows, s.Answerable+s.NotFound+s.Excluded,
-				"%s=%s: every row is answerable, not-found or excluded", name, s.Value)
-		}
-		assert.Equal(t, len(rep.Rows), total,
-			"grouping by %s must partition the rows, losing none", name)
-		assert.Greater(t, len(slices), 1,
-			"one corpus must carry more than one %s condition, or there is nothing to slice by", name)
-
-		for _, line := range rep.SliceReport(axis) {
-			t.Log(line)
-		}
-	}
-
-	// And the two cuts are different ones: a row's near-miss level does not determine its
-	// overlap level. If it did, "two conditions" would be one condition twice.
-	seen := map[string]map[string]bool{}
-	for _, row := range rep.Rows {
-		nm, ov := axes["near_misses"].Of(row), axes["overlap"].Of(row)
-		if seen[nm] == nil {
-			seen[nm] = map[string]bool{}
-		}
-		seen[nm][ov] = true
-	}
-	crossed := 0
-	for _, ovs := range seen {
-		crossed += len(ovs)
-	}
-	assert.Greater(t, crossed, len(seen),
-		"the two conditions must cross: %v", seen)
-}
-
 func runnerConfig() Config {
 	return Config{
 		Name: "runner-test", Provider: "openai", BaseURL: "http://127.0.0.1:1",
-		Model: "test", EmbedModel: "test-embed", MaxSteps: 4, Vector: true,
+		Model: "test", EmbedModel: "test-embed", Vector: true,
 	}
 }
-
-// --- §1: the librarian reads back the times the generator chose ---------------------------
 
 // Measured through the REAL adapter and the REAL search path: populateModified is what
 // copies a time into Hit.Modified, and that is the only route by which a time reaches
@@ -485,8 +251,6 @@ func writeCorpusForTest(t *testing.T, corpus *GenCorpus) (*storage.FSGitStorage,
 	return s, ns, proj
 }
 
-// --- §2: the vector cache ----------------------------------------------------------------
-
 // A cached vector must be the SAME vector, and the index it builds the same index.
 func TestVectorCache_CachedIndexIsTheComputedIndex(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVectorCache_CachedIndexIsTheComputedIndex")()
@@ -497,29 +261,25 @@ func TestVectorCache_CachedIndexIsTheComputedIndex(t *testing.T) {
 	cache := NewVectorCache()
 	emb := &runnerEmbedder{dims: 8}
 
-	first, err := RunGenerated(t.Context(), runnerConfig(), spec, 1, GenRunOptions{
-		Client: clientFor(t, corpus), Embedder: emb, Cache: cache,
-		IndexTimeout: 2 * time.Minute, AskTimeout: time.Minute,
-	})
+	first, err := buildIndexedCorpus(t.Context(), runnerConfig(), corpus, cache, emb, 2*time.Minute)
 	require.NoError(t, err)
-	require.NotZero(t, first.EmbedComputed)
+	t.Cleanup(first.Close)
+	require.NotZero(t, first.cacheMisses)
 	computedAfterFirst := emb.computedCount()
 
-	second, err := RunGenerated(t.Context(), runnerConfig(), spec, 1, GenRunOptions{
-		Client: clientFor(t, corpus), Embedder: emb, Cache: cache,
-		IndexTimeout: 2 * time.Minute, AskTimeout: time.Minute,
-	})
+	second, err := buildIndexedCorpus(t.Context(), runnerConfig(), corpus, cache, emb, 2*time.Minute)
 	require.NoError(t, err)
+	t.Cleanup(second.Close)
 
 	assert.Equal(t, computedAfterFirst, emb.computedCount(),
 		"a second run of the same configuration must compute NOTHING new")
-	assert.Greater(t, second.CacheHitRate, first.CacheHitRate)
-	assert.Equal(t, first.EmbedTexts, second.EmbedTexts,
-		"the same corpus asks for the same number of embeddings either way")
+	assert.Zero(t, second.cacheMisses)
+	assert.GreaterOrEqual(t, second.cacheHits, first.cacheMisses,
+		"every text the first run computed, the second run found in the cache")
 
 	// The identity is what the vectors were cached against, and it is the derived one.
-	assert.NotEmpty(t, first.ModelIdentity)
-	assert.Equal(t, first.ModelIdentity, second.ModelIdentity)
+	assert.NotEmpty(t, first.modelIdentity)
+	assert.Equal(t, first.modelIdentity, second.modelIdentity)
 }
 
 // The key: anything that would change the vector must MISS.
@@ -593,22 +353,4 @@ func TestVectorCache_PartialBatchKeepsOrder(t *testing.T) {
 		assert.Equal(t, inner.vector(text), all[i].Values(),
 			"entry %d must be the embedding of %q whether it was cached or computed", i, text)
 	}
-}
-
-// Cases and RunTrial are untouched: the registry is still the fixed set a baseline is
-// diffed against, and no generated machinery joined it.
-func TestGenRunner_CasesRegistryUnchanged(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestGenRunner_CasesRegistryUnchanged")()
-	for _, name := range []string{
-		"smoke", "synthesis-6doc", "harmony-exercise", "temporal-scale", "temporal-same-day",
-		"nf-scattered-medium", "nf-poor-rank",
-	} {
-		_, ok := Cases[name]
-		assert.True(t, ok, "case %s must still be registered", name)
-	}
-	for name := range Cases {
-		assert.False(t, strings.HasPrefix(name, "gen-"), "no generated case may join the registry")
-	}
-	assert.NotNil(t, RunTrial, "RunTrial is still the per-case runner")
-	_ = fmt.Sprint(TierSynthesis)
 }

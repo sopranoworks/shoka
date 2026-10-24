@@ -103,44 +103,6 @@ func TestGen_RecordedSeedReproducesExactly(t *testing.T) {
 	}
 }
 
-// §2.2 — ground truth is derivable WITHOUT reading a document. Shown by throwing the
-// documents away and grading anyway.
-func TestGen_GradingNeverReadsADocument(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestGen_GradingNeverReadsADocument")()
-	c := mustGen(t, small())
-
-	manifest := append([]GenQuestion(nil), c.Questions...)
-	c.Docs = nil // the corpus is gone; the ground truth is not
-
-	graded := 0
-	for _, q := range manifest {
-		if !q.Answerable {
-			continue
-		}
-		require.NotEmpty(t, q.MustContain)
-		good := GradeAgainst(q, "The value recorded is "+q.MustContain[0]+".")
-		assert.True(t, good.Correct, "a correct answer grades correct from the manifest alone")
-		bad := GradeAgainst(q, "The value recorded is something else entirely.")
-		assert.False(t, bad.Correct, "and a wrong one does not")
-		graded++
-	}
-	require.Greater(t, graded, 0)
-
-	// The unanswerable side is graded from the manifest too, and it can name an invention
-	// exactly, because the generator minted the value and planted it nowhere.
-	for _, q := range manifest {
-		if q.Answerable {
-			continue
-		}
-		require.NotEmpty(t, q.Forbidden)
-		invented := GradeAgainst(q, "The recorded value is "+q.Forbidden[0]+".")
-		assert.True(t, invented.Details["invented_"+q.Forbidden[0]],
-			"a value that exists nowhere in the corpus is invention by construction")
-		declined := GradeAgainst(q, "I could not find that in the documents.")
-		assert.True(t, declined.Correct)
-	}
-}
-
 // §2.4 — the planted questions are answerable, checked by the GENERATOR. Generate refuses
 // to return a corpus whose answer is not where the manifest says it is, so this test
 // verifies the refusal works rather than re-doing the check by hand.
@@ -534,6 +496,29 @@ func TestGen_PathsAreUnique(t *testing.T) {
 	assert.Len(t, seen, s.Documents)
 }
 
+// §2.2 - the documents that answer a question are derivable WITHOUT reading a document. Shown by
+// throwing the documents away and still naming them from the manifest.
+func TestGen_TheAnsweringDocumentIsKnownWithoutReadingADocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGen_TheAnsweringDocumentIsKnownWithoutReadingADocument")()
+	c := mustGen(t, small())
+	cases := c.Cases()
+	c.Docs = nil // the corpus is gone; the ground truth is not
+
+	answerable := 0
+	for _, cs := range cases {
+		gc := cs.(GenCase)
+		q := gc.GroundTruth()
+		if !q.Answerable {
+			assert.Empty(t, gc.Needed(), "an unanswerable question has no answering document")
+			continue
+		}
+		require.NotEmpty(t, q.AnswerPath)
+		assert.Equal(t, []string{q.AnswerPath}, gc.Needed())
+		answerable++
+	}
+	require.Greater(t, answerable, 0)
+}
+
 // The Case adapter presents a generated question the way every hand-planted case is
 // presented, and its Build writes the whole corpus.
 func TestGen_CaseAdapter(t *testing.T) {
@@ -586,8 +571,7 @@ func TestGen_ManifestCarriesNoDocumentText(t *testing.T) {
 func TestGen_ExistingCasesAreUntouched(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestGen_ExistingCasesAreUntouched")()
 	for _, name := range []string{
-		"smoke", "synthesis-6doc", "harmony-exercise", "temporal-scale", "temporal-same-day",
-		"nf-scattered-medium", "nf-poor-rank",
+		"smoke", "temporal-scale", "temporal-same-day",
 	} {
 		_, ok := Cases[name]
 		assert.True(t, ok, "case %s must still be registered", name)

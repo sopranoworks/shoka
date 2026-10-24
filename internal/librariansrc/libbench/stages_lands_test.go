@@ -73,7 +73,7 @@ func stageLand(t *testing.T, seed uint64, shape func(*Spec), plant func(*GenCorp
 	}
 	cfg := Config{Vector: true, EmbedModel: "pin-tf-256"}
 	ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
-		nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute, nil)
+		nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute)
 	require.NoError(t, err)
 	t.Cleanup(ic.Close)
 	return ic, corpus.Questions[0], corpus

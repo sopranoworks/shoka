@@ -69,7 +69,7 @@ const ciScriptPath = ladderRepoRoot + "/scripts/ci/go-test.sh"
 // theThirteen is the count `manifest/always-hold.md` §4 holds. It is asserted rather than
 // derived so that a row quietly leaving the registry is a failure and not a smaller number
 // nobody compared against anything.
-const theThirteen = 12
+const theThirteen = 3
 
 func loadLadderRegistry(t *testing.T) libbench.LadderFile {
 	t.Helper()
@@ -178,12 +178,8 @@ func ladderPackages(l libbench.LadderFile) []string {
 // reachability rungs, plus the in-package wrappers over them. A test that calls one of these
 // is a test that intends to reach a backend.
 var ladderHeads = []string{
-	"testConfiguredBackend(",
 	"testEmbedderBackend(",
-	"configuredBackend(",
 	"gateBenchConfig(",
-	"runGateCase(",
-	"runTemporalGate(",
 }
 
 type ladderCaller struct{ name, file, head string }
@@ -635,51 +631,22 @@ func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRo
 // ladderRowRoles is which model roles one ladder row's grading depends on, and where that
 // was read from.
 //
-// Two sources, in the order a row itself consults them, and neither is a list of "which
-// gates are model-tuned" — that list is exactly the thing that goes stale silently:
-//
-//   - The tuning registry's ROW entries, keyed on the function's own name. This is how a row
-//     that grades no bench case declares a calibration: the two embedder rows and the pkg
-//     module's tool-call row have no rubric to derive anything from.
-//   - The CASE's own rubric, through `libbench.TunedRoles`. A rubric that gains or loses a
-//     tuned element changes what its rows require without anybody editing a second list.
+// One source: the tuning registry's ROW entries, keyed on the function's own name. A row
+// declares a calibration there; it is not a list of "which gates are model-tuned" kept beside
+// the gates, which is exactly the thing that goes stale silently.
 func ladderRowRoles(cal libbench.CalibrationFile, r libbench.LadderRow) ([]libbench.Role, string) {
 	seen := map[libbench.Role]bool{}
 	var out []libbench.Role
-	add := func(role libbench.Role) {
-		if role != "" && !seen[role] {
-			seen[role] = true
-			out = append(out, role)
-		}
-	}
-	fromRegistry := false
 	for _, e := range cal.Tuned {
-		if e.Kind == libbench.KindRow && e.Func == r.Row {
-			add(e.Role)
-			fromRegistry = true
+		if e.Kind == libbench.KindRow && e.Func == r.Row && e.Role != "" && !seen[e.Role] {
+			seen[e.Role] = true
+			out = append(out, e.Role)
 		}
 	}
-	fromCase := false
-	if r.Case != "" {
-		if c, ok := libbench.Cases[r.Case]; ok {
-			for _, role := range libbench.TunedRoles(c) {
-				add(role)
-				fromCase = true
-			}
-		}
-	}
-	switch {
-	case fromRegistry && fromCase:
-		return out, "declared as a tuned row in " + testCalibrationPath + " and by its case's rubric"
-	case fromRegistry:
+	if len(out) > 0 {
 		return out, "declared as a tuned row in " + testCalibrationPath
-	case fromCase:
-		return out, "derived from case " + r.Case + "'s own rubric"
-	case r.Case == "":
-		return nil, "no tuned-row entry in " + testCalibrationPath + " and no bench case to derive one from"
-	default:
-		return nil, "case " + r.Case + "'s rubric declares no element tuned to any model role"
 	}
+	return nil, "no tuned-row entry in " + testCalibrationPath
 }
 
 // calibrationRungHelper is the name a row calls to refuse a model it was not calibrated
@@ -895,137 +862,9 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 				r.Site(), v.Role, why)
 		}
 	}
-	require.NotZerof(t, pkgRows, "no %s-module row was examined; a scan that finds nothing is not a check",
+	require.Zerof(t, pkgRows, "a %s-module row is on the ladder again: the pkg module reaches no backend since "+
+		"the librarian stopped composing answers, and a row there needs a head this plan has no rung for",
 		libbench.LadderModulePkg)
-}
-
-// toolRungCall is the rung a chat ladder head must walk before it hands a backend to a row
-// whose subject is downstream of a tool call. Spelled once, because the check below is a text
-// search and a search for a name nobody uses passes vacuously.
-const toolRungCall = "livegate.ToolsUsable"
-
-// chatLadderHead is the head those rows declare in ladder.yaml, and embedderLadderHead is the
-// one the two embedder rows declare. They are compared against the file rather than listed as
-// a second registry: `TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists` already holds
-// the rows, and what is asserted below is a property of the HEADS those rows name.
-const (
-	chatLadderHead     = "testConfiguredBackend"
-	embedderLadderHead = "testEmbedderBackend"
-)
-
-// TestEveryChatLadderHeadWalksTheToolRung is the other half of item AQ: the rung exists, and
-// every row downstream of a tool call is behind it.
-//
-// # Why this is a source check
-//
-// A run cannot observe it. A session on a host whose backend calls tools sees the rung clear
-// and sees nothing at all if a head stops calling it — the rows run exactly as before and pass
-// or fail on their own subjects. What has to be observed is that somebody CALLS it, which is a
-// fact about the source, the same shape as
-// `internal/archlint/ordering_ownership_test.go`'s dead-seam rule.
-//
-// # It is the same shape as a pin removed the day before, and the difference is the claim
-//
-// `TestEveryLadderHeadProducesResidencyEvidence` stood a few lines below and was deleted on
-// 2026-09-03 (item AO). Its shape was not why: it was deleted because the claim it supported —
-// that a run produces evidence it evicted nothing — was withdrawn, the harm behind it not
-// being harm. **This one's claim is live**: a backend that will not call a tool cannot serve
-// `ask_the_librarian`, and a row asked to grade one is grading nothing. If that is ever
-// answered the way residency was, this goes with it.
-//
-// # Which rows are behind it, and which are deliberately not
-//
-// Every row whose head is `testConfiguredBackend` — the ten in this package's chat set, the
-// `tests` row and both `pkg` rows — walks it. The two rows whose head is `testEmbedderBackend`
-// do NOT: they contact the embedding endpoint and never a chat model, so a chat backend that
-// will not call a tool costs them nothing, and failing them for it would be the widening this
-// ladder exists to prevent. That exclusion is asserted here too, or it is only a comment.
-//
-// Offline: it reads three committed sources by path. Nothing dials, nothing is set.
-func TestEveryChatLadderHeadWalksTheToolRung(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestEveryChatLadderHeadWalksTheToolRung")()
-	l := loadLadderRegistry(t)
-
-	// The head each row names, taken from the registry rather than from a list here.
-	heads := map[string]map[string]bool{} // package -> head -> present
-	for _, r := range l.Rows {
-		if heads[r.Package] == nil {
-			heads[r.Package] = map[string]bool{}
-		}
-		heads[r.Package][r.Head] = true
-	}
-
-	chatPackages := 0
-	for pkg, hs := range heads {
-		file := pkg + "/testconfig_test.go"
-		if hs[chatLadderHead] {
-			chatPackages++
-			calls, ok := headCallsRung(t, file, chatLadderHead)
-			require.Truef(t, ok, "%s declares no %s, and its rows name it as their head",
-				pkg, chatLadderHead)
-			require.Truef(t, calls,
-				"%s's %s does not call %s.\n"+
-					"Every row whose head this is asks a question the backend answers by calling "+
-					"tools, and a backend that will not call one is UNUSABLE for the librarian in "+
-					"the same way a backend that will not connect is. Without this rung such a row "+
-					"reports its own subject failing, when what failed was access.",
-				pkg, chatLadderHead, toolRungCall)
-		}
-		if hs[embedderLadderHead] {
-			calls, ok := headCallsRung(t, file, embedderLadderHead)
-			require.Truef(t, ok, "%s declares no %s", pkg, embedderLadderHead)
-			require.Falsef(t, calls,
-				"%s's %s calls %s. Its rows contact the embedding endpoint and never a chat "+
-					"model, so a chat backend that will not call a tool is not their concern, and "+
-					"failing them for it widens their preconditions past their subject.",
-				pkg, embedderLadderHead, toolRungCall)
-		}
-	}
-	require.NotZerof(t, chatPackages, "no package declaring %s was examined; a scan that finds "+
-		"nothing is not a check", chatLadderHead)
-	t.Logf("%d package(s) declare %s, and every one of them walks %s",
-		chatPackages, chatLadderHead, toolRungCall)
-}
-
-// headCallsRung reports whether the named ladder head CALLS [toolRungCall], and whether the
-// head was found at all.
-//
-// It reads calls out of the syntax tree rather than searching the text, and the difference is
-// not fastidiousness: the first version of this check was a `strings.Contains` over the head's
-// body, and the break that was supposed to demonstrate it — replacing the call with `if false`
-// — PASSED, because the sentence explaining the rung sits inside the same body and carries the
-// name. A pin a comment can satisfy observes nothing. `manifest/never.md`: break the wiring,
-// not the function.
-func headCallsRung(t *testing.T, file, fn string) (calls, found bool) {
-	t.Helper()
-	src := readRepoFile(t, file)
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, file, src, 0)
-	require.NoErrorf(t, err, "parse %s", file)
-	pkgName, sel, ok := strings.Cut(toolRungCall, ".")
-	require.Truef(t, ok, "%q is not a package-qualified call", toolRungCall)
-	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Name.Name != fn || fd.Body == nil {
-			continue
-		}
-		found = true
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			se, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || se.Sel.Name != sel {
-				return true
-			}
-			if id, ok := se.X.(*ast.Ident); ok && id.Name == pkgName {
-				calls = true
-			}
-			return true
-		})
-	}
-	return calls, found
 }
 
 // # TestEveryLadderHeadProducesResidencyEvidence stood here — REMOVED 2026-09-03 (open.md

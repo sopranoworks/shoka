@@ -19,7 +19,7 @@ package librariansrc
 //   - TestTheShortfallReachesTheLibrariansAnswer: a project one of whose documents the
 //     embedder refuses answers with Trace.Unindexed equal to what the DOOR says, and the
 //     door is asked separately so the number is proved carried rather than recounted.
-//   - TestAWholeProjectCarriesNoShortfallToTheAnswer: the complement, so the first cannot
+//   - TestAWholeProjectCarriesNoShortfallToTheResult: the complement, so the first cannot
 //     be satisfied by a field that is always set — the shape 4508a689's
 //     TestAWholeProjectIsNotMarkedShort has.
 
@@ -111,42 +111,34 @@ func shortfallProject(t *testing.T, refuse string) (*storage.FSGitStorage, strin
 	return s, ns, proj, short
 }
 
-// askOverShortfallProject drives one full Ask over the project through the production
-// adapter and the production loop, with a scripted backend that searches once and answers.
-func askOverShortfallProject(t *testing.T, s *storage.FSGitStorage, ns, proj, query string) librarian.Result {
+// searchOverShortfallProject runs the search the tool runs over the project through the
+// production adapter.
+func searchOverShortfallProject(t *testing.T, s *storage.FSGitStorage, ns, proj, query string) librarian.SearchResult {
 	t.Helper()
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 
-	client := &scriptedClient{replies: []llm.Message{
-		{Role: llm.RoleAssistant, Content: []llm.Block{{
-			Type: llm.BlockToolUse, ID: "s1", Name: "search",
-			Input: mustJSON(map[string]any{"query": query}),
-		}}},
-		{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "an answer"}}},
-	}}
-
-	res, err := librarian.New(client, 4).Ask(context.Background(), librarian.Request{
+	res, err := librarian.Search(context.Background(), librarian.Request{
 		Question: query,
 		Root:     root,
 		Corpus:   NewCorpus(s, ns, proj).WithVectorSearch(s),
 	})
-	require.NoError(t, err, "Ask")
-	require.GreaterOrEqual(t, res.Trace.Searches, 1,
-		"FIXTURE: the run issued no search, so there is no corpus for the answer to be short of")
+	require.NoError(t, err, "Search")
+	require.NotEmpty(t, res.Passages,
+		"FIXTURE: the search returned no row, so there is no corpus for the result to be short of")
 	return res
 }
 
-// TestTheShortfallReachesTheLibrariansAnswer is the pin AK names: the librarian answering
-// over a short project carries the shortfall to R.
+// TestTheShortfallReachesTheSearchResult is the pin AK names: the search over a short project
+// carries the shortfall to its result.
 //
 // It asserts the number is the DOOR'S. The same question is put to
 // SearchFilesForAnswer directly and the two are compared, so a consumer that counted
 // documents for itself — the one thing never.md's *Shape* forbids here — would have to
 // arrive at the same answer by a second route to pass, and a consumer that dropped the
 // field cannot pass at all.
-func TestTheShortfallReachesTheLibrariansAnswer(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestTheShortfallReachesTheLibrariansAnswer")()
+func TestTheShortfallReachesTheSearchResult(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheShortfallReachesTheSearchResult")()
 	s, ns, proj, short := shortfallProject(t, shortfallRefusal)
 	require.Equal(t, 1, short,
 		"FIXTURE: the sweep was meant to leave exactly the refused document out, and left %d", short)
@@ -159,12 +151,12 @@ func TestTheShortfallReachesTheLibrariansAnswer(t *testing.T) {
 	require.Equal(t, short, door.Unindexed,
 		"FIXTURE: the door must report the shortfall the store concluded")
 
-	res := askOverShortfallProject(t, s, ns, proj, query)
+	res := searchOverShortfallProject(t, s, ns, proj, query)
 
-	require.Equal(t, door.Unindexed, res.Trace.Unindexed,
-		"the shortfall the door reported is the shortfall the answer carries — carried, not recounted")
-	require.Equal(t, 1, res.Trace.Unindexed,
-		"the answer says the corpus it was synthesised over was short by one document")
+	require.Equal(t, door.Unindexed, res.Unindexed,
+		"the shortfall the door reported is the shortfall the result carries — carried, not recounted")
+	require.Equal(t, 1, res.Unindexed,
+		"the result says the corpus it was drawn from was short by one document")
 
 	// And the adapter's own capability answers the same, which is the boundary the fact
 	// used to stop at.
@@ -176,16 +168,16 @@ func TestTheShortfallReachesTheLibrariansAnswer(t *testing.T) {
 	var _ librarian.IndexShortfall = c
 }
 
-// TestAWholeProjectCarriesNoShortfallToTheAnswer is the complement, and it is what stops
+// TestAWholeProjectCarriesNoShortfallToTheResult is the complement, and it is what stops
 // the pin above being satisfiable by a field that is always set: the same corpus, the same
-// question, the same loop, and an embedder that refuses nothing.
-func TestAWholeProjectCarriesNoShortfallToTheAnswer(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestAWholeProjectCarriesNoShortfallToTheAnswer")()
+// question, the same search, and an embedder that refuses nothing.
+func TestAWholeProjectCarriesNoShortfallToTheResult(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAWholeProjectCarriesNoShortfallToTheResult")()
 	s, ns, proj, short := shortfallProject(t, "")
 	require.Zero(t, short,
 		"FIXTURE: nothing was refused, so the index holds every document; the store says %d", short)
 
-	res := askOverShortfallProject(t, s, ns, proj, "envelope routing office receipt")
-	require.Zero(t, res.Trace.Unindexed,
-		"a whole project's answer carries no shortfall")
+	res := searchOverShortfallProject(t, s, ns, proj, "envelope routing office receipt")
+	require.Zero(t, res.Unindexed,
+		"a whole project's result carries no shortfall")
 }

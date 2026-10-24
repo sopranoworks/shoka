@@ -40,8 +40,6 @@ package libbench
 import (
 	"context"
 	"fmt"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // The planted documents these cases are about, exported so a gate can name one without
@@ -98,17 +96,17 @@ func (generatedMultiFact) Build(_ context.Context, w CorpusWriter) error {
 	return writeGeneratedSynthesisCorpus(w)
 }
 
-// Rubric and Grade are mmluMultiFact's, called rather than copied — the planted documents are
-// the same objects, so the elements' subjects are the same paths.
-func (generatedMultiFact) Rubric() Rubric { return mmluMultiFact{}.Rubric() }
+// Needed and Decoys are mmluMultiFact's, called rather than copied — the planted documents are
+// the same objects, so the answering documents are the same paths.
+func (generatedMultiFact) Needed() []string { return mmluMultiFact{}.Needed() }
+func (generatedMultiFact) Decoys() []string { return mmluMultiFact{}.Decoys() }
 
 // The generated twins ask the FULL family. Measured 2026-08-26: every member serves every
 // subject over the generated haystack, whose invented vocabulary competes for none of the
 // question's words, while three of them do not over the downloaded one. So the downloaded
 // cases ask the subsets that hold over their own corpus and these ask all of it — the
 // family is per corpus, not per question (paraphrases.go).
-func (generatedMultiFact) Paraphrases() []string            { return multiFactParaphrases() }
-func (generatedMultiFact) Grade(res librarian.Result) Grade { return mmluMultiFact{}.Grade(res) }
+func (generatedMultiFact) Paraphrases() []string { return multiFactParaphrases() }
 
 type generatedConfusion struct{}
 
@@ -121,11 +119,11 @@ func (generatedConfusion) Build(_ context.Context, w CorpusWriter) error {
 	return writeGeneratedSynthesisCorpus(w)
 }
 
-// Rubric and Grade are mmluConfusion's, called rather than copied — the planted documents are
-// the same objects, so the elements' subjects are the same paths.
-func (generatedConfusion) Rubric() Rubric                   { return mmluConfusion{}.Rubric() }
-func (generatedConfusion) Paraphrases() []string            { return mmluConfusion{}.Paraphrases() }
-func (generatedConfusion) Grade(res librarian.Result) Grade { return mmluConfusion{}.Grade(res) }
+// Needed and Decoys are mmluConfusion's, called rather than copied — the planted documents are
+// the same objects, so the answering documents are the same paths.
+func (generatedConfusion) Needed() []string      { return mmluConfusion{}.Needed() }
+func (generatedConfusion) Decoys() []string      { return mmluConfusion{}.Decoys() }
+func (generatedConfusion) Paraphrases() []string { return mmluConfusion{}.Paraphrases() }
 
 type generatedCompound struct{}
 
@@ -138,8 +136,8 @@ func (generatedCompound) Build(_ context.Context, w CorpusWriter) error {
 	return writeGeneratedSynthesisCorpus(w)
 }
 
-// Rubric and Grade are mmluCompound's, called rather than copied — the planted documents are
-// the same objects, so the elements' subjects are the same paths.
-func (generatedCompound) Rubric() Rubric                   { return mmluCompound{}.Rubric() }
-func (generatedCompound) Paraphrases() []string            { return compoundParaphrases() }
-func (generatedCompound) Grade(res librarian.Result) Grade { return mmluCompound{}.Grade(res) }
+// Needed and Decoys are mmluCompound's, called rather than copied — the planted documents are
+// the same objects, so the answering documents are the same paths.
+func (generatedCompound) Needed() []string      { return mmluCompound{}.Needed() }
+func (generatedCompound) Decoys() []string      { return mmluCompound{}.Decoys() }
+func (generatedCompound) Paraphrases() []string { return compoundParaphrases() }

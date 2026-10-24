@@ -50,91 +50,23 @@
 # `pkg/librarian/testconfig_test.go`. A row whose head is `testEmbedderBackend` contacts the
 # EMBEDDING endpoint only and never a chat model, which is why its `needs:` holds no `model`.
 #
-# THE THIRTEEN ARE `manifest/always-hold.md` §4'S THIRTEEN
+# THE THREE ARE THE ROWS THAT ASK AN EMBEDDER OR A RANKER
 #
-# Same set, same order, and the `answers:` field is that table's right-hand column in short
-# form. Nothing is added to the ladder here and nothing is taken off it. A row that is on
-# that table and not in this file — or in this file and not on that table — is what
-# `TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists` fails on.
+# The ladder held thirteen rows until ask_the_librarian stopped composing answers. Ten of them
+# asked the configured CHAT model to write an answer and graded it; they went with the
+# composition (reports/2026-10-24-remove-composition.md). What is left is the three whose subject
+# is a model that is not a chat model: the embedder's reach, the embedder's fused-route reach and
+# the cross-encoder's order. A row that is in the tree and not in this file - or in this file
+# and not in the tree - is what `TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists`
+# fails on.
 
 rows:
-  - row: TestLibrarianGate_ProductionPath
-    case: mmlu-recall
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/librarian_gate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model, embed_model]
-    answers: >-
-      whether the configured model, given the needle, writes the date, and whether its own
-      raw output is free of control tokens. It needs embed_model because the case is graded
-      over the PRODUCTION corpus — vector index plus chunk filter — and there is nothing to
-      build that with otherwise.
-
-  - row: TestLibrarianGate_SynthesisCases
-    case: mmlu-multifact
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/librarian_gate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model, embed_model]
-    answers: >-
-      whether it combines two changelog entries into one account, in prose: the reversal and
-      what was reversed, its date, the failure mode, the re-implementation by name and the
-      date attached to it.
-
-  - row: TestLibrarianGate_SynthesisCases
-    case: mmlu-confusion
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/librarian_gate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model, embed_model]
-    answers: >-
-      whether it DECLINES the decoy it was served, and names the language in its language
-      sense together with the version.
-
-  - row: TestLibrarianGate_SynthesisCases
-    case: mmlu-compound
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/librarian_gate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model, embed_model]
-    answers: >-
-      whether it reports three statuses drawn from three documents, in prose, each attached
-      to the thing it is the status of.
-
-  - row: TestLibrarianGate_LiveBackend
-    case: smoke
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/librarian_livegate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model]
-    answers: >-
-      whether the configured model answers at all, on the degrade route, and emits no control
-      token of its own. It declares NO embed_model on purpose: it configures no embedder so
-      that every search inside it takes the term derivation, which is the route a deployment
-      whose embedder is gone actually runs.
-
-  - row: TestLibrarianGate_TemporalSameDay
-    case: temporal-same-day
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/librarian_livegate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model]
-    answers: >-
-      what the answer says about the two same-day documents it was given — that it states the
-      current value bare, does not carry the stale one, and discloses the change.
-
   - row: TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder
     module: root
     package: internal/librariansrc
     file: internal/librariansrc/rerank_arith_gate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model, cross_encoder_url]
+    head: testEmbedderBackend
+    needs: [base_url, embed_model, cross_encoder_url]
     answers: >-
       that the configured cross-encoder, over HTTP, returns one score per passage in passage
       order, and that those verdicts reach the order out of the door unmangled. It is the ONE
@@ -164,37 +96,3 @@ rows:
       whether every rubric element's subject reaches the answerer on the FUSED route — the
       derivation production takes — over both corpora and every phrasing. It contacts the
       embedding endpoint only.
-
-  - row: TestLibrarianGate_AnUnanswerableQuestionIsDeclined
-    case: nf-adjacent-cluster
-    module: root
-    package: internal/librariansrc
-    file: internal/librariansrc/notfound_livegate_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model]
-    answers: >-
-      whether the configured MODEL, given a corpus that does not hold the answer, reaches the
-      refusal — under the queries a model actually writes, which is the half no stand-in can
-      stand in for.
-
-  - row: TestAsk_ConfiguredBackendEndToEnd
-    module: pkg
-    package: pkg/librarian
-    file: pkg/librarian/librarian_configured_backend_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model]
-    answers: >-
-      that the configured backend chooses to call a tool at all — the test's own MODEL:
-      assertion. Its three WIRING: ones are off the ladder, in
-      TestGate_NoSuccessfulCallEscapedTheGuard.
-
-  - row: TestAsk_ConfiguredBackendWireCapture
-    module: pkg
-    package: pkg/librarian
-    file: pkg/librarian/librarian_wirecapture_test.go
-    head: testConfiguredBackend
-    needs: [base_url, model]
-    answers: >-
-      that the configured backend ACCEPTS the shapes Shoka sends — a 200 rather than a 400,
-      off the real wire. The request-SHAPE half is off the ladder, in
-      TestGate_TheBytesThisLoopSendsAreWellFormed.

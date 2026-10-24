@@ -121,31 +121,6 @@ func (generatedRecall) Paraphrases() []string {
 	return needleParaphrases()[1:]
 }
 
-func (synthesis6Doc) Paraphrases() []string {
-	return []string{
-		"Walk me through how GitCote fits together end to end — pull requests, the events " +
-			"behind them, how nodes talk to each other, how git itself is served and " +
-			"authenticated, and what happens when two changes collide. Point me at the " +
-			"design documents.",
-		"Summarise the whole GitCote design: the review flow, its event plumbing, the " +
-			"inter-node protocol, the git wire protocol and its authentication, and " +
-			"conflict handling. Say which document covers each part.",
-		"What are the moving parts of GitCote's architecture and where is each one written up?",
-	}
-}
-
-func (harmonyExercise) Paraphrases() []string {
-	return []string{
-		"Look up the deployment runbook and tell me two things: the command that undoes a " +
-			"bad deploy, and how many times a failed step is retried before it is set aside. " +
-			"Open the file first.",
-		"Find the runbook for deployments. What is the exact command to revert, and what is " +
-			"the retry ceiling? Read the document before you answer.",
-		"Read the operational runbook covering deployments and quote the rollback invocation " +
-			"and the retry limit it sets.",
-	}
-}
-
 // The three synthesis families. Each phrasing asks for the same facts of the same
 // planted changelog and status documents; none of them names a rubric alternative.
 // multiFactParaphrases is the full family. Its FIRST member — "Tell me the full story…" —

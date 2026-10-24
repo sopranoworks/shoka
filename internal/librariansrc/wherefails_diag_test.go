@@ -290,7 +290,7 @@ func TestDiagWhereRetrievalFails(t *testing.T) {
 	devnull, _ := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	defer devnull.Close()
 	per := wfPerCandidate{c: &d1Client{cfg: dcfg, log: devnull, http: &http.Client{Timeout: cfg.RequestTimeout}}}
-	chatClient, err := llm.NewClient(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: cfg.Temperature, RequestTimeout: cfg.RequestTimeout})
+	chatClient, err := llm.NewClient(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: 0, RequestTimeout: cfg.RequestTimeout})
 	if err != nil {
 		t.Fatalf("DIAG FAIL: chat client: %v", err)
 	}

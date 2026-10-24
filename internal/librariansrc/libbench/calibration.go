@@ -58,22 +58,21 @@ import (
 	yaml "go.yaml.in/yaml/v4"
 )
 
-// Role is one of the three things a model is in this system. There are exactly three
-// because there are exactly three model-shaped seams in the product: the generative model
-// the loop asks, the embedder the index is built with, and the cross-encoder that judges
-// the ranking's last stage.
+// Role is one of the two things a model is tuned against in this system: the embedder the
+// index is built with, and the cross-encoder that judges the ranking's last stage. (A third,
+// the generative model the librarian's loop asked, went when ask_the_librarian stopped
+// composing: no test is tuned to what a chat model writes any more.)
 type Role string
 
 const (
-	RoleLLM      Role = "llm"
 	RoleEmbedder Role = "embedder"
 	RoleReranker Role = "reranker"
 )
 
 // Roles is the closed set, in the order a report should read them.
-func Roles() []Role { return []Role{RoleLLM, RoleEmbedder, RoleReranker} }
+func Roles() []Role { return []Role{RoleEmbedder, RoleReranker} }
 
-// KnownRole reports whether r is one of the three.
+// KnownRole reports whether r is one of the two.
 func KnownRole(r Role) bool {
 	for _, k := range Roles() {
 		if k == r {
@@ -241,14 +240,10 @@ func (rc RoleCalibration) Decide(configured, source, registry string) Calibratio
 // enforces that the other half is empty — an entry naming both a case and a func is an
 // entry nobody can resolve.
 type TunedEntry struct {
-	Kind     string `yaml:"kind"` // KindElement or KindRow
+	Kind     string `yaml:"kind"` // KindRow
 	Role     Role   `yaml:"role"`
 	Model    string `yaml:"model"`
 	Property string `yaml:"property"`
-
-	// KindElement: the case in Cases and the element name within its rubric.
-	Case    string `yaml:"case"`
-	Element string `yaml:"element"`
 
 	// KindRow: the file, repository-relative, and the test function in it.
 	File string `yaml:"file"`
@@ -304,8 +299,7 @@ type TunedEntry struct {
 
 // Kinds an entry may be.
 const (
-	KindElement = "element"
-	KindRow     = "row"
+	KindRow = "row"
 )
 
 // `Skips()` stood here and is REMOVED with the field it read — 2026-09-03, item AT. It
@@ -333,9 +327,6 @@ func (c CalibrationFile) RowEntry(fn string, role Role) (TunedEntry, bool) {
 
 // Site is the entry's location, for a failure message.
 func (e TunedEntry) Site() string {
-	if e.Kind == KindElement {
-		return e.Case + "/" + e.Element
-	}
 	return e.File + ":" + e.Func
 }
 
@@ -382,16 +373,6 @@ func (c CalibrationFile) Entries(r Role) []TunedEntry {
 		}
 	}
 	return out
-}
-
-// ElementCalibration returns the declaration the registry makes for one case's element.
-func (c CalibrationFile) ElementCalibration(caseName, element string) (TunedEntry, bool) {
-	for _, e := range c.Tuned {
-		if e.Kind == KindElement && e.Case == caseName && e.Element == element {
-			return e, true
-		}
-	}
-	return TunedEntry{}, false
 }
 
 // Malformed reports every structural fault in the registry, most specific first. An empty
@@ -449,25 +430,15 @@ func (c CalibrationFile) Malformed() []string {
 	}
 	for _, r := range Roles() {
 		if !seenRole[r] {
-			out = append(out, fmt.Sprintf("role %q is not declared; the three roles are the closed set and each must say what it covers", r))
+			out = append(out, fmt.Sprintf("role %q is not declared; the two roles are the closed set and each must say what it covers", r))
 		}
 	}
 
 	for _, e := range c.Tuned {
 		switch e.Kind {
-		case KindElement:
-			if e.Case == "" || e.Element == "" {
-				out = append(out, fmt.Sprintf("element entry %q names no case/element", e.Site()))
-			}
-			if e.File != "" || e.Func != "" {
-				out = append(out, fmt.Sprintf("element entry %s also names a file/func; one entry resolves one way", e.Site()))
-			}
 		case KindRow:
 			if e.File == "" || e.Func == "" {
 				out = append(out, fmt.Sprintf("row entry %q names no file/func", e.Site()))
-			}
-			if e.Case != "" || e.Element != "" {
-				out = append(out, fmt.Sprintf("row entry %s also names a case/element; one entry resolves one way", e.Site()))
 			}
 			// Every row entry says why (item AR, 2026-09-03), and this demand does not
 			// depend on anything else in the entry. It used to apply only when
@@ -485,7 +456,7 @@ func (c CalibrationFile) Malformed() []string {
 				out = append(out, fmt.Sprintf("row entry %s does not say why it is written", e.Site()))
 			}
 		default:
-			out = append(out, fmt.Sprintf("entry %q has kind %q; it is %q or %q", e.Site(), e.Kind, KindElement, KindRow))
+			out = append(out, fmt.Sprintf("entry %q has kind %q; it is %q", e.Site(), e.Kind, KindRow))
 			continue
 		}
 		if strings.TrimSpace(e.Measured) == "" {
@@ -638,31 +609,4 @@ func ArmValue(c Config, key string) (string, bool) {
 		return c.RerankModel, true
 	}
 	return "", false
-}
-
-// TunedRoles is the set of roles the case's rubric declares a tuned element for, in
-// [Roles] order.
-//
-// It is DERIVED and not listed anywhere: a row asks the case it is about to run which
-// roles its grading depends on, so a rubric that gains or loses a tuned element changes
-// what its rows require without anybody editing a second list. A hand-written list of
-// "which gates are model-tuned" is exactly the thing that goes stale silently.
-func TunedRoles(c Case) []Role {
-	rk, ok := c.(Rubricked)
-	if !ok {
-		return nil
-	}
-	seen := map[Role]bool{}
-	for _, e := range rk.Rubric().Elements {
-		if e.Tuned.Declared() {
-			seen[e.Tuned.Role] = true
-		}
-	}
-	var out []Role
-	for _, r := range Roles() {
-		if seen[r] {
-			out = append(out, r)
-		}
-	}
-	return out
 }

@@ -49,21 +49,19 @@ run() {
 # WHAT THIS RUN REACHES, stated because it changes what every result here means
 # (2026-08-28).
 #
-# This list REACHES A BACKEND. The three runs below together reach all TWELVE rows of
-# the ladder registry — none here, two in the pkg run, ten in the narrowed librariansrc run. That
-# was true before this comment and nothing said it, which is exactly the state
-# `internal/librariansrc/testdata/ladder.yaml` was written to end: the registry
-# names the twelve and their configuration keys, and
-# TestTheOrdinarySuiteSelectsEveryLadderRow (internal/librariansrc) fails if the
-# pattern derived below stops selecting one of them.
+# The root list and the pkg run reach no backend. The narrowed internal/librariansrc run
+# below reaches the three ladder rows of the registry (three, since ask_the_librarian stopped
+# composing answers: the embedder's reach, the embedder's fused-route reach and the
+# cross-encoder's order). That is stated, and pinned: the registry
+# `internal/librariansrc/testdata/ladder.yaml` names them and their configuration keys, and
+# TestTheOrdinarySuiteSelectsEveryLadderRow (internal/librariansrc) fails if the pattern
+# derived below stops selecting one of them.
 #
-# ON A MACHINE WITH NO BACKEND the red set is the twelve, each failing on the rung
-# it fell off and naming what consequently went unchecked. That is livegate's rule
-# and it is the correct output, not a defect of this script; an operator whose host
-# genuinely has no local LLM declares SHOKA_GATE_ALLOW_SKIP=1 in the invocation and
-# gets skips that still say what they did not check. Nothing here sets that
-# variable. The red set does NOT change with this comment — the rows were always in
-# the pattern; what changes is that a reader is told.
+# ON A MACHINE WITH NO BACKEND the red set is the three, each failing on the rung it fell off
+# and naming what consequently went unchecked. That is livegate's rule and it is the correct
+# output, not a defect of this script; an operator whose host genuinely has no local
+# embedder declares SHOKA_GATE_ALLOW_SKIP=1 in the invocation and gets skips that still say
+# what they did not check. Nothing here sets that variable.
 ROOT_PKGS=$(go list ./... | grep -v -e '/internal/librariansrc$' -e '/internal/e2e$')
 echo "root module: $(echo "$ROOT_PKGS" | wc -l) packages (go list, minus internal/librariansrc and internal/e2e)"
 run go test -timeout "$TIMEOUT" "$@" $ROOT_PKGS
@@ -82,23 +80,22 @@ run go test -C pkg -timeout "$TIMEOUT" "$@" ./...
 # than from a list checked in beside it means a test added tomorrow is in the gate
 # tomorrow, instead of being silently absent until someone re-reads the list.
 #
-# One exception, and it is named rather than pattern-matched: TestReproSynthesisFiller
-# lives in a non-diag file but is an opt-in live reproduction (SHOKA_REPRO=1). Left in,
-# it would contribute a bare skip — a line that confirms nothing — to every CI log.
-#
-# THE LADDER ROWS ARE IN THIS PATTERN, DELIBERATELY. Ten of the twelve are declared
-# in non-diag files of this package, so the derivation selects them and this run asks
-# the configured backend. Which of them the repository's own test configuration
+# THE LADDER ROWS ARE IN THIS PATTERN, DELIBERATELY. All three are declared in non-diag
+# files of this package, so the derivation selects them and this run asks the configured
+# backend. Which of them the repository's own test configuration
 # ACTIVATES — that is, names the keys for — is printed by TestTheLadderActivationPlan,
 # which is itself in this pattern and is entirely offline. A row moved into a
 # *_diag_test.go file would leave this pattern silently; that is what
 # TestTheOrdinarySuiteSelectsEveryLadderRow is for, and it derives the pattern from
 # this script's own text so the two cannot disagree.
-LIBSRC_SKIP='TestReproSynthesisFiller'
+# No test is excluded by name now (the opt-in live reproduction that was is gone with the
+# composed answers it reproduced); the variable stays so the derivation has one place to name
+# an exception, and is read by the orchestrator and the pin that holds the two together.
+LIBSRC_SKIP=''
 LIBSRC_PATTERN="^($(
   grep -h '^func Test' $(ls internal/librariansrc/*_test.go | grep -v '_diag_test\.go$') |
     sed 's/^func \(Test[A-Za-z0-9_]*\).*/\1/' |
-    grep -v -x "$LIBSRC_SKIP" |
+    { if [ -n "$LIBSRC_SKIP" ]; then grep -v -x "$LIBSRC_SKIP"; else cat; fi; } |
     sort | paste -sd '|' -
 ))$"
 echo "internal/librariansrc -run pattern:"

@@ -34,9 +34,6 @@ func ServerConfigYAML(c libbench.Config, baseDir string, httpPort, mcpPort int) 
 	if c.BaseURL != "" {
 		fmt.Fprintf(&b, "  base_url: %q\n", c.BaseURL)
 	}
-	if c.ContextTokens > 0 {
-		fmt.Fprintf(&b, "  context_tokens: %d\n", c.ContextTokens)
-	}
 	if c.RerankURL != "" {
 		fmt.Fprintf(&b, "  rerank_provider: %q\n  rerank_url: %q\n  rerank_model: %q\n", c.RerankProvider, c.RerankURL, c.RerankModel)
 	}

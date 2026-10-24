@@ -1,224 +1,33 @@
 package libbench
 
-// The element-ambiguity check: run every rubric element's OWN predicate over every
-// document of the corpus it grades, and report which documents satisfy it.
-//
-// # The rule
-//
-// An element is satisfied by its subject and by nothing else in the corpus it grades.
-//
-//   - One satisfying document is correct.
-//   - Zero means the element cannot be satisfied by anything the corpus holds — a defect
-//     of its own, and one nothing else would notice, because an element nothing can
-//     satisfy simply never passes and looks like a hard question.
-//   - More than one is the ambiguity: the element can pass on an answer that drew on the
-//     other document and never touched the one the element is about. That is not a
-//     weaker test. It is a test of something nobody chose.
-//
-// # Why it runs the element's own predicate
-//
-// Because a re-implementation of the test would be a second declaration of what the
-// element asks, free to drift from the first, and the drift would be invisible in
-// exactly the direction that matters: the check would go on reporting "one document"
-// about a question the rubric had stopped asking. The elements are values with their
-// predicates attached (rubric.go) and this file calls those values. There is one
-// predicate per element and both callers run it.
-//
-// # Why it builds the corpus rather than reading the source
-//
-// The rubric grades an answer written from documents the librarian was served out of
-// the store. So the check reads them out of the store too, written by the writer a
-// trial writes with, under the same fixed commit clock — not out of the map literal
-// they were declared in. A generated haystack is not in a map literal at all, and a
-// case whose Build depends on what the store does with a path (both temporal cases do)
-// would be checked against something the trial never sees.
-
 import (
 	"context"
 	"fmt"
-	"sort"
-	"strings"
 )
 
-// ElementFinding is one element's result: the paths of the documents whose text
-// satisfies its predicate, in path order.
-type ElementFinding struct {
-	Case    string
-	Element string
-	Subject string
-	Absent  bool
-	Satisfy []string
-	Docs    int
-}
-
-// Ambiguous reports whether more than one document satisfies the element.
-func (f ElementFinding) Ambiguous() bool { return len(f.Satisfy) > 1 }
-
-// Unsatisfiable reports whether nothing in the corpus satisfies the element.
-func (f ElementFinding) Unsatisfiable() bool { return len(f.Satisfy) == 0 }
-
-// OnSubject reports whether the single satisfying document is the one the element
-// declares as its subject.
-func (f ElementFinding) OnSubject() bool {
-	return len(f.Satisfy) == 1 && f.Satisfy[0] == f.Subject
-}
-
-// String is the row a report quotes.
-func (f ElementFinding) String() string {
-	verdict := "OK"
-	switch {
-	case f.Unsatisfiable():
-		verdict = "NOTHING SATISFIES IT"
-	case f.Ambiguous():
-		verdict = fmt.Sprintf("AMBIGUOUS (%d documents)", len(f.Satisfy))
-	case !f.OnSubject():
-		verdict = "WRONG SUBJECT (declared " + f.Subject + ")"
-	}
-	neg := ""
-	if f.Absent {
-		neg = " [absent]"
-	}
-	return fmt.Sprintf("%-22s %-22s%s  %s  <- %s", f.Case, f.Element, neg, verdict, strings.Join(f.Satisfy, ", "))
-}
-
-// CorpusDoc is one document as the store holds it.
-type CorpusDoc struct {
-	Path string
-	Text string
-}
-
-// BuildCorpusDocs builds the case's corpus with the writer a trial uses and reads every
-// document back out of the store.
-func BuildCorpusDocs(ctx context.Context, c Case) ([]CorpusDoc, TrialCorpus, error) {
-	env, _, err := buildCorpusStore(ctx, c)
-	if err != nil {
-		return nil, TrialCorpus{}, err
-	}
-	defer env.close()
-
-	paths, err := listAllPaths(env, "")
-	if err != nil {
-		return nil, TrialCorpus{}, err
-	}
-	sort.Strings(paths)
-	docs := make([]CorpusDoc, 0, len(paths))
-	for _, p := range paths {
-		text, rErr := env.s.ReadFile(benchNS, benchProject, p)
-		if rErr != nil {
-			return nil, TrialCorpus{}, fmt.Errorf("read %s: %w", p, rErr)
-		}
-		docs = append(docs, CorpusDoc{Path: p, Text: text})
-	}
-	return docs, env.manifest, nil
-}
-
-// listAllPaths walks the project's directories. ListFiles is per-directory and marks a
-// directory with a trailing slash; nothing else in the tree needs a recursive lister,
-// so it is here rather than in storage.
-func listAllPaths(env *trialEnv, dir string) ([]string, error) {
-	names, _, err := env.s.ListFiles(benchNS, benchProject, dir)
-	if err != nil {
-		return nil, fmt.Errorf("list %q: %w", dir, err)
-	}
-	var out []string
-	for _, n := range names {
-		full := n
-		if dir != "" {
-			full = strings.TrimSuffix(dir, "/") + "/" + n
-		}
-		if strings.HasSuffix(n, "/") {
-			sub, sErr := listAllPaths(env, strings.TrimSuffix(full, "/"))
-			if sErr != nil {
-				return nil, sErr
-			}
-			out = append(out, sub...)
-			continue
-		}
-		out = append(out, full)
-	}
-	return out, nil
-}
-
-// CheckElements builds the case's corpus and runs each of its SUBJECT elements over
-// every document. Form elements are left alone: no document is their subject and a
-// corpus cannot answer for them.
-func CheckElements(ctx context.Context, c Case) ([]ElementFinding, TrialCorpus, error) {
-	r, ok := c.(Rubricked)
-	if !ok {
-		return nil, TrialCorpus{}, fmt.Errorf("case %q declares no rubric: its elements cannot be checked against its corpus", c.Name())
-	}
-	docs, manifest, err := BuildCorpusDocs(ctx, c)
-	if err != nil {
-		return nil, TrialCorpus{}, err
-	}
-	return CheckElementsOn(c.Name(), r.Rubric(), docs), manifest, nil
-}
-
-// CheckElementsOn is CheckElements over a corpus already in hand, so a caller that has
-// built one can check several rubrics against it without rebuilding it each time.
-func CheckElementsOn(caseName string, rub Rubric, docs []CorpusDoc) []ElementFinding {
-	norm := make([]string, len(docs))
-	for i, d := range docs {
-		norm[i] = rub.Norm(d.Text)
-	}
-	var out []ElementFinding
-	for _, e := range rub.Elements {
-		if e.Subject == "" {
-			continue
-		}
-		f := ElementFinding{Case: caseName, Element: e.Name, Subject: e.Subject, Absent: e.Absent, Docs: len(docs)}
-		for i, d := range docs {
-			text := norm[i]
-			if e.Raw {
-				text = d.Text
-			}
-			if e.Present(text) {
-				f.Satisfy = append(f.Satisfy, d.Path)
-			}
-		}
-		out = append(out, f)
-	}
-	return out
-}
-
-// --- the other half: does the element's subject REACH the answerer ---------------
+// --- does a document a case names REACH the rows ---------------------------------
 //
-// `2c45ce8` gave every element one guarantee — satisfied by its own subject and by
-// nothing else in the corpus it grades. That is not enough, and what it misses was found
-// on 2026-08-26 by measuring a gate nobody suspected:
+// A document that answers a question has to come back for it. Where it lands is the whole of
+// what this tool is measured by, and two things the search does are separate questions:
 //
-//	`mmlu-confusion`'s `decoy_absent` is UNAMBIGUOUS — the decoy is the only document in
-//	the corpus that satisfies its predicate — and the decoy ranks 20 of 20 and has never
-//	been served, at 8cb435c, at the branch tip, and at 109 of the 110 commits between.
-//	So for seven weeks the element asserted that an answer written from
-//	docs/backend-stack.md does not happen to contain four words that appear nowhere in
-//	docs/backend-stack.md.
+//   - the RETRIEVED window: the `limit` rows the search returns, in rank order;
+//   - the window that is READ: of those rows, the top librarian.AutoReadPlaces() are returned
+//     with the text found in the document and the rest with only the snippet they matched.
 //
-// **Unambiguous and inert are compatible**, and nothing in the suite could tell them
-// apart. The rule that closes it:
+// A needed document at rank 20 of 20 is returned, but as a snippet; one outside the rows is not
+// returned at all. The number of read places is read from pkg/librarian rather than spelled
+// again here, so the check and the tool cannot disagree about what "read" means.
 //
-//	An element's subject must be REACHABLE BY THE CASE'S OWN QUESTION, into the window
-//	that serves the answerer.
-//
-// # The window is the one that SERVES, not the one that retrieves
-//
-// A search returns `limit` rows; the loop reads `librarian.AutoReadPlaces()` of them
-// without being asked, and those are the documents an answer can be written from. A
-// subject at rank 20 of 20 is not served, and neither is one at rank 4 of a window of
-// three. The number is read from pkg/librarian rather than spelled again here, so the
-// check and the loop cannot disagree about what "served" means while both stay green.
-//
-// # Object elements are out of scope, once
-//
-// They are computed from the librarian's Result — the provenance, the citations, the
-// trace — and no document is their subject, so there is nothing for retrieval to reach.
-// What they are checked against is declared beside them (objectelement.go).
+// Unambiguous and inert were compatible once (2026-08-26): a decoy that ranked 20 of 20 and was
+// never read made a check over it assert nothing for seven weeks. The rule that closes it is
+// that the document a case NAMES must be reachable by the case's own question, into the rows
+// that are read - and a fixture whose document is not is a fixture to repair, not a document
+// to narrow the wording around.
 
-// ReachFinding is one subject element's result for one phrasing of the case's question:
-// where its subject landed, and whether the answerer was served it.
+// ReachFinding is one needed document's result for one phrasing of the case's question: where
+// it landed, and whether it is among the rows that are read.
 type ReachFinding struct {
 	Case     string
-	Element  string
 	Subject  string
 	Question string
 	// Rank is the subject's 1-based position in the retrieved list, or 0 when retrieval
@@ -226,9 +35,9 @@ type ReachFinding struct {
 	Rank int
 	// Retrieved is how many rows the search returned, so a rank reads as "n of m".
 	Retrieved int
-	// Served is the rows the loop put in front of the answerer, in order.
+	// Served is the rows that are read - returned with the text found in the document - in order.
 	Served []string
-	// Reached reports that the subject is among them.
+	// Reached reports that the document is among them.
 	Reached bool
 	// Route is which derivation produced the ranks: the term one alone, or the fused
 	// one. A table that does not say which it is cannot be read, and 92f8fb1's table
@@ -247,19 +56,19 @@ type ReachFinding struct {
 	DegradeCause string
 }
 
-// Inert reports that the element's subject never reaches the answerer, so the element
-// cannot be testing what it names however precisely it is worded.
+// Inert reports that the document is not among the rows that are read, so a question that is
+// meant to be answered from it is not posed.
 func (f ReachFinding) Inert() bool { return !f.Reached }
 
 // String is the row a report quotes.
 func (f ReachFinding) String() string {
-	verdict := fmt.Sprintf("SERVED (rank %d of %d)", f.Rank, f.Retrieved)
+	verdict := fmt.Sprintf("READ (rank %d of %d)", f.Rank, f.Retrieved)
 	if f.Inert() {
 		where := fmt.Sprintf("rank %d of %d", f.Rank, f.Retrieved)
 		if f.Rank == 0 {
 			where = fmt.Sprintf("not retrieved at all, of %d", f.Retrieved)
 		}
-		verdict = "INERT — " + where + ", never served"
+		verdict = "INERT — " + where + ", not read"
 	}
 	route := string(f.Route)
 	if f.Route == RouteFused {
@@ -270,7 +79,7 @@ func (f ReachFinding) String() string {
 			route += ": " + f.DegradeCause
 		}
 	}
-	return fmt.Sprintf("%-22s %-22s %s  <- %s  [%s]", f.Case, f.Element, verdict, f.Subject, route)
+	return fmt.Sprintf("%-22s %s  <- %s  [%s]", f.Case, verdict, f.Subject, route)
 }
 
 // CheckSubjectsReach runs one phrasing of a case's question through the real retrieval
@@ -292,35 +101,6 @@ func CheckSubjectsReach(ctx context.Context, cfg Config, c Case, in StandIn, que
 		return nil, TrialCorpus{}, err
 	}
 	return out, p.Corpus(), nil
-}
-
-// SubjectElementNames is which of a case's elements declare a subject, answered from the
-// RUBRIC alone.
-//
-// It exists so that a case with no subject elements does not have its corpus built in order
-// to discover that there was nothing to ask about it (item AV, 2026-09-03) — eight of the
-// twenty-one hermetic cases are in that position, and on the side-by-side check each of them
-// was paying for a vector index too. The error for a case that declares no rubric is kept:
-// that is a defect in the case and must not read as "no subjects".
-//
-// It is the same set [ReachProbe.Subjects] reports on, derived the same way — elements with a
-// subject, first occurrence of each name — so a caller that skips on an empty answer here
-// skips exactly what would have come back empty.
-func SubjectElementNames(c Case) ([]string, error) {
-	r, ok := c.(Rubricked)
-	if !ok {
-		return nil, fmt.Errorf("case %q declares no rubric", c.Name())
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, e := range r.Rubric().Elements {
-		if e.Subject == "" || seen[e.Name] {
-			continue
-		}
-		seen[e.Name] = true
-		out = append(out, e.Name)
-	}
-	return out, nil
 }
 
 // ReachProbe is one case's built corpus, kept open so that a FAMILY of phrasings can be
@@ -345,19 +125,15 @@ func SubjectElementNames(c Case) ([]string, error) {
 // It does NOT weaken anything: same corpus, same seed, same document set, same door, same
 // window. What changes is how many times the identical corpus is built.
 type ReachProbe struct {
-	env   *trialEnv
-	route ReachRoute
-	rub   Rubric
-	name  string
+	env    *trialEnv
+	route  ReachRoute
+	needed []string
+	name   string
 }
 
-// OpenReachProbe builds the case's corpus once, on the same construction a trial runs, and
-// returns a probe that answers any number of questions about it. The caller closes it.
+// OpenReachProbe builds the case's corpus once, on the same construction every check here
+// runs, and returns a probe that answers any number of questions about it. The caller closes it.
 func OpenReachProbe(ctx context.Context, cfg Config, c Case, in StandIn) (*ReachProbe, error) {
-	r, ok := c.(Rubricked)
-	if !ok {
-		return nil, fmt.Errorf("case %q declares no rubric", c.Name())
-	}
 	env, err := buildTrialEnv(ctx, cfg, c, in)
 	if err != nil {
 		return nil, err
@@ -366,7 +142,7 @@ func OpenReachProbe(ctx context.Context, cfg Config, c Case, in StandIn) (*Reach
 	if cfg.Vector {
 		route = RouteFused
 	}
-	return &ReachProbe{env: env, route: route, rub: r.Rubric(), name: c.Name()}, nil
+	return &ReachProbe{env: env, route: route, needed: c.Needed(), name: c.Name()}, nil
 }
 
 // Close releases the built corpus. It is safe on a nil probe, so a caller may defer it
@@ -382,8 +158,8 @@ func (p *ReachProbe) Close() {
 // of two tables has to agree on.
 func (p *ReachProbe) Corpus() TrialCorpus { return p.env.manifest }
 
-// Subjects asks one phrasing and reports, per subject element, whether the element's subject
-// reached the answerer.
+// Subjects asks one phrasing and reports, per needed document, whether it reached the rows
+// that are read.
 func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) ([]ReachFinding, error) {
 	hits, read, err := p.env.servedProbe(ctx, question, limit)
 	if err != nil {
@@ -410,17 +186,12 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 		degradeCause = cause.Error()
 	}
 
-	seen := map[string]bool{}
 	var out []ReachFinding
-	for _, e := range p.rub.Elements {
-		if e.Subject == "" || seen[e.Name] {
-			continue
-		}
-		seen[e.Name] = true
+	for _, path := range p.needed {
 		out = append(out, ReachFinding{
-			Case: p.name, Element: e.Name, Subject: e.Subject, Question: question,
-			Rank: rank[e.Subject], Retrieved: len(hits),
-			Served: read, Reached: served[e.Subject],
+			Case: p.name, Subject: path, Question: question,
+			Rank: rank[path], Retrieved: len(hits),
+			Served: read, Reached: served[path],
 			Route: p.route, Scored: scored, DegradeCause: degradeCause,
 		})
 	}
@@ -489,17 +260,17 @@ const (
 	RouteFused ReachRoute = "fused"
 )
 
-// ReachPair is one element's subject measured on both routes over the same corpus and
-// the same question.
+// ReachPair is one needed document measured on both routes over the same corpus and the same
+// question.
 type ReachPair struct {
 	Term  ReachFinding
 	Fused ReachFinding
 }
 
-// Moved reports that the two routes disagree about whether the answerer is served the
-// element's subject. It is the finding: an element inert on the route production takes
-// is inert whatever the term-only table says, and one served only by the term half is
-// a fixture whose posing depends on the half that is not the product's.
+// Moved reports that the two routes disagree about whether the document is among the rows that
+// are read. It is the finding: a document inert on the route production takes is inert whatever
+// the term-only table says, and one read only by the term half is a fixture whose posing
+// depends on the half that is not the product's.
 func (p ReachPair) Moved() bool { return p.Term.Reached != p.Fused.Reached }
 
 // String is the side-by-side row a report quotes.
@@ -508,8 +279,8 @@ func (p ReachPair) String() string {
 	if p.Moved() {
 		mark = "->"
 	}
-	return fmt.Sprintf("%s %-22s %-22s term: %-30s fused: %-30s <- %s",
-		mark, p.Term.Case, p.Term.Element,
+	return fmt.Sprintf("%s %-22s term: %-30s fused: %-30s <- %s",
+		mark, p.Term.Case,
 		reachCell(p.Term), reachCell(p.Fused), p.Term.Subject)
 }
 
@@ -531,7 +302,7 @@ func reachCell(f ReachFinding) string {
 		}
 		return fmt.Sprintf("INERT (rank %d of %d)", f.Rank, f.Retrieved)
 	}
-	return fmt.Sprintf("SERVED (rank %d of %d)", f.Rank, f.Retrieved)
+	return fmt.Sprintf("READ (rank %d of %d)", f.Rank, f.Retrieved)
 }
 
 // CheckSubjectsReachOnBothRoutes runs the reach check twice over the same case and the
@@ -615,7 +386,7 @@ func (p *BothRoutesProbe) Corpora() (term, fused TrialCorpus) {
 	return p.term.Corpus(), p.fused.Corpus()
 }
 
-// Pairs asks one phrasing of both routes and pairs the findings by element.
+// Pairs asks one phrasing of both routes and pairs the findings by document.
 func (p *BothRoutesProbe) Pairs(ctx context.Context, question string, limit int) ([]ReachPair, error) {
 	termFindings, err := p.term.Subjects(ctx, question, limit)
 	if err != nil {
@@ -626,17 +397,17 @@ func (p *BothRoutesProbe) Pairs(ctx context.Context, question string, limit int)
 		return nil, fmt.Errorf("fused route: %w", err)
 	}
 
-	byElement := make(map[string]ReachFinding, len(fusedFindings))
+	bySubject := make(map[string]ReachFinding, len(fusedFindings))
 	for _, f := range fusedFindings {
-		byElement[f.Element] = f
+		bySubject[f.Subject] = f
 	}
 	out := make([]ReachPair, 0, len(termFindings))
 	for _, t := range termFindings {
-		f, ok := byElement[t.Element]
+		f, ok := bySubject[t.Subject]
 		if !ok {
 			return nil, fmt.Errorf(
-				"element %q of case %q was measured on the term route and not on the fused one: "+
-					"the two tables are over different rubrics", t.Element, t.Case)
+				"document %q of case %q was measured on the term route and not on the fused one: "+
+					"the two tables are over different cases", t.Subject, t.Case)
 		}
 		out = append(out, ReachPair{Term: t, Fused: f})
 	}
