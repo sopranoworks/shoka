@@ -70,6 +70,9 @@ type servedMemo struct {
 	// every path retrieval returned. It outlives this memo: Ask hands it to the Result.
 	prov *Provenance
 
+	// passages is Request.Passages for this run: the loop writes no answer (returnsPassages).
+	passages bool
+
 	searches   int // searches observed
 	barren     int // consecutive searches that surfaced nothing new, empty or not
 	returned   int // how many of that consecutive run returned any document at all
@@ -83,6 +86,11 @@ type servedMemo struct {
 }
 
 func newServedMemo() *servedMemo { return &servedMemo{prov: NewProvenance()} }
+
+// returnsPassages reports that this run hands back what it read and writes no answer
+// (Request.Passages): every place the loop would ask the model to compose one returns
+// instead. Nil-safe, like everything here.
+func (m *servedMemo) returnsPassages() bool { return m != nil && m.passages }
 
 // provenance is the object this memo built. Nil-safe, like everything here.
 func (m *servedMemo) provenance() *Provenance {
