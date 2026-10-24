@@ -406,12 +406,6 @@ catalog: {}
 #                                      # temperature 1.0, and the same question then answers
 #                                      # differently (occasionally emptily) each call. Raise
 #                                      # it deliberately; otherwise leave it unset.
-#   return_passages: false             # (bool) ask_the_librarian returns what the librarian
-#                                      # READ — each passage with its [[ref:N]] marker and
-#                                      # path, in the order read — instead of an answer the
-#                                      # model wrote. Search, ranking, reading and window are
-#                                      # unchanged. Off by default (the tool answers); read
-#                                      # at startup, so changing it takes a restart.
 #   context_tokens: 0                  # (int) OVERRIDE of what Shoka BELIEVES the model's
 #                                      # context window to be. It does NOT change the
 #                                      # backend's window — nothing Shoka sends can — it
