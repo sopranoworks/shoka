@@ -76,19 +76,18 @@ func (j *answeringJudge) Rerank(_ context.Context, _ string, passages []string) 
 
 // judgeTrial runs one hermetic trial with the given judge and returns what the record says
 // about it, beside what the judge itself counted.
-func judgeTrial(t *testing.T, name string, judge libbench.StandIn) libbench.TrialRecord {
+func judgeTrial(t *testing.T, name string, judge libbench.StandIn) libbench.ReachRecord {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
 
 	cfg := standInConfig(name, true)
 	c := libbench.Cases["temporal-same-day"]
-	judge.Client = &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	judge.Embedder = libbench.HashEmbedder{}
 
-	rec := libbench.RunTrialWithStandIn(ctx, cfg, c, judge)
+	rec := libbench.RunReachWithStandIn(ctx, cfg, c, judge)
 	if rec.Excluded {
-		t.Fatalf("GATE FAIL %s: trial did not complete: %s", name, rec.Error)
+		t.Fatalf("GATE FAIL %s: the check did not complete: %s", name, rec.Error)
 	}
 	return rec
 }
@@ -99,7 +98,7 @@ func judgeTrial(t *testing.T, name string, judge libbench.StandIn) libbench.Tria
 // buildCorpusStore, so the store is silent again as it was —
 //
 //	--- FAIL: TestGate_ARefusingJudgeIsOnTheTrialRecord/it_refused
-//	    Error: the judge was asked 4 times and refused every time, and the trial record
+//	    Error: the judge was asked 4 times and refused every time, and the record
 //	    says it was asked 0 times
 func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestGate_ARefusingJudgeIsOnTheTrialRecord")()
@@ -110,7 +109,7 @@ func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
 		asked := j.asked.Load()
 		if asked == 0 {
 			t.Fatalf("FIXTURE: the search path never reached the judge, so this test is "+
-				"asserting nothing. searches=%d", len(rec.Searches))
+				"asserting nothing. rows=%d", len(rec.Rows))
 		}
 		if rec.Rerank.Calls == 0 {
 			t.Errorf("the judge was asked %d times and refused every time, and the trial "+

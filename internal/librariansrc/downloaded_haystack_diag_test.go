@@ -117,51 +117,41 @@ func TestDiagTheMovedGatesOverTheDownloadedHaystack(t *testing.T) {
 			ranked := quoteRetrieval(t, cfg, c, 20)
 			requireRetrieved(t, ranked, p.answering...)
 
-			r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
-			rec := runStandInTrial(t, cfg, c, r)
+			rec := runReach(t, cfg, c)
+			requireRead(t, rec)
 
-			held := servedSet(rec)
-			for _, s := range p.answering {
-				if !held[s] {
-					t.Errorf("GATE FAIL: %s was retrieved at rank %d over the DOWNLOADED haystack and "+
-						"was not put in front of the answerer. read paths=%v", s, rankOf(ranked, s), rec.ReadPaths)
-				}
-			}
-			// The contested documents, which are a different statement. An element about
-			// a document the answerer never saw is not passing because the answer
-			// declined it — it is passing because nothing was there to decline, and that
-			// is the fixture failing to pose the case's own difference over this corpus.
-			for _, s := range p.contested {
-				if held[s] {
+			// The contested documents, which are a different statement. A decoy the rows
+			// never contain is not resisted by the reader of them - it is not there to be
+			// resisted, and that is the fixture failing to pose the case's own difference
+			// over this corpus.
+			for _, d := range rec.Decoys {
+				if d.Place > 0 {
 					continue
 				}
 				t.Errorf("FIXTURE NOT POSED over the DOWNLOADED haystack: %s ranks %d of %d retrieved "+
-					"and never reaches the answerer, so the element it is the subject of passes on an "+
-					"answer that was never tempted. This is not a retrieval defect and it is not fixed "+
-					"by widening anything: the case's contest exists over the generated haystack, where "+
-					"the same document IS served, and not over the corpus §4 requires. Fixing it means "+
-					"either a corpus a directive authorises or a question that pulls the document, and "+
-					"neither is this test's to choose. read paths=%v",
-					s, rankOf(ranked, s), len(ranked), rec.ReadPaths)
+					"and is not among the rows returned, so the confusion is not posed. This is not a "+
+					"retrieval defect and it is not fixed by widening anything: the case's contest "+
+					"exists over the generated haystack, where the same document IS returned, and not "+
+					"over the corpus §4 requires. Fixing it means either a corpus a directive "+
+					"authorises or a question that pulls the document, and neither is this test's to "+
+					"choose. rows=%v", d.Path, rankOf(ranked, d.Path), len(ranked), rowPaths(rec))
 			}
 
-			// And the same comparison the generated twin makes: the rubric's verdicts
-			// over this corpus, element by element, beside the generated one's. They are
-			// logged rather than required equal — the two corpora are different
-			// haystacks and the point of running both is to see where they differ, not
-			// to assert they cannot.
-			gen := libbench.Cases[p.generated]
-			gr := &libbench.ServedReader{Query: gen.Question(), Limit: 10}
-			genRec := runStandInTrial(t, cfg, gen, gr)
-			t.Logf("rubric over the downloaded haystack vs the generated one (%s vs %s):",
+			// And the same comparison the generated twin makes: where each answering document
+			// stands over this corpus, beside the generated one's. They are logged rather than
+			// required equal - the two corpora are different haystacks and the point of running
+			// both is to see where they differ, not to assert they cannot.
+			genRec := runReach(t, cfg, libbench.Cases[p.generated])
+			t.Logf("where the answering documents stand over the downloaded haystack vs the generated one (%s vs %s):",
 				p.downloaded, p.generated)
-			for _, k := range sortedDetailKeys(rec.Grade.Details) {
+			for i, n := range rec.Needed {
+				g := genRec.Needed[i]
 				same := "same"
-				if rec.Grade.Details[k] != genRec.Grade.Details[k] {
+				if (n.Place > 0) != (g.Place > 0) || n.Status != g.Status {
 					same = "DIFFERS"
 				}
-				t.Logf("  %-24s downloaded=%-5v generated=%-5v  %s",
-					k, rec.Grade.Details[k], genRec.Grade.Details[k], same)
+				t.Logf("  %-48s downloaded=place %d %-6s generated=place %d %-6s  %s",
+					n.Path, n.Place, n.Status, g.Place, g.Status, same)
 			}
 		})
 	}

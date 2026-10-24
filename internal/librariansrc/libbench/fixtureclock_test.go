@@ -44,12 +44,12 @@ func commitTimesOf(t *testing.T, caseName string) (map[string]time.Time, []strin
 // no pair of them can be ordered by the clock and the tie-break is the path.
 func TestFixtureCommitTimesAreOneInstant(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestFixtureCommitTimesAreOneInstant")()
-	// nf-single-passage-large is in the list deliberately, and it is the case that
-	// makes this test capable of failing. A six-document corpus is written inside one
-	// second whatever clock is in force, so it cannot tell a fixed clock from a real
-	// one; a 401-document corpus takes longer than a second to write, so under the real
-	// clock its documents span several and this assertion is red.
-	for _, name := range append(append([]string{}, hermeticCases...), "nf-single-passage-large") {
+	// generated-recall is in the list deliberately, and it is the case that makes this test
+	// capable of failing. A three-document corpus is written inside one second whatever clock
+	// is in force, so it cannot tell a fixed clock from a real one; a corpus of a hundred and
+	// fifty documents and more takes longer to write, so under the real clock its documents
+	// span several seconds and this assertion is red.
+	for _, name := range append(append([]string{}, hermeticCases...), "generated-recall") {
 		times, paths := commitTimesOf(t, name)
 		first := times[paths[0]]
 		require.False(t, first.IsZero(), "%s: %s has no recorded commit time", name, paths[0])

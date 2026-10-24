@@ -105,7 +105,7 @@ func TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst(t *testing.T) 
 	cal, err := libbench.LoadCalibration(testCalibrationPath)
 	require.NoError(t, err, "the committed registry must load")
 
-	for _, role := range []libbench.Role{libbench.RoleLLM, libbench.RoleEmbedder} {
+	for _, role := range []libbench.Role{libbench.RoleEmbedder} {
 		rc, ok := cal.Role(role)
 		require.Truef(t, ok, "role %s is declared", role)
 		require.NotEmptyf(t, rc.Models, "role %s has a model in scope", role)
@@ -131,25 +131,4 @@ func TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst(t *testing.T) 
 	v := rr.Decide("whatever-is-answering", testBackendConfigPath, testCalibrationPath)
 	require.True(t, v.Runs, "an identity that cannot be read from configuration does not refuse a run")
 	require.Contains(t, v.Note, "NOT VERIFIABLE", "and it says the comparison was not made")
-}
-
-// requireCalibratedForCase applies the rung for every role the case's own rubric declares
-// a tuned element for. A case with no tuned element requires nothing, and says so, so that
-// a reader of the log can tell "no calibration needed" from "the check did not run".
-func requireCalibratedForCase(t *testing.T, caseName, unchecked string) libbench.Stance {
-	t.Helper()
-	c, ok := libbench.Cases[caseName]
-	if !ok {
-		t.Fatalf("no case %q in the registry", caseName)
-	}
-	roles := libbench.TunedRoles(c)
-	if len(roles) == 0 {
-		t.Logf("calibration: case %s grades no element declared tuned to any model role", caseName)
-		return libbench.Stance{}
-	}
-	var st libbench.Stance
-	for _, r := range roles {
-		st = st.And(requireCalibrated(t, r, unchecked))
-	}
-	return st
 }

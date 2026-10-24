@@ -120,7 +120,7 @@ const fusedReachLimit = 10
 // applied it to the fused one.
 func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_SubjectReachOnTheFusedRoute")()
-	const unchecked = "whether every rubric element's subject reaches the answerer on the FUSED " +
+	const unchecked = "whether every document a case names as answering its question is among the rows read on the FUSED " +
 		"route — the derivation production takes — with the embedder the configuration names, " +
 		"and so whether the fifty-four crossings 10bfb23 measured were the stand-in hash's " +
 		"geometry or the fixtures'"
@@ -188,14 +188,13 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	caching := libbench.NewCachingEmbedder(embedder, cache)
 	caching.SetIdentity(fmt.Sprintf("%s:%s:%s:%s", source, bcfg.Provider, bcfg.BaseURL, bcfg.EmbedModel))
 
-	// The CLIENT is a stand-in and the EMBEDDER is real, which is the whole shape of this
-	// gate: retrieval is the path's, so it is measured against the real vectors; the answer
-	// is a model's, so nothing here asks for one.
-	in := libbench.StandIn{Client: &libbench.ServedReader{}, Embedder: caching}
+	// The EMBEDDER is real and nothing else is asked of a model, which is the whole shape of this
+	// gate: retrieval is the path's, so it is measured against the real vectors.
+	in := libbench.StandIn{Embedder: caching}
 
-	// The trial config IS the configuration's arm, with a name for the tables. Nothing is
-	// added to it here: the chat model and the step budget are absent because this gate asks
-	// no chat model, and a value carried through unused is a value that can drift unnoticed.
+	// The config IS the configuration's arm, with a name for the tables. Nothing is added to it
+	// here: this gate asks no chat model, and a value carried through unused is a value that can
+	// drift unnoticed.
 	cfg := bcfg
 	cfg.Name = "fused-reach/" + bcfg.EmbedModel
 
@@ -242,13 +241,13 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		misses, hits, entries, wall.Round(time.Second))
 	sort.Strings(sweep.heldOut)
 	t.Logf("NOT CHECKED HERE (%d): %s", len(sweep.heldOut), strings.Join(sweep.heldOut, ", "))
-	t.Logf("%d element rows, %d of them on a fused route that ran", sweep.rows, sweep.fusedRows)
+	t.Logf("%d document rows, %d of them on a fused route that ran", sweep.rows, sweep.fusedRows)
 	sort.Strings(sweep.moved)
 	t.Logf("SUBJECTS THAT MOVED BETWEEN THE ROUTES (%d):", len(sweep.moved))
 	for _, m := range sweep.moved {
 		t.Logf("  %s", m)
 	}
-	require.NotZero(t, sweep.rows, "no element row was measured: the sweep ran over nothing")
+	require.NotZero(t, sweep.rows, "no document row was measured: the sweep ran over nothing")
 	sort.Strings(sweep.noSubject)
 	t.Logf("no subject elements (%d): %s", len(sweep.noSubject), strings.Join(sweep.noSubject, ", "))
 	// open.md item AW. wantNoSubject is every case known, today, to have a rubric with
@@ -257,15 +256,9 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// into or out of this list, unannounced, is either a rubric change or
 	// SubjectElementNames under-reporting, and a bare count cannot tell those apart from a
 	// case that always had nothing to measure.
-	wantNoSubject := []string{
-		"nf-adjacent-cluster", "nf-band-saturated", "nf-no-overlap",
-		"nf-scattered-large", "nf-scattered-medium", "nf-scattered-small", "nf-tiny-corpus",
-		"synthesis-6doc",
-	}
-	require.ElementsMatch(t, wantNoSubject, sweep.noSubject,
-		"the set of cases with no subject element changed on the fused route — either a "+
-			"rubric gained or lost one, or SubjectElementNames under-reported for a case "+
-			"that has one (open.md AW)")
+	require.Empty(t, sweep.noSubject,
+		"a registered case names no document that answers its question, so the fused route has "+
+			"nothing to measure for it (open.md AW)")
 	require.Equal(t, len(libbench.CaseNames())-len(sweep.heldOut), len(sweep.measured)+len(sweep.noSubject),
 		"every case not held out must be either measured or a known no-subject case; a case "+
 			"here fell through both without being named in NOT CHECKED HERE (open.md item AW)")
@@ -343,7 +336,7 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 			s.ctx, s.cfg, c, s.in, q, fusedReachLimit)
 		require.NoError(t, err)
 		if len(pairs) == 0 {
-			t.Logf("no subject elements")
+			t.Logf("no needed documents")
 			if !any {
 				s.noSubject = append(s.noSubject, c.Name())
 			}
@@ -370,23 +363,22 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 				t.Errorf("the fused route carried no scored hit for %q of %q: not one of the %d "+
 					"retrieved rows had a stored vector, so the door degraded to the term "+
 					"derivation and this table is the term table twice (%s)",
-					p.Fused.Element, p.Fused.Case, p.Fused.Retrieved, cause)
+					p.Fused.Subject, p.Fused.Case, p.Fused.Retrieved, cause)
 				continue
 			}
 			s.fusedRows++
 			if p.Moved() {
 				s.moved = append(s.moved, fmt.Sprintf("%s %s [%s]: term %s / fused %s",
-					p.Term.Case, p.Term.Element, q, p.Term.Cell(), p.Fused.Cell()))
+					p.Term.Case, p.Term.Subject, q, p.Term.Cell(), p.Fused.Cell()))
 			}
 			s.st.Claim(t, libbench.RoleEmbedder,
-				fmt.Sprintf("subject-reach/%s/%s", p.Fused.Case, p.Fused.Element), !p.Fused.Inert(),
-				fmt.Sprintf("LIVE GATE FAIL: element %q of case %q is INERT on the FUSED route under "+
-					"%q — the derivation production takes. Its subject %s is at %s while the term "+
-					"route puts it at %s, and the answerer is served %v. No answer this case can "+
-					"produce was written from the document this element is about, so the element "+
-					"tests nothing however precisely it is worded. The fix is to the FIXTURE — the "+
-					"corpus or the question — and never to the element.",
-					p.Fused.Element, p.Fused.Case, q, p.Fused.Subject,
+				fmt.Sprintf("subject-reach/%s/%s", p.Fused.Case, p.Fused.Subject), !p.Fused.Inert(),
+				fmt.Sprintf("LIVE GATE FAIL: the document %q of case %q is INERT on the FUSED route under "+
+					"%q — the derivation production takes. It is at %s while the term route puts "+
+					"it at %s, and the rows that are read are %v. The question is not posed against "+
+					"the document it is meant to be answered from, however precisely it is worded. "+
+					"The fix is to the FIXTURE — the corpus or the question.",
+					p.Fused.Subject, p.Fused.Case, q,
 					p.Fused.Cell(), p.Term.Cell(), p.Fused.Served))
 		}
 	}

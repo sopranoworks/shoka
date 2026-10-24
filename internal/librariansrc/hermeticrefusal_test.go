@@ -53,10 +53,7 @@ func TestALiveTestPlacedWhereTheOldNamingAdmittedItDoesNotReachTheBackendInTheHe
 func TestEveryLadderHeadRefusesBeforeItDoesAnything(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestEveryLadderHeadRefusesBeforeItDoesAnything")()
 	for _, h := range []struct{ file, fn string }{
-		{"internal/librariansrc/testconfig_test.go", "testConfiguredBackend"},
 		{"internal/librariansrc/testconfig_test.go", "testEmbedderBackend"},
-		{"tests/testconfig_test.go", "testConfiguredBackend"},
-		{"pkg/librarian/testconfig_test.go", "testConfiguredBackend"},
 	} {
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, filepath.Join(ladderRepoRoot, h.file), nil, 0)
@@ -117,9 +114,6 @@ func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 		{"fusedscores_diag_test.go", "TestDiagFusedScoresOfTheSet"},
 		{"wherefails_gen_diag_test.go", "TestDiagGenerateFailureMaterial"},
 		{"wherefails_diag_test.go", "TestDiagWhereRetrievalFails"},
-		{"trialcapture_diag_test.go", "TestDiagTrialWireCapture"},
-		{"ownwindow_diag_test.go", "TestDiagOwnWindow"},
-		{"reduction_replay_diag_test.go", "TestDiagReductionReplay"},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
 		require.NoError(t, err)

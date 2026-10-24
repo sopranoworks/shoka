@@ -93,7 +93,7 @@ func spreadPinCorpus(t *testing.T, seed uint64, answerDups int) (*indexedCorpus,
 
 	cfg := Config{Vector: true, EmbedModel: "pin-tf-256"}
 	ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
-		nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute, nil)
+		nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute)
 	require.NoError(t, err)
 	t.Cleanup(ic.Close)
 	return ic, queries
@@ -340,7 +340,7 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 					"so the background carries the paragraph rule's structure as well as the answer's", d.Path, headings, sections)
 		}
 		ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
-			nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute, nil)
+			nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute)
 		require.NoError(t, err)
 		t.Cleanup(ic.Close)
 		return ic, corpus.Questions[0].Text

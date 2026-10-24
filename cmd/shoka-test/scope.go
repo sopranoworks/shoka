@@ -104,7 +104,7 @@ var scopes = []Scope{
 	},
 	{
 		Name: "haystack",
-		Doc:  "manifest/always-run.md §4b: the four opt-in diagnostics over the DOWNLOADED haystack",
+		Doc:  "manifest/always-run.md §4b: the opt-in diagnostics over the DOWNLOADED haystack",
 		Long: "THESE FETCH. Their corpora are downloaded datasets, which is why CI's -run pattern\n" +
 			"excludes them (the classification is the filename: *_diag_test.go) and why they are\n" +
 			"behind an acknowledgement of their own rather than behind the backend one — what\n" +
@@ -514,12 +514,14 @@ func buildAgent(e *Env, o options) ([]Unit, error) {
 
 // --- haystack: manifest/always-run.md §4b -------------------------------------
 
-// haystackDiags are §4b's four, by name. They are NOT derived from the tree: the manifest
-// names exactly these four and says what each one is for, so the registry here is the
-// manifest's list and a test added to a *_diag_test.go file tomorrow is not silently pulled
-// into a fetching scope.
+// haystackDiags are §4b's, by name. They are NOT derived from the tree: the manifest names
+// them and says what each one is for, so the registry here is the manifest's list and a test
+// added to a *_diag_test.go file tomorrow is not silently pulled into a fetching scope. The
+// manifest names a fourth, TestDiagElementAmbiguityOverTheDownloadedHaystack, which asked
+// whether a rubric element's prose predicate was satisfied by one document only; the rubric
+// elements went with the composed answers, and so did it (the manifest still lists it and is
+// the operator's to amend).
 var haystackDiags = []string{
-	"TestDiagElementAmbiguityOverTheDownloadedHaystack",
 	"TestDiagTheMovedGatesOverTheDownloadedHaystack",
 	"TestDiagSubjectReachOverTheDownloadedHaystack",
 	"TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack",

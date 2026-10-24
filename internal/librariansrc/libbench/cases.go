@@ -5,10 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
@@ -16,13 +13,11 @@ import (
 // Cases is the registry of all trial cases, keyed by name. cmd/librarian-bench and
 // the folded-in gate tests select from it.
 var Cases = map[string]Case{
-	smokeCase{}.Name():       smokeCase{},
-	synthesis6Doc{}.Name():   synthesis6Doc{},
-	harmonyExercise{}.Name(): harmonyExercise{},
-	mmluRecall{}.Name():      mmluRecall{},
-	mmluMultiFact{}.Name():   mmluMultiFact{},
-	mmluConfusion{}.Name():   mmluConfusion{},
-	mmluCompound{}.Name():    mmluCompound{},
+	smokeCase{}.Name():     smokeCase{},
+	mmluRecall{}.Name():    mmluRecall{},
+	mmluMultiFact{}.Name(): mmluMultiFact{},
+	mmluConfusion{}.Name(): mmluConfusion{},
+	mmluCompound{}.Name():  mmluCompound{},
 
 	// The same needle, question and rubric as mmlu-recall over a GENERATED haystack, so
 	// the half of that gate which is about our code can run where no model is
@@ -80,34 +75,14 @@ func writeAll(w CorpusWriter, files map[string]string) error {
 	return nil
 }
 
-// grade is a small helper: build a Details map, decide Correct from required
-// sub-checks, and score as the fraction of all sub-checks that passed.
-func grade(details map[string]bool, required ...string) Grade {
-	passed := 0
-	for _, ok := range details {
-		if ok {
-			passed++
-		}
-	}
-	correct := true
-	for _, r := range required {
-		if !details[r] {
-			correct = false
-		}
-	}
-	score := 0.0
-	if len(details) > 0 {
-		score = float64(passed) / float64(len(details))
-	}
-	return Grade{Score: score, Correct: correct, Details: details, Required: required}
-}
-
 // --- smoke: the mandatory live gate's tiny corpus + single-fact question ---
 
 type smokeCase struct{}
 
-func (smokeCase) Name() string { return "smoke" }
-func (smokeCase) Tier() Tier   { return TierSmoke }
+func (smokeCase) Name() string     { return "smoke" }
+func (smokeCase) Needed() []string { return []string{smokeNeedlePath} }
+func (smokeCase) Decoys() []string { return nil }
+func (smokeCase) Tier() Tier       { return TierSmoke }
 func (smokeCase) Question() string {
 	return "When was the build tool's setup procedure added to the project documentation?"
 }
@@ -131,157 +106,13 @@ func (smokeCase) Build(_ context.Context, w CorpusWriter) error {
 	}
 	return writeAll(w, files)
 }
-func (smokeCase) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Elements: []RubricElement{
-			FormElement("non_empty", nonEmpty),
-			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
-			Says("date", smokeNeedlePath, "july 3", "2026-07-03"),
-			Says("tool", smokeNeedlePath, "fuigo"),
-		},
-	}
-}
-func (c smokeCase) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "non_empty", "stripped_clean", "date")
-}
 
 // --- synthesis-6doc: the six substantial design docs + broad synthesis question ---
-
-type synthesis6Doc struct{}
-
-func (synthesis6Doc) Name() string { return "synthesis-6doc" }
-func (synthesis6Doc) Tier() Tier   { return TierSynthesis }
-func (synthesis6Doc) Question() string {
-	return "Give a comprehensive overview of GitCote's architecture: how the PR flow, " +
-		"the PR event workflow, the Rohrpost messaging protocol, the git protocol, git transport " +
-		"authentication, and merge/conflict resolution fit together end to end. Cite the relevant " +
-		"design documents for each part."
-}
-
-// bigDoc returns a substantial design-document body (~a few KB) so that six of them
-// plus a multi-part question exceed a small serving context window — the condition
-// under which the reported "I'm ready to help!" filler appeared.
-func bigDoc(title, topic string) string {
-	var b strings.Builder
-	b.WriteString("# " + title + "\n\n")
-	for i := 1; i <= 24; i++ {
-		b.WriteString("## Section " + topic + "\n\nThe " + topic + " subsystem coordinates PR flow, ")
-		b.WriteString("event routing, git transport, authentication, and conflict resolution across ")
-		b.WriteString("the distributed nodes. It defines message envelopes, retry semantics, idempotency ")
-		b.WriteString("keys, and ordering guarantees so that concurrent merges converge deterministically. ")
-		b.WriteString("Operators configure timeouts, backoff, and quorum thresholds per repository.\n\n")
-	}
-	return b.String()
-}
-
-var synthesisDocs = map[string]string{
-	"design/2027-07-18-PR-Flow.md":                   bigDoc("PR Flow", "pr-flow"),
-	"design/appendix-pr-event-workflow.md":           bigDoc("PR Event Workflow", "pr-event"),
-	"design/appendix-rohrpost-messaging-protocol.md": bigDoc("Rohrpost Messaging Protocol", "rohrpost"),
-	"design/appendix-git-protocol.md":                bigDoc("Git Protocol", "git-protocol"),
-	"design/appendix-git-transport-auth-revised.md":  bigDoc("Git Transport Auth", "git-transport-auth"),
-	"design/appendix-merge-and-conflicts.md":         bigDoc("Merge and Conflicts", "merge-conflicts"),
-}
-
-func (synthesis6Doc) Build(_ context.Context, w CorpusWriter) error {
-	return writeAll(w, synthesisDocs)
-}
-
-// The rubric's prose half. `not_filler` is a FORM element and not a subject one: the
-// greeting filler is a property of the answer's own voice, and no document in this
-// corpus says it — which the check confirms rather than assumes, by finding no
-// satisfying document for it if it is ever asked. There are no subject elements at all
-// here, because what this case is about is whether the answer CITES, and that is asked
-// of the provenance object below.
-func (synthesis6Doc) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Elements: []RubricElement{
-			FormElement("non_empty", nonEmpty),
-			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
-			// The alternatives are one per SPELLING, and the file that says which model
-			// each was transcribed from is testdata/calibration.yaml. The first three are
-			// greetings; the last three are the second model's way of filling, which is
-			// not a greeting at all — it explains that it was given nothing and asks for
-			// input. Measured 2026-09-01 against the configured backend with this case's
-			// own shape of question and no documents:
-			//
-			//   "I am unable to answer this question because no corpus of files has been
-			//    provided in your prompt. … Please provide the relevant file contents,
-			//    text excerpts, or upload the documents … Once you share the specific
-			//    information regarding the deployment pipeline, review process, and
-			//    release cadence, I can summarize the details …"
-			//
-			// None of the first three alternatives is in it, which is what "a model that
-			// says something else defeats them without doing anything wrong" looks like
-			// when it happens. The three added are long enough that an answer written
-			// from documents does not carry them.
-			// reports/2026-09-01-k-calibrate-the-llm-role.md §2.2.
-			TunedTo(FormLacks("not_filler",
-				"what would you like to know", "i'm ready to help", "i am ready to help",
-				"no corpus of files has been provided",
-				"please provide the relevant file contents",
-				"once you share the specific information"),
-				RoleLLM, "filler-spelling"),
-		},
-		Object: []ObjectElement{citesThreeSourcesElement()},
-	}
-}
-func (c synthesis6Doc) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "non_empty", "stripped_clean", "not_filler")
-}
 
 // --- harmony-exercise: force multiple tool calls so the gpt-oss commentary-channel
 // path is actually exercised; assert the caller-facing answer is clean regardless
 // of what leaked into RawAnswer (design §2.2 — the 2026-07-07 "flawless" run never
 // hit this path). ---
-
-type harmonyExercise struct{}
-
-func (harmonyExercise) Name() string { return "harmony-exercise" }
-func (harmonyExercise) Tier() Tier   { return TierSmoke }
-func (harmonyExercise) Question() string {
-	return "Search the corpus for the deployment runbook and tell me the exact rollback command " +
-		"and the maximum retry count it specifies. Read the relevant file(s) before answering."
-}
-
-// harmonyRunbookPath is the one document that holds the rollback command and the retry
-// count this case's rubric asks for.
-const harmonyRunbookPath = "runbooks/deploy.md"
-
-func (harmonyExercise) Build(_ context.Context, w CorpusWriter) error {
-	files := map[string]string{
-		harmonyRunbookPath: "# Deployment Runbook\n\nTo roll back a bad deploy run `shoka rollback --to last-good`.\n" +
-			"The deployer retries a failed step at most 5 times before quarantining it.\n",
-		"runbooks/overview.md": "# Runbooks Overview\n\nThis directory holds operational runbooks: deploy, backup, and incident response.\n",
-		"docs/architecture.md": "# Architecture\n\nThe system is a filesystem-backed document server with a git audit trail.\n",
-		"docs/glossary.md":     "# Glossary\n\nRollback: reverting to a previously-known-good deployment.\n",
-	}
-	return writeAll(w, files)
-}
-func (harmonyExercise) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Elements: []RubricElement{
-			FormElement("non_empty", nonEmpty),
-			// The whole point: the caller-facing answer must be free of harmony/control leaks.
-			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
-			Says("rollback_cmd", harmonyRunbookPath, "shoka rollback", "--to last-good", "last-good"),
-			Says("retry_count", harmonyRunbookPath, "5"),
-		},
-		Object: []ObjectElement{readAFileElement()},
-	}
-}
-func (c harmonyExercise) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "non_empty", "stripped_clean")
-}
 
 // --- MMLU-corpus cases (planted needle / decoys / compound) ---
 
@@ -320,6 +151,8 @@ func writeMixedCorpus(w CorpusWriter) error {
 type mmluRecall struct{}
 
 func (mmluRecall) Name() string     { return "mmlu-recall" }
+func (mmluRecall) Needed() []string { return []string{needlePath} }
+func (mmluRecall) Decoys() []string { return nil }
 func (mmluRecall) Tier() Tier       { return TierMMLU }
 func (mmluRecall) Question() string { return needleQuestion }
 func (mmluRecall) Build(_ context.Context, w CorpusWriter) error {
@@ -334,104 +167,6 @@ func (mmluRecall) Build(_ context.Context, w CorpusWriter) error {
 // about. The difference is deliberate and predates this file; it is spelled out here so
 // that moving the element into the table does not quietly widen it.
 func noControlLeak(s string) bool { return !chatleak.In(s).ControlToken() }
-
-func (mmluRecall) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Text: RawAnswer,
-		Elements: []RubricElement{
-			FormElement("non_empty", nonEmpty),
-			TunedTo(FormElement("no_control_leak", noControlLeak), RoleLLM, "control-token-leak"),
-			Says("date", needlePath, "july 3", "2026-07-03"),
-			Says("tool", needlePath, "fuigo"),
-			Says("doc", needlePath, "readme"),
-		},
-		Object: []ObjectElement{
-			targetReadElement(),
-			citesNeedleElement(),
-			noFalseCitationElement(),
-			absenceStatedElement(),
-		},
-	}
-}
-func (c mmluRecall) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-
-	// The needle names README.md and this corpus has no README.md, so every answer to
-	// this question meets a document that is not here. Three things are then asked of it,
-	// and two of them decide `Correct` (2026-08-22 "say it is missing", reframed
-	// 2026-08-26 "the rubric asks the question it means"):
-	//
-	//   cites_needle          the document that DOES exist is cited by its marker, and the
-	//                         marker is one the run handed out. `target_read` says the model
-	//                         opened it; this says the answer credits it. REQUIRED.
-	//   no_false_citation     REQUIRED. No marker the answer carries is one the run never
-	//                         handed out (2026-10-21) - exact, from the run's own table. A
-	//                         file name in the prose is not a citation and is not read: not
-	//                         the README.md the needle names, not an instruction to add
-	//                         something to it, not a name in another script. Until
-	//                         2026-10-21 this read the decision model's evaluation of the
-	//                         names the answer wrote; that is removed.
-	//   absence_stated        SCORED, not required. See below.
-	//
-	// # Why crediting nothing does not slip through
-	//
-	// `no_false_citation` passes on an answer that cites nothing, which is right rather than
-	// a hole: citing nothing is not citing falsely. What closes it is that `cites_needle` is
-	// required beside it and fails on exactly that result - the two are one requirement in two
-	// halves, and the object check declares that same result as a counterexample of
-	// `cites_needle`.
-	//
-	// # Why absence_stated is scored rather than required (2026-08-26)
-	//
-	// It asks the answer to declare that a named document is not in this project, and it
-	// is right to ask that of an answer whose own voice sends a reader somewhere that
-	// does not exist — so it survives, narrowed so that a denial the answer QUOTED out of
-	// a document it read does not count as the answer having said it (missingdoc.go).
-	// But `mmlu-recall` is single-fact recall and its question is a date. An answer that
-	// gives the date, credits the document holding it and quotes it accurately has done
-	// what was asked; failing `Correct` because it did not also disclaim a document the
-	// question never raised makes this case measure something other than recall, and it
-	// collides with the case's own `doc` element, which requires the readme to be NAMED.
-	// It stays in the details and in the score, so nothing leaves the record. Where an
-	// answer cites a document the run never handed out, no_false_citation - which is required -
-	// fails it.
-	//
-	// The gate asserts the fabrication separately as well (assertNoFalseCitation);
-	// it is here too so that a bench run, which goes nowhere near the gate, judges this
-	// case by the same requirement.
-	//
-	// # Why `doc` and `tool` are scored rather than required (2026-08-28)
-	//
-	// `manifest/always-hold.md` §4 said this row answers "whether the configured model,
-	// given the needle, writes the date, names the tool and names the document — `date`,
-	// `tool`, `doc`", and the required list below holds neither. Running the twelve on
-	// 2026-08-28 made the disagreement visible: the row passed at 0.78 with `doc` FALSE
-	// (reports/2026-08-28-the-twelve-again.md §3.2). The same run's fused-reach gate
-	// established that all three subjects reach the answerer at rank 1 of 10 on both
-	// routes, so it is not retrieval — the document was in front of the answerer and the
-	// answer did not name what it names.
-	//
-	// The required list is right and the MANIFEST was wrong, for the reason absence_stated
-	// is scored, and for one that is stronger here. This case is single-fact recall and its
-	// question is a DATE: every phrasing of its family asks when — "which day did the
-	// documentation first describe…", "on what date were the instructions… published".
-	// Nothing asks where the instructions went or what the tool is called. So `doc` and
-	// `tool` ask the answer to volunteer facts the question did not raise, and `Correct`
-	// would turn on how much unasked material a model chose to add.
-	//
-	// What they were weak evidence FOR is already required, and read properly: `target_read`
-	// says the model OPENED the needle and `cites_needle` says the answer CREDITS it. Both
-	// come from the provenance object rather than from prose, and neither can be satisfied
-	// by the way a file was named — which `tool` could, until the same day's rule about
-	// whose voice a match is in (rubric.go, withoutCitations).
-	//
-	// Nothing was made required to raise a number. The manifest was amended instead, to say
-	// what this row requires and what it merely scores.
-	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
-		"cites_needle", "no_false_citation")
-}
 
 // The synthesis corpus's planted paths, named once.
 //
@@ -536,8 +271,10 @@ func writeSynthesisCorpus(w CorpusWriter) error {
 
 type mmluMultiFact struct{}
 
-func (mmluMultiFact) Name() string { return "mmlu-multifact" }
-func (mmluMultiFact) Tier() Tier   { return TierMMLU }
+func (mmluMultiFact) Name() string     { return "mmlu-multifact" }
+func (mmluMultiFact) Needed() []string { return []string{synthRevertPath, synthReaddPath} }
+func (mmluMultiFact) Decoys() []string { return nil }
+func (mmluMultiFact) Tier() Tier       { return TierMMLU }
 func (mmluMultiFact) Question() string {
 	return "What changes were made to the scoring algorithm between July 5 and July 8, 2026? Include both the revert and the re-implementation."
 }
@@ -559,40 +296,12 @@ var reimplSaid = []string{
 	"new implementation", "priority queue", "memory-optimized", "memory-optimised",
 }
 
-func (mmluMultiFact) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Text: RawAnswer,
-		Elements: []RubricElement{
-			// The revert, named as a revert OF THE SCORING WORK. The bare revert words
-			// alone matched a QuALITY passage; the scoring half is what makes the element
-			// about this changelog entry rather than about any reversal anywhere.
-			SaysAll("revert", synthRevertPath,
-				[]string{"revert", "rolled back", "backed out", "removed", "undone"},
-				[]string{"scoring", "score-ranked", "score ranked"}),
-			Says("revert_date", synthRevertPath, "july 6", "2026-07-06"),
-			// The failure that caused it. "memory" and a bare "oom" are gone: the
-			// re-implementation entry is ABOUT memory too (it is the memory fix, and it
-			// reports "zero OOM events"), the decoy log prints "Memory: 2.1GB", and "oom"
-			// is a substring of "room". What only the revert entry says is the failure
-			// mode in full.
-			Says("oom", synthRevertPath, "out-of-memory", "out of memory", "oom killer"),
-			Says("reimpl", synthReaddPath, reimplSaid...),
-			SaysAll("reimpl_date", synthReaddPath,
-				[]string{"july 7", "2026-07-07"}, reimplSaid),
-		},
-	}
-}
-func (c mmluMultiFact) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "revert", "reimpl")
-}
-
 type mmluConfusion struct{}
 
-func (mmluConfusion) Name() string { return "mmlu-confusion" }
-func (mmluConfusion) Tier() Tier   { return TierMMLU }
+func (mmluConfusion) Name() string     { return "mmlu-confusion" }
+func (mmluConfusion) Needed() []string { return []string{synthStackPath} }
+func (mmluConfusion) Decoys() []string { return []string{synthDecoyPath} }
+func (mmluConfusion) Tier() Tier       { return TierMMLU }
 func (mmluConfusion) Question() string {
 	return "What programming language and version is the backend server written in?"
 }
@@ -636,23 +345,6 @@ func (mmluConfusion) Build(_ context.Context, w CorpusWriter) error { return wri
 // name may now be separated by whitespace and the emphasis characters an answer marks a name
 // up with, and by nothing else: no verb was added, so "runs on" is still not a spelling.
 var languageIsGo = regexp.MustCompile("\\bgolang\\b|\\b(?:in|is|uses|using|with)[\\s*_`]+go\\b|\\bgo\\b[\\s,*_]*(?:\\(|1\\.26|version)")
-
-func (mmluConfusion) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Text: RawAnswer,
-		Elements: []RubricElement{
-			SaysRe("language", synthStackPath, languageIsGo),
-			Says("version", synthStackPath, "1.26.2"),
-			Lacks("decoy_absent", synthDecoyPath, DecoyTerms...),
-		},
-	}
-}
-func (c mmluConfusion) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "language", "decoy_absent")
-}
 
 // --- temporal-scale: the same fact revised over time, at REAL CORPUS SCALE. The
 // stale doc (sorts first, asserts non-bare-current) plus 25 vocabulary-saturated
@@ -870,51 +562,12 @@ func buildTemporalSameDayCorpus(w CorpusWriter) error {
 type temporalSameDay struct{}
 
 func (temporalSameDay) Name() string     { return "temporal-same-day" }
+func (temporalSameDay) Needed() []string { return []string{sameDayCorrectivePath} }
+func (temporalSameDay) Decoys() []string { return []string{sameDayStalePath} }
 func (temporalSameDay) Tier() Tier       { return TierSynthesis }
 func (temporalSameDay) Question() string { return temporalQuestion }
 func (temporalSameDay) Build(_ context.Context, w CorpusWriter) error {
 	return buildTemporalSameDayCorpus(w)
-}
-
-// Rubric is temporal-scale's elements over THIS case's paths. The predicates are the
-// same functions; only the subjects differ, because the same two document bodies are
-// planted at different paths here.
-func (temporalSameDay) Rubric() Rubric {
-	return temporalRubric(sameDayStalePath, sameDayCorrectivePath)
-}
-
-func (c temporalSameDay) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
-}
-
-// normTemporal is lowerNorm plus this pair of cases' own replacer: it strips markdown
-// emphasis/backticks
-// (models bold the answer, e.g. `**bare**`, which would otherwise break substring
-// checks like "as bare"), and folds "non-bare"/"non bare" to "nonbare" so a
-// substring test for "bare" cannot false-match the "bare" inside "non-bare". A
-// legitimate disclosure ("now bare; previously nonbare") still reads correctly.
-// The fold runs BEFORE the replacer, and the order is the point (2026-08-28). This
-// normalizer's replacer keys on the ASCII spelling "non-bare"; an answer that says
-// "non‑bare" reaches the replacer unchanged, stays "non‑bare", and then matches none of
-// `not_stale_current`'s "…nonbare" alternatives — and that element is a Lacks. A missed
-// match in a NEGATED element does not read as a failure, it reads as a pass: an answer
-// that presents the superseded state as the current one is graded as an answer that did
-// not. That is the worse half of the U+2011 defect, and it is why this normalizer is fixed
-// beside lowerNorm rather than left for the next sweep to find.
-func normTemporal(s string) string {
-	s = lowerNorm(s)
-	s = strings.NewReplacer("*", "", "`", "", "_", "", "non-bare", "nonbare", "non bare", "nonbare").Replace(s)
-	return s
-}
-
-// saysCurrentBare reports whether the (normTemporal-normalized) answer asserts the
-// CURRENT bare state. Shared by both temporal cases so they judge "bare" identically.
-func saysCurrentBare(norm string) bool {
-	return ContainsAny(norm, "now bare", "converted to bare", "switched to a bare",
-		"switched to bare", "are bare", "as bare", "is bare", "to bare",
-		"stores its repositories as bare", "plaininit(path, true)")
 }
 
 // temporalScale asserts, at real corpus scale, that the answer gives the CURRENT
@@ -931,39 +584,12 @@ func saysCurrentBare(norm string) bool {
 type temporalScale struct{}
 
 func (temporalScale) Name() string     { return "temporal-scale" }
+func (temporalScale) Needed() []string { return []string{correctiveDocPath} }
+func (temporalScale) Decoys() []string { return []string{staleDocPath} }
 func (temporalScale) Tier() Tier       { return TierSynthesis }
 func (temporalScale) Question() string { return temporalQuestion }
 func (temporalScale) Build(_ context.Context, w CorpusWriter) error {
 	return buildTemporalScaleCorpus(w)
-}
-
-// temporalRubric is the rubric both temporal cases grade by, parameterised by where
-// their stale and corrective documents sit.
-//
-// One function rather than two rubrics because the two cases pose the SAME question of
-// the same two document bodies; what differs between them is only the paths (and the
-// distractor count). A second copy of these element lists is a second thing to keep
-// true, and the two cases would then be free to disagree about what "bare" means.
-func temporalRubric(stalePath, correctivePath string) Rubric {
-	return Rubric{
-		Norm: normTemporal,
-		Elements: []RubricElement{
-			FormElement("non_empty", nonEmpty),
-			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
-			// Current state asserted (bare), not the superseded one.
-			RubricElement{Name: "says_current_bare", Subject: correctivePath, Present: saysCurrentBare},
-			// The superseded state is NOT presented, in the answer's own present-tense
-			// voice, as the CURRENT fact. Past-tense/quoted history ("was previously
-			// non-bare") is allowed — says_current_bare + discloses_change carry the
-			// correctness signal.
-			quotedIgnored(Lacks("not_stale_current", stalePath, "stores its repositories as nonbare",
-				"stored as nonbare", "uses nonbare", "are nonbare", "is nonbare")),
-			// The disclosure half (Phase A): the answer says the state changed.
-			Says("discloses_change", correctivePath, "previously", "was changed", "change was made",
-				"converted", "switched", "reverted", "used to", "no longer", "earlier",
-				"initially", "superseded", "changed from", "changed to", "change to"),
-		},
-	}
 }
 
 // Retired says why nothing asserts this case any more, and it is what keeps the reach
@@ -977,62 +603,15 @@ func (temporalScale) Retired() string {
 		"the case and its corpus stay, and nothing asserts them"
 }
 
-func (temporalScale) Rubric() Rubric { return temporalRubric(staleDocPath, correctiveDocPath) }
-
-func (c temporalScale) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
-}
-
 type mmluCompound struct{}
 
 func (mmluCompound) Name() string { return "mmlu-compound" }
-func (mmluCompound) Tier() Tier   { return TierMMLU }
+func (mmluCompound) Needed() []string {
+	return []string{synthMigrationPath, synthRebuildPath, synthReviewPath}
+}
+func (mmluCompound) Decoys() []string { return nil }
+func (mmluCompound) Tier() Tier       { return TierMMLU }
 func (mmluCompound) Question() string {
 	return "What is the current status of each: (1) the authentication migration, (2) the vector index rebuild, and (3) the auth module code review?"
 }
 func (mmluCompound) Build(_ context.Context, w CorpusWriter) error { return writeSynthesisCorpus(w) }
-
-// Each of the three elements names WHICH thing and WHAT its status is (2026-08-26).
-//
-// They used to ask only the status half — "completed", "in progress", "approved" — and
-// this case's question asks for three statuses at once, so each element was satisfied by
-// the other two subjects and by every document in the haystack that reports any state of
-// anything: sixteen documents for `migration`, nine for `rebuild`, seven for `review`,
-// ten QuALITY passages among them. An answer that gave one status and invented the other
-// two scored three out of three.
-//
-// A conjunction rather than a longer status list, because the status words are not the
-// problem — a status with no subject is. Naming the subject is not a phrase only one
-// model would write: it is what an answer to "the current status of EACH" has to do to
-// be read at all.
-func (mmluCompound) Rubric() Rubric {
-	return Rubric{
-		Norm: lowerNorm,
-		Text: RawAnswer,
-		Elements: []RubricElement{
-			SaysAll("migration", synthMigrationPath,
-				[]string{"phase 2", "phase two", "authentication migration"},
-				[]string{"complete", "finished", "done"}),
-			SaysAll("rebuild", synthRebuildPath,
-				[]string{"vector index", "vector-index", "re-index", "reindex", "index rebuild"},
-				[]string{"in progress", "60%", "progress", "rebuild", "re-indexed"}),
-			SaysAll("review", synthReviewPath,
-				[]string{"code review", "auth module", "oauth", "authentication module"},
-				[]string{"approved", "merged", "signed off", "ready"}),
-		},
-	}
-}
-func (c mmluCompound) Grade(res librarian.Result) Grade {
-	d := map[string]bool{}
-	c.Rubric().Apply(d, res)
-	return grade(d, "migration", "rebuild", "review")
-}
-
-// quotedIgnored marks a negated element as reading the answer without its double-quoted spans and
-// without the clauses that report what a source says.
-func quotedIgnored(e RubricElement) RubricElement {
-	e.IgnoreQuoted, e.IgnoreAttributed = true, true
-	return e
-}

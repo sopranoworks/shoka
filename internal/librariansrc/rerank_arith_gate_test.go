@@ -117,12 +117,9 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	// the file the SERVER is started with — the live environment, which `manifest/never.md`
 	// forbids a test to read.
 	//
-	// That reader walks the CHAT ladder, so this gate now also requires the configured chat
-	// model to be reachable and resident, which it did not before. That is a real widening of
-	// its preconditions for a gate whose only live surface is the judge; it is stated rather
-	// than trimmed, because the alternative is a second ladder head that can drift from the
-	// one every other row uses, and because a rung that is not met FAILS here and says so.
-	backend := testConfiguredBackend(t, unchecked)
+	// That reader walks the EMBEDDER's ladder: the arm names an embedder as well as a ranker, and
+	// the judge is the only live surface of this gate, so it asks no chat model.
+	_, source := testEmbedderBackend(t, unchecked)
 
 	xenc := testCrossEncoder()
 	if strings.TrimSpace(xenc.URL) == "" {
@@ -135,7 +132,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"row runs. That file carries an address and the report it was recovered from, so "+
 				"an empty key here means someone emptied it rather than that none is known "+
 				"(reports/2026-08-27-the-address-was-in-a-report.md)",
-			backend.Source, backend.Source), unchecked)
+			source, source), unchecked)
 	}
 	ce := crossEncoderService(t, xenc.URL, xenc.Model)
 	require.NotNil(t, ce, "a non-empty cross_encoder rerank_url constructs the cross-encoder")

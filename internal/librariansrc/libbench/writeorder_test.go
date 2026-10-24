@@ -42,7 +42,7 @@ func buildOrder(t *testing.T, name string) []string {
 // hermeticCases are the registered cases whose Build touches neither the network nor a
 // dataset cache. The downloaded ones are covered by TestWriteAllIsPathOrdered below,
 // which pins the one helper all of them write through.
-var hermeticCases = []string{"smoke", "harmony-exercise", "synthesis-6doc"}
+var hermeticCases = []string{"smoke", "generated-multifact"}
 
 func TestCaseBuildOrderIsDetermined(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCaseBuildOrderIsDetermined")()

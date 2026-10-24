@@ -150,9 +150,9 @@ type FailedQuestion struct {
 	Seed uint64 `json:"seed"`
 	// FirstSeen is the day it was recorded, as an operator would date it.
 	FirstSeen string `json:"first_seen"`
-	// Failed names the rubric elements that were false, sorted, so a reader knows what
-	// went wrong without re-running it.
-	Failed []string `json:"failed"`
+	// Missed names the needed documents the search did not return for this phrasing, sorted, so
+	// a reader knows what went wrong without re-running it.
+	Missed []string `json:"missed"`
 }
 
 // LoadRegressions reads the regression file. A missing file is an empty set and not an
@@ -188,7 +188,7 @@ func RecordRegression(dir string, f FailedQuestion) (bool, error) {
 			return false, nil
 		}
 	}
-	sort.Strings(f.Failed)
+	sort.Strings(f.Missed)
 	held = append(held, f)
 	sort.Slice(held, func(i, j int) bool {
 		if held[i].Case != held[j].Case {
@@ -214,20 +214,6 @@ func RegressionQuestions(held []FailedQuestion, caseName string) []string {
 	for _, h := range held {
 		if h.Case == caseName {
 			out = append(out, h.Question)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// FailedElements is the rubric elements a grade recorded as false, sorted. It is what a
-// regression row records, so the row says what went wrong rather than only that something
-// did.
-func FailedElements(g Grade) []string {
-	var out []string
-	for k, v := range g.Details {
-		if !v {
-			out = append(out, k)
 		}
 	}
 	sort.Strings(out)

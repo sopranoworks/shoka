@@ -72,7 +72,7 @@ func TestAFailedQuestionBecomesATestCase(t *testing.T) {
 		Question:  "On what date were the instructions for getting the toolchain working first published?",
 		Seed:      0x5eed,
 		FirstSeen: "2026-08-26",
-		Failed:    FailedElements(Grade{Details: map[string]bool{"date": false, "tool": true, "non_empty": true}}),
+		Missed:    []string{"changelog/2026-07-03-fuigo-install.md"},
 	}
 	added, err := RecordRegression(dir, f)
 	require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestAFailedQuestionBecomesATestCase(t *testing.T) {
 	held, err = LoadRegressions(dir)
 	require.NoError(t, err)
 	require.Len(t, held, 1)
-	require.Equal(t, []string{"date"}, held[0].Failed)
+	require.Equal(t, []string{"changelog/2026-07-03-fuigo-install.md"}, held[0].Missed)
 	require.Equal(t, uint64(0x5eed), held[0].Seed)
 
 	// And it is loaded as an additional member of that case's family.

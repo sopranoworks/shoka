@@ -1,21 +1,14 @@
-// Package libbench is the librarian configuration-matrix bench: it runs the same
-// corpus/question set through the real pkg/librarian.Ask path across a matrix of
-// backend configurations and reports comparable per-configuration outcomes, so
-// regressions and trade-offs are visible side by side (design report §2-§3).
-//
-// It is the ONE shared runner behind the librarian's harnesses: RunTrial is the
-// extracted trial body that the mandatory live gate, the synthesis repro, and the
-// MMLU gate tests all call, and that cmd/librarian-bench sweeps across a matrix.
-// The bench's own logic (config expansion, grading, reporting, diff) is covered by
-// hermetic tests with no backend; the real multi-config run is a standalone,
-// ack-gated command.
+// Package libbench is the librarian's fixtures and the check made over them: the corpora a
+// question is posed against (hand-planted, generated, downloaded), the store they are written
+// into and indexed in, and RunReach, which puts the case's question to the search the way the
+// product's ask_the_librarian does and reports whether the documents that answer it were among
+// the rows and at what place. Nothing here asks a model to write anything or grades prose.
 package libbench
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -31,8 +24,6 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
-
-	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 // EmbedderProvider is the provider the embedder is built for: EmbedProvider, else the chat Provider.
@@ -83,26 +74,13 @@ type Config struct {
 	// Zero, the default, changes nothing: the ladder asks the endpoint as it always has.
 	// It exists for a fixture whose claim depends on how its corpus is CUT — a pin that
 	// needs one chunk per document cannot leave that to a fallback that moves.
-	EmbedInputTokens int     `yaml:"embed_input_tokens" json:"embed_input_tokens"`
-	MaxSteps         int     `yaml:"max_steps" json:"max_steps"`
-	Temperature      float64 `yaml:"temperature" json:"temperature"`
-	SystemSuffix     string  `yaml:"system_suffix" json:"system_suffix"`
-	Vector           bool    `yaml:"vector" json:"vector"`
-	// RerankURL addresses a dedicated cross-encoder rerank endpoint. Empty — the
-	// default — means no cross-encoder, and the trial is exactly the trial that ran
-	// before this field existed.
-	// NotFoundOff turns the search-exhaustion detector OFF for a trial, restoring the
-	// pre-2026-08-05 behaviour in which an unanswerable question runs its steps out. It
-	// exists so the detector can be measured BY REMOVAL: it is on by default in production,
-	// and a mechanism nobody can switch off is a mechanism nobody can price.
-	NotFoundOff bool `yaml:"not_found_off" json:"not_found_off"`
+	EmbedInputTokens int  `yaml:"embed_input_tokens" json:"embed_input_tokens"`
+	Vector           bool `yaml:"vector" json:"vector"`
 
 	// Window selects the context window the trial's librarian budgets against: "floor" (empty
 	// is floor) or "own" — see WindowFloor and WindowOwn in window.go. ContextTokens is the
 	// operator's declared window for an "own" arm whose backend states none the product's
 	// derivation can read; it is the product's `librarian.context_tokens`, spelled as it is.
-	Window        string `yaml:"window" json:"window,omitempty"`
-	ContextTokens int    `yaml:"context_tokens" json:"context_tokens,omitempty"`
 
 	RerankURL   string `yaml:"rerank_url" json:"rerank_url"`
 	RerankModel string `yaml:"rerank_model" json:"rerank_model"`
@@ -129,17 +107,6 @@ type Config struct {
 	// the server would have cut off is not an answer the deployment can deliver, so
 	// grading one is grading something that does not ship.
 	RequestTimeout time.Duration `yaml:"request_timeout" json:"request_timeout"`
-	EffectiveCtx   int           `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
-
-	// CanonicalizeState displaces the chat backend's KV-prefix cache before every ask,
-	// so each ask is evaluated from the same canonical state instead of whatever state
-	// the preceding requests left. Measured 2026-08-10: a byte-identical request returns
-	// DIFFERENT completions at temperature 0 depending on the cached-prefix length its
-	// prompt was evaluated under (each variant stable while the state is unchanged), so
-	// two runs are comparable only if their evaluation states match. Costs four short
-	// generations (~10s) per ask; off by default because a single-arm run does not need
-	// it — it exists for comparisons.
-	CanonicalizeState bool `yaml:"canonicalize_state" json:"canonicalize_state"`
 
 	// Question fixes the phrasing this trial asks, instead of drawing one from the
 	// case's family (question.go, `principles/gate-test-acceptance.md` §9).
@@ -168,33 +135,27 @@ const (
 	TierMMLU      Tier = "mmlu"      // HuggingFace-downloaded haystack, slow
 )
 
-// Grade is one trial's deterministic verdict: a rubric of boolean sub-checks
-// (Details), a headline Correct, and a Score in [0,1]. No LLM-judge (design §2.4).
-type Grade struct {
-	Score   float64         `json:"score"`
-	Correct bool            `json:"correct"`
-	Details map[string]bool `json:"details"`
-
-	// Required is the elements Correct was computed from. It is what lets a stance take the
-	// elements tuned to an uncalibrated model out of the headline without re-deriving the
-	// rubric; it is not part of the grade's serialised form.
-	Required []string `json:"-"`
-}
-
 // CorpusWriter is how a Case writes its corpus files into the trial's temp store.
 type CorpusWriter interface {
 	Write(path, content string) error
 	Count() int
 }
 
-// Case is one trial: it builds a corpus, poses a question, and grades the answer.
-// Vector search on/off is a Config axis (RunTrial wires it), not a Case property.
+// Case is one posed question: it builds a corpus, poses a question, and names the documents
+// that answer it. Vector search on/off is a Config axis, not a Case property.
 type Case interface {
 	Name() string
 	Tier() Tier
 	Build(ctx context.Context, w CorpusWriter) error
 	Question() string
-	Grade(res librarian.Result) Grade
+	// Needed are the documents that answer the question, by corpus path: what a search for
+	// the question has to bring back for its reader to have the answer. A check of the search
+	// asks whether each is among the rows and at what place.
+	Needed() []string
+	// Decoys are documents the corpus holds that resemble the answer and are not it - the
+	// ones a question is posed against so that it can be told whether the wrong document was
+	// taken. Empty for a case with none.
+	Decoys() []string
 }
 
 // Retired is a Case that is no longer asserted by any gate, with the reason attached.
@@ -210,108 +171,6 @@ type Case interface {
 // a fixture other work can measure against.
 type Retired interface {
 	Retired() string
-}
-
-// TrialRecord is the full per-trial record — everything today's investigations
-// needed by hand (design §2.3).
-type TrialRecord struct {
-	Config Config `json:"config"`
-	Case   string `json:"case"`
-	Trial  int    `json:"trial"`
-
-	// Question is the phrasing this trial actually asked, and the seed it was drawn
-	// with. Recorded per trial rather than looked up from the case, because from
-	// 2026-08-26 the case has a FAMILY of phrasings and one is drawn at runtime: a
-	// record that named only the case would not say what was asked, and a randomization
-	// nobody can replay is noise rather than a measurement.
-	Question     string `json:"question"`
-	QuestionSeed uint64 `json:"question_seed"`
-	// QuestionSeedFrom is where the seed came from: "config", "clock", or the
-	// environment variable an operator named it in.
-	QuestionSeedFrom string `json:"question_seed_from"`
-
-	Answer    string `json:"answer"`
-	RawAnswer string `json:"raw_answer"`
-	Grade     Grade  `json:"grade"`
-
-	// Corpus is the fixture this trial ran on, stated per trial rather than assumed
-	// from the case name.
-	Corpus TrialCorpus `json:"corpus"`
-
-	RawControlTokenLeak bool     `json:"raw_control_token_leak"`
-	RawHarmonyLeak      bool     `json:"raw_harmony_leak"`
-	StrippedClean       bool     `json:"stripped_clean"`
-	StripPatterns       []string `json:"strip_patterns"`
-
-	Steps           int  `json:"steps"`
-	BudgetExhausted bool `json:"budget_exhausted"`
-	ForcedFinal     bool `json:"forced_final"`
-	MaxContextChars int  `json:"max_context_chars"`
-
-	// The window this trial's loop budgeted against and what it did with it (2026-10-22):
-	// recorded so a result under one window can be set beside the other's and the difference
-	// read off the run — how much was searched, what was held, whether the material was
-	// condensed — instead of being argued from the score.
-	WindowTokens  int    `json:"window_tokens"`
-	WindowSource  string `json:"window_source"`
-	Strategy      string `json:"strategy"` // direct | tightened | reduced | refused
-	DistinctDocs  int    `json:"distinct_docs"`
-	SearchCount   int    `json:"search_count"`
-	AdmittedChars int    `json:"admitted_chars"`
-	DroppedDocs   int    `json:"dropped_docs"`
-	// ReduceDepth is how many condensation passes the loop made.
-	ReduceDepth int `json:"reduce_depth"`
-
-	// Whether the loop stated what it searched instead of synthesising: retrieval ran,
-	// converged, and admitted nothing (2026-08-05; what decides it replaced 2026-09-09).
-	SearchExhausted bool `json:"search_exhausted"`
-
-	// Lexical coverage (2026-08-05). It decides NOTHING since 2026-09-09 — the predicate
-	// over it was deleted — and the per-search values are recorded for the reason they
-	// always were: a record holding only a verdict cannot answer what a different rule
-	// would have done, and the distribution is what a later reader needs.
-	//
-	// `coverage_uncovered` went with the predicate. Older records hold it; nothing reads
-	// it, and it is not re-derived here.
-	Coverage []librarian.SearchCoverage `json:"coverage,omitempty"`
-
-	// Searches is the per-search record (2026-08-05): what each search returned and
-	// what its score shape was. The per-trial summary cannot answer "how early is this
-	// knowable", which is the whole question about a detector that costs 11 minutes.
-	Searches []SearchEvent `json:"searches,omitempty"`
-
-	Tools     []string `json:"tools"`
-	ReadPaths []string `json:"read_paths"`
-
-	// References is the reference list the machine wrote from the markers the answer carries
-	// (2026-10-21), and Uncited that it carries none.
-	References []librarian.Reference `json:"references,omitempty"`
-	Uncited    bool                  `json:"uncited,omitempty"`
-	// Rerank is what the trial's searches did with the ranking judge: how often it was
-	// asked, how often it would not answer, and the last cause (2026-08-28). Recorded
-	// for exactly the reason Citations is — "did the judge refuse" is a measurable
-	// property of a trial, and until this field it was visible nowhere at all: the
-	// store's Warn went to the default discard handler, so five live gates ranked with
-	// a cross-encoder and the absence of the line was evidence of nothing. See
-	// judgewatch.go for why the record carries it rather than a log a gate greps.
-	Rerank JudgeOutcome `json:"rerank"`
-
-	// Degraded, DegradeNotice and DegradeCause are the trial's own search's degrade
-	// facts (2026-09-12, item CK/CM): whether the meaning half ran, the reader-facing
-	// notice, and the derivation's own error behind it. Read directly off the corpus's
-	// record (Corpus.DegradedLastSearch) rather than from a discarded log line — the
-	// corpus's own "corpus search" line already stated `degraded`, and until this field
-	// nothing kept it: the bench gives the corpus a discard logger (buildTrialEnv) for
-	// the same reason it gives the librarian one, and the fused route's own degrades
-	// were invisible to every consumer of a trial record because of it.
-	Degraded      bool   `json:"degraded,omitempty"`
-	DegradeNotice string `json:"degrade_notice,omitempty"`
-	DegradeCause  string `json:"degrade_cause,omitempty"`
-
-	WallMS   int64  `json:"wall_ms"`
-	Empty    bool   `json:"empty"`
-	Excluded bool   `json:"excluded"` // environmental (setup/backend/timeout) — dropped from scoring
-	Error    string `json:"error"`
 }
 
 // discardLogger is a slog logger that drops everything (RunTrial reads structural
@@ -490,82 +349,26 @@ func (w *benchWriter) CommitTime(path string) (time.Time, error) {
 	return m[path], nil
 }
 
-// RunTrial runs one Case at one Config through the REAL librarian path — a fresh
-// temp FSGitStorage, the case's corpus, an optional vector index (when
-// cfg.Vector and cfg.EmbedModel are set and the embedder probes OK), then
-// librarian.Ask — and returns a fully-populated TrialRecord (drawing the loop
-// internals from Result.Trace, per 4f52c91). A setup/backend failure marks the
-// record Excluded rather than scoring it as a quality miss (design §2.3).
+// StandIn supplies a run's MODEL-FACING dependencies from the caller instead of from an
+// endpoint, so that a run whose SUBJECT is not a model can run where none is.
 //
-// The caller must have the provider's API key in the environment (OPENAI_API_KEY
-// for the openai provider; local backends accept a placeholder). RunTrial never
-// mutates the process environment.
-func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
-	return runTrial(ctx, cfg, c, StandIn{})
-}
-
-// RunTrialWithClient is RunTrial with the chat client supplied by the caller.
+// Embedder replaces the embedding backend, and it replaces ONLY that. The index is still built,
+// the store still reconciles it, the search is still the fused one, and the ranking is the
+// shipped ranking over whatever vectors it is handed. What a stand-in embedder cannot supply is
+// MEANING: two texts are near each other because their words hash together, not because a model
+// put them near. A check that depends on semantic nearness is a check about the embedder and
+// stays on the ladder; one that depends on a property of the corpus must MEASURE that property
+// on what the question actually retrieves before it measures anything else.
 //
-// It exists for ONE thing: the wire-capture diagnostic, which has to see the
-// requests THIS trial path sends and not the requests a second, hand-assembled
-// copy of it would send. A capture that re-implemented the trial would be evidence
-// about the copy. The client is the only injection point; everything else — the
-// corpus, the index, the observer, the librarian's own wiring — is the same code
-// RunTrial runs, because it IS RunTrial.
+// Judge replaces the ranking service: a model behind an endpoint, reached over HTTP, that a
+// hermetic caller has no way to stand up. It exists so that "the judge refused" is a state a
+// test can PUT the run in. What it must not be used for is asserting a RANKING: an order
+// produced by a stand-in judge is a statement about the stand-in.
 //
-// A nil client means "build one from cfg", which is what RunTrial passes.
-func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Client) TrialRecord {
-	return RunTrialWithStandIn(ctx, cfg, c, StandIn{Client: client})
-}
-
-// StandIn supplies a trial's MODEL-FACING dependencies from the caller instead of
-// from an endpoint, so that a trial whose SUBJECT is not the model can run where no
-// model is (the 2026-08-26 directive "the quality gates run without a deployment").
-//
-// # Why the seam is here and not in a second runner
-//
-// The whole argument for moving a gate off the ladder is that it keeps testing the
-// same thing. A gate that reproduced the trial — its store, its index, its observer,
-// its wiring — would be evidence about the reproduction, which is precisely the
-// mistake RunTrialWithClient's own comment was written to prevent. So a moved gate
-// runs RunTrial: the same corpus build, the same vector index, the same
-// searchObserver, the same librarian.Ask, the same populate, the same Case.Grade.
-// These two fields are the only difference between it and a live one.
-//
-// # What each field replaces, and what it does not
-//
-// Client replaces the chat backend. A stand-in decides what the loop is asked to
-// dispatch and what prose comes back, so every rubric element that reads the ANSWER
-// becomes a statement about the stand-in and not about a model. A caller must
-// therefore assert only what its stand-in does not author — see the moved gates.
-//
-// Embedder replaces the embedding backend, and it replaces ONLY that. The index is
-// still built, the store still reconciles it, the search is still the fused one, and
-// the ranking is the shipped ranking over whatever vectors it is handed. What a
-// stand-in embedder cannot supply is MEANING: two texts are near each other because
-// their words hash together, not because a model put them near. A gate that depends
-// on semantic nearness is a gate about the embedder and stays on the ladder; a gate
-// that depends on a property of the corpus must MEASURE that property on what the
-// question actually retrieves before it measures anything else.
-//
-// Judge replaces the cross-encoder, and it is the same kind of thing as the other two:
-// a model behind an endpoint, reached over HTTP, that a hermetic caller has no way to
-// stand up. It was added 2026-08-28 so that "the judge refused" is a state a test can
-// PUT the trial in — the store reports a refusal identically whether the endpoint said
-// no or was never there, and a gate that cannot produce the state cannot pin what
-// happens in it. What it must not be used for is asserting a RANKING: an order produced
-// by a stand-in judge is a statement about the stand-in.
-//
-// A zero StandIn is exactly RunTrial: every field nil means "build them from cfg".
+// A zero StandIn builds both from cfg.
 type StandIn struct {
-	Client   llm.Client
 	Embedder llm.Embedder
 	Judge    search.Judge
-}
-
-// RunTrialWithStandIn is RunTrial with the model-facing dependencies supplied.
-func RunTrialWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
-	return runTrial(ctx, cfg, c, in)
 }
 
 // trialEnv is the fixture ONE trial runs on: the temp store, the corpus port the
@@ -766,6 +569,23 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 	return env, nil
 }
 
+// installJudge installs the ranking judge on the environment's store, exactly as the server
+// installs it (cmd/shoka/main.go): re-ranking is a stage of the search derivation, so a check
+// that wants one installs it where the derivation reaches it. An empty RerankURL is a nil judge
+// and the search ranks by the fusion alone, which is the "reranker off" arm.
+func (e *trialEnv) installJudge(cfg Config, in StandIn) error {
+	if in.Judge != nil {
+		e.s.SetRerankJudge(in.Judge)
+		return nil
+	}
+	judge, err := Judge(cfg)
+	if err != nil {
+		return err
+	}
+	e.s.SetRerankJudge(judge)
+	return nil
+}
+
 // SearchProbe builds the case's corpus exactly as a trial does and issues ONE search
 // through the corpus port the librarian searches through, returning the hits in the
 // order the loop would have seen them.
@@ -838,135 +658,6 @@ func ServedProbeWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn,
 // query, which is exactly what makes the reuse safe.
 func (e *trialEnv) servedProbe(ctx context.Context, query string, limit int) ([]librarian.Hit, []string, error) {
 	return e.corpus.SearchReading(ctx, query, limit, librarian.AutoReadPlaces(), nil)
-}
-
-func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
-	rec := TrialRecord{Config: cfg, Case: c.Name()}
-	rec.Question, rec.QuestionSeed, rec.QuestionSeedFrom = trialQuestion(cfg, c)
-
-	env, err := buildTrialEnv(ctx, cfg, c, in)
-	if err != nil {
-		return excluded(rec, err.Error())
-	}
-	defer env.close()
-	s, corpus := env.s, env.corpus
-	rec.Corpus = env.manifest
-
-	// Observe every search. The wrapper forwards the corpus's capabilities, so the
-	// loop admits exactly what it would have admitted unobserved.
-	obs := newSearchObserver(corpus, s, benchNS, benchProject)
-	var askCorpus librarian.Corpus = obs
-
-	client := in.Client
-	if client == nil {
-		c, err := llm.NewClient(llm.LLMConfig{
-			Provider:    cfg.Provider,
-			BaseURL:     cfg.BaseURL,
-			Model:       cfg.Model,
-			Temperature: cfg.Temperature,
-			// The deployment's ceiling, when the caller states one. Zero stays
-			// unbounded (llm.LLMConfig documents that), so a sweep is unchanged.
-			RequestTimeout: cfg.RequestTimeout,
-		})
-		if err != nil {
-			return excluded(rec, "new client: "+err.Error())
-		}
-		client = c
-	}
-
-	maxSteps := cfg.MaxSteps
-	lib := librarian.New(client, maxSteps).WithLogger(discardLogger())
-	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go):
-	// re-ranking is a stage of the search derivation, so a trial that wants one
-	// installs it where the derivation reaches it. An empty RerankURL is a nil judge
-	// and the trial ranks by the fusion alone, which is the "reranker off" arm.
-	if in.Judge != nil {
-		s.SetRerankJudge(in.Judge)
-	} else {
-		judge, jerr := Judge(cfg)
-		if jerr != nil {
-			return excluded(rec, "judge: "+jerr.Error())
-		}
-		s.SetRerankJudge(judge)
-	}
-	if cfg.SystemSuffix != "" {
-		lib.WithSystemSuffix(cfg.SystemSuffix)
-	}
-	installWindow(ctx, lib, cfg)
-
-	root, err := s.ProjectPath(benchNS, benchProject)
-	if err != nil {
-		return excluded(rec, "project path: "+err.Error())
-	}
-
-	start := time.Now()
-	res, askErr := lib.Ask(ctx, librarian.Request{
-		Question:       rec.Question,
-		Root:           root,
-		IgnorePatterns: []string{".shoka*"},
-		Corpus:         askCorpus,
-	})
-	rec.WallMS = time.Since(start).Milliseconds()
-	if askErr != nil && !errors.Is(askErr, librarian.ErrEmptySynthesis) {
-		// A backend that went away mid-run is environmental, not a quality miss.
-		return excluded(rec, "ask: "+askErr.Error())
-	}
-	// An EMPTY answer is the opposite: it is exactly the quality miss this bench
-	// exists to measure, so it must be graded rather than excluded. Excluding it
-	// would delete the failures from the sample and report the remainder as the
-	// score (2026-07-31, when the empty answer became an error instead of a silent
-	// success).
-
-	populate(&rec, res)
-	rec.Rerank = env.judge.Outcome()
-	if degraded, notice, cause := corpus.DegradedLastSearch(); degraded {
-		rec.Degraded, rec.DegradeNotice = degraded, notice
-		if cause != nil {
-			rec.DegradeCause = cause.Error()
-		}
-	}
-	rec.Searches = obs.Events()
-	rec.Grade = c.Grade(res)
-	return rec
-}
-
-func excluded(rec TrialRecord, why string) TrialRecord {
-	rec.Excluded = true
-	rec.Error = why
-	return rec
-}
-
-// populate fills the record's measurements from the librarian Result + its Trace.
-func populate(rec *TrialRecord, res librarian.Result) {
-	rec.Answer = res.Answer
-	rec.RawAnswer = res.RawAnswer
-	rec.Empty = strings.TrimSpace(res.Answer) == ""
-	rec.References, rec.Uncited = res.References, res.Uncited
-
-	rec.RawControlTokenLeak = chatleak.In(res.RawAnswer).ControlToken()
-	rec.RawHarmonyLeak = chatleak.In(res.RawAnswer).Harmony()
-	rec.StrippedClean = !chatleak.In(res.Answer).Leaks()
-	rec.StripPatterns = res.Trace.StripPatterns
-
-	rec.Steps = res.Trace.Steps
-	rec.BudgetExhausted = res.Trace.BudgetExhausted
-	rec.ForcedFinal = res.Trace.ForcedFinal
-	rec.MaxContextChars = res.Trace.MaxContextChars
-	rec.WindowTokens, rec.WindowSource = res.Trace.BudgetTokens, string(res.Trace.BudgetSource)
-	rec.Strategy, rec.DistinctDocs, rec.SearchCount = string(res.Trace.Strategy), res.Trace.DistinctDocs, res.Trace.Searches
-	rec.AdmittedChars, rec.DroppedDocs, rec.ReduceDepth = res.Trace.AdmittedChars, len(res.Trace.DroppedDocs), res.Trace.ReduceDepth
-	rec.SearchExhausted = res.Trace.SearchExhausted
-	rec.Coverage = res.Trace.Coverage
-
-	// Which documents the answer drew on is the librarian's provenance object, read here
-	// rather than re-derived (2026-08-26). This loop used to build its own read set from
-	// res.Calls, without deduplication, while three other places built theirs with it;
-	// the object settles that once, where the serving happens. `Tools` stays on Calls,
-	// which is a different fact — what the loop DID, refusals and all.
-	rec.ReadPaths = res.Provenance.Paths()
-	for _, c := range res.Calls {
-		rec.Tools = append(rec.Tools, c.Tool)
-	}
 }
 
 // waitIndexBuilt is THE wait for a corpus's vector index, and there is one of it.

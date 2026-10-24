@@ -184,7 +184,7 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 	}
 	overall := time.Now()
 
-	ic, err := buildIndexedCorpus(ctx, cfg, corpus, opts.Cache, opts.Embedder, opts.IndexTimeout, nil)
+	ic, err := buildIndexedCorpus(ctx, cfg, corpus, opts.Cache, opts.Embedder, opts.IndexTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +382,7 @@ func (ic *indexedCorpus) Close() {
 
 func buildIndexedCorpus(
 	ctx context.Context, cfg Config, corpus *GenCorpus, cache *VectorCache,
-	embedder llm.Embedder, indexTimeout time.Duration, rec *phaseRecorder,
+	embedder llm.Embedder, indexTimeout time.Duration,
 ) (*indexedCorpus, error) {
 	dir, err := os.MkdirTemp("", "genrun-*")
 	if err != nil {
@@ -467,12 +467,6 @@ func buildIndexedCorpus(
 	}
 	caching := NewCachingEmbedder(e, cache)
 	use := llm.Embedder(caching)
-	// Timed OUTSIDE the cache, so what is recorded is the time the pipeline actually spends
-	// asking for a vector — a cache hit is fast and should read as fast. The recorder is reset
-	// per question, so the indexing pass below is not counted.
-	if rec != nil {
-		use = &timedEmbedder{inner: use, rec: rec}
-	}
 	// The cache may be SHARED across runs, so its counters are cumulative. Every figure this
 	// report carries is THIS run's, taken as a difference — a report that quietly included a
 	// previous run's hits would overstate exactly the thing the cache is being judged on.
