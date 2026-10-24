@@ -712,7 +712,7 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			slog.Int("next_tokens", next.tokens),
 			slog.String("next_source", string(next.source)),
 			slog.Int("attempt", attempt+1),
-			slog.Int("max_attempts", maxBudgetRetries+1))
+			slog.Int("max_attempts", retryBound(first, l.Fingerprint().Floor())+1))
 		window = next
 	}
 }
