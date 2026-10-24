@@ -498,8 +498,8 @@ func TestTheLadderActivationPlan(t *testing.T) {
 	}
 	t.Logf("%s", l.PlanReport(configs[0], testBackendConfigPath))
 	t.Logf("%s", ladderCalibrationPlan(t, l, configs[0]))
-	t.Logf("An ACTIVATED row still walks its own ladder at run time — dial, credential, tool "+
-		"usability (livegate.ToolsUsable), calibration — and a rung it does not have is a "+
+	t.Logf("An ACTIVATED row still walks its own ladder at run time — dial, credential, "+
+		"calibration — and a rung it does not have is a "+
 		"failure naming what went unchecked, with %s the operator's one declared opt-out. "+
 		"Activation is what the configuration decides; reachability is what the endpoint decides.",
 		"SHOKA_GATE_ALLOW_SKIP")
