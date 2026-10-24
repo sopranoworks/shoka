@@ -42,6 +42,11 @@ type toolResult struct {
 	// any call site. Zero from every tool but search, and from a corpus with no such
 	// notion.
 	unindexed int
+
+	// passages is what the search returned, in the RANKING's order, as structured rows - the
+	// same rows the content string renders for the model. Set by the search tool only. It is
+	// filled by place in the ranking and not sorted: the order is the ranking's.
+	passages []Passage
 }
 
 // toolFunc dispatches one tool call from its raw JSON arguments.
@@ -484,6 +489,8 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 		orderOf := func(i int) string { return temporalOrderLabel(ranks[i], datedCount) }
 
 		var sections []string
+		// The structured rows, by place in the ranking (filled below, never sorted).
+		byRank := make([]*Passage, len(approved))
 		for _, i := range reading {
 			h := approved[i]
 			// Read AT THE MATCH, not from the top.
@@ -578,6 +585,9 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 			// from it is halfway down.
 			meta := dateStatusMeta(docDateLabel(h), orderOf(i), autoReadStatus(ctx, c, h, content, seeked))
 			sections = append(sections, fmt.Sprintf("=== %s%s ===\n%s", named(h.Path, mem.mark(h.Path)), meta, EscapeMarkers(content)))
+			byRank[i] = &Passage{
+				Reference: Reference{Marker: mem.mark(h.Path), Path: h.Path, Status: ReferenceRead},
+				Text:      EscapeMarkers(content)}
 		}
 
 		// Remaining hits as path-only references — annotated with the date so a
@@ -594,6 +604,9 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 					continue
 				}
 				h := approved[i]
+				byRank[i] = &Passage{
+					Reference: Reference{Marker: mem.mark(h.Path), Path: h.Path, Status: ReferenceListed},
+					Text:      EscapeMarkers(h.Snippet)}
 				if lbl := docDateLabel(h); lbl != "" {
 					dated := "dated " + lbl
 					if ord := orderOf(i); ord != "" {
@@ -608,6 +621,11 @@ func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 		}
 
 		res.content = strings.Join(sections, "\n\n")
+		for _, p := range byRank {
+			if p != nil {
+				res.passages = append(res.passages, *p)
+			}
+		}
 		return res
 	}
 }
