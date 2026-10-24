@@ -26,20 +26,17 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
   `exact` (the default — case-insensitive substring) or `hybrid`, which also
   ranks by term overlap and **by meaning**, so a query reaches related documents
   whose wording differs. Documents are vectorized on write; hybrid needs the
-  classifier configured, and works whether or not the chat tool is on. Both modes
+  classifier configured, and works whether or not `ask_the_librarian` is on. Both modes
   accept a `from`/`to` date range and set `truncated` when more documents matched
   than the answer holds; a hybrid answer also reports how alike its own rows are
   (`resembles` on a row, `spread` for the answer). (Contract § 4.12;
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).)
-- **Answers that cite as in a paper** — every document the librarian hands its answering
-  model carries a marker `[[ref:N]]`, the answer cites by marker, and
-  `ask_the_librarian` returns the answer together with `sources` and `references`: the
-  reference list the server writes from the markers the answer contains (each marker, the
-  document it stands for, and whether the run read it or was only given its name). A
-  marker the run never handed out is a false citation, the only verdict there is; an
-  answer with no marker is `uncited`. A file name in the prose is not a citation and is
-  not read. The answer text is returned as written.
-  (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
+- **Semantic search over a project's documents** — `ask_the_librarian` takes a
+  natural-language question and returns the ranked passages that bear on it, as the
+  search found them: each carries a marker `[[ref:N]]`, its path, whether the text is a
+  read of the document or only the snippet the row matched with, and the text. Nothing is
+  composed over them and no chat model writes anything; the agent reads the passages and
+  draws its own conclusion. (Contract [§ 4.33](docs/contracts/mcp-v1.md).)
 - **OAuth 2.1 authorization server** — a built-in AS (discovery, `/authorize`,
   `/token`) an operator can enable so remote MCP clients connect securely; **off
   by default**. (Contract [§ 3.1](docs/contracts/mcp-v1.md);
@@ -181,7 +178,10 @@ optional `librarian.rerank_model`; neither key means no reranker rather than a b
 one. The judge adds a bonus to retrieval's order and never replaces it. A config file
 still carrying `rerank` fails startup; `--config-check` names the key and its line. See
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the `librarian` table for
-`rerank_provider` and `rerank_url`).
+`rerank_provider` and `rerank_url`). `librarian.max_steps`, `librarian.context_tokens`
+and `librarian.return_passages` were removed with the composed answer
+(`ask_the_librarian` returns the ranked passages and nothing else); a config file still
+carrying one fails startup the same way.
 
 **Debugging a connect?** Set `server.debug.dump_http: true` (default off) and
 restart — every HTTP request and response on all three surfaces is then logged
@@ -241,10 +241,6 @@ Since rc2:
   ([`docs/OPERATIONS.md`](docs/OPERATIONS.md), *Classifier*.)
 - **Classifier status in Settings → Librarian** — the web UI shows whether the
   classifier is enabled, the embedding model in use, and per-project index status.
-- **`max_steps` WebUI control** — Settings → Librarian exposes the
-  tool-call loop budget; the value persists across restarts.
-- **Base URL WebUI field** — Settings → Librarian now exposes the
-  `librarian.base_url` field for proxy/ollama setups.
 - **`copy_file` MCP tool** — copy a file from one namespace/project to another
   (or within the same project). Does not overwrite — fails if the destination
   exists. Closes a TOCTOU race in the destination existence check via
@@ -264,9 +260,6 @@ Since rc2:
   without Clipboard API support.
 - **`.deb` service hardening** — the systemd unit and package scripts now apply
   tighter permissions and systemd security directives (ProtectSystem, etc.).
-- **Librarian prompt tuning** — `WithSystemSuffix` for prompt customisation;
-  auto-read of top search results in the tool-call loop; raised default
-  `max_steps` from 8 to 12.
 
 ## Version
 

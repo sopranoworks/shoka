@@ -450,21 +450,21 @@ On-demand: `shoka snapshot [--scope …]` triggers a snapshot cycle on the **run
 
 ### `librarian` — ask_the_librarian (optional)
 
-When configured, Shoka registers the `ask_the_librarian` MCP tool (B-73): an
-internal LLM reads a project's documents through read-only, root-confined,
-ignore-filtered tools and returns only the **answer**, so a consulting agent's
-own context is never filled by the corpus. The tool rides the authorization
-middleware at **read** level — the caller still needs read access to the target
-namespace/project.
+When enabled, Shoka registers the `ask_the_librarian` MCP tool: **semantic search over a
+project's documents**. It takes a natural-language question and returns the ranked passages
+that bear on it, as the search found them, and nothing else. No chat model reads the
+documents or writes an answer, so enabling it names no provider and no model. The tool rides
+the authorization middleware at **read** level — the caller still needs read access to the
+target namespace/project.
 
-**Citations are by marker (2026-10-21).** Every document the internal LLM is handed — in a
-search result, a read or a listing — carries a marker `[[ref:N]]`, the same for the rest of
-that question; the LLM is told to cite the source of a statement with it and not to write file
-paths as citations. The response's `references` lists the markers the answer contains, in
-order of first appearance, each with the document it stands for and `read` or `listed`; a
-marker the question never handed out is `false`, the only verdict there is; an answer with no
-marker is `uncited`. A file name in the prose is not looked at. Nothing is configured for any
-of this and no model is asked. (Contract § 4.33.)
+**Passages are cited by marker (2026-10-21).** Every document in the result — a passage the
+search ranked — carries a marker `[[ref:N]]`, its path, whether its text is a read of the
+document (`read`) or only the snippet the row matched with (`listed`), and the text. The
+markers number the rows in rank order. (Contract § 4.33.) The search the tool runs is the
+one `search_files` runs in `hybrid` mode: retrieval (full text, plus meaning when the
+`embedding` sub-block is enabled), the ranking judge's bonus when one is configured
+(`rerank_provider` / `rerank_url`), and the read cut that decides which of the top rows carry
+the document's text.
 
 **The API key goes in the environment, not the config.** Shoka never reads or
 stores the key; the SDK reads it from the environment:
@@ -478,17 +478,15 @@ a hard load error (the guardrail against committing a secret).
 
 | Key | Type | Required | Default | Meaning |
 |-----|------|----------|---------|---------|
-| `librarian.enabled` | bool | no (but **declare it**) | inferred | **Declares** the capability. `true` = registered AND verified at startup (the server refuses to start if the backend is unusable). `false` = off. Omitted = legacy inference from `provider`+`model`, with a deprecation warning and no fail-fast; a future release will require the key. |
-| `librarian.provider` | string | yes (to enable) | — | `anthropic`, `openai`, or `gemini`. |
-| `librarian.model` | string | yes (to enable) | — | A current model id from the provider, e.g. a `claude-…` (Anthropic), `gpt-…` (OpenAI), or `gemini-…` (Gemini) string. The provider has no model environment variable, so this is required. Not needed when the librarian is off and only embedding is on. |
-| `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy. |
-| `librarian.max_steps` | int | no | `12` | Tool-call loop budget (model round-trips). Broad, multi-document synthesis needs enough steps to search, read every relevant source, and then synthesize; `12` leaves room for several reads plus a final answer. |
-| `librarian.context_tokens` | int | no | derived from the backend | **Overrides what Shoka BELIEVES the model's context window to be**, in tokens. It does not change the backend's window — nothing Shoka sends can (see *Context window* below); it changes the number Shoka budgets against. **Leave it unset**: the window is derived per provider (Gemini's `models.get` and Anthropic's models endpoint report it outright, hosted OpenAI resolves from a published-name table, a local runtime is asked through a blind read of its models endpoint; where none of those states a window the budget **starts from the widest documented chat window and comes down** - on the limit a refusal states, or by halving when a request is refused or answered empty - so the first query is answered and the window it learns is the one in force after it), and the derivation corrects itself from the limit a backend states when a request overflows (`pkg/librarian/llm`, `window.go`). It asks no route of one server's own. Set it only where the derivation is known to be wrong: a proxy that rewrites the effective window or the usage counters; or a `num_ctx` deliberately capped **below** every value the backend would report, where your number is the truth. It is first in the priority order, so an explicit value always wins. It is one of the three per-role bounds and, like the other two, it is stated in **tokens**; it is unprefixed because every chat key under `librarian:` is (`provider`, `model`, `base_url`, `max_steps`, `temperature`, `request_timeout`), and it says `context_` rather than `input_` because it bounds the **window** Shoka budgets against rather than the size of one request. |
-| `librarian.temperature` | float | no | `0` | Sampling temperature sent on **every** librarian request (`pkg/librarian/llm`, `ClientConfig.Temperature`). The default pins sampling to greedy — as deterministic as the backend allows — which is what a tool answering factual questions from a document corpus wants. Absent, Shoka would send no temperature at all and inherit each backend's own default, which is not neutral: ollama's `gpt-oss:20b` Modelfile pins temperature `1.0`, and an identical question then yields a different (occasionally degraded or empty) answer each call. Raise it deliberately — a bench sweep, an exploratory deployment — and leave it unset otherwise. **A model can refuse the parameter**: Anthropic's `claude-haiku-5-5` answers `400 \`temperature\` is deprecated for this model`. The `anthropic` provider reads that refusal once, sends the request again without `temperature`, and omits it from then on for that client — so for such a model this key has no effect and sampling is the model's own. Which models do is the vendor's to say; no model name is written in Shoka. |
+| `librarian.enabled` | bool | no (but **declare it**) | inferred | **Declares** the capability: `true` registers `ask_the_librarian`; `false` is off. It names no model and needs none. Omitted = legacy inference from `provider`+`model`, with a deprecation warning; a future release will require the key. Startup verifies the `embedding` sub-block when that is declared enabled (see *Declared enablement and fail-fast*). |
+| `librarian.provider` | string | no | — | `anthropic`, `openai`, or `gemini`. **No longer required to enable the tool.** It names the wire of the chat endpoint, which is read now only by a chat-wire ranking judge (`rerank_provider: anthropic\|openai\|gemini`) — the model that writes the hypothetical answer — and by the embedding sub-block as its default provider. |
+| `librarian.model` | string | only for a chat-wire judge | — | The chat model the **writer of a chat-wire ranking judge** uses when `rerank_model` is not set and the judge's wire is the one named by `provider`. Not required for anything else. The provider has no model environment variable, so it is named here. |
+| `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy or a local server of the chat wire. Read only by the chat-wire judge's writer. |
+| `librarian.temperature` | float | no | `0` | Sampling temperature sent on every chat request, which today means the chat-wire judge's hypothetical-answer request. The default pins sampling to greedy. Absent, Shoka would send no temperature and inherit each backend's own default. **A model can refuse the parameter**: where the `anthropic` provider is refused with a `400` naming `temperature`, it sends the request again without it and omits it from then on for that client. No model name is written in Shoka. |
 | `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. It covers a backend that is **present but slow to become ready** (a model server still loading); it is **not** the remedy for a backend that starts *after* Shoka — that is unit ordering, see *Starting Shoka after a local backend*. |
-| `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*, which is the state this key was added (2026-08-21) to end. **The number is your client's patience, not your model's speed.** An agent that gives up does not necessarily tell Shoka — closing or abandoning the connection does not close the tool handler's context, and the MCP session reap waits for an active call rather than cutting it (measured 2026-08-21) — so a generation still running past the point the client gave up is producing an answer nobody can receive, while holding a slot of the chat pool and, while it searches, the rerank pool's worker (`librarian.in_flight`, `librarian.rerank_in_flight`). Shoka sends no byte of a response until it has an answer, so the client limit that binds is the **first-byte timer: 60 seconds** for a Claude Code MCP tool call to an HTTP server (not the longer 5-minute idle window, and not the ~28-hour wall clock). `90s` is that 60s plus a margin, so Shoka is never the first of the two to give up. **If you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it, or Shoka will cut calls your client is still waiting on. |
-| `librarian.in_flight` | int | no | `2` | **How many CHAT requests this process has at the chat endpoint at once** — the consumer count of the chat role's pool (`pkg/librarian/llm`, `pool.go`, `chat.go`). Within one question the librarian's loop is sequential (one round trip, then reads and searches, then the next), so this bounds how many agents' **questions** are at the endpoint at once; until 2026-09-07 nothing did — an MCP client that asked five questions at once put five loops on the endpoint, each `max_steps` round trips. Unprefixed because every chat key under `librarian:` is; the rerank role's is `rerank_in_flight` and the embedder's is `embedding.in_flight`, each beside its own model key. **A property of the endpoint**, which you know and Shoka cannot: a one-slot server queues the second request itself, a served model behind a balancer takes more. Absent or `0` is the argued default, `2` — the smallest count at which a second client's question is at the endpoint beside a running call; `1` would serialise every agent behind whichever call is running; above `2` is a claim about the endpoint's slots that only you can make. Negative is rejected at load. **What a caller sees when the bound is full:** its step waits, in arrival order, and that wait is **not** under `request_timeout` (the ceiling starts when a request is issued), so only the caller's own deadline ends it, and the error then names the queued interval rather than blaming the backend. The pool is the **process's**, not the client's: a reload builds a new client onto the same pool, retires the old one (its queued steps fail without being sent; a step in flight finishes), and at no instant is more than this many at the endpoint. |
-| `librarian.rerank_provider` | string | no | `systemone` | **Which judge the ranking has, named by the WIRE it speaks** — the API shape the request is made in, never the vendor it came from. Eight names, in two kinds. **Ranking wires**, which take a query and a list of passages and score each one: `crossencoder` (the plain `/v1/rerank` shape that llama.cpp `--reranking`, text-embeddings-inference and vLLM serve), `voyage`, `cohere`, `google` (the Cloud Ranking API's, under `rerank_project`), `systemone` (a decision-model server's `/v1/systemone` shape: the query is the state, the candidates are the options of one choice, the probabilities are the scores). **Chat wires**, which rank with the models you already have and send no ranking request at all: `anthropic`, `openai`, `gemini`, spelled exactly as the chat `provider` is — a chat model writes the answer the question would have and the candidates are ordered by the cosine against the vectors the index already holds. None of those three publishes a ranking service under the credential Shoka holds for it, so there is nothing else such a name could mean; `google` is not one of them and never becomes one, because this tree spells that vendor's chat style `gemini`. **A name is a shape, so a server of your own needs no word of its own**: with `rerank_url` given, the address is not a vendor's endpoint but yours, served with your key and your model, and the name is carrying the shape and nothing else — see *A server of your own* below for a worked configuration of each. **A shape none of the eight speak cannot be expressed**: a ranking name outside the five is refused by the layer that cannot serve it, so the file still loads and the judge is a recorded failure rather than a server that will not start. **Absent means `systemone`**, the decision model (since 2026-10-19; before it the default was `crossencoder`, which a deployment running a `/v1/rerank` server now names: `rerank_provider: crossencoder`). **A judge is configured by this key or by `rerank_url`**; neither is no reranker, which is the shipped default and a supported configuration — the ranking is its fusion's own order. **Nothing is ever inferred**: a deployment that has a chat model and an embedder does not thereby acquire a judge it never asked for. |
+| `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one chat round-trip** — the generation itself (today, the chat-wire judge's hypothetical answer). A caller whose own deadline is sooner keeps it: this can only cut a call short, never extend one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*. `90s` is Claude Code's 60-second first-byte timer for an MCP tool call plus a margin, so Shoka is never the first of the two to give up; **if you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it. |
+| `librarian.in_flight` | int | no | `2` | **How many CHAT requests this process has at the chat endpoint at once** — the consumer count of the chat role's pool (`pkg/librarian/llm`, `pool.go`, `chat.go`); today those are a chat-wire judge's writes. A property of the endpoint, which you know and Shoka cannot: a one-slot server queues the second request itself, a served model behind a balancer takes more. Absent or `0` is the default `2`; negative is rejected at load. A request over the bound waits in arrival order, and that wait is not under `request_timeout`. The pool is the **process's**: a reload builds a new client onto the same pool and at no instant is more than this many at the endpoint. |
+| `librarian.rerank_provider` | string | no | `systemone` | **Which judge the ranking has, named by the WIRE it speaks** — the API shape the request is made in, never the vendor it came from. Eight names, in two kinds. **Ranking wires**, which take a query and a list of passages and score each one: `crossencoder` (the plain `/v1/rerank` shape that llama.cpp `--reranking`, text-embeddings-inference and vLLM serve), `voyage`, `cohere`, `google` (the Cloud Ranking API's, under `rerank_project`), `systemone` (a decision-model server's `/v1/systemone` shape: the query is the state, the candidates are the options of one choice, the probabilities are the scores). **Chat wires**, which rank with the models you already have and send no ranking request at all: `anthropic`, `openai`, `gemini`, spelled exactly as the chat `provider` is — a chat model writes the answer the question would have (the only place a chat model is asked for text) and the candidates are ordered by the cosine against the vectors the index already holds. None of those three publishes a ranking service under the credential Shoka holds for it, so there is nothing else such a name could mean; `google` is not one of them and never becomes one, because this tree spells that vendor's chat style `gemini`. **A name is a shape, so a server of your own needs no word of its own**: with `rerank_url` given, the address is not a vendor's endpoint but yours, served with your key and your model, and the name is carrying the shape and nothing else — see *A server of your own* below for a worked configuration of each. **A shape none of the eight speak cannot be expressed**: a ranking name outside the five is refused by the layer that cannot serve it, so the file still loads and the judge is a recorded failure rather than a server that will not start. **Absent means `systemone`**, the decision model (since 2026-10-19; before it the default was `crossencoder`, which a deployment running a `/v1/rerank` server now names: `rerank_provider: crossencoder`). **A judge is configured by this key or by `rerank_url`**; neither is no reranker, which is the shipped default and a supported configuration — the ranking is its fusion's own order. **Nothing is ever inferred**: a deployment that has a chat model and an embedder does not thereby acquire a judge it never asked for. |
 | `librarian.rerank_url` | string | **yes for a ranking wire** | `""` | **Where the request goes**, and setting it alone, with no `rerank_provider`, is the `systemone` wire (until 2026-10-19 it was `crossencoder`; name that provider to keep it). **Required for a ranking wire**: you say where the ranking goes. **Optional for a chat wire**, where absent means that vendor's own documented endpoint, or `librarian.base_url` when it is the wire you already chat with. **Given, it is not a vendor's endpoint**: it is yours, and what is used is that address, the stated model and your own key — nothing about the vendor is in play, which is exactly what makes all eight wires self-hostable with no second key. Each wire's documented endpoint is still the default inside `pkg/librarian/llm` for a Go caller of that module. For a ranking wire the address is also what decides the credential (see *Ranking wires*). Nothing reads the address to decide anything else: no localhost check, no hostname match, no scheme test. **Despite living under `librarian:`, the judge applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. A judge that does not answer degrades to the unreranked order rather than failing the query, and the server logs that it degraded. |
 | `librarian.rerank_model` | string | **only where nothing can stand in** | `""` | **The model the judge is asked for** — the ranking service's model, or for a chat wire the model that **writes the hypothetical answer**. Required in exactly three places and nowhere else: a **chat wire that differs** from your chat `provider` (a matching one falls back to `librarian.model`, which is the case this key is for — name a smaller, cheaper model of the same vendor and the address comes with it); **`voyage`**; and **`cohere`** — those two take a model in every request and publish no default. It may be **omitted** for `systemone` (the endpoint decides) and for `crossencoder`, where a single-model server ranks with what it loaded and may reject a model it was not built for, and for `google`, where the Ranking API applies its own current default. **Shoka never chooses a model**: an absent key means the `model` field is left out of the request body and the service decides. There is no model name in this repository standing in for one, because such a name is a measured value in code that goes stale on a vendor's schedule. |
 | `librarian.rerank_project` | string | `google` only | `""` | **The Google Cloud project the Ranking API is called under**, and billed to (`X-Goog-User-Project`). Asked of `rerank_provider: google` — the wire, which since a name *is* a wire is the same thing as the name — **whatever the address**, because it is a header and a path segment of that request; refused for every other. It is configuration, not a secret, but it appears in no log or error the judge produces. The credential is **not** a key: see *Ranking wires*. |
@@ -739,13 +737,15 @@ librarian:
 #### Declared enablement and fail-fast
 
 `librarian.enabled` and `librarian.embedding.enabled` are **independent**, so all
-four combinations are valid — including **semantic search with no chat tool**
-(`librarian.enabled: false` + `embedding.enabled: true`), which needs only a
-resolvable provider and an `embedding_model`, no chat `model`.
+four combinations are valid. The tool needs no chat model: `librarian.enabled: true` alone
+registers it (its search is then full-text only), and the `embedding` sub-block adds meaning
+to it. With `librarian.enabled: false` and `embedding.enabled: true` the vectors still serve
+`search_files` in `hybrid` mode.
 
-When a capability is **declared enabled**, Shoka verifies it at startup **before
-binding any port** and refuses to start if it is unusable — so the server never
-accepts a few calls and then aborts:
+What startup verifies is the **embedding** backend, when it is declared enabled: Shoka
+checks it **before binding any port** and refuses to start if it is unusable — so the
+server never accepts a few calls and then aborts. A chat endpoint is never probed at start
+(none is needed), and the ranking judge's probe never gates a start.
 
 | Health kind | Startup action |
 |-------------|----------------|
@@ -840,120 +840,21 @@ delay) and logs a deprecation warning naming what to add. Add
 `librarian.enabled: true` (or `false`) at your convenience; a future release will
 require it.
 
-Whether the key is present/valid and the model name is correct is verified by a
-**startup health-check** — one minimal LLM call logged as `librarian: ready (…)`
-or `librarian: not ready (kind=…)` for an inferred librarian, or as the
-declared-capability verification above. The result is shown in the Web UI under
-**Settings → Librarian** (super-user), with a **Refresh** button to re-check on
-demand (e.g. after fixing the key or when the endpoint was down). The health
-result reveals only validity (provider/model/kind), never the key. The inner
-read/list/search tools are in-process Go, not separately MCP-exposed.
+Whether the embedding endpoint answers, and whether the ranking judge does, is shown in
+the Web UI under **Settings → Librarian** (super-user): the tool's On/Off state, the
+classifier's and the ranking judge's last observed health, and a **Refresh** button that
+re-probes them on demand (e.g. after fixing a key or when an endpoint was down). The page
+holds no setting to edit — there is no chat model, step budget or base URL to change there.
+A health result reveals only validity (provider/model/kind), never the key.
 
-**Changing the model (or provider) without a restart.** When a provider retires or
-renames a model — or you mistyped the model name — you do not need to restart Shoka.
-Edit the config file on the server (the `llm` block — e.g. set a new `model`), then
-go to **Settings → Librarian** and click **Reload from config file** (super-user).
-Shoka **re-reads the file**, runs the one-call connection test against the new
-settings, and:
-
-- on success, swaps the live LLM client immediately — the change takes effect at
-  once and **persists across restarts because it lives in the file you edited**;
-- on failure (e.g. the new model name is also wrong, or the file has an error), it
-  keeps the **previous** working setting and shows the typed reason, applying
-  nothing.
-
-Shoka **never writes the config file** — persistence is your own edit; the reload
-just re-reads it. The whole file is re-validated on load, so an unrelated syntax
-error elsewhere will fail the reload (and report it) without changing anything. The
-reload only rebuilds the librarian's LLM client; the rest of the running server is
-untouched, and it is manual (there is no file-watching / auto-reload). It can only
-swap an **already-enabled** librarian — adding an `llm` block to a server that
-started without one still needs a restart (the MCP tool is registered at startup).
-
-> Developer/debug only (NOT for deployment): the **anthropic** and **openai**
-> providers can be pointed at a local [ollama](https://ollama.com) for a free,
-> hermetic loop by setting `base_url: http://localhost:11434` (anthropic) or
-> `http://localhost:11434/v1` (openai), an ollama `model` tag, and the placeholder
-> key `ollama` in the env var. (ollama exposes Anthropic- and OpenAI-compatible
-> endpoints but not the native Gemini protocol, so the gemini provider has no
-> ollama debug path; its `base_url` is for a Gemini-protocol proxy/gateway only.)
-> ollama is a dev aid only and is not a supported deployment target.
-
-#### Context window — the librarian must hold several documents at once
-
-`ask_the_librarian` reads multiple source files into the model's context and then
-synthesizes an answer across them. **If the backend's context window is too small for
-the accumulated material, the backend silently drops the OLDEST messages to make it
-fit — and the oldest message is the user's own question.** The model, left with only
-the system prompt and a fragment of the corpus, then returns a generic non-answer
-("I'm ready to help! What would you like to know about the corpus?") even though
-retrieval found the right files. Symptom in Shoka's debug logs: `librarian: context
-size before round-trip` approaching or exceeding the backend's window.
-
-This requirement is **provider-agnostic**, but the way it is satisfied is not. Shoka
-has **no per-request context-window control for any provider** — every client sends
-only an *output* token cap (`max_tokens` / `max_completion_tokens` /
-`maxOutputTokens`), never an input-context size. The context window is a property of
-the **chosen model/backend**, so this is a matter of model/backend selection:
-
-- **`anthropic` (Claude), `gemini`, `openai` — hosted APIs:** current models have
-  context windows far larger than this use case needs — Claude models default up to
-  ~1M tokens (others 200k), Gemini up to ~1M input tokens, current OpenAI GPT models
-  128k or more. A several-document synthesis is a small fraction of any of these, so
-  **no action is needed** beyond not configuring an unusually small or legacy model.
-  There is no request parameter to tune — choose an adequately-sized model and the
-  requirement is met.
-
-- **`ollama` (local, via the `openai`/`anthropic` dev path above):** the only backend
-  where this bites. ollama serves at a **default window of 4096 tokens** regardless
-  of the model's native capacity (gpt-oss:20b is natively 131072), and its OpenAI-/
-  Anthropic-compatible endpoints **ignore any `num_ctx` in the request**, so Shoka
-  cannot raise it from config. Verified: at `num_ctx=4096` a six-document synthesis
-  returns empty/greeting filler; at `num_ctx=16384` the same query returns a complete
-  synthesis citing all six sources. Raise it on the ollama side:
-
-  **Recommended — bake `num_ctx` into a dedicated model tag.** Environment-independent
-  (works however ollama is started — systemd, container, foreground), scoped to the
-  librarian's model, and needs no ollama restart:
-
-  ```shell
-  printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 32768\n' > Modelfile
-  ollama create gpt-oss-32k -f Modelfile     # additive: new tag; existing tags untouched
-  ```
-
-  Then set the librarian's `model` to the new tag and apply it via **Settings →
-  Librarian → Reload from config file** (no Shoka restart). Adopting a baked tag
-  changes the model NAME — update every place that names it in lockstep (see the note
-  below).
-
-  **Alternative — `OLLAMA_CONTEXT_LENGTH` (host-wide default).** Sets the default for
-  *all* models ollama serves (the embedder included) and raises KV-cache memory
-  accordingly, so size it to available VRAM/RAM. If ollama runs under **systemd**
-  (typical on Linux — check `systemctl status ollama`), a plain shell `export
-  OLLAMA_CONTEXT_LENGTH=…` has **no effect**: systemd does not inherit the login/shell
-  environment, so the variable must live in the unit:
-
-  ```shell
-  sudo systemctl edit ollama       # opens/creates the drop-in override
-  # add under [Service]:
-  #   Environment="OLLAMA_CONTEXT_LENGTH=32768"
-  sudo systemctl daemon-reload     # systemctl edit already does this; harmless to repeat
-  sudo systemctl restart ollama    # required — the process reads its environment only at (re)start
-  ```
-
-  Confirm: `systemctl show ollama -p Environment` lists `OLLAMA_CONTEXT_LENGTH`, and
-  the model's `llama-server` shows the larger `-c` (`ps aux | grep llama-server`).
-  Prefer the Modelfile tag unless you specifically want a host-wide default.
-
-> **Changing the ollama model tag: update every reference in lockstep.** If you adopt
-> a baked tag (e.g. `gpt-oss-32k`), the librarian's model name changes — update BOTH
-> the live config's `librarian.model` AND the live-backend gate tests, which default
-> to `gpt-oss:20b` via the `SHOKA_GATE_MODEL` env var
-> (`internal/librariansrc/librarian_livegate_test.go`, `synthesis_repro_test.go`).
-> Export `SHOKA_GATE_MODEL=<new tag>` when running the gate (or update those defaults),
-> or the gate will silently exercise a different model than production — the same
-> config/test drift documented in
-> `reports/2026-07-24-investigate-librarian-gate-test-skip-complete.md`.
+**Changing the embedding or ranking configuration without a restart.** Edit the config file
+on the server, then go to **Settings → Librarian** and click **Reload from config file**
+(super-user). Shoka **re-reads the file**, re-validates all of it, and applies the
+classifier and the judge it names; a file that fails to load changes nothing and the typed
+reason is shown. Shoka **never writes the config file** — persistence is your own edit. The
+reload is manual (there is no file-watching), and it can only swap an **already-enabled**
+librarian — enabling the tool on a server that started without it still needs a restart
+(the MCP tool is registered at startup).
 
 #### Embedding (semantic vector search)
 
@@ -1037,10 +938,9 @@ span no input bytes, so `N` bytes can present as `N + 2` or so. Nothing is subtr
 that — the refusal-and-retry path already covers a miss of that size.
 
 The other two roles' bounds read the same way and are reached the same way:
-`librarian.rerank_input_tokens` cuts a passage at `N` bytes, and `librarian.context_tokens`
-is already a token count because it overrides a window rather than a request size. Each sits
+`librarian.rerank_input_tokens` cuts a passage at `N` bytes. Each sits
 beside its own role's model key — this one by `embedding_model`, the reranker's by
-`rerank_model`, chat's by `model` — which is why the embedder's limit is in the `embedding`
+`rerank_model` — which is why the embedder's limit is in the `embedding`
 block: that block is where the embedding endpoint's address, model, kind, identity and
 concurrency all live, and you cannot have configured the endpoint without having been there.
 
@@ -1099,6 +999,16 @@ Strict decoding has a consequence for upgrades: a key that was **valid in an old
 release and no longer exists** is an unknown key, and an unknown key is a hard load
 error. The server does not start, and it names the key and its line. Run
 `--config-check` before the restart, not after.
+
+**`librarian.max_steps`, `librarian.context_tokens`, `librarian.return_passages` (removed
+2026-10-24).** `ask_the_librarian` is semantic search and returns the ranked passages; no chat
+model composes an answer over them. `max_steps` was the composing loop's step budget,
+`context_tokens` the window that loop budgeted against, and `return_passages` the switch that
+made the tool return passages instead of an answer — which is now the only behaviour. A file
+that still sets one fails to load, naming the key and its line; delete the line. Nothing
+replaces them. `librarian.provider` and `librarian.model` are no longer required to enable the
+tool (they remain for the writer of a chat-wire ranking judge). The Web UI's
+`SET_LIBRARIAN_MAX_STEPS` and `SET_LIBRARIAN_BASE_URL` controls went with them.
 
 **`librarian.classifier` renamed to `librarian.embedding` (2026-09-12, open.md item
 BT).** Nothing under it is a classifier: the store's own type is `VectorIndexConfig`,
