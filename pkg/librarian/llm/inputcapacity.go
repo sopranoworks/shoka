@@ -64,19 +64,17 @@ import (
 // material is not known until it is chunked. That is the division of labour between this
 // and the per-file narrowing in internal/storage, and it is why both exist.
 
-// Where an input capacity came from. The three that coincide with a context window's
-// sources ARE those constants rather than copies of their spellings, so the two ladders
-// cannot drift into disagreeing about what "api" means.
+// Where an input capacity came from.
 const (
 	// InputSourceConfig is the operator stating it in configuration. It outranks
 	// everything, including the endpoint: an operator who has set it knows something
 	// the endpoint is not saying.
 	InputSourceConfig = "config"
 	// InputSourceAPI is the endpoint's own metadata stating it.
-	InputSourceAPI = WindowSourceAPI
+	InputSourceAPI = "api"
 	// InputSourceTable is a published-name lookup, valid only where the model name is a
 	// stable identifier — a managed API.
-	InputSourceTable = WindowSourceTable
+	InputSourceTable = "table"
 	// InputSourceRefusal is a probe the endpoint refused, naming its own context.
 	InputSourceRefusal = "refusal"
 	// InputSourceRemembered is a limit THIS endpoint stated in a refusal of real work,
@@ -90,7 +88,7 @@ const (
 	// not a limit: the endpoint may well take more.
 	InputSourceAccepted = "accepted"
 	// InputSourceFallback is "nothing answered".
-	InputSourceFallback = WindowSourceFallback
+	InputSourceFallback = "fallback"
 	// InputSourceNone is what an asker reports when it established nothing. The caller
 	// decides what to do about it; this reports no number rather than a guessed one.
 	InputSourceNone = "none"

@@ -35,7 +35,6 @@
 package livegate
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"os"
@@ -43,7 +42,6 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // AllowSkipEnv is THE declaration — the only one. An operator exports it in the
@@ -290,145 +288,6 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 	// configuration names and no other (`manifest/never.md`, *The model*). Nothing
 	// here decides which model is asked, and no default exists to fall back to.
 	return true
-}
-
-// ToolsUsable is the rung that asks whether the configured backend will call a tool.
-//
-// # Why this is a rung and not a calibration
-//
-// It was one, until 2026-09-03. `calibration.yaml` carried `tool-call-shape` as a PROPERTY
-// of the `llm` role, tuned per model, and `TestAsk_ConfiguredBackendEndToEnd` carried a
-// registry entry declaring that it would not refuse a model it was not calibrated against.
-// Everything awkward about that arrangement followed from the classification: the coverage
-// check required the property covered per model so the entry could not be deleted; the entry
-// could not refuse without silencing the check on exactly the un-calibrated deployment where
-// it is most likely to fire, so it declared `skip_on_mismatch: false`; it was then the only
-// `false` among the thirteen ladder rows; and the activation plan grew a third verdict to
-// describe that one exception.
-//
-// **It is not a calibration. It is an access test.** A backend whose tools cannot be used —
-// so `ask_the_librarian` cannot work — and a backend that cannot be connected to at all are
-// the same kind of fact about a deployment: it is unusable. Both belong in the same place,
-// which is here, checked before anything downstream of a tool call is asked to run. Whether
-// a GIVEN model does it is what this finds out; that it must is a property of the product,
-// and no model's patterns enter into it.
-//
-// # What it asks
-//
-// One round trip, with one tool defined and a question whose answer is not in the question:
-// the value behind a key the model has never seen. A backend that means to serve the
-// librarian asks for the tool. A backend that answers from itself, or that will not answer
-// at all, cannot drive the loop.
-//
-// The probe carries no fixture, no corpus and no rubric — nothing it sends is graded
-// anywhere — and it names no model: the model comes from the backend the caller resolved,
-// which came from the test configuration.
-//
-// # This one IS a generation, and the ladder's other rungs are not
-//
-// Every rung before it reads or dials. This one asks. That is a real change in kind and it is
-// stated rather than buried: the question "will this backend call a tool" cannot be answered
-// without asking it, and the operator's answer is that an access test is what you do first.
-// It is one short completion per caller, not a loop — deliberately not memoised, for the
-// reason the dial above is not: a rung answers for the run that is starting, not for one that
-// started earlier.
-//
-// It reports whether the rung was cleared. On a failure [Unmet] has already failed or skipped
-// the test, and the false is for the caller that must not go on.
-func ToolsUsable(t Reporter, backend livecfg.Backend, unchecked string) bool {
-	t.Helper()
-
-	client, err := llm.NewClient(llm.LLMConfig{
-		Provider:       backend.Provider,
-		BaseURL:        backend.BaseURL,
-		Model:          backend.Model,
-		RequestTimeout: backend.RequestTimeout,
-	})
-	if err != nil {
-		Unmet(t, fmt.Sprintf(
-			"no client can be built for the backend %s names (provider %q): %v — the librarian "+
-				"cannot be driven against it",
-			backend.Source, backend.Provider, err), unchecked)
-		return false
-	}
-
-	// CONFIGURED: `librarian.request_timeout`, carried here in backend.RequestTimeout and
-	// resolved by pkg/librarian/livecfg to DefaultRequestTimeout (90s) when the operator
-	// states none. The derivation of that default lives on the constant. The gate uses the
-	// SERVER'S number on purpose: a probe held to a tighter bound than the server would use
-	// reports a backend unusable that the server would have been content with.
-	ctx := context.Background()
-	if backend.RequestTimeout > 0 {
-		var cancel context.CancelFunc
-		// CONFIGURED, as the block comment above says: the number is the operator's
-		// `librarian.request_timeout`, never one chosen here.
-		ctx, cancel = context.WithTimeout(ctx, backend.RequestTimeout)
-		defer cancel()
-	}
-	reply, cerr := client.CreateMessage(ctx, CreateToolProbe())
-	if cerr != nil {
-		Unmet(t, fmt.Sprintf(
-			"the backend %q (from %s) did not answer a single-tool request: %v — it is UNUSABLE for "+
-				"the librarian, which cannot ask a question without one",
-			backend.Model, backend.Source, cerr), unchecked)
-		return false
-	}
-
-	calls := 0
-	for _, b := range reply.Content {
-		if b.Type == llm.BlockToolUse {
-			calls++
-		}
-	}
-	if calls == 0 {
-		Unmet(t, fmt.Sprintf(
-			"the backend %q (from %s) answered a question it cannot answer without the one tool it "+
-				"was given, and asked for no tool — it is UNUSABLE for the librarian, whose every "+
-				"answer is built out of tool results. This says nothing about the model's patterns "+
-				"and is not a calibration: a backend that will not call a tool is unusable in the "+
-				"same way a backend that will not connect is",
-			backend.Model, backend.Source), unchecked)
-		return false
-	}
-	return true
-}
-
-// toolProbeName is the tool the rung offers. It is a name no corpus tool has, so a backend
-// that asks for it asked for THIS, rather than repeating something it saw in a prompt
-// elsewhere.
-const toolProbeName = "lookup_probe_value"
-
-// CreateToolProbe is the request [ToolsUsable] sends, exported so that a test can pin what
-// the rung asks without re-writing it — a probe described twice is a probe that drifts.
-//
-// The question is deliberately unanswerable from itself: the key is meaningless and the value
-// behind it is nowhere in the prompt, so a model that produces a value produced it from
-// nothing. There is no fixture here and no grading; the only thing read from the reply is
-// whether a tool was asked for.
-func CreateToolProbe() llm.CreateMessageParams {
-	return llm.CreateMessageParams{
-		System: "You answer only from tool results. When a tool can supply what is asked for, call it.",
-		Messages: []llm.Message{{
-			Role: llm.RoleUser,
-			Content: []llm.Block{{
-				Type: llm.BlockText,
-				Text: "What value is stored under the key \"shoka-livegate-probe\"? " +
-					"It is not in this conversation and you have no way to know it. " +
-					"Use the tool to look it up.",
-			}},
-		}},
-		Tools: []llm.ToolDef{{
-			Name:        toolProbeName,
-			Description: "Return the value stored under a key. This is the only way to learn a stored value.",
-			Properties: map[string]any{
-				"key": map[string]any{
-					"type":        "string",
-					"description": "the key to look up",
-				},
-			},
-			Required: []string{"key"},
-		}},
-	}
 }
 
 // # The residency evidence that stood here — REMOVED 2026-09-03 (open.md item AO)

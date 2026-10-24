@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"sort"
 	"time"
-
-	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 // Cases is the registry of all trial cases, keyed by name. cmd/librarian-bench and
@@ -161,12 +159,6 @@ func (mmluRecall) Build(_ context.Context, w CorpusWriter) error {
 	}
 	return w.Write(needlePath, needleContent)
 }
-
-// noControlLeak is mmlu-recall's leak element, which asks only about chat-template
-// control tokens and NOT about the harmony channel that `stripped_clean` also asks
-// about. The difference is deliberate and predates this file; it is spelled out here so
-// that moving the element into the table does not quietly widen it.
-func noControlLeak(s string) bool { return !chatleak.In(s).ControlToken() }
 
 // The synthesis corpus's planted paths, named once.
 //
