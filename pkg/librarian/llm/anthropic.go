@@ -230,7 +230,7 @@ func (c *anthropicClient) ContextWindow(ctx context.Context) (int, string, error
 		err = fmt.Errorf("anthropic model %q reported no max_input_tokens", c.model)
 	}
 	if base := strings.TrimSpace(c.baseURL); base != "" {
-		if n := chatWindow(ctx, base, string(c.model), "/v1/models"); n > 0 {
+		if n := blindWindow(ctx, base, string(c.model), "/v1/models"); n > 0 {
 			return n, WindowSourceAPI, nil
 		}
 	}
