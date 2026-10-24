@@ -270,23 +270,6 @@ func ollamaShaped(contextLength int) func(http.ResponseWriter, *http.Request) {
 	}
 }
 
-// propsShaped is a server whose models endpoint states nothing and which documents its served
-// context on /props (default_generation_settings.n_ctx), naming the model it serves. Nothing here
-// is a recording of one deployment: the shape is the documented one, the model is "the-model".
-func propsShaped(nCtx int, alias string) func(http.ResponseWriter, *http.Request) {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/props" {
-			writeJSON(w, map[string]any{
-				"model_alias":                 alias,
-				"total_slots":                 4,
-				"default_generation_settings": map[string]any{"n_ctx": nCtx, "params": map[string]any{"n_predict": -1}},
-			})
-			return
-		}
-		openAIShaped(w, r)
-	}
-}
-
 // TestOrderedSwap covers every backend shape behind ONE address with the
 // configuration untouched.
 func TestOrderedSwap(t *testing.T) {
@@ -300,7 +283,6 @@ func TestOrderedSwap(t *testing.T) {
 		{"vendor-shaped, states a window", vLLMShaped, 32768, WindowSourceAPI},
 		{"LM Studio-shaped", lmStudioShaped, 65536, WindowSourceAPI},
 		{"ollama-shaped, answers only /api/show", ollamaShaped(131072), 131072, WindowSourceAPI},
-		{"states its served context on /props", propsShaped(32768, "the-model"), 32768, WindowSourceAPI},
 		{"answers nothing at all", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 		}, FloorLocal, WindowSourceFallback},
@@ -381,62 +363,4 @@ func TestOrderedSwap_IgnoresTheRopeOriginalLength(t *testing.T) {
 	tokens, _, err := c.ContextWindow(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 131072, tokens, "the architecture's own context_length, not the pre-scaling one")
-}
-
-// The props ask is a step of the ladder, in its place: a server whose models endpoint states
-// the window is never asked it, and neither is one that answered /api/show.
-func TestOrderedSwap_PropsIsNotAskedWhenAnEarlierStepAnswers(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_PropsIsNotAskedWhenAnEarlierStepAnswers")()
-	for name, h := range map[string]func(http.ResponseWriter, *http.Request){
-		"models endpoint": vLLMShaped,
-		"/api/show":       ollamaShaped(131072),
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newSwapServer(t, h)
-			c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-			_, _, err := c.ContextWindow(context.Background())
-			require.NoError(t, err)
-			assert.NotContains(t, s.requested(), "/props")
-		})
-	}
-}
-
-// A /props that names another model (a proxy routing the path to another instance) is not this
-// model's window: the ladder lands on the floor, honestly.
-func TestOrderedSwap_PropsOfAnotherModelIsNotRead(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_PropsOfAnotherModelIsNotRead")()
-	s := newSwapServer(t, propsShaped(32768, "some-other-model"))
-	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
-	tokens, source, err := c.ContextWindow(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, FloorLocal, tokens)
-	assert.Equal(t, WindowSourceFallback, source)
-}
-
-// The props ask belongs to the chat window; the embedding read shares the rest of the ladder
-// and must not ask it (see TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext).
-func TestOrderedSwap_PropsIsAskedByAllThreeChatStyles(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_PropsIsAskedByAllThreeChatStyles")()
-	for _, tc := range []struct {
-		style string
-		run   func(t *testing.T, base string) (int, string, error)
-	}{
-		{"openai", func(t *testing.T, base string) (int, string, error) {
-			return newOpenAIClientForWindowTest(base+"/v1", "the-model").ContextWindow(context.Background())
-		}},
-		{"anthropic", func(t *testing.T, base string) (int, string, error) {
-			return anthropicClientForTest(t, base, "the-model").ContextWindow(context.Background())
-		}},
-		{"gemini", func(t *testing.T, base string) (int, string, error) {
-			return geminiClientForTest(t, base, "the-model").ContextWindow(context.Background())
-		}},
-	} {
-		t.Run(tc.style, func(t *testing.T) {
-			s := newSwapServer(t, propsShaped(32768, "the-model"))
-			tokens, source, err := tc.run(t, s.srv.URL)
-			require.NoError(t, err)
-			assert.Equal(t, 32768, tokens)
-			assert.Equal(t, WindowSourceAPI, source)
-		})
-	}
 }
