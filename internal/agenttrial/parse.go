@@ -20,6 +20,12 @@ func ParseResult(tool, text string) ([]DocRef, *AskResult) {
 				Path   string `json:"path"`
 				Status string `json:"status"`
 			} `json:"references"`
+			Passages []struct {
+				Marker string `json:"marker"`
+				Path   string `json:"path"`
+				Status string `json:"status"`
+				Text   string `json:"text"`
+			} `json:"passages"`
 			Uncited   bool   `json:"uncited"`
 			NotFound  bool   `json:"searched_and_not_found"`
 			Unindexed int    `json:"unindexed"`
@@ -29,6 +35,16 @@ func ParseResult(tool, text string) ([]DocRef, *AskResult) {
 			return nil, &AskResult{}
 		}
 		a := &AskResult{Uncited: o.Uncited, NotFound: o.NotFound, Unindexed: o.Unindexed, Kind: o.Kind, AnswerLen: len(o.Answer)}
+		// A passage is a reference with its text: the same {path, status} a composed answer's
+		// reference list carries, so what a result reached is judged the same way for both.
+		var passageRefs []DocRef
+		for i, p := range o.Passages {
+			a.Passages++
+			a.PassageChars += len(p.Text)
+			if p.Path != "" {
+				passageRefs = append(passageRefs, DocRef{Path: p.Path, Place: i + 1, Kind: "reference", Status: p.Status})
+			}
+		}
 		var docs []DocRef
 		for i, s := range o.Sources {
 			d := DocRef{Path: s.Path, Place: i + 1, Kind: "source"}
@@ -40,6 +56,10 @@ func ParseResult(tool, text string) ([]DocRef, *AskResult) {
 				continue
 			}
 			d := DocRef{Path: r.Path, Place: i + 1, Kind: "reference", Status: r.Status}
+			a.References = append(a.References, d)
+			docs = append(docs, d)
+		}
+		for _, d := range passageRefs {
 			a.References = append(a.References, d)
 			docs = append(docs, d)
 		}

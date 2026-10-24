@@ -28,7 +28,7 @@ func TestTheServerConfigIsOneTheServerAccepts(t *testing.T) {
 		RerankProvider: "systemone", RerankURL: "http://127.0.0.1:1/v1/systemone", RerankModel: "judge-model",
 	}
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(ServerConfigYAML(arm, "/data", 19311, 19312)), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(ServerConfigYAML(arm, "/data", 19311, 19312, false)), 0o600))
 	cfg, err := config.Load(path) // strict: an unknown or misplaced key is an error
 	require.NoError(t, err)
 	assert.Equal(t, "chat-model", cfg.Librarian.Model)
@@ -36,6 +36,14 @@ func TestTheServerConfigIsOneTheServerAccepts(t *testing.T) {
 	assert.True(t, cfg.Librarian.Classifier.Enabled)
 	assert.Equal(t, "judge-model", cfg.Librarian.RerankModel)
 	assert.Equal(t, "/data", cfg.Storage.BaseDir)
+	assert.False(t, cfg.Librarian.ReturnPassages, "the passages switch is off unless the arm asks for it")
+
+	path2 := filepath.Join(t.TempDir(), "shoka.yaml")
+	require.NoError(t, os.WriteFile(path2, []byte(ServerConfigYAML(arm, "/data", 19311, 19312, true)), 0o600))
+	cfg2, err := config.Load(path2)
+	require.NoError(t, err)
+	assert.True(t, cfg2.Librarian.ReturnPassages)
+	assert.Zero(t, cfg2.Librarian.ContextTokens, "no window is declared to get round the derivation")
 }
 
 func TestASetIsSelectedByAFixedRule(t *testing.T) {
@@ -363,16 +371,52 @@ func TestTheTablesKeepTheArmsApartAndCountFromTheTrace(t *testing.T) {
 		}
 		return r
 	}
-	runs := []Run{mk(ArmWith, ToolAsk, 2, 1000, true), mk(ArmWithout, ToolSearch, 5, 4000, true)}
+	passages := mk(ArmPassages, ToolAsk, 1, 1500, true)
+	passages.Calls[0].Tool = ToolAsk
+	passages.Calls = append(passages.Calls, Call{Tool: ToolRead})
+	runs := []Run{mk(ArmWith, ToolAsk, 2, 1000, true), mk(ArmWithout, ToolSearch, 5, 4000, true), passages}
 	pairs := Pairs([]Task{task}, runs)
 	u := UptakeOf(pairs)
 	assert.Equal(t, 1, u.CheaperByTokens)
 	assert.Equal(t, 1, u.FirstCallAskTokens)
 	assert.Equal(t, 1, u.AskAnywhereTokens)
+	up := UptakeOfPassages(pairs)
+	assert.Equal(t, 1, up.CheaperByTokens, "the passages arm is set against the without arm, not the composing one")
 	tot := Sum(pairs)
-	assert.Equal(t, 1, tot.WithReached)
-	assert.Equal(t, 1, tot.WithoutReached)
-	assert.InDelta(t, 2, tot.WithCalls, 0)
-	assert.InDelta(t, 5, tot.WithoutCalls, 0)
-	assert.Contains(t, TaskTable(pairs), "| t | 1/1 · 1/1 |")
+	assert.Equal(t, 1, tot.With.Reached)
+	assert.Equal(t, 1, tot.Without.Reached)
+	assert.Equal(t, 1, tot.Passages.Reached)
+	assert.InDelta(t, 2, tot.With.Calls, 0)
+	assert.InDelta(t, 5, tot.Without.Calls, 0)
+	assert.InDelta(t, 2, tot.Passages.Calls, 0)
+	assert.Equal(t, 1, tot.Passages.TasksReadAfter, "a read_file after the ask is counted")
+	assert.Equal(t, 0, tot.With.TasksReadAfter)
+	assert.Contains(t, TaskTable(pairs), "| t | 1/1 · 1/1 · 1/1 |")
+}
+
+func TestAPassagesResultIsCountedAndTheServersLogIsRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAPassagesResultIsCountedAndTheServersLogIsRead")()
+	_, a := ParseResult(ToolAsk, `{"answer":"","passages":[{"marker":"[[ref:1]]","path":"d/a.md","status":"read","text":"abcd"},{"marker":"[[ref:2]]","path":"d/b.md","status":"listed","text":"ef"}]}`)
+	require.NotNil(t, a)
+	assert.Equal(t, 2, a.Passages)
+	assert.Equal(t, 6, a.PassageChars)
+	assert.Zero(t, a.AnswerLen)
+	lvl, got, _, _ := judgeAsk(a, []string{"d/a.md"})
+	assert.Equal(t, LevelYes, lvl, "a needed document among the passages' read rows is returned")
+	assert.Equal(t, []string{"d/a.md"}, got)
+	lvl, _, _, _ = judgeAsk(a, []string{"d/b.md"})
+	assert.Equal(t, LevelPartly, lvl, "a needed document only listed with its snippet is partly returned")
+
+	log := filepath.Join(t.TempDir(), "server.log")
+	require.NoError(t, os.WriteFile(log, []byte(
+		`{"time":"2026-10-24T10:00:00Z","level":"DEBUG","msg":"librarian: context window derived","tokens":1047576,"source":"resting"}`+"\n"+
+			`{"time":"2026-10-24T10:00:05Z","level":"WARN","msg":"librarian: no answer at this budget; asking again with less","reason":"overflow-error","budget_tokens":1047576,"next_tokens":32768,"next_source":"corrected"}`+"\n"), 0o600))
+	w, err := ReadWindow(log)
+	require.NoError(t, err)
+	assert.Equal(t, 1047576, w.Tokens)
+	assert.Equal(t, "resting", w.Source)
+	assert.Equal(t, 32768, w.Learned)
+	assert.Equal(t, "corrected", w.LearnedSource)
+	require.Len(t, w.Steps, 1)
+	assert.Equal(t, "overflow-error", w.Steps[0].Reason)
 }

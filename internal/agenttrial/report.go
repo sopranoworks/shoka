@@ -10,11 +10,12 @@ import (
 	"strings"
 )
 
-// Pair is a task's two arms, each the trials that ran.
+// Pair is a task's three arms, each the trials that ran.
 type Pair struct {
-	Task    Task
-	With    []Run
-	Without []Run
+	Task     Task
+	With     []Run
+	Without  []Run
+	Passages []Run
 }
 
 // Pairs groups runs by task, in the order tasks were given.
@@ -31,9 +32,12 @@ func Pairs(tasks []Task, runs []Run) []Pair {
 		if p == nil {
 			continue
 		}
-		if r.Arm == ArmWith {
+		switch r.Arm {
+		case ArmWith:
 			p.With = append(p.With, r)
-		} else {
+		case ArmPassages:
+			p.Passages = append(p.Passages, r)
+		default:
 			p.Without = append(p.Without, r)
 		}
 	}
@@ -72,18 +76,102 @@ func wallS(r Run) float64  { return float64(r.WallMS) / 1000 }
 // firstAsk reports whether a run's first tool call was ask_the_librarian.
 func firstAsk(r Run) bool { return r.Derived.FirstTool == ToolAsk }
 
-// TaskTable is the per-task comparison of the two arms.
+// TaskTable is the per-task comparison of the three arms: without ask_the_librarian / with it composing /
+// with it returning passages. Each cell is the mean over the task's trials.
 func TaskTable(pairs []Pair) string {
 	var b strings.Builder
-	b.WriteString("| task | reached with/without | calls with/without | tokens with/without | wall s with/without | ask calls | first tool (with) |\n|---|---|---|---|---|---|---|\n")
+	b.WriteString("| task | reached without · composing · passages | calls without / composing / passages | tokens without / composing / passages | wall s without / composing / passages | ask calls composing / passages | first tool (composing · passages) |\n|---|---|---|---|---|---|---|\n")
 	for _, p := range pairs {
-		fmt.Fprintf(&b, "| %s | %d/%d · %d/%d | %.1f / %.1f | %.0f / %.0f | %.1f / %.1f | %.1f | %s |\n",
-			p.Task.ID, reachedN(p.With), len(p.With), reachedN(p.Without), len(p.Without),
-			mean(p.With, calls), mean(p.Without, calls),
-			mean(p.With, tokens), mean(p.Without, tokens),
-			mean(p.With, wallS), mean(p.Without, wallS),
-			mean(p.With, func(r Run) float64 { return float64(r.Derived.AskCalls) }),
-			firstTools(p.With))
+		fmt.Fprintf(&b, "| %s | %d/%d · %d/%d · %d/%d | %.1f / %.1f / %.1f | %.0f / %.0f / %.0f | %.1f / %.1f / %.1f | %.1f / %.1f | %s · %s |\n",
+			p.Task.ID, reachedN(p.Without), len(p.Without), reachedN(p.With), len(p.With), reachedN(p.Passages), len(p.Passages),
+			mean(p.Without, calls), mean(p.With, calls), mean(p.Passages, calls),
+			mean(p.Without, tokens), mean(p.With, tokens), mean(p.Passages, tokens),
+			mean(p.Without, wallS), mean(p.With, wallS), mean(p.Passages, wallS),
+			mean(p.With, askCalls), mean(p.Passages, askCalls),
+			firstTools(p.With), firstTools(p.Passages))
+	}
+	return b.String()
+}
+
+func askCalls(r Run) float64 { return float64(r.Derived.AskCalls) }
+
+// askToolS is the seconds the run spent inside ask_the_librarian: the sum of its ask calls' durations.
+func askToolS(r Run) float64 {
+	var ms int64
+	for _, c := range r.Calls {
+		if c.Tool == ToolAsk {
+			ms += c.MS
+		}
+	}
+	return float64(ms) / 1000
+}
+
+// askChars is the characters the run's ask_the_librarian calls returned to the agent: the tool results'
+// text, as the agent received it.
+func askChars(r Run) float64 {
+	n := 0
+	for _, c := range r.Calls {
+		if c.Tool == ToolAsk {
+			n += c.ResultChars
+		}
+	}
+	return float64(n)
+}
+
+// readsAfterAsk is how many read_file calls the run made after an ask_the_librarian call returned
+// (summed over its ask calls' later reads, each read counted once: after the first ask).
+func readsAfterAsk(r Run) float64 {
+	seenAsk := false
+	n := 0
+	for _, c := range r.Calls {
+		if c.Tool == ToolAsk {
+			seenAsk = true
+			continue
+		}
+		if seenAsk && c.Tool == ToolRead {
+			n++
+		}
+	}
+	return float64(n)
+}
+
+func anyRun(runs []Run, f func(Run) float64) bool {
+	for _, r := range runs {
+		if f(r) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// AskCostTable is the two ask_the_librarian arms side by side per task: the time inside the tool, the
+// characters the calls returned to the agent, and whether the agent read documents after the tool
+// returned.
+func AskCostTable(pairs []Pair) string {
+	var b strings.Builder
+	b.WriteString("| task | composing: ask calls | tool s | chars returned | of it answer chars | read_file after ask | passages: ask calls | tool s | chars returned | of it passage chars | read_file after ask |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+	for _, p := range pairs {
+		ans := mean(p.With, func(r Run) float64 {
+			n := 0
+			for _, c := range r.Calls {
+				if c.Ask != nil {
+					n += c.Ask.AnswerLen
+				}
+			}
+			return float64(n)
+		})
+		pc := mean(p.Passages, func(r Run) float64 {
+			n := 0
+			for _, c := range r.Calls {
+				if c.Ask != nil {
+					n += c.Ask.PassageChars
+				}
+			}
+			return float64(n)
+		})
+		fmt.Fprintf(&b, "| %s | %.1f | %.1f | %.0f | %.0f | %.1f (%v) | %.1f | %.1f | %.0f | %.0f | %.1f (%v) |\n", p.Task.ID,
+			mean(p.With, askCalls), mean(p.With, askToolS), mean(p.With, askChars), ans, mean(p.With, readsAfterAsk), anyRun(p.With, readsAfterAsk),
+			mean(p.Passages, askCalls), mean(p.Passages, askToolS), mean(p.Passages, askChars), pc, mean(p.Passages, readsAfterAsk), anyRun(p.Passages, readsAfterAsk))
 	}
 	return b.String()
 }
@@ -96,14 +184,56 @@ func firstTools(runs []Run) string {
 	return strings.Join(f, ",")
 }
 
-// Totals is the set's total over its tasks, both arms.
+// ArmTotals is one arm's total over a set's tasks.
+type ArmTotals struct {
+	Runs, Reached       int
+	Calls, Tokens       float64
+	Wall, AskTool       float64
+	AskChars            float64 // characters the ask calls returned to the agent
+	AskCalls, AskErrors int     // ask_the_librarian calls, and those that came back as an error result
+	TasksAsked          int     // tasks where the arm called ask_the_librarian at least once
+	TasksReadAfter      int
+}
+
+// Totals is the set's total over its tasks, per arm.
 type Totals struct {
-	Tasks                     int
-	WithReached, WithRuns     int
-	WithoutReached, WithoutRn int
-	WithCalls, WithoutCalls   float64
-	WithTok, WithoutTok       float64
-	WithWall, WithoutWall     float64
+	Tasks                   int
+	Without, With, Passages ArmTotals
+}
+
+func totalOf(a *ArmTotals, runs []Run) {
+	asked, readAfter := false, false
+	for _, r := range runs {
+		a.Runs++
+		if r.Derived.Reached {
+			a.Reached++
+		}
+		a.Calls += calls(r)
+		a.Tokens += tokens(r)
+		a.Wall += wallS(r)
+		a.AskTool += askToolS(r)
+		a.AskChars += askChars(r)
+		for _, c := range r.Calls {
+			if c.Tool == ToolAsk {
+				a.AskCalls++
+				if c.IsError {
+					a.AskErrors++
+				}
+			}
+		}
+		if r.Derived.AskCalls > 0 {
+			asked = true
+		}
+		if r.Derived.AskCalls > 0 && readsAfterAsk(r) > 0 {
+			readAfter = true
+		}
+	}
+	if asked {
+		a.TasksAsked++
+	}
+	if readAfter {
+		a.TasksReadAfter++
+	}
 }
 
 // Sum totals a set's pairs.
@@ -111,30 +241,28 @@ func Sum(pairs []Pair) Totals {
 	var t Totals
 	for _, p := range pairs {
 		t.Tasks++
-		t.WithReached += reachedN(p.With)
-		t.WithRuns += len(p.With)
-		t.WithoutReached += reachedN(p.Without)
-		t.WithoutRn += len(p.Without)
-		for _, r := range p.With {
-			t.WithCalls += calls(r)
-			t.WithTok += tokens(r)
-			t.WithWall += wallS(r)
-		}
-		for _, r := range p.Without {
-			t.WithoutCalls += calls(r)
-			t.WithoutTok += tokens(r)
-			t.WithoutWall += wallS(r)
-		}
+		totalOf(&t.Without, p.Without)
+		totalOf(&t.With, p.With)
+		totalOf(&t.Passages, p.Passages)
 	}
 	return t
 }
 
-// TotalsTable renders Totals as a two-row table.
+// TotalsTable renders Totals as a row per arm.
 func TotalsTable(t Totals) string {
 	var b strings.Builder
-	b.WriteString("| arm | runs | reached a needed document | calls | tokens | wall s |\n|---|---|---|---|---|---|\n")
-	fmt.Fprintf(&b, "| with ask_the_librarian | %d | %d | %.0f | %.0f | %.0f |\n", t.WithRuns, t.WithReached, t.WithCalls, t.WithTok, t.WithWall)
-	fmt.Fprintf(&b, "| without | %d | %d | %.0f | %.0f | %.0f |\n", t.WithoutRn, t.WithoutReached, t.WithoutCalls, t.WithoutTok, t.WithoutWall)
+	b.WriteString("| arm | runs | reached a needed document | calls | tokens | wall s | seconds inside ask_the_librarian | chars returned by ask calls | ask calls | of them errors | tasks that called ask | tasks that read_file after an ask |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	for _, r := range []struct {
+		name string
+		a    ArmTotals
+		ask  bool
+	}{{"without ask_the_librarian", t.Without, false}, {"with it composing", t.With, true}, {"with it returning passages", t.Passages, true}} {
+		if !r.ask {
+			fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | - | - | - | - | - | - |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall)
+			continue
+		}
+		fmt.Fprintf(&b, "| %s | %d | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %d | %d | %d | %d |\n", r.name, r.a.Runs, r.a.Reached, r.a.Calls, r.a.Tokens, r.a.Wall, r.a.AskTool, r.a.AskChars, r.a.AskCalls, r.a.AskErrors, r.a.TasksAsked, r.a.TasksReadAfter)
+	}
 	return b.String()
 }
 
@@ -153,10 +281,21 @@ type Uptake struct {
 	Tasks                           int
 }
 
-// UptakeOf computes Uptake.
+// UptakeOf computes Uptake for the composing arm against the arm without ask_the_librarian.
 func UptakeOf(pairs []Pair) Uptake {
+	return uptakeOf(pairs, func(p Pair) []Run { return p.With })
+}
+
+// UptakeOfPassages computes Uptake for the passages arm against the arm without ask_the_librarian.
+func UptakeOfPassages(pairs []Pair) Uptake {
+	return uptakeOf(pairs, func(p Pair) []Run { return p.Passages })
+}
+
+func uptakeOf(pairs []Pair, arm func(Pair) []Run) Uptake {
 	var u Uptake
-	for _, p := range pairs {
+	for _, p0 := range pairs {
+		p := p0
+		p.With = arm(p0)
 		if len(p.With) == 0 || len(p.Without) == 0 {
 			continue
 		}
