@@ -3,7 +3,7 @@ import { LibrarianStatusPage } from './pages/LibrarianStatusPage'
 
 // Shoka's own extensions to the reusable core-screens framework.
 //
-// The Librarian status page (ask_the_librarian LLM health, B-73) is a
+// The Librarian status page (ask_the_librarian status and the health of its embedding and ranking roles, B-73) is a
 // Shoka-specific feature, so — exactly like GitCote injects its own Settings
 // items via `extraSettingsItems` — Shoka adds it through the generic `extras`
 // seam rather than baking it into @shoka/web-core's built-in registry. This keeps

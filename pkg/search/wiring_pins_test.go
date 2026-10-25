@@ -159,7 +159,7 @@ func TestTheAnswerKeepsTheNewestDocumentWhenItCuts(t *testing.T) {
 // and it is the case that broke both temporal live gates when it was missing.
 //
 // A question asked with BoundingTheAnswer is the LIBRARIAN's: its `limit` bounds every row
-// rather than the additions alone, because its reader is a context window and a document
+// rather than the additions alone, because its result is a bounded set of passages and a row
 // is not smaller for having been found by the substring walk. The librarian used to apply
 // that bound itself, after receiving the answer, with a hand-applied copy of the
 // keep-the-newest rule — and when the bound moved inside but the exemption stayed, a

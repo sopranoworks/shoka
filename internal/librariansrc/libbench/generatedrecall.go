@@ -1,6 +1,6 @@
 package libbench
 
-// generated-recall: mmlu-recall's question, needle and RUBRIC over a GENERATED
+// generated-recall: mmlu-recall's question and needle over a GENERATED
 // haystack instead of a downloaded one (the 2026-08-26 directive "the quality gates
 // run without a deployment", §2).
 //
@@ -8,18 +8,19 @@ package libbench
 //
 // `mmlu-recall` builds its haystack by downloading MMLU, QuALITY and legalbench from
 // HuggingFace. That is a fetch, and a gate that fetches cannot run in the ordinary
-// suite. Everything else about the case — the planted needle, the question, and every
-// element of the rubric — is independent of where the surrounding documents came from:
+// suite. Everything else about the case — the planted needle and the question — is
+// independent of where the surrounding documents came from:
 // the haystack's job is to be a large body of plausible material the needle has to be
 // found among, and a generated corpus is that by construction and states its
 // distribution besides.
 //
-// # The rubric is not restated here
+// # The needle and question are not restated here
 //
-// Grade DELEGATES to mmluRecall, literally. Two copies of a rubric drift, and the whole
-// point of moving a gate is that it keeps judging what it judged; a rubric retyped
-// beside the corpus it grades is the shape that lets "the moved gate is green" and "the
-// gate is green" become two different statements while nobody compares them.
+// Needed, Decoys and Question DELEGATE to mmluRecall, literally. Two copies of a fixture
+// drift, and the whole point of moving a gate is that it keeps judging what it judged; a
+// needle retyped beside the corpus it is planted in is the shape that lets "the moved gate
+// is green" and "the gate is green" become two different statements while nobody compares
+// them.
 //
 // # What the generated haystack is, and what it is not
 //
@@ -44,7 +45,8 @@ package libbench
 // What this case still does NOT establish is the downloaded haystack's contest:
 // six categories of real MMLU prose, ten QuALITY passages and ten legal documents, all
 // of them competing in ordinary English, ranked by an embedder that knows what the
-// words mean. That contest belongs to the live gate and stays there. What is here is a
+// words mean. That contest belongs to the diagnostics over the downloaded haystack and
+// stays there. What is here is a
 // stated, measurable one, and the gate that runs it measures it on what the question
 // actually retrieves before it measures anything else.
 //
@@ -61,7 +63,7 @@ package libbench
 // stand-in embedder IS: cosine over hashed term frequencies, with no notion that "when
 // was it added" and "was added on July 3, 2026" are about the same thing. So the gate
 // built on this case runs the LEXICAL route and says so, and the fused route's ranking
-// at haystack scale stays on the ladder where a real embedder is.
+// at haystack scale is measured where a real embedder is (TestLibrarianGate_SubjectReachOnTheFusedRoute).
 
 import (
 	"context"
@@ -107,8 +109,8 @@ const (
 // It says each of those words ONCE. The first draft repeated them and closed with a
 // keyword line, and that is not a near-miss cluster — it is a better lexical match than
 // the answer, and a corpus built that way asks whether keyword stuffing wins, which it
-// does. The fixture was corrected; the rubric was not touched, and what the gate quotes
-// before it grades is the ranking this shape actually produces.
+// does. The fixture was corrected, and what the gate quotes
+// before it asserts is the ranking this shape actually produces.
 //
 // The filename dates run AFTER the needle's 2026-07-03 deliberately. Dated earlier,
 // every one of them would lose the recency tie-break to the needle for free, and the

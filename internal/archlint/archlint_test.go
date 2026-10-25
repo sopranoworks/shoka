@@ -165,8 +165,8 @@ func TestScannerDetectsViolation(t *testing.T) {
 
 // llmSDKImportPrefixes are the third-party LLM provider SDKs. Like go-git, they
 // are confined to ONE directory — the librarian's LLM seam — so the provider
-// SDKs never leak into the rest of the codebase; the loop and the rest of Shoka
-// speak only the seam's neutral Message/Block/ToolDef types. Adding a provider
+// SDKs never leak into the rest of the codebase; the rest of Shoka
+// speaks only the seam's neutral Message/Block/ToolDef types. Adding a provider
 // means adding a client behind the seam, not a new SDK import elsewhere.
 var llmSDKImportPrefixes = []string{
 	"github.com/anthropics/anthropic-sdk-go",
@@ -233,7 +233,7 @@ func scanLLMSDKImports(t *testing.T, walkRoot, modRoot string) []string {
 // TestLLMSDKsConfinedToSeam guarantees every LLM provider SDK (anthropic-sdk-go,
 // openai-go, and the genai SDK) is imported only under pkg/librarian/llm. A
 // provider is added as a client behind the CreateMessage seam, never as a new SDK
-// dependency leaking into the loop or the rest of Shoka. A violation fails the
+// dependency leaking into the rest of Shoka. A violation fails the
 // `go test ./...` gate.
 func TestLLMSDKsConfinedToSeam(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLLMSDKsConfinedToSeam")()
@@ -241,8 +241,8 @@ func TestLLMSDKsConfinedToSeam(t *testing.T) {
 	violations := scanLLMSDKImports(t, root, root)
 	if len(violations) > 0 {
 		t.Fatalf("an LLM provider SDK is imported outside %s/:\n  %s\n\n"+
-			"Provider SDKs must stay behind the librarian's CreateMessage seam; the loop "+
-			"and the rest of Shoka speak only the seam's neutral types.",
+			"Provider SDKs must stay behind the librarian's CreateMessage seam; the "+
+			"rest of Shoka speaks only the seam's neutral types.",
 			llmSeamDir, strings.Join(violations, "\n  "))
 	}
 }

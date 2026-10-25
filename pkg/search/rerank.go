@@ -377,8 +377,8 @@ func scoresName(scores []Score, given int) error {
 //
 // # What it is for
 //
-// A loop re-issues the same question. The trajectory measured on 2026-08-04 made nine
-// searches over six distinct questions, and pkg/librarian's reranker held a cache for
+// A caller may re-issue the same question. The trajectory measured on 2026-08-04 (the
+// composing loop, since removed) made nine searches over six distinct questions, and pkg/librarian's reranker held a cache for
 // exactly that reason — one that went with it when the stage moved inside the path. This
 // is that cache, where the stage now is.
 //

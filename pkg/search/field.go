@@ -236,10 +236,10 @@ type field struct {
 	// There are two kinds of consumer and they need different things from one number.
 	// The search_files tool's reader is told that a substring match is never bounded by
 	// `limit` (docs/contracts/mcp-v1.md#clause-search-superset), so hybrid recall is a strict superset
-	// of exact recall; a reader can scroll. The librarian's "reader" is a context window,
-	// and an answer that ignores its bound because every document happens to contain the
-	// query as a literal is an answer that does not fit — on a corpus of 200 matching
-	// documents it is 200 rows, six times a run.
+	// of exact recall; a reader can scroll. ask_the_librarian's result is a
+	// bounded set of passages, each carrying text, and an answer that ignores its bound
+	// because every document happens to contain the query as a literal is a result that
+	// is not bounded — on a corpus of 200 matching documents it is 200 passages.
 	//
 	// The librarian used to apply its own bound to the answer AFTER receiving it, which
 	// is a consumer deciding what an answer offers. This is that bound, said where the

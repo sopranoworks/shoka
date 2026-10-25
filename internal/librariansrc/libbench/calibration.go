@@ -11,14 +11,15 @@ package libbench
 //
 // It ran through all three model roles at once:
 //
-//   - THE LLM. `chatleak`'s harmony forms are one chat template's syntax; `not_filler`'s
-//     alternatives are spellings that were observed rather than derived. Both sat beside
-//     `non_empty`, which is true of every model that answers at all.
+//   - THE LLM. `chatleak`'s harmony forms were one chat template's syntax; `not_filler`'s
+//     alternatives were spellings that were observed rather than derived. Both sat beside
+//     `non_empty`, which is true of every model that answers at all. (The role went with the
+//     composition, 2026-10-24: see [Role].)
 //   - THE EMBEDDER. `TestSearch_SemanticMatch_Integration` asserts that a document sharing
 //     no words with the question is retrievable, and `TestLibrarianGate_SubjectReachOnTheFusedRoute`
 //     measures WHERE each subject lands. Both are statements about one embedder's geometry,
 //     and the second exists precisely because a stand-in's geometry moved 54 subject rows
-//     (elementcheck.go).
+//     (reach_probe.go).
 //   - THE RERANKER. Nothing is tuned to it, which is itself a finding this file records
 //     rather than leaves to be rediscovered — see `no_tuned_tests` in the registry.
 //
@@ -36,10 +37,10 @@ package libbench
 //
 // Three questions, each of which was unanswerable before it existed:
 //
-//  1. Is this test general or is it tuned? Answered at the site — a `RubricElement` carries
-//     its `Tuned` declaration, a row carries a `requireCalibrated` call — and the registry
-//     is checked against the sites in both directions (calibration_test.go), so a site
-//     that loses its declaration and an entry that loses its site are both red.
+//  1. Is this test general or is it tuned? Answered at the site — a row carries a
+//     `requireCalibrated` call — and the registry is checked against the sites in both
+//     directions (calibration_test.go), so a site that loses its declaration and an entry
+//     that loses its site are both red.
 //  2. Which model is it tuned to? The registry says, per entry, and the value it names is
 //     compared against the configuration's.
 //  3. Does a model in scope cover every property its role's tuned tests cover for the
@@ -85,8 +86,8 @@ func KnownRole(r Role) bool {
 // Calibration is the declaration a tuned SITE carries: which model role its pass depends
 // on, and which property of that role it is one test of.
 //
-// The zero value is the general case, and it is the zero value deliberately — an element
-// or a row says nothing when it is general, so nothing has to be written on the ninety-odd
+// The zero value is the general case, and it is the zero value deliberately — a row
+// says nothing when it is general, so nothing has to be written on the ninety-odd
 // checks that are about the path. What is declared is the exception.
 //
 // It carries no model NAME. Which model the role is calibrated against is the registry's,
@@ -234,7 +235,7 @@ func (rc RoleCalibration) Decide(configured, source, registry string) Calibratio
 	}
 }
 
-// TunedEntry is one tuned test or one tuned rubric element.
+// TunedEntry is one tuned test.
 //
 // Kind decides which half of the fields is meaningful, and the well-formedness check
 // enforces that the other half is empty — an entry naming both a case and a func is an
@@ -308,14 +309,14 @@ const (
 
 // RowEntry is the registry's declaration for one test function and one role, if it has one.
 //
-// A row's calibration reaches it by two different routes and they do not mean the same
+// A row's calibration reached it by two different routes once and they did not mean the same
 // thing. An entry of [KindRow] is a DECLARATION ABOUT THE ROW — in particular whether it
 // refuses to run against a model it was not calibrated against, which
-// `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` holds against the row's own source.
-// A role that a row needs because its CASE's rubric grades a tuned element carries no such
-// declaration: the rung there belongs to the case, and the row applies it for every role the
-// case declares. Only the first route is found here, which is what makes "the registry says
-// nothing about this row" answerable rather than being read as "it does not skip".
+// `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow` holds against the row's own source.
+// A role that a row needed because its CASE's rubric graded a tuned element carried no such
+// declaration (the rubric went with the composition, 2026-10-24); only this route is left,
+// and it is what makes "the registry says nothing about this row" answerable rather than
+// being read as "it does not skip".
 func (c CalibrationFile) RowEntry(fn string, role Role) (TunedEntry, bool) {
 	for _, e := range c.Tuned {
 		if e.Kind == KindRow && e.Func == fn && e.Role == role {
@@ -596,7 +597,7 @@ func (c CalibrationFile) Report() string {
 // ArmValue reads one configuration key off a test-configuration arm by its YAML name.
 //
 // It is a switch and not reflection over the struct tags: the keys a role may name are a
-// closed set of three — the generative model, the embedder, the cross-encoder — and a
+// closed set of three — the chat model, the embedder, the cross-encoder — and a
 // reflective lookup would silently accept a fourth key that means nothing to a role and
 // report it as a value.
 func ArmValue(c Config, key string) (string, bool) {

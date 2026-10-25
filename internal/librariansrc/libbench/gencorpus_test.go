@@ -64,7 +64,7 @@ func TestGen_SuccessiveRunsDiffer(t *testing.T) {
 		"two runs must not share most of their vocabulary")
 
 	// And the ANSWERS must differ: a corpus that re-used its planted values would let a
-	// grader be tuned to them. Every planted value is compared, on both sides, because a
+	// check be tuned to them. Every planted value is compared, on both sides, because a
 	// single question could differ by luck.
 	overlapping := 0
 	inAValues := map[string]bool{}
@@ -164,9 +164,8 @@ func TestGen_NotFoundQuestionsHaveNoAnswer(t *testing.T) {
 				"the value that would have answered must appear NOWHERE")
 		}
 		// The two not-found conditions, told apart by the question's own near-miss level.
-		// Both are wanted and they are different tests: declining when the searches keep
-		// returning plausible material is not the same problem as declining when they
-		// return nothing at all. Before the levels moved onto the question there was only
+		// Both are wanted and they are different tests: a search that keeps returning
+		// plausible material is not the same problem as one that returns nothing at all. Before the levels moved onto the question there was only
 		// the first, because every question got the same count.
 		subject := c.Lexicon.Topics[qIndex(q)].Subject
 		if q.NearMisses > 0 {

@@ -51,7 +51,9 @@
 # that gate asks the embedding endpoint and nothing else, so `model` was recovered and
 # deliberately left out. Eleven other live gates DO ask a chat model, and they were still
 # reading the deployment's config file through `livecfg` — which `manifest/never.md`
-# forbids, so they failed on the ladder in every session. `model` is theirs.
+# forbids, so they failed on the ladder in every session. `model` is theirs. (Those chat-model
+# gates were removed with the composition on 2026-10-24; `model` is read now by the
+# chat-wire diagnostics and the ranking judge's.)
 #
 #   model  `gpt-oss:20b`, the generative model, from `34e5c42^`: `SHOKA_DIAG_MODEL`,
 #          `SHOKA_GATE_MODEL`, `SHOKA_DET_MODEL`, `SHOKA_CMP_MODEL`, `SHOKA_ANSJUDGE_MODEL`,
@@ -70,6 +72,7 @@
 # `DefaultConfig`, 12 in the temporal gate, 6 in the live-backend gate, 0 ("librarian's own
 # default") in the production-path gate, 8 in the diagnostics. Each gate states its own and
 # none of them reads one from a configuration, so there is nothing here for them to read.
+# (`max_steps` itself was removed with the composing loop, 2026-10-24.)
 #
 # `request_timeout`. Deliberately absent rather than typed in: the reader resolves an
 # omitted value to `livecfg.DefaultRequestTimeout`, which is the same resolution
@@ -120,17 +123,13 @@
 # `TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder` failed on a rung nothing could
 # satisfy. Changing a value's format is not a licence to lose the value.
 #
-# WHAT FILLING THEM CHANGES, BY NAME. Every gate below reads this file through
-# `testConfiguredBackend` (testconfig_test.go) and passes these two fields into its
-# `libbench.Config`:
+# WHAT FILLING THEM CHANGES, BY NAME. On 2026-08-28 five chat-model rows read this file
+# through `testConfiguredBackend` (testconfig_test.go) and passed these two fields into
+# their `libbench.Config` (ProductionPath, SynthesisCases, LiveBackend, TemporalSameDay and
+# the TemporalScale diagnostic); all five were removed with the composition on 2026-10-24.
+# What they said holds for any row that ranks through this arm:
 #
-#   TestLibrarianGate_ProductionPath      (via gateBenchConfig, librarian_gate_test.go)
-#   TestLibrarianGate_SynthesisCases      (via gateBenchConfig)
-#   TestLibrarianGate_LiveBackend         (librarian_livegate_test.go)
-#   TestLibrarianGate_TemporalSameDay     (via runTemporalGate, librarian_livegate_test.go)
-#   TestTemporalScaleRequiresALift        (via runTemporalGate; a diagnostic, not a gate)
-#
-# Empty, each of those ranks by the fusion alone. Filled, each of them installs the
+# Empty, it ranks by the fusion alone. Filled, it installs the
 # cross-encoder as the judge of the ranking itself, and its quality figures become figures
 # about a DIFFERENT ranking - not a better-measured one. A result taken before and a result
 # taken after are not comparable, and neither is wrong.
@@ -242,6 +241,8 @@
 #
 # The chat model changing is expected to make rows tuned to `gpt-oss:20b` refuse on the
 # calibration rung (`calibration.yaml`, role `llm`). That is `a9d63410`'s registry working.
+# (Role `llm` and its rows are gone since 2026-10-24, and a mismatch RUNS and records since
+# 2026-10-22.)
 # NOTHING here is re-registered or re-calibrated to make a row run.
 configs:
   - name: local-backend
@@ -254,8 +255,8 @@ configs:
     # supersedes THE RERANKER'S KEYS' empty-model conclusion and says why.
     #
     # The entry's own rerank_* keys name the ranker the PRODUCT SHIPS (2026-10-19): the
-    # decision model, systemone, which every row that ranks reads - ProductionPath,
-    # LiveBackend, TemporalSameDay and the rest. The address and the model are the ones
+    # decision model, systemone, which every row that ranks reads (the chat-model rows
+    # ProductionPath, LiveBackend, TemporalSameDay and the rest were removed 2026-10-24). The address and the model are the ones
     # testdata/decision.yaml names (TestTheShippedRankerIsTheDecisionModelDecisionYamlNames).
     rerank_provider: "systemone"
     rerank_url: "http://127.0.0.1:11434/v1/systemone"

@@ -717,9 +717,9 @@ type ClassifierConfig struct {
 	// that key and NEITHER of them was the unit.
 	//
 	// The NAME said neither the role it governs nor how it differs from the chat
-	// window: `pkg/librarian/llm/anthropic.go` reads a backend field of exactly that
-	// spelling as the CHAT context window, so one name meant two models' limits in one
-	// repository. This one says which model it is about, and it sits in the block where
+	// window: `pkg/librarian/llm/anthropic.go` read a backend field of exactly that
+	// spelling as the CHAT context window (the chat window derivation has since been removed),
+	// so one name meant two models' limits in one repository. This one says which model it is about, and it sits in the block where
 	// that model is configured, beside `embedding_model` — the same rule that puts
 	// LLMConfig.RerankInputTokens beside `rerank_model`.
 	//
@@ -1150,8 +1150,8 @@ const (
 // process supervisor.
 const defaultStartupProbeTimeout = Duration(90 * time.Second)
 
-// defaultLibrarianRequestTimeout is the ceiling one librarian model round-trip
-// gets when `librarian.request_timeout` is absent, zero or negative.
+// defaultLibrarianRequestTimeout is the ceiling one request to a model behind the librarian
+// block (the chat-wire judge's writer, the ranking service) gets when `librarian.request_timeout` is absent, zero or negative.
 //
 // **The number comes from how long a CLIENT waits, not from how fast a model is.**
 // That is the correction of 2026-08-21: the first value (10m) was reasoned from
@@ -1212,9 +1212,9 @@ const callerFirstByteTimeout = 60 * time.Second
 // of milliseconds is one a loaded machine turns into a false cut — and a second is still
 // 28 times the slowest request ever measured here.
 //
-// **What it deliberately does NOT cover.** `ask_the_librarian` is bounded by
+// **What it deliberately does NOT cover.** A search's ranking request is bounded by
 // `librarian.request_timeout` (90 s by default — see defaultLibrarianRequestTimeout), and
-// a librarian call in flight when the operator stops the server IS cut by this grace. That
+// one in flight when the operator stops the server IS cut by this grace. That
 // is the intended trade and it is stated rather than discovered: the alternative is a
 // process that ignores Ctrl-C for a minute and a half, and `signal.NotifyContext` keeps
 // the handler registered, so a second Ctrl-C would not rescue the operator either. A
@@ -1337,8 +1337,8 @@ func (c *Config) applyDefaults() {
 	if c.Librarian.StartupProbeTimeout <= 0 {
 		c.Librarian.StartupProbeTimeout = defaultStartupProbeTimeout
 	}
-	// The librarian generation's per-request ceiling (2026-08-21). Absent, zero and
-	// negative all resolve to the finite default, so no deployment runs a generation
+	// The per-request ceiling of a model behind the librarian block (2026-08-21). Absent, zero
+	// and negative all resolve to the finite default, so no deployment runs a request
 	// with nothing bounding it but its caller.
 	if c.Librarian.RequestTimeout <= 0 {
 		c.Librarian.RequestTimeout = defaultLibrarianRequestTimeout
@@ -1459,7 +1459,7 @@ func (c *Config) Validate() error {
 			return err
 		}
 	default:
-		// The chat tool is off and there is no classifier. The ranking judge is still
+		// ask_the_librarian is off and there is no classifier. The ranking judge is still
 		// independent of both — it applies to every search — so its keys are checked
 		// on their own, the way the classifier's are in the cell above.
 		if err := c.Librarian.validateRerank(); err != nil {

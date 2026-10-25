@@ -23,8 +23,8 @@ package storage
 // falls out at the reranker" can be told apart with numbers.
 //
 // It reimplements nothing: the lexical and semantic halves are the shipped functions, and
-// the fused order is read from SearchFilesHybrid itself at the widths the librarian
-// actually asks for.
+// the fused order is read from SearchFilesHybrid itself at the two widths set
+// below.
 //
 // INERT unless SHOKA_STAGES is set. It reads a COPY of a data directory.
 //
@@ -47,10 +47,11 @@ import (
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
-// stagesFetchWidth is the candidate pool the librarian asks retrieval for when a reranker
-// is configured, and stagesResultWidth is what it trims back to. Mirrored from
-// pkg/librarian (rerankCandidates, the search tool's default limit) because this package
-// cannot import it; both are reported in the output so a drift is visible.
+// stagesFetchWidth is the wide candidate pool this diagnostic asks retrieval for, and
+// stagesResultWidth is what it trims back to. They once mirrored pkg/librarian's
+// rerankCandidates and the search tool's default limit; rerankCandidates is gone (the
+// judge is now shown exactly the answer's own limit, pkg/search/rerank.go), so these are
+// this diagnostic's own numbers. Both are reported in the output.
 const (
 	stagesFetchWidth  = 30
 	stagesResultWidth = 10

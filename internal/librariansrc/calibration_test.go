@@ -7,7 +7,7 @@ package librariansrc_test
 // # What it did until 2026-10-22
 //
 // It refused the row. That kept a commercial model — whose name no registry holds for long —
-// out of the four rows that grade a chat template's leak forms, and nothing recorded what it
+// out of the rows tuned to a model, and nothing recorded what it
 // did on them. The row runs now; see `libbench.Stance`. The paragraph below is the argument
 // for not counting a tuned red as a defect, and it is unchanged: the tuned claim is still not
 // a verdict on a model it was not tuned to. What differs is that it is now MEASURED.
@@ -23,12 +23,12 @@ package librariansrc_test
 // invocation gets a skip that still says so. Nothing here sets that variable, and nothing
 // here reads the deployment's configuration.
 //
-// # Why the roles a case needs are derived rather than listed
+// # Why the roles a row needs are derived rather than listed
 //
-// `libbench.TunedRoles` asks the CASE which roles its own rubric declares tuned elements
-// for. A hand-written list of "which gates are model-tuned" is a second declaration of
-// something the rubrics already say, and it goes stale the first time an element is added
-// or removed — silently, in the direction that matters, because a row that has stopped
+// The plan reads the registry's `kind: row` entries (`ladderRowRoles`) for which role each
+// row is tuned to. A hand-written list of "which gates are model-tuned" is a second
+// declaration of something the registry already says, and it goes stale the first time a
+// tuned claim is added or removed — silently, in the direction that matters, because a row that has stopped
 // needing a calibration and a row whose calibration nobody noticed look identical from
 // outside.
 

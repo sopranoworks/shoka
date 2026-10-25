@@ -1,6 +1,6 @@
 package tests
 
-// `ask_the_librarian` tells its own reader the corpus was short (2026-09-03, AK §3).
+// `ask_the_librarian` tells its caller the corpus was short (2026-09-03, AK §3).
 //
 // This is the third of AK's pins and the only one that reads the WIRE. The other two are
 // hermetic tests of Result.Trace in internal/librariansrc; a Go struct field with a value
@@ -110,7 +110,7 @@ func newShortfallSession(t *testing.T, refuse string) (*mcp.ClientSession, int) 
 	return sess, short
 }
 
-// askShortfall issues one ask_the_librarian call and returns the answer as the CLIENT
+// askShortfall issues one ask_the_librarian call and returns the result as the CLIENT
 // decoded it from the wire.
 func askShortfall(t *testing.T, sess *mcp.ClientSession) map[string]any {
 	t.Helper()
@@ -129,9 +129,9 @@ func askShortfall(t *testing.T, sess *mcp.ClientSession) map[string]any {
 	return out
 }
 
-// TestMCP_AskTheLibrarian_UnindexedOnTheWire is what §2 decided the loop does, asserted
-// through the door: a caller who is handed prose and never sees the corpus is told, in a
-// field they can branch on, that the corpus was short.
+// TestMCP_AskTheLibrarian_UnindexedOnTheWire asserts, through the door, that a caller
+// who is handed ranked passages and never sees the corpus is told, in a field they can
+// branch on, that the corpus was short.
 //
 // docs/contracts/mcp-v1.md#clause-ask-unindexed.
 func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
@@ -153,7 +153,7 @@ func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
 		"the count on the wire is the one the store concluded")
 
 	// And it is not reported as a not-found, which is the neighbouring field it must
-	// never be folded into: the corpus was short AND the question was answered.
+	// never be folded into: the corpus was short AND the search returned rows.
 	require.NotEqual(t, true, out["searched_and_not_found"],
 		"a short corpus is not a not-found verdict")
 }

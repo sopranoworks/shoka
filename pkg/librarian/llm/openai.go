@@ -14,7 +14,7 @@ import (
 )
 
 // openaiClient adapts the official openai-go SDK to the neutral Client seam,
-// behind the same CreateMessage round-trip the tool-call loop drives. Like the
+// behind the same CreateMessage round-trip every chat caller drives. Like the
 // Anthropic client, only the base URL varies (set for ollama's
 // OpenAI-compatible /v1/chat/completions); the key comes from OPENAI_API_KEY in
 // the environment, never from config.
@@ -23,10 +23,9 @@ type openaiClient struct {
 	model       string
 	maxTokens   int64
 	temperature float64
-	// baseURL is retained because it decides HOW the context window is derived: an
-	// empty value means hosted OpenAI (published-name table), a set one means a
-	// local runtime whose name is not a stable identifier and which must be asked
-	// directly. The SDK bakes the URL into its own client, so it is kept here too.
+	// baseURL is the address the client was built for: empty means hosted OpenAI, a
+	// set one a local runtime. The SDK bakes the URL into its own client, so it is
+	// kept here too.
 	baseURL string
 }
 
@@ -59,7 +58,7 @@ func newOpenAIClient(cfg LLMConfig) Client {
 
 // CreateMessage performs one round-trip via Chat.Completions.New, converting
 // neutral params in and the SDK reply out. It does NOT set tool_choice — ollama
-// does not support it; the loop lets the model choose to call a tool or answer.
+// does not support it; the model chooses whether to call a tool or answer.
 func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
 	maxTokens := o.maxTokens
 	if params.MaxTokens > 0 {
@@ -167,8 +166,7 @@ func toOpenAITools(tools []ToolDef) []openai.ChatCompletionToolUnionParam {
 type openaiEmbedder struct {
 	client openai.Client
 	model  string
-	// baseURL is retained for the same reason openaiClient retains it: it is where the
-	// endpoint's own metadata is read from when it is asked what input it will take
+	// baseURL is retained because it is where the endpoint's own metadata is read from when it is asked what input it will take
 	// (statedInputCapacity). An empty value means the SDK's default, hosted OpenAI.
 	baseURL string
 }
@@ -197,8 +195,8 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 // statedInputCapacity reads what the endpoint says about the embedding model's input
 // limit, and sends it nothing to embed.
 //
-// It is the SAME field-name walk the chat window uses (blindWindow): the openai style's
-// models path, then each compatible implementation's own documented route. Reading field
+// It is the field-name walk of window.go (blindWindow): the openai style's models path,
+// the only route it asks. Reading field
 // NAMES rather than branching on the configured provider is the whole design there and it
 // carries over unchanged — an operator may put llama.cpp, ollama, LM Studio, vLLM or a
 // proxy behind one address and this is read correctly or reports nothing.

@@ -39,9 +39,9 @@ import (
 // floor matters is where the reader cannot see what it removed. `search_files` RETURNS
 // ROWS: its caller sees every row, its two numbers and its provenance, and decides for
 // itself what to open — so a floor there takes away material that caller was already
-// equipped to ignore. `ask_the_librarian`'s reader never sees a row; candidates go to
-// the judge, the judge's order goes to a model, and prose comes back, so nothing
-// downstream can tell that a weak candidate was in the set or that a good one was not.
+// equipped to ignore. `ask_the_librarian`'s caller never sees a row's numbers; candidates go to
+// the judge, and the passages come back in the judge's order with no score or provenance,
+// so nothing downstream can tell that a weak candidate was in the set or that a good one was not.
 //
 // So the parameter is `ask_the_librarian`'s (internal/tools.AskTheLibrarianInput), it
 // reaches the retrieval through storage.SearchFilesForAnswer, and `search_files` takes

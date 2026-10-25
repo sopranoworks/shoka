@@ -39,7 +39,7 @@ func yamlKeys(t reflect.Type) map[string]reflect.Type {
 // Only livecfg's keys are checked: every key it decodes must exist here, at the
 // same nesting and of the same kind. The reverse is NOT asserted, and that is
 // deliberate — the server's struct is much wider (enabled, temperature,
-// context_tokens, startup_probe_timeout, the embedding block's four tuning keys, …) and
+// startup_probe_timeout, the embedding block's four tuning keys, …) and
 // livecfg has no business knowing about most of it.
 //
 // What this rule does NOT say is that everything livecfg omits is safely omitted.

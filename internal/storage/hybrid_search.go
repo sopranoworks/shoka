@@ -86,9 +86,10 @@ type HybridSearchResult struct {
 	// "Partial and filling" and "as whole as it will get, and short" are different
 	// sentences, and a caller that waits on the first would wait forever on the second.
 	//
-	// The librarian's own coverage does NOT read it (it keys on TermCoverage.Known since
-	// 2026-08-28), which is why a short index cannot blind the not-found rule the way the
-	// old fold did. That is the state of the consumers, not an argument for folding.
+	// The librarian's coverage check (since removed, with the not-found detection it fed)
+	// did not read it either: it keyed on TermCoverage.Known from 2026-08-28, so a short
+	// index could not blind it the way the old fold did. That was the state of the
+	// consumers, not an argument for folding.
 	//
 	// # And it is not derived here
 	//
@@ -152,8 +153,8 @@ type HybridSearchResult struct {
 // to open. A caller who has been handed all of that needs nothing from the product to
 // help it ignore a weak row, and a band in front of it removes rows that caller could
 // have judged. Where a floor decides something a reader cannot see is
-// `ask_the_librarian`, whose reader is the judge and then a model, and that is the door
-// the band moved to.
+// `ask_the_librarian`, whose caller is handed passages without their scores or provenance,
+// and that is the door the band moved to.
 //
 // It asked at search.BandNormal from 2026-09-04, the value the retired
 // defaultMinSimilarity carried, on the reasoning that nothing about the answer changed
@@ -188,8 +189,8 @@ func (s *FSGitStorage) SearchFilesHybridAtBand(ctx context.Context, namespace, p
 }
 
 // SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
-// ANSWER rather than the additions alone — the librarian, whose reader is a context
-// window rather than a person who can scroll.
+// ANSWER rather than the additions alone — ask_the_librarian, whose caller is handed a
+// bounded set of passages rather than rows it can page through.
 //
 // It is the same door, the same question, the same corpus and the same ranking; the one
 // difference is what the number bounds, and it is carried into the question
@@ -204,8 +205,8 @@ func (s *FSGitStorage) SearchFilesHybridAtBand(ctx context.Context, namespace, p
 //
 // # It also says how many rows the caller will READ
 //
-// `places` is how many of the answer's rows this caller puts in front of its reader, and
-// `alreadyRead` is what it has put there already during this attempt. Both are carried
+// `places` is how many of the answer's rows this caller returns with the text found in the
+// document (status read), and `alreadyRead` is what it has returned that way already. Both are carried
 // into the QUESTION (search.Q.Reading) and the answer comes back saying which rows those
 // places go to (search.R.Reading).
 //
@@ -219,11 +220,11 @@ func (s *FSGitStorage) SearchFilesHybridAtBand(ctx context.Context, namespace, p
 //
 // `band` is how far from the question a document may sit and still be gathered by the
 // meaning half (search.Band). It is a parameter HERE and nowhere else on the product's
-// surface, and the reason is what this door's reader is: `search_files` hands its caller
+// surface, and the reason is what this door's caller sees: `search_files` hands its caller
 // rows to judge, so a floor there only removes material the caller could have looked at;
-// this tool's reader never sees a row. Candidates go to the judge, the judge's order goes
-// to a model, and prose comes back — nothing downstream can tell that a weak candidate
-// was in the set, or that a good one was not. A caller who wants the judge to see
+// this tool's caller gets passages in the judge's order without their scores or
+// provenance, so it cannot tell that a weak candidate was in the set, or that a good one
+// was not. A caller who wants the judge to see
 // everything the index holds says BandLoose; a caller who wants a narrow gathering says
 // BandStrong; and the choice is theirs because it is theirs to live with.
 //
@@ -234,10 +235,10 @@ func (s *FSGitStorage) SearchFilesHybridAtBand(ctx context.Context, namespace, p
 //
 // search.Band's zero is BandNormal (Q.AtBand), so a caller that names no band searches
 // at the value the retired floor carried. That is a DECISION and not a leftover, and it
-// closes open.md AZ. What the librarian's reader cannot see is an argument for giving
+// closes open.md AZ. What the caller cannot see is an argument for giving
 // the caller the choice — it is not an argument about which way the choice falls when
 // nobody makes it. Not seeing the rows does not mean wanting more of them: a wider
-// gathering spends the judge's pool and the model's context on material nobody asked
+// gathering spends the judge's pool and the caller's reading on material nobody asked
 // for, and a caller who wants that spends one word to say so. Normal also keeps the
 // parameter meaning the same thing at every door, so "a request that says nothing is a
 // request at normal" is one rule rather than one rule per tool. The bench's reach tables
@@ -271,7 +272,8 @@ func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, proj
 // because the DECISION it reached is unchanged. `internal/librariansrc.coverageOf` was
 // itself fixed on 2026-08-28 — it keys on TermCoverage.Known now, which is the property it
 // always meant (its own doc records that), and `TestCoverageOf_UnmeasuredIsUnknownNotUncovered`
-// is the pin — and libbench's runners read Known with it. So the readers of Degraded today
+// is the pin — and libbench's runners read Known with it. (coverageOf has since been
+// removed together with the not-found detection it fed.) So the readers of Degraded today
 // are `internal/tools.searchFiles`, on the wire, and one log field in
 // `internal/librariansrc.Corpus`. What still decides this is the FIRST bullet and the
 // field's own meaning: the notices all end "returning exact and term matches only", which

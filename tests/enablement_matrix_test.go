@@ -22,11 +22,13 @@ package tests
 // implementation directive), against the REAL Shoka binary. The librarian and the
 // classifier are now INDEPENDENT capabilities, so all four combinations must start
 // correctly and expose exactly the right surface — including the cell that was
-// previously impossible: librarian OFF + classifier ON (semantic search with no
-// chat tool).
+// previously impossible: librarian OFF + classifier ON (semantic search without
+// ask_the_librarian).
 //
-// A local stub serves the OpenAI-compatible chat and embedding endpoints, so a
-// DECLARED capability's startup probe genuinely passes (no cloud, no cost).
+// A local stub serves the OpenAI-compatible embedding endpoint, so a DECLARED
+// capability's startup probe genuinely passes (no cloud, no cost). It also answers the
+// chat endpoint, which no capability probes any more: ask_the_librarian needs no chat
+// backend (cmd/shoka/startup_probe.go).
 
 import (
 	"context"
@@ -44,8 +46,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
-// stubBackend answers both /v1/chat/completions and /v1/embeddings well enough for
-// the startup probes and for a real hybrid search.
+// stubBackend answers /v1/embeddings well enough for the startup probe and for a real
+// hybrid search, and /v1/chat/completions, which no declared capability's startup probe calls now.
 func stubBackend(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -228,7 +230,7 @@ func TestEnablementMatrix_AllFourCells(t *testing.T) {
 		})
 	})
 
-	// THE NEWLY-POSSIBLE CELL: semantic search with no chat tool.
+	// THE NEWLY-POSSIBLE CELL: semantic search without ask_the_librarian.
 	t.Run("librarian off + classifier on", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, false, true)
 		defer cleanup()

@@ -17,69 +17,6 @@ import (
 // loop is gone, and what remains is the embedding endpoint's input limit (inputcapacity.go), which
 // is read the same way.
 
-// Window sources, in the order they are preferred. Reported alongside the number so
-// a wrong budget can be diagnosed without guessing which layer supplied it.
-const (
-	// WindowSourceAPI is the backend stating its own limit. Authoritative.
-	WindowSourceAPI = "api"
-	// WindowSourceTable is a published-name lookup — valid only where the model
-	// name is a stable identifier, i.e. a managed API.
-	WindowSourceTable = "table"
-	// WindowSourceFallback is "nothing answered".
-	WindowSourceFallback = "fallback"
-)
-
-// Floors. The universal 4096 that preceded this was right for a bare local runtime
-// and absurd for a hosted 200k-token model, which would summarise constantly for no
-// reason. The floor now depends on what kind of backend failed to answer.
-const (
-	// FloorManaged is the floor for a managed API whose model name is not in the
-	// table. Managed models are large; 4096 would be punitive.
-	FloorManaged = 8192
-	// FloorLocal is the floor for a local runtime that told us nothing. This is the
-	// only place 4096 remains, and it is right here: it is ollama's own documented
-	// default, and a local runtime genuinely may be serving that little.
-	FloorLocal = 4096
-)
-
-// managedWindows maps a published model name to its context window, for the ONE
-// provider that exposes nothing: hosted OpenAI, whose /v1/models returns only id,
-// object, created and owned_by. A table is legitimate there precisely because a
-// managed API's published name is a stable identifier — the same reasoning the
-// model-identity work settled on.
-//
-// It is deliberately NOT used for a local runtime, where a tag can be re-pointed
-// and a quantisation changes nothing about the name.
-//
-// Matched as a lowercase prefix so a dated snapshot (gpt-4o-2024-11-20) resolves to
-// its family. A name absent from the table falls to FloorManaged, never to 4096.
-var managedWindows = []struct {
-	prefix string
-	tokens int
-}{
-	{"gpt-5", 400000},
-	{"gpt-4.1", 1047576},
-	{"gpt-4o", 128000},
-	{"gpt-4-turbo", 128000},
-	{"gpt-4", 8192},
-	{"gpt-3.5-turbo", 16385},
-	{"o3", 200000},
-	{"o1", 200000},
-}
-
-// ManagedWindow looks a published model name up in the table. ok is false when the
-// name is unrecognised, and the caller must then use FloorManaged rather than
-// guessing.
-func ManagedWindow(model string) (tokens int, ok bool) {
-	m := strings.ToLower(strings.TrimSpace(model))
-	for _, e := range managedWindows {
-		if strings.HasPrefix(m, e.prefix) {
-			return e.tokens, true
-		}
-	}
-	return 0, false
-}
-
 // --- the blind read -----------------------------------------------------------
 
 // windowHTTPTimeout bounds the one metadata GET made before a query. It is a
@@ -114,17 +51,16 @@ const windowHTTPTimeout = 3 * time.Second
 //
 // # What inputTokenLimit and max_input_tokens are here (2026-08-05)
 //
-// They are NOT "how gemini and anthropic answer". Those two providers get their
-// window from their SDK's TYPED Models.Get — geminiClient reads
-// Model.InputTokenLimit, anthropicClient reads ModelInfo.MaxInputTokens — and never
-// pass through this list to do it. `9524047` §1 said otherwise and was describing a
-// code path that did not exist; see
+// They are NOT "how gemini and anthropic answer". Those two providers' SDKs state a
+// model's window on a TYPED Models.Get (Model.InputTokenLimit, ModelInfo.MaxInputTokens),
+// which never passed through this list; nothing in this package reads those typed answers
+// now. `9524047` §1 said otherwise and was describing a code path that did not exist; see
 // reports/2026-08-05-what-can-this-environment-verify-complete.md §3.4.
 //
 // What they are is names a COMPATIBLE server may borrow — the same status as
 // max_model_len and loaded_context_length, neither more nor less. They earn their
-// place here because the ladder this list belongs to is now shared by all three
-// clients (blindWindow), so a server answering the anthropic wire format while
+// place here because the ladder this list belongs to (blindWindow) is not specific to one
+// style, so a server answering the anthropic wire format while
 // stating its window as max_input_tokens on its models path is read correctly
 // whichever style is configured against it. That is the whole point of scanning for
 // FIELD NAMES rather than branching on the configured provider.
@@ -174,11 +110,10 @@ func modelsEndpointWindow(ctx context.Context, base, model, modelsPath string) i
 	return 0
 }
 
-// blindWindow is the ladder every style shares once its OWN typed answer has
-// yielded nothing: the style's models path read by field name. It returns 0 when
-// nothing stated a window, and the caller must then START FROM THE RESTING WINDOW
-// and let the overflow correction descend (RestingWindowTokens) rather than fall to a
-// floor or invent a number.
+// blindWindow is the ladder every style shares: the style's models path read by field
+// name. It returns 0 when nothing stated a window, and the caller must then fall back
+// (for the embedding endpoint, the rungs below this one in inputcapacity.go) rather than
+// invent a number.
 //
 // # What this ladder no longer asks (2026-10-24)
 //
@@ -186,11 +121,10 @@ func modelsEndpointWindow(ctx context.Context, base, model, modelsPath string) i
 // ollama's /api/show, LM Studio's /api/v0/models. Both are removed. Each was a request
 // built for one server and made of every other: the shape the blind-window design
 // rejects ("no path for one server named as the cause"), kept only because nothing else
-// covered those backends. Something does now. A backend that states its window only in
-// its refusal is covered by the correction in the librarian's Ask — the budget starts
-// from the resting window, the refusal (ClassifyOverflow) or the empty reply is the
-// observation, and the next attempt is smaller — and the blind swap pins the backends
-// those two routes used to serve (TestRefusalLearning_*, window_blind_test.go).
+// covered those backends. A backend that states its limit only in its refusal is covered
+// for the embedding endpoint by the probe and the remembered refusal (inputcapacity.go,
+// InputLimitFrom); the chat-side correction that once covered it (the librarian's Ask, with
+// ClassifyOverflow and TestRefusalLearning_*) went with the chat window.
 //
 // modelsPath is the style's own documented models path: "/models" for the openai
 // style (whose base already ends in /v1), "/v1/models" for the anthropic style and

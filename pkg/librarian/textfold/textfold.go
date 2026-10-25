@@ -18,6 +18,10 @@
 //     2026-08-28 from `loosen`, where the list had been inline since 2026-08-09.
 //   - the same package's `quoteFold` — FOUR quotes, added later the same day.
 //
+// (`citations.go` and `provenance.go` are gone: the citation check and the provenance marking
+// went when ask_the_librarian stopped composing answers, 2026-10. What calls this package
+// now is the archlint rule below and one diagnostic.)
+//
 // The two `libbench` lists were written without seeing the two `librarian` ones,
 // because a module boundary sat between them. That boundary is not a reason for two
 // declarations — `pkg/reqtrace` and `pkg/doctime` settled that — and the copies
@@ -247,7 +251,8 @@ type Norm struct {
 	norm func(string) string
 }
 
-// Lower is the normalizer almost every rubric element grades under: one ASCII space for
+// Lower is the normalizer the bench's rubric elements graded under (the rubrics went with
+// prose grading, 2026-10; what follows records why the fold exists): one ASCII space for
 // every Unicode space, one ASCII hyphen for every Unicode dash, one ASCII apostrophe or
 // quotation mark for every curly one, and lower case.
 //
@@ -264,7 +269,7 @@ type Norm struct {
 // predicates in the bench carry an ASCII apostrophe and both are reached from here —
 // `not_filler`'s "i'm ready to help", where a miss reads as a PASS on filler, and
 // `declinedPhrase`'s "couldn't find" / "can't find", where a miss marks a correct
-// refusal WRONG.
+// refusal WRONG (both predicates have since been removed).
 //
 // It KEEPS its whitespace and its markup, and that is a decision rather than an
 // omission: see Loose.
@@ -354,6 +359,9 @@ func (n Norm) Contains(alternatives ...string) bool {
 // to reproduce: whitespace runs to one space, the typographic dashes and quotes to their
 // ASCII forms, and nothing else touched — no case folding, no stemming, no word removal,
 // because a quotation that differs in a WORD is not a quotation.
+//
+// Nothing outside this package's tests calls Quoted now: its caller was the provenance
+// marking of an answer, removed with the composing loop (2026-10).
 //
 // The measured case had U+202F NARROW NO-BREAK SPACE inside a date, U+2019 for an
 // apostrophe, and a paragraph break rendered as one space, against a document holding

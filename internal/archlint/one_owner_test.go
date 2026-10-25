@@ -5,8 +5,8 @@ package archlint
 //
 // The 2026-08-28 inventory found the librarian's configuration installed from four places,
 // no two of them installing the same set: the ranking judge was installed once, at wiring
-// time, and no reload touched it; the web UI's base-URL change swapped a client and left
-// the loop's fingerprint naming the previous endpoint and the classifier's embedder
+// time, and no reload touched it; the web UI's base-URL change (since removed) swapped a client
+// and left the loop's fingerprint naming the previous endpoint and the classifier's embedder
 // pointed at it; and "was a judge configured" was answered by a caller looking at whether a
 // constructor had returned nil. The last of those is what made the first two hard to find:
 // a flag whose truth is traced through its writers is a flag with no owner.
@@ -33,8 +33,9 @@ import (
 //   - internal/librariansrc/libbench builds a store of its OWN, for a benchmark, from a
 //     configuration of its own that never reaches a server. It is a harness, not a second
 //     owner, and it is named here rather than left to a reader's judgement.
-//   - pkg/librarian DEFINES the loop's own setters, and WithContextWindow calls
-//     SetContextWindow one line below it. A type may use its own methods.
+//   - pkg/librarian once DEFINED the loop's own setters, and WithContextWindow called
+//     SetContextWindow one line below it; both went with the loop (2026-10). The entry
+//     stays so that a type may use its own methods.
 var judgeOwners = []string{
 	"internal/libconfig",
 	"internal/librariansrc/libbench",
@@ -137,8 +138,9 @@ func inOwner(rel string) bool {
 // know it had to repeat a call it could not see.
 //
 // The judge was one of eight. `llm.NewClient` and `llm.NewEmbedder` build the other two
-// derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` install what
-// describes the backend the loop talks to; `SetVectorConfig` installs the classifier's
+// derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` installed what
+// described the backend the loop talked to (the loop and its setters are gone; the names
+// stay in configInstallers); `SetVectorConfig` installs the classifier's
 // index. Every gap the 2026-08-28 inventory found was a caller having called SOME of them,
 // so the rule is over the set: outside the owner, none of them is called at all.
 func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {

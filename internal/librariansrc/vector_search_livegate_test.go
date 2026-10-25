@@ -11,7 +11,7 @@ package librariansrc_test
 // a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
 // forbids raising a gate's budget to find out which.
 //
-// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+// It has never fired in a recorded run; when a row fails, it fails on its assertion.
 
 // TestSearch_SemanticMatch_Integration, moved here 2026-08-28 from vector_search_test.go.
 //

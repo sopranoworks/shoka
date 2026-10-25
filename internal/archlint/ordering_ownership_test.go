@@ -58,7 +58,7 @@ func TestTheRankingsJudgeIsInstalledByProductionCode(t *testing.T) {
 	t.Logf("the ranking's judge is installed by: %v", production)
 }
 
-// consumerPackages are the packages that RECEIVE a search answer: the librarian's tool
+// consumerPackages are the packages that RECEIVE a search answer: the librarian's passages
 // layer and the adapter between it and the store. Everything a search decided about the
 // order is decided before an answer reaches either of them.
 //

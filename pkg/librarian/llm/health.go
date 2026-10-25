@@ -64,7 +64,7 @@ type HealthResult struct {
 // cancellation is the caller's decision and carries no information about the
 // backend at all, so a health card that recorded it would be stating a fact it does
 // not have. Callers that report call outcomes to a status snapshot must consult
-// this first; see internal/tools/librarian.go (`backendErrResult`).
+// this first (classifyError produces the results).
 func (r HealthResult) IsBackendVerdict() bool { return r.Kind != HealthCancelled }
 
 // CheckHealth makes ONE minimal LLM call (no tools) to verify the config end to
@@ -175,9 +175,9 @@ func CheckRankHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 
 // ClassifyError exposes the same error→HealthResult mapping the health-checks use,
 // for callers that already HAVE a failed call and must classify it WITHOUT making
-// another request. ask_the_librarian uses it to turn a call-time failure into the
-// curated kind/detail an agent can act on (the librarian's tool loop wraps the SDK
-// error with %w, so errors.As reaches it here). The returned Detail is
+// another request. The librarian's loop used it to turn a call-time failure into the
+// curated kind/detail an agent could act on (the loop wrapped the SDK error with %w, so
+// errors.As reaches it here); nothing in the product calls it now. The returned Detail is
 // secret-free — the api key lives only in a request header, which none of the
 // fields read here expose.
 func ClassifyError(err error) HealthResult {
@@ -267,7 +267,7 @@ func classifyError(err error) HealthResult {
 	// The caller's own cancellation is answered BEFORE any SDK error is unwrapped,
 	// because it is not a classification of a response — there is no response. It is
 	// checked with errors.Is so it is found however deep the SDK, the http transport
-	// and the librarian's loop wrapped it (the loop wraps with %w, and net/http
+	// and a caller's own wrapping put around it (a %w wrap, and net/http
 	// returns a *url.Error whose Err is the context error).
 	//
 	// context.Canceled ONLY. context.DeadlineExceeded falls through to the transport

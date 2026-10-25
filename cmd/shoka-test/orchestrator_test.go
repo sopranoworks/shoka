@@ -395,7 +395,7 @@ func testEnv(t *testing.T) *Env {
 }
 
 // TestTheHermeticScopeDeselectsEveryLadderRow: the whole of the difference between
-// `hermetic` and `always-run` is that the thirteen are taken out by name, and the names come
+// `hermetic` and `always-run` is that the three are taken out by name, and the names come
 // from the registry so a row added tomorrow is deselected tomorrow.
 func TestTheHermeticScopeDeselectsEveryLadderRow(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheHermeticScopeDeselectsEveryLadderRow")()
@@ -439,7 +439,7 @@ func TestTheHermeticScopeDeselectsEveryLadderRow(t *testing.T) {
 	}
 }
 
-// TestAlwaysRunReachesTheThirteenAndSaysSo. The orchestrator is how manifest/always-run.md
+// TestAlwaysRunReachesTheThirteen. The orchestrator is how manifest/always-run.md
 // is run, not a change to what it requires.
 func TestAlwaysRunReachesTheThirteen(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAlwaysRunReachesTheThirteen")()
@@ -457,7 +457,7 @@ func TestAlwaysRunReachesTheThirteen(t *testing.T) {
 			}
 			line := strings.Join(u.Argv, " ")
 			if strings.Contains(line, "-skip") {
-				t.Errorf("the always-run scope deselects something in %s; it must reach all thirteen", row.Package)
+				t.Errorf("the always-run scope deselects something in %s; it must reach all three", row.Package)
 			}
 			if strings.Contains(line, "-run") && !strings.Contains(line, row.Row) {
 				t.Errorf("the always-run scope's pattern for %s does not select ladder row %s", row.Package, row.Row)
@@ -1249,7 +1249,7 @@ func TestTheRepeatableScopeOpensNoPathToTheLadderOrTheBrowser(t *testing.T) {
 		for _, row := range rows {
 			if strings.Contains(argv, "-run") && strings.Contains(argv, row) &&
 				!strings.Contains(argvAfter(u.Argv, "-skip"), row) {
-				t.Errorf("%s selects the ladder row %s. The thirteen reach a real endpoint and are asked "+
+				t.Errorf("%s selects the ladder row %s. The three reach a real endpoint and are asked "+
 					"for by name, never reached by a scope that asks for no acknowledgement", u.Short(), row)
 			}
 		}

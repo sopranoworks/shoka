@@ -12,11 +12,11 @@ package tests
 // things it asserted there — the default, the strict direction, and the refusal — at the
 // other door. The band was put on `search_files` on 2026-09-04 and taken off it the same
 // day: that tool RETURNS ROWS, and a caller looking at every row's score and provenance
-// needs nothing from the product to help it ignore one. `ask_the_librarian`'s reader
-// never sees a row. Candidates go to the judge, the judge's order goes to a model, and
-// prose comes back, so nothing downstream can tell that a weak candidate was in the set
-// — which is the case for letting the caller say how wide to gather, and it is why the
-// parameter is here.
+// needs nothing from the product to help it ignore one. `ask_the_librarian` was then
+// a tool whose reader never saw a row (its candidates went through a model and prose came
+// back), which was the case for letting the caller say how wide to gather. The tool has
+// since become semantic search and returns its ranked rows too; the parameter stays as
+// the caller's choice of how wide the search gathers.
 //
 // The one assertion that did NOT move is at the bottom: `search_files` takes no band, and
 // a request naming one is refused rather than ignored.
@@ -67,8 +67,8 @@ const bandQuery = "beacon"
 // as a substring and none shares a term with it, so every candidate is the meaning half's
 // and the band is the only thing deciding it.
 //
-// The three bands cut it in three places, and the librarian reads the top
-// librarian.AutoReadPlaces() of what it is given:
+// The three bands cut it in three places, and the search returns the top
+// librarian.AutoReadPlaces() of its rows with the text found in the document (status read):
 //
 //	strong (floor above 0.6) → on.md alone
 //	normal (floor above 0.3) → on.md, mid.md

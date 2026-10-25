@@ -4,8 +4,7 @@ package agenttrial
 // throwaway data directory and the product's own owner (internal/libconfig.Owner) applies the SAME
 // configuration file the server is started with: the embedder, the vector index and the ranking judge are
 // installed by the code the server runs, from the same values. The index is built here once, before the
-// server starts, so that the server finds it complete and a run never waits on, or races, an index build;
-// the same call opens the store again after the run to ask a search what the librarian's model asked it.
+// server starts, so that the server finds it complete and a run never waits on, or races, an index build.
 
 import (
 	"context"

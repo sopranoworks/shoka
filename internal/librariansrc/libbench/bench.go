@@ -98,9 +98,9 @@ type Config struct {
 	// RequestTimeout is the CEILING on one model round-trip, the same one the server
 	// applies from librarian.request_timeout. Zero — the default — is no ceiling,
 	// which is what an offline or sweep trial wants and what every trial had until
-	// 2026-08-26. A GATE sets it from the deployment's own config file: a generation
-	// the server would have cut off is not an answer the deployment can deliver, so
-	// grading one is grading something that does not ship.
+	// 2026-08-26. A GATE sets it from the deployment's own config file: a round-trip
+	// the server would have cut off is not a result the deployment can deliver, so
+	// measuring one is measuring something that does not ship.
 	RequestTimeout time.Duration `yaml:"request_timeout" json:"request_timeout"`
 
 	// Question fixes the phrasing this trial asks, instead of drawing one from the
@@ -162,14 +162,14 @@ type Case interface {
 // reason rather than the fact of the skip.
 //
 // A retired case is NOT deleted — `manifest/never.md`: a retired test is deactivated with
-// its reason attached. It stays runnable through cmd/librarian-bench and its corpus stays
+// its reason attached. It stays runnable through RunReach and its corpus stays
 // a fixture other work can measure against.
 type Retired interface {
 	Retired() string
 }
 
-// discardLogger is a slog logger that drops everything (RunTrial reads structural
-// facts from Result.Trace, not from logs).
+// discardLogger is a slog logger that drops everything (RunReach reads structural
+// facts from the store's own state, not from logs).
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(discardWriter{}, nil)) }
 
 type discardWriter struct{}
@@ -432,11 +432,11 @@ func (e *trialEnv) close() {
 // environment holding it together with the writer that wrote it.
 //
 // It is separated from buildTrialEnv because a second caller needs exactly this and
-// nothing after it: the element-ambiguity check (elementcheck.go) has to read back the
-// documents a case builds, and it has to read back the ones a TRIAL would run on — same
+// nothing after it: the element-ambiguity check (removed 2026-10-24 with the rubric) had to
+// read back the documents a case builds, and the ones a TRIAL would run on — same
 // writer, same fixed commit clock, same WAL drain, same manifest. A check that stood up
-// its own store would be checking its own copy of the corpus, and the whole point of
-// the check is that it speaks about the corpus the rubric grades.
+// its own store would be checking its own copy of the corpus. buildTrialEnv is its only
+// caller now.
 func buildCorpusStore(ctx context.Context, c Case) (*trialEnv, *benchWriter, error) {
 	dir, err := os.MkdirTemp("", "libbench-*")
 	if err != nil {
@@ -504,7 +504,7 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 	// Every step of this used to fail quietly. An embedder that would not construct, a
 	// probe the backend refused, an embedding pass that ran out of its 180 seconds, a
 	// search still reporting itself degraded after 120 — each of those left `embedder`
-	// nil or the index partial, and the trial ran anyway and was recorded, graded and
+	// nil or the index partial, and the trial ran anyway and was recorded and
 	// compared as though it had the index its config named. That is the same defect as
 	// the short corpus one directory over: the measurement silently changes subject.
 	var embedder llm.Embedder
@@ -520,7 +520,7 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 		// same trial run on a model at every step except the vectors' meaning.
 		e := in.Embedder
 		if e == nil {
-			// The same RequestTimeout the chat client below is given, from the same
+			// The same RequestTimeout the index wait below is given, from the same
 			// Config field. Until 2026-08-30 it was not passed here — and would not have
 			// mattered, because the embedder dropped it — so the probe two lines down
 			// was bounded by nothing but the trial's whole context.
@@ -583,13 +583,11 @@ func (e *trialEnv) installJudge(cfg Config, in StandIn) error {
 
 // SearchProbe builds the case's corpus exactly as a trial does and issues ONE search
 // through the corpus port the librarian searches through, returning the hits in the
-// order the loop would have seen them.
+// order the tool would return them.
 //
 // It answers the only version of "is our side determined" that a live model cannot
 // confound: the query is FIXED by the caller, so two probes differ only where the
-// corpus, the index or the ranking differ. The trial path's own answer to the same
-// question is not available — the model chooses its own queries, and it does not
-// choose the same ones twice.
+// corpus, the index or the ranking differ.
 //
 // It also returns the corpus manifest, because a comparison of two orderings over two
 // different corpora is not a comparison.
@@ -626,13 +624,12 @@ func trialQuestion(cfg Config, c Case) (string, uint64, string) {
 }
 
 // ServedProbeWithStandIn is SearchProbeWithStandIn plus the READ PLACES: the rows the
-// loop puts in front of the answerer without being asked.
+// tool returns with the text found in the document (status `read`) without being asked.
 //
-// It exists because "retrieved" and "served" are two different windows and the element
-// checks need the second one (elementcheck.go). It drives the same door
-// internal/tools/librarian.go wires — Corpus.SearchReading, which is what
+// It exists because "retrieved" and "served" are two different windows. It drives the same
+// door internal/tools/librarian.go wires — Corpus.SearchReading, which is what
 // librarian.ReadingCorpus asks and what pkg/librarian/tools.go calls with
-// librarian.AutoReadPlaces() — so what this calls served is what the loop serves.
+// librarian.AutoReadPlaces() — so what this calls served is what the tool serves.
 func ServedProbeWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn, query string, limit int) ([]librarian.Hit, []string, TrialCorpus, error) {
 	env, err := buildTrialEnv(ctx, cfg, c, in)
 	if err != nil {
@@ -669,9 +666,10 @@ func (e *trialEnv) servedProbe(ctx context.Context, query string, limit int) ([]
 //   - the store's own readiness: the sweep has written every file it held and pruned what
 //     is gone, and has marked the project ready. The embedded COUNT reaching the target
 //     does not say this — the project is marked ready only at the END of the sweep, and a
-//     search in that window comes back Degraded=true, which the lexical-coverage capability
-//     correctly reports as UNMEASURABLE. Every planted trial once recorded "?" and measured
-//     nothing for exactly that reason; the gap was in the harness, not in the signal.
+//     search in that window comes back Degraded=true, which a measurement of the search's
+//     coverage (removed 2026-10-24) correctly reported as UNMEASURABLE. Every planted trial
+//     once recorded "?" and measured nothing for exactly that reason; the gap was in the
+//     harness, not in the signal.
 //
 // # It no longer asks the endpoint whether the endpoint is done
 //

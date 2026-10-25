@@ -62,7 +62,7 @@ var scopes = []Scope{
 	{
 		Name: "hermetic",
 		Doc:  "every package a session can run with no backend, no credential and nothing fetched",
-		Long: "The same package set as `always-run`, with the thirteen ladder rows deselected by\n" +
+		Long: "The same package set as `always-run`, with the three ladder rows deselected by\n" +
 			"name from internal/librariansrc/testdata/ladder.yaml. This is the scope whose green is\n" +
 			"a green of the hermetic set, and it says so.",
 		Build: buildHermetic,
@@ -70,15 +70,15 @@ var scopes = []Scope{
 	{
 		Name: "always-run",
 		Doc:  "what manifest/always-run.md §2 requires: the same three runs scripts/ci/go-test.sh makes",
-		Long: "REACHES A BACKEND: this set holds all thirteen ladder rows, one in the root list, two\n" +
-			"in the pkg module, ten in the narrowed internal/librariansrc run. On a host with no\n" +
-			"backend its red set IS the thirteen, which is the correct output.",
+		Long: "REACHES A BACKEND: this set holds all three ladder rows, every one in the narrowed\n" +
+			"internal/librariansrc run. On a host with no\n" +
+			"backend its red set IS the three, which is the correct output.",
 		Ack:   "i-understand-this-reaches-a-backend",
 		Build: buildAlwaysRun,
 	},
 	{
 		Name:  "live",
-		Doc:   "the thirteen ladder rows and nothing else",
+		Doc:   "the three ladder rows and nothing else",
 		Long:  "Selected by name from the registry. Never reachable by accident.",
 		Ack:   "i-understand-this-reaches-a-backend",
 		Build: buildLive,
@@ -118,7 +118,7 @@ var scopes = []Scope{
 		Doc:  "one or more diagnostics of internal/librariansrc, named with -diag, as one unit",
 		Long: "REACHES A BACKEND, and fetches wherever the diagnostic does. A diagnostic is entered by\n" +
 			"name and no other scope names one: `hermetic` refuses them, `live` runs the ladder rows,\n" +
-			"and `haystack` is the manifest's four. Until this scope existed a measurement was\n" +
+			"and `haystack` is the manifest's three. Until this scope existed a measurement was\n" +
 			"`go test -run` typed by hand, which is the bare invocation this program stands against.\n" +
 			"-diag takes the Test function names, comma separated. A name is refused unless it\n" +
 			"begins `TestDiag`, is declared in a *_diag_test.go file of internal/librariansrc, and\n" +
@@ -135,7 +135,7 @@ var scopes = []Scope{
 		Name: "ci-script",
 		Doc:  "manifest/always-run.md §5: scripts/ci/go-test.sh itself, as one unit",
 		Long: "REACHES A BACKEND, for the reason the script's own comment gives: its root list holds\n" +
-			"`tests`, its pkg run holds two ladder rows and its narrowed librariansrc run holds ten.\n" +
+			"`tests`, its narrowed librariansrc run holds all three ladder rows and its pkg run none.\n" +
 			"It is a unit rather than a scope of packages because the point of running it is that\n" +
 			"the SCRIPT ran — `SCRIPT_RC` is what §5 asks to be quoted, and a set this orchestrator\n" +
 			"rebuilt from the script's text would answer a different question. Nothing here edits\n" +
@@ -338,8 +338,8 @@ func hermeticOrFull(e *Env, o options, deselectLadder bool) ([]Unit, error) {
 		units = append(units, goTestUnit(e, "pkg", p, nil, skipFor(p)))
 	}
 	// internal/librariansrc is never a bare package run: its live gates hit the endpoint and
-	// four of its diagnostics FETCH. The -run pattern is the CI script's own derivation, and
-	// it selects the ten ladder rows deliberately; -skip takes them out again, which is the
+	// three of its diagnostics FETCH. The -run pattern is the CI script's own derivation, and
+	// it selects the three ladder rows deliberately; -skip takes them out again, which is the
 	// whole of the difference between `hermetic` and `always-run`.
 	const libsrc = "github.com/sopranoworks/shoka/internal/librariansrc"
 	units = append(units, goTestUnit(e, "root", libsrc, []string{"-run", pattern}, skipFor(libsrc)))
@@ -517,10 +517,8 @@ func buildAgent(e *Env, o options) ([]Unit, error) {
 // haystackDiags are §4b's, by name. They are NOT derived from the tree: the manifest names
 // them and says what each one is for, so the registry here is the manifest's list and a test
 // added to a *_diag_test.go file tomorrow is not silently pulled into a fetching scope. The
-// manifest names a fourth, TestDiagElementAmbiguityOverTheDownloadedHaystack, which asked
-// whether a rubric element's prose predicate was satisfied by one document only; the rubric
-// elements went with the composed answers, and so did it (the manifest still lists it and is
-// the operator's to amend).
+// manifest lists exactly these three. (A fourth, TestDiagElementAmbiguityOverTheDownloadedHaystack,
+// went with the prose answers it graded and is no longer declared.)
 var haystackDiags = []string{
 	"TestDiagTheMovedGatesOverTheDownloadedHaystack",
 	"TestDiagSubjectReachOverTheDownloadedHaystack",
@@ -692,7 +690,7 @@ func buildChanged(e *Env, o options) ([]Unit, error) {
 		}
 		extra := []string(nil)
 		if p == "github.com/sopranoworks/shoka/internal/librariansrc" {
-			// Never a bare package run: its live gates hit the endpoint and four of its
+			// Never a bare package run: its live gates hit the endpoint and three of its
 			// diagnostics fetch. The CI script's own derivation is the pattern.
 			pat, perr := libsrcPattern(e.Root)
 			if perr != nil {

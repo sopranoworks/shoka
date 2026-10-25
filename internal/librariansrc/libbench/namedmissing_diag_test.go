@@ -17,9 +17,10 @@ import (
 // document that NAMES a path the corpus itself does not contain.
 //
 // It adds no fixture and changes none. It builds each registered case's corpus with a
-// recording writer, reads every document as the citation checker would read an answer —
-// a path-shaped token whose extension the corpus uses — and reports the tokens that do
-// not resolve. Those are the places the librarian will meet the ordinary case.
+// recording writer, reads every document for a path-shaped token whose extension the
+// corpus uses (the way the citation checker, removed 2026-10-24, read an answer) and
+// reports the tokens that do not resolve. Those are the places a search will meet the
+// ordinary case.
 //
 // Opt-in, because building the mmlu-* corpora reads the dataset cache and, cold, would
 // reach HuggingFace; the ordinary test run of this package touches neither.
@@ -66,10 +67,9 @@ func (i *inventoryWriter) Write(p, content string) error {
 }
 func (i *inventoryWriter) Count() int { return len(i.docs) }
 
-// namedPaths extracts the path-shaped tokens of a DOCUMENT the same way the citation
-// checker extracts them from an ANSWER: a token made of path runes, carrying an extension
-// the corpus uses. Kept deliberately close to pkg/librarian's extractCitedPaths — the
-// question is which names would be treated as citations if a model repeated them.
+// namedPaths extracts the path-shaped tokens of a DOCUMENT the way the citation checker
+// (pkg/librarian's extractCitedPaths, removed 2026-10-24) extracted them from an ANSWER: a
+// token made of path runes, carrying an extension the corpus uses.
 func namedPaths(content string, exts map[string]bool) []string {
 	var out []string
 	seen := map[string]bool{}

@@ -231,8 +231,8 @@ type C struct {
 	// having RUN. A field is open before anything is retrieved, so a coverage held
 	// there would be answerable for a search whose term half never ran, and "no term
 	// half" and "no term of yours is in this corpus" are the two things
-	// Coverage.Known exists to keep apart (internal/librariansrc/corpus.go:375, the
-	// librarian's refusal). Nothing else in this package reads it: it is carried, and
+	// Coverage.Known exists to keep apart (the librarian's refusal that read it was
+	// removed with the composing loop). Nothing else in this package reads it: it is carried, and
 	// MakeResult reports it.
 	cov Coverage
 	// seats is how many candidates this set may hold, and zero or less is NO BOUND.
@@ -629,8 +629,8 @@ func (c C) arranged(limit int) ([]Candidate, bool) {
 // WHICH positions are counted depends on what the caller's number bounds. For the
 // search_files tool it is the additions: a substring match is offered whatever the limit
 // is. For a caller that asked BoundingTheAnswer it is every row, because that caller's
-// bound is a context window and a document is not smaller for having been found by the
-// walk. Either way this function's rule is one rule.
+// bound is the size of the result it returns (ask_the_librarian's passages) and a row is
+// not smaller for having been found by the walk. Either way this function's rule is one rule.
 //
 // # The reservation, and why it is here
 //

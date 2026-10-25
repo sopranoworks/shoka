@@ -106,7 +106,7 @@ func TestChunkWindowDiag(t *testing.T) {
 			t.Logf("  %2d %-6s offset=%-4d doc=%dc/%dl  %s",
 				i+1, m.Match, m.Offset, len(body), len(lines), m.Path)
 			if i >= autoReadLike && !detail[m.Path] {
-				continue // the auto-read set is what the model is handed
+				continue // the auto-read set is what the caller is handed with its text
 			}
 			chunks, cerr := st.FileChunks(m.Path)
 			if cerr != nil || len(chunks) == 0 {
@@ -140,7 +140,8 @@ func TestChunkWindowDiag(t *testing.T) {
 	}
 }
 
-// autoReadLike is the number of results the librarian auto-reads. It is duplicated here
+// autoReadLike is the number of results ask_the_librarian returns with the text found in
+// the document (librarian.AutoReadPlaces). It is duplicated here
 // rather than imported because pkg/librarian does not depend on internal/storage and must
 // not start; the diagnostic only uses it to decide how much detail to print.
 const autoReadLike = 3

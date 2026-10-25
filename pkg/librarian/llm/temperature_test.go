@@ -13,8 +13,8 @@ import (
 )
 
 // TestOpenAIRequestPinsTemperatureZero is the offline regression guard for the
-// librarian-quality fix: the openai request must send temperature=0 so the
-// tool-call loop is deterministic instead of inheriting the backend default
+// librarian-quality fix: the openai request must send temperature=0 so a
+// chat request is deterministic instead of inheriting the backend default
 // (e.g. ollama's gpt-oss:20b Modelfile pins temperature 1.0, which makes an
 // identical question yield a different, occasionally degraded, answer each call).
 //

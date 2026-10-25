@@ -6,7 +6,9 @@ package libbench
 // because the two were one measurement asked twice: both run a phrasing of the case's
 // question through retrieval and ask where the rubric's element subjects land. What
 // differed was only the window (retrieved vs served) and the rule (relative vs absolute),
-// and a fixture measured two ways in two files is two things to keep true.
+// and a fixture measured two ways in two files is two things to keep true. (elementcheck.go
+// went with the rubric on 2026-10-24; the subject-reach check that survives is
+// reach_probe.go's.)
 //
 import (
 	"testing"

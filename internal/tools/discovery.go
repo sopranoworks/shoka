@@ -55,7 +55,7 @@ func ListFilesSinceHandler(s storage.StorageService) func(context.Context, *mcp.
 // (TestMCP_SearchFiles_TakesNoBand). It carried one for a day and gave it up on
 // 2026-09-04 (open.md BB): this tool returns rows, and a caller that sees every row's
 // score and provenance needs nothing from the product to help it ignore one. The band
-// is `ask_the_librarian`'s, whose reader never sees a row. What this tool searches at
+// is `ask_the_librarian`'s, whose passages carry no score or provenance. What this tool searches at
 // is unchanged — storage.SearchFilesHybrid says which band and why.
 type SearchFilesInput struct {
 	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`

@@ -103,7 +103,7 @@ type State struct {
 // last observation of whether the backend it names is usable.
 //
 // Its data is private. What is exported is what a caller needs done — Apply, Reload,
-// SetBaseURL, SetMaxSteps — and what a caller needs told: State, Status, and the questions
+// RefreshStatus, SeedStartupHealth — and what a caller needs told: State, Status, and the questions
 // asked often enough to deserve their own name.
 type Owner struct {
 	// configPath is the file the owner re-reads on a reload. It is the authoritative
@@ -186,9 +186,10 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // own. That inheritance was written twice — here and in the startup capability probe — and
 // the two spellings disagreed about nothing only by luck.
 //
-// It inherits the RESOLVED base URL, so the web UI's endpoint override reaches the embedder
-// the same way on both paths. Startup used to fold the override into cfg before anything
-// read it and a reload did not, so an embedder inherited the UI's endpoint when the process
+// It inherits the RESOLVED base URL, so the chat address reaches the embedder the same way on
+// both paths. It was written for the web UI's endpoint override (since removed with the
+// settings control, 2026-10): startup used to fold the override into cfg before anything read
+// it and a reload did not, so an embedder inherited the UI's endpoint when the process
 // started and the file's when the operator pressed reload — the same setting meaning two
 // things depending on which path last ran.
 //

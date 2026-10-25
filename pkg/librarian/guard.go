@@ -7,11 +7,10 @@ import (
 	"strings"
 )
 
-// Guard is the constraint kernel: every corpus access the tool-call loop
-// dispatches passes through it BEFORE touching the filesystem. It enforces the
-// three read-only librarian constraints — root-confinement, ignore-filtering,
-// and symlink-skip — in Go, not in the prompt (B-49: out-of-bounds access is
-// not a reachable hand). It is pure path/FS logic; no LLM, no go-git.
+// Guard is the constraint kernel: every path the search returns passes through it
+// before it becomes a row. It enforces the three read-only librarian constraints —
+// root-confinement, ignore-filtering, and symlink-skip — in Go (B-49: out-of-bounds
+// access is not a reachable hand). It is pure path/FS logic; no LLM, no go-git.
 type Guard struct {
 	root   string // absolute OS path of the corpus root
 	ignore IgnoreMatcher
@@ -48,8 +47,7 @@ func (g *Guard) Ignored(rel string, isDir bool) bool {
 //     (never followed/resolved: the operator's B-73 correction — the librarian
 //     never needs a link's target, so skipping, not EvalSymlinks, is correct).
 //
-// On rejection the loop turns the error into a tool_result error; no escape
-// ever reaches the corpus adapter.
+// On rejection the search drops the hit (searchRows); no escape ever becomes a row.
 func (g *Guard) Resolve(path string, isDir bool) (full, rel string, err error) {
 	full, rel, err = relWithin(g.root, path)
 	if err != nil {

@@ -43,15 +43,11 @@ import (
 
 // unroutableBackend is a librarian base URL nothing listens on. It is not a
 // deployment's endpoint and is not read from one: port 1 is reserved and refused
-// immediately, which is the point — registration builds an LLM client and derives a
-// context window, and this makes both fail fast and locally, touching no inference
-// server. A test that needs a MODEL is a live gate and belongs behind livegate.
-//
-// It costs something: the LLM SDK retries a refused connection twice before giving
-// up, so each session here spends about a second failing to reach nothing, and this
-// package's suite is a few seconds longer for it. That is the price of a leak being
-// LOUD — a stand-in that answered would let a call which escaped validation return a
-// plausible answer and pass.
+// immediately. Registration builds no client and makes no request (the tool is
+// semantic search and needs no chat model), so the address is never dialled by
+// registration; it is there so that a call which leaked past the boundary this file
+// tests would fail loudly and locally instead of reaching a deployment's endpoint. A
+// test that needs a live endpoint is a live gate and belongs behind livegate.
 const unroutableBackend = "http://127.0.0.1:1"
 
 // surfaceProject is the namespace/project every call below targets.
@@ -437,10 +433,11 @@ func TestMCPSurface_AskTheLibrarianWithoutABackend(t *testing.T) {
 // that a call missing the question never reaches a backend, and that it is gated at
 // read level like any other read.
 //
-// What is left unchecked here is the answer itself — whether the librarian returns
-// something true — and that needs a model. It is covered by tests/librarian_e2e_test.go,
-// a live gate, which CI cannot run. So of this tool, CI now checks the boundary and
-// does not check the answer, and that division is deliberate rather than accidental.
+// What is left unchecked here is the result itself — which passages the search ranks
+// for a question. That is covered without a model by tests/librarian_standin_mcp_test.go
+// (the production handler over a real store), and how well the ranking orders a real
+// corpus is measured by the live gates of internal/librariansrc, which CI cannot run.
+// The division between the boundary here and the result there is deliberate.
 func TestMCPSurface_AskTheLibrariansBoundaryNeedsNoModel(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_AskTheLibrariansBoundaryNeedsNoModel")()
 	cs := surfaceSession(t, librarianConfigured(), "")

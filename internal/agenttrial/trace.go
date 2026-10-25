@@ -144,7 +144,7 @@ type SearchOutcome struct {
 type Level string
 
 const (
-	// LevelYes: a needed document is among the sources the librarian read.
+	// LevelYes: a needed document is among the passages returned as read from the document.
 	LevelYes Level = "yes"
 	// LevelPartly: a needed document came back, but only listed (its name, not its text).
 	LevelPartly Level = "partly"
@@ -160,8 +160,8 @@ type AskOutcome struct {
 	Got   []string `json:"needed_returned,omitempty"`
 	// Missed are the needed documents the call did not return.
 	Missed []string `json:"needed_missed,omitempty"`
-	// Place is the 1-based place of the first needed document among the call's references, or among its
-	// sources when it had none; 0 when none came back.
+	// Place is the 1-based place of the first needed document among the call's passages; 0 when
+	// none came back.
 	Place int `json:"place,omitempty"`
 	// LaterCalls are the tools the agent called after this call, in order.
 	LaterCalls []string `json:"later_calls,omitempty"`

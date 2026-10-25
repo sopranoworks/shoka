@@ -4,17 +4,18 @@ package libbench
 //
 // # What this answers that nothing answered before
 //
-// `manifest/always-hold.md` §4 holds thirteen rows that need a deployment. Whether one of
+// `manifest/always-hold.md` §4 holds three rows that need a deployment (thirteen until
+// 2026-10-24). Whether one of
 // them runs has always been decided by the `-run` pattern a caller supplied — and for
 // `internal/librariansrc`, by a pattern `scripts/ci/go-test.sh` derives in shell from
 // FILENAMES. Two consequences, both of them invisible from inside a run:
 //
 //   - Nothing in the language guarantees a ladder row is in that pattern. A row moved into a
 //     `*_diag_test.go` file, or a new row written in one, leaves the ordinary suite silently
-//     and every subsequent green is a green of twelve.
+//     and every subsequent green is a green of two.
 //   - "Which rows does this configuration activate" could not be asked without running them,
 //     because the answer lived scattered across each row's own preconditions. A session with
-//     an arm naming no `rerank_url` had no way to know, in advance, that one of the thirteen
+//     an arm naming no `rerank_url` had no way to know, in advance, that one of them
 //     had nothing to ask.
 //
 // [LoadLadder] reads the declarations; [Activates] is the comparison, as a pure function of
@@ -59,9 +60,9 @@ const (
 type LadderRow struct {
 	// Row is the test function's name, exactly as it is declared.
 	Row string `yaml:"row"`
-	// Case names the bench case, for a row that runs more than one. Three of the thirteen
-	// share one function (`TestLibrarianGate_SynthesisCases`) and are three rows because
-	// they are three subjects.
+	// Case names the bench case, for a function that runs more than one: each is its own row
+	// because each is its own subject. No row in the committed registry sets it now (the
+	// three that shared `TestLibrarianGate_SynthesisCases` went 2026-10-24).
 	Case string `yaml:"case"`
 	// Module is LadderModuleRoot or LadderModulePkg.
 	Module string `yaml:"module"`
@@ -234,8 +235,8 @@ func (l LadderFile) InModule(module string) []LadderRow {
 }
 
 // Functions is the distinct test function names in the registry, sorted — the set a `-run`
-// pattern has to select for the ladder to be reached. Three rows share one function, so
-// this is shorter than [LadderFile.Rows].
+// pattern has to select for the ladder to be reached. A function that carries
+// several subjects is one entry here and one row per subject in [LadderFile.Rows].
 func (l LadderFile) Functions() []string {
 	seen := map[string]bool{}
 	var out []string

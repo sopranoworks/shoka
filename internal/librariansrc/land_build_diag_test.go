@@ -147,28 +147,3 @@ func TestBuildLand(t *testing.T) {
 		"a land must round-trip to the same corpus the generator produced")
 	t.Logf("  verified on load : hash matches, fingerprint %s", loaded.Fingerprint())
 }
-
-// landOrGenerate returns the corpus a sweep should measure: a land from disk when one is
-// named, otherwise in-process generation.
-//
-// The two paths are kept visibly apart and the LAND path never falls back. A sweep that
-// silently generated when its land was missing or corrupt would reproduce every recorded
-// number and establish nothing — the exact broken measurement §6 of the directive names — so
-// a bad land is a hard failure here, and the log line says which path was taken.
-func landOrGenerate(t *testing.T, landDir string, spec libbench.Spec) *libbench.GenCorpus {
-	t.Helper()
-	if landDir == "" {
-		c, err := libbench.Generate(spec)
-		require.NoError(t, err)
-		t.Logf("  corpus: generated in process (seed %#x, fingerprint %s)", c.Seed, c.Fingerprint())
-		return c
-	}
-	c, man, err := libbench.LoadLand(landDir)
-	require.NoErrorf(t, err, "land %s did not load; this run does NOT fall back to generating", landDir)
-	t.Logf("  corpus: LOADED FROM LAND %s", landDir)
-	t.Logf("    generator commit %s | seed %#x | fingerprint %s", man.GeneratorCommit, man.Seed, man.Fingerprint)
-	t.Logf("    content hash %s (verified on load)", man.ContentHash)
-	require.True(t, libbench.LandFingerprintMatches(c, man),
-		"the land's corpus no longer hashes to the fingerprint its manifest recorded")
-	return c
-}

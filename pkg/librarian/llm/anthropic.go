@@ -13,8 +13,8 @@ import (
 )
 
 // defaultMaxTokens caps a single model reply. The Anthropic API requires
-// max_tokens; the librarian's answers and tool-call arguments are small, so a
-// modest default suffices for both live and ollama.
+// max_tokens; the replies asked of this client (a ranking judge's hypothetical
+// answer, tool-call arguments) are small, so a modest default suffices for both live and ollama.
 const defaultMaxTokens = 2048
 
 // anthropicClient adapts the official anthropic-sdk-go to the neutral Client
@@ -26,11 +26,9 @@ type anthropicClient struct {
 	maxTokens   int64
 	temperature float64
 
-	// baseURL decides whether the window derivation has anything to ask beyond the
-	// SDK's typed answer. Empty means Anthropic's own service, whose ModelInfo is
-	// definitive; a set value means something else may be listening, and only then
-	// is the blind ladder worth a request. The SDK bakes the URL into its own
-	// client, so it is kept here too — the same reason openaiClient keeps it.
+	// baseURL is the address the client was built for: empty means Anthropic's own
+	// service, a set value something compatible. The SDK bakes the URL into its own
+	// client, so it is kept here too.
 	baseURL string
 
 	// noTemperature is set when the endpoint has refused `temperature` for this model. A
@@ -74,8 +72,8 @@ func newAnthropicClient(cfg LLMConfig, extra ...option.RequestOption) Client {
 
 // CreateMessage performs one round-trip via client.Messages.New, converting
 // neutral params in and the SDK reply out. It does NOT set tool_choice —
-// ollama does not support it (design report §3.2); the loop lets the model
-// choose to call a tool or answer.
+// ollama does not support it (design report §3.2); the model chooses whether to
+// call a tool or answer.
 func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
 	maxTokens := a.maxTokens
 	if params.MaxTokens > 0 {
@@ -169,7 +167,7 @@ func toSDKTools(tools []ToolDef) []anthropic.ToolUnionParam {
 }
 
 // fromSDKMessage converts an SDK reply to a neutral assistant Message, keeping
-// only the text and tool_use blocks the loop acts on.
+// only the text and tool_use blocks a caller acts on.
 func fromSDKMessage(resp *anthropic.Message) Message {
 	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
 	for _, blk := range resp.Content {

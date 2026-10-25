@@ -50,8 +50,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 // — the placeholder is what lets the call reach the loopback server instead.
 
 // deadEndpoint is a backend that is reachable and states nothing: it answers 404 to
-// everything. DeriveWindow asks it and leaves the floor in place; CheckHealth asks it and
-// reports a backend that will not serve.
+// everything. CheckHealth asks it and reports a backend that will not serve.
 func deadEndpoint(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -62,7 +61,7 @@ func deadEndpoint(t *testing.T) string {
 }
 
 // liveEndpoint answers one minimal chat completion, which is exactly what CheckHealth asks
-// for, and 404s everything else — DeriveWindow's models read and the vector worker's
+// for, and 404s everything else — the models read and the vector worker's
 // embeddings both included. The counter counts CHAT calls only, so "no call was made" is a
 // claim about the health check and not about the whole server.
 func liveEndpoint(t *testing.T) (string, *atomic.Int64) {

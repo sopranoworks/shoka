@@ -12,9 +12,9 @@ import (
 )
 
 // Hit is one search result. Offset is the 0-based line of the first match,
-// usable directly as the read tool's `offset` so the next read is ranged to the
+// usable directly as Corpus.Read's `offset` so the read is ranged to the
 // passage instead of pulling the whole file — the granularity fix that keeps a
-// huge single file (e.g. the ~368k backlog) out of the librarian's context.
+// huge single file (e.g. the ~368k backlog) out of a row's text.
 //
 // Modified is the document's git commit (recency) time when the product-side
 // Corpus adapter can supply it; the zero value means "unknown", in which case the
@@ -26,7 +26,7 @@ import (
 // not measure them, and nil means "not measured" — never "scored zero". A term that
 // occurs in every document legitimately scores 0.0 while still being present, and a
 // corpus with no lexical half measures nothing at all; collapsing those two into a
-// zero is the mistake this pointer exists to prevent (see coverage.go).
+// zero is the mistake this pointer exists to prevent.
 type Hit struct {
 	Path     string
 	Snippet  string
@@ -185,14 +185,14 @@ type Entry struct {
 	IsDir bool
 }
 
-// Corpus is the injected data source the librarian reads through. The harness
-// wraps EVERY call with the guard (root-confinement + symlink-skip + ignore),
-// so a Corpus implementation only does raw access — it is trusted-but-verified:
-// even if Search surfaced an ignored or escaping path, the guard drops it before
-// the LLM sees it, and Read/List paths are guard-validated first.
+// Corpus is the injected data source the search runs over. The search passes EVERY
+// hit through the guard (root-confinement + symlink-skip + ignore), so a Corpus
+// implementation only does raw access — it is trusted-but-verified: even if Search
+// surfaced an ignored or escaping path, the guard drops it before it becomes a row,
+// and only the paths the guard approved are read.
 //
 // Read returns only the [offset, offset+limit) line span (limit <= 0 means to
-// end) — the bound that keeps a large file out of the librarian's context.
+// end) — the bound that keeps a read of a large file to the span asked for.
 type Corpus interface {
 	Search(ctx context.Context, query string, limit int) ([]Hit, error)
 	Read(ctx context.Context, path string, offset, limit int) ([]byte, error)
@@ -238,16 +238,16 @@ type ReadingCorpus interface {
 // The count is made where a vector sweep pass concludes and is read — never re-derived —
 // by the search that carries it. It reaches the product's search tool as `unindexed`
 // (docs/contracts/mcp-v1.md, clause-search-unindexed), and until 2026-09-03 it stopped at
-// the adapter that feeds this package: the librarian synthesised over a corpus it could
-// see was short and said nothing about it. Nothing here computes it, and nothing may:
+// the adapter that feeds this package: the search ran over a corpus it could see
+// was short and said nothing about it. Nothing here computes it, and nothing may:
 // counting documents in a consumer is a second derivation of a fact the path already has.
 //
 // # Why it is not on a Hit
 //
 // It is an ANSWER-level fact, not a row's — the same standing as the spread of an answer's
 // resemblances. A Hit carries what is true of one document; this is true of the corpus the
-// question was put to. It travels on the search tool's own result to the loop, and out on
-// Result.Trace.Unindexed.
+// question was put to. It travels on the search's own result (SearchResult.Unindexed) and out on the
+// tool's `unindexed`.
 //
 // # What zero means
 //
@@ -262,7 +262,7 @@ type IndexShortfall interface {
 }
 
 // unindexedOfLastSearch asks a corpus what its last search's meaning half was missing, or
-// 0 from one that has no such notion. It mirrors coverageOfLastSearch: the capability is
+// 0 from one that has no such notion. The capability is
 // optional-by-absence, and an absent measurement reports the value that claims nothing.
 func unindexedOfLastSearch(c Corpus) int {
 	if s, ok := c.(IndexShortfall); ok {

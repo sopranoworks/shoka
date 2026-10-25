@@ -15,7 +15,8 @@ package libbench
 // when reranking (`rankCandidates`). It is therefore the same quantity the sweeps recorded as
 // `ComplementFusedRank`, taken at the same seam.
 //
-// One difference, and it is the reason a calibration cell exists: in a sweep the QUERY is
+// One difference, and it is the reason a calibration cell exists: in a sweep (of the composing
+// librarian, removed 2026-10-24) the QUERY is
 // whatever the model decided to search for, while here it is the question verbatim. The
 // model's rewrites are not reproducible without running the model, so the check uses the
 // question and REPORTS the substitution rather than hiding it. Whether the substitution
@@ -46,7 +47,7 @@ import (
 //
 //   - The AUTO-READ COUNT is librarian.AutoReadPlaces() now. It was exported on 2026-08-26
 //     for exactly this, and its own doc comment says why: "a second spelling of the number
-//     would let the check and the loop disagree about what 'served' means while both stayed
+//     would let the check and the tool disagree about what 'served' means while both stayed
 //     green". This file held that second spelling for two days.
 //   - `rankCandidates` is NOT a mirror of anything any more, and saying it was is worse than
 //     saying nothing. `rerankCandidates = 30` was deleted from production
