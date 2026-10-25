@@ -6,7 +6,7 @@ import (
 )
 
 // TruncationMarker is appended to material cut by TruncateToChars. It is inline
-// and visible to the model on purpose: an answer built from truncated input must
+// and visible to the reader on purpose: a result built from truncated input must
 // not be indistinguishable from one built from the whole.
 const TruncationMarker = "\n[… truncated %d chars …]"
 
@@ -21,7 +21,7 @@ const TruncationMarker = "\n[… truncated %d chars …]"
 // It is the answer to the irreducible case of a chunk larger than the entire
 // budget, where no sub-split boundary exists: no headings, no paragraphs,
 // possibly no newlines. Refusing would lose the document entirely; summarising it
-// first requires feeding the model the very thing that does not fit. Truncating
+// first requires feeding a model the very thing that does not fit. Truncating
 // preserves the beginning and is honest about the loss.
 //
 // The cut is made on a RUNE boundary, never mid-character, so the result is always

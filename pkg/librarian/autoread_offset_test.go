@@ -43,8 +43,8 @@ func (c *offsetCorpus) Read(ctx context.Context, path string, offset, limit int)
 //
 // Search can rank the right document, give it the right offset, and quote the right
 // section beside it — and an auto-read that read the file from character zero and
-// cut at autoReadMaxChars would still hand the model the title page. An answering
-// sentence deep in the document would never be in the synthesis context at all.
+// cut at autoReadMaxChars would still hand the reader the title page. An answering
+// sentence deep in the document would never be in the rows at all.
 func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAutoRead_ReadsAtTheMatchNotFromTheTop")()
 	root := t.TempDir()

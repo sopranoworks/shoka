@@ -15,8 +15,7 @@ import (
 // The opaque round-trip token.
 //
 // Gemini 3 rejects a functionCall returned without the thoughtSignature it issued,
-// which would make ask_the_librarian impossible on that provider: it fails at the
-// second round-trip.
+// failing at the second round-trip.
 //
 // These pin the contract: the bytes come back exactly as they went out, per part;
 // a block without one produces a request without the field; and no other provider

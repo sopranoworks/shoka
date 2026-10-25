@@ -21,12 +21,12 @@ package librariansrc_test
 // invocation gets a skip that still says so. Nothing here sets that variable, and nothing
 // here reads the deployment's configuration.
 //
-// # Why the roles a case needs are derived rather than listed
+// # Why the roles a row needs are derived rather than listed
 //
-// `libbench.TunedRoles` asks the CASE which roles its own rubric declares tuned elements
-// for. A hand-written list of "which gates are model-tuned" is a second declaration of
-// something the rubrics already say, and it goes stale the first time an element is added
-// or removed — silently, in the direction that matters, because a row that has stopped
+// The plan reads the registry's `kind: row` entries (`ladderRowRoles`) for which role each
+// row is tuned to. A hand-written list of "which gates are model-tuned" is a second
+// declaration of something the registry already says, and it goes stale the first time a
+// tuned claim is added or removed — silently, in the direction that matters, because a row that has stopped
 // needing a calibration and a row whose calibration nobody noticed look identical from
 // outside.
 

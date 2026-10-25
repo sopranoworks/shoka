@@ -377,7 +377,7 @@ func scoresName(scores []Score, given int) error {
 //
 // # What it is for
 //
-// A loop re-issues the same question, and the judge need not be asked twice about
+// A caller may re-issue the same question, and the judge need not be asked twice about
 // the same candidates. This cache sits where the stage is, inside the path.
 //
 // # What makes two lookups the same

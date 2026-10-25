@@ -1,12 +1,13 @@
 package libbench
 
-// The draw of phrasings and the regression file. The fixture check that used to live here — "a
-// phrasing the case did not know in advance still reaches the documents its rubric is
-// about" — MOVED to elementcheck.go and merged with the subject-reach check,
-// because the two were one measurement asked twice: both run a phrasing of the case's
-// question through retrieval and ask where the rubric's element subjects land. What
-// differed was only the window (retrieved vs served) and the rule (relative vs absolute),
-// and a fixture measured two ways in two files is two things to keep true.
+// The question draw and the regression file of failed questions. The fixture check that
+// used to live here — "a phrasing the case did not know in advance still reaches the
+// documents its rubric is about" — was merged with the subject-reach check, because the two
+// were one measurement asked twice: both run a phrasing of the case's question through
+// retrieval and ask where the rubric's element subjects land. What differed was only the
+// window (retrieved vs served) and the rule (relative vs absolute), and a fixture measured
+// two ways in two files is two things to keep true. (The subject-reach check that survives is
+// reach_probe.go's.)
 //
 import (
 	"testing"

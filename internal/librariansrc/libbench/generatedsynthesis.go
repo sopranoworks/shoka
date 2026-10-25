@@ -1,7 +1,7 @@
 package libbench
 
 // generated-multifact / generated-confusion / generated-compound: the three synthesis
-// cases' questions, planted documents and RUBRICS over the generated haystack instead of
+// cases' questions and planted documents over the generated haystack instead of
 // the downloaded one.
 //
 // # Why these exist
@@ -12,19 +12,18 @@ package libbench
 // suite.
 //
 // What a stand-in cannot judge is whether a MODEL WRITES the right prose. What it can
-// judge is everything the rubric's verdict is computed FROM — that the two changelog
-// entries a multi-fact answer has to combine are both retrieved and both put in front
-// of the answerer, that the three status documents a compound answer has to draw on all
-// reach it, that the decoy is served at all, and that the rubric's own arithmetic says
-// what it is supposed to say about an answer that carries a decoy's words and one that
-// does not. None of that is about writing.
+// judge is everything an answer is computed FROM — that the two changelog entries a
+// multi-fact question has to combine are both retrieved and both among the rows that
+// are read, that the three status documents a compound question has to draw on all are,
+// and that the decoy is among the rows at all. None of that is about writing.
 //
-// # The rubrics are not restated
+// # The fixtures are not restated
 //
-// Each Grade DELEGATES, literally, to the case it stands in for. `generatedRecall` set
-// that pattern and the reason is unchanged: two copies of a rubric drift, and a rubric
-// retyped beside the corpus it grades is the shape that lets "the moved gate is green"
-// and "the gate is green" become two different statements while nobody compares them.
+// Needed, Decoys and Question DELEGATE, literally, to the case each stands in for.
+// `generatedRecall` set that pattern and the reason is unchanged: two copies of a fixture
+// drift, and one retyped beside the corpus it is planted in is the shape that lets "the
+// moved gate is green" and "the gate is green" become two different statements while
+// nobody compares them.
 //
 // # The haystack is the same one
 //
@@ -54,13 +53,8 @@ const (
 	SynthStackPath = synthStackPath
 )
 
-// DecoyTerms are the decoy document's words that `mmlu-confusion`'s `decoy_absent`
-// element looks for in an answer.
-//
-// They are exported and read from the rubric's own list rather than typed beside it: a
-// gate that demonstrates the element failing has to make an answer carry these exact
-// words, and a second spelling of them is a gate that can pass while the rubric looks for
-// something else.
+// DecoyTerms are the distinctive words of `mmlu-confusion`'s decoy document. Nothing
+// reads this list.
 var DecoyTerms = []string{"200002", "tokenizer", "vocabulary mapping", "control sequences"}
 
 // writeGeneratedSynthesisCorpus is writeSynthesisCorpus with the haystack generated

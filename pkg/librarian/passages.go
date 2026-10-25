@@ -26,7 +26,7 @@ type Passage struct {
 type SearchResult struct {
 	Passages []Passage
 	// Unindexed is how many documents the meaning half of the search did not hold, as the
-	// loop's trace reports it (IndexShortfall).
+	// corpus reports it (IndexShortfall).
 	Unindexed int
 }
 

@@ -42,10 +42,10 @@ var chatPool = newPool("chat request", DefaultChatInFlight)
 // chat pool. CreateMessage is submit-then-resolve; nothing else is exported, and the
 // inner client is reached by the pool's workers alone.
 //
-// The unit of work is ONE round trip, not a whole Ask: the loop reads files and runs
-// searches between steps, and a slot held across those would hold the endpoint idle. The
-// loop submits each step and resolves it, so a call occupies a slot only while a request
-// is out.
+// The unit of work is ONE round trip, not a whole conversation: a caller that runs tools
+// between round trips (the agent trial's loop) would hold the endpoint idle with a slot held
+// across them. Each round trip is submitted and resolved on its own, so a call occupies a
+// slot only while a request is out.
 type pooledClient struct {
 	inner Client
 	door  *door

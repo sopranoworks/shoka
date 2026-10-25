@@ -168,7 +168,7 @@ func rowPaths(rec libbench.ReachRecord) []string {
 	return out
 }
 
-// TestGate_TheNeedleIsAmongTheRows is ProductionPath's our-code half: the planted needle comes
+// TestGate_TheNeedleIsAmongTheRows is the search half of the removed ProductionPath row: the planted needle comes
 // back for its question, as the text found in the document, in a corpus that poses a real
 // contest.
 func TestGate_TheNeedleIsAmongTheRows(t *testing.T) {
@@ -207,7 +207,7 @@ func TestGate_TheNeedleIsAmongTheRows(t *testing.T) {
 	}
 }
 
-// TestGate_TheSameDayCorrectiveIsAmongTheReadRows is TemporalSameDay's our-code half.
+// TestGate_TheSameDayCorrectiveIsAmongTheReadRows is the search half of the removed TemporalSameDay row.
 //
 // The case is built so that the stale and the corrective document share a filename date and the
 // corrective sorts LAST by path; only the git commit time separates them, and only the

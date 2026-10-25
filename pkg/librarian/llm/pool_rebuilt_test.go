@@ -471,8 +471,9 @@ func TestRecoveryIsNotAStampede(t *testing.T) {
 //
 // llm.NewClient calls clientBuilt. Were its owner arm to clear the state unconditionally,
 // any unrelated construction — a probe or an instrument building a client of its own —
-// would wipe the pool's belief about the endpoint, and
-// every figure measured afterwards would be taken under a state something else had reset.
+// would wipe the pool's belief about
+// the endpoint, and every figure taken afterwards
+// would be taken under a state something else had reset.
 //
 // What the pool has measured is a fact about an ENDPOINT. The one thing that legitimately
 // discards it is a rebuild that re-points the role, which is decidable from the resolved

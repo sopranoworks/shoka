@@ -40,16 +40,15 @@ import (
 // The two numbers the pass condition is expressed against have different standing from
 // each other.
 //
-//   - The AUTO-READ COUNT is librarian.AutoReadPlaces(). It is exported for
-//     exactly this, and its own doc comment says why: "a second spelling of the number
-//     would let the check and the loop disagree about what 'served' means while both stayed
-//     green".
+//   - The AUTO-READ COUNT is librarian.AutoReadPlaces(). It is exported for exactly this,
+//     and its own doc comment says why: "a second spelling of the number would let the check
+//     and the tool disagree about what 'served' means while both stayed green".
 //   - `rankCandidates` is NOT a mirror of anything, and saying it is would be worse than
 //     saying nothing. Production has no such constant (pkg/search/rerank.go: "that is the
 //     expression's, and it is `limit`") — the width is whatever a caller passes, so there
 //     is no declaration to read. 30 is what this check uses; it is the check's OWN
-//     number, and reading the real width instead needs the
-//     limit threaded from the caller that sets it.
+//     number. Reading the real width instead needs the limit
+//     threaded from the caller that sets it.
 const (
 	// rankCandidates is the width THIS CHECK measures against: the size of the candidate
 	// set a document must stay inside. It is the check's own number, not a mirror.

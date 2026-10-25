@@ -7,6 +7,8 @@
 // One declaration, here, is what keeps the families from being written out again in
 // each module with different members.
 //
+// What calls this package is the archlint rule below and one diagnostic.
+//
 // A module boundary is not a reason for two declarations — `pkg/reqtrace` and
 // `pkg/doctime` are shared across one — and copies disagree, which is the whole
 // argument: see the two paragraphs at isDash and quoteFold, each of which concerns a
@@ -219,20 +221,15 @@ type Norm struct {
 	norm func(string) string
 }
 
-// Lower is the normalizer almost every rubric element grades under: one ASCII space for
-// every Unicode space, one ASCII hyphen for every Unicode dash, one ASCII apostrophe or
-// quotation mark for every curly one, and lower case.
+// Lower is a light normalizer (what follows says why the fold exists): one ASCII space
+// for every Unicode space, one ASCII hyphen for every Unicode dash, one ASCII apostrophe
+// or quotation mark for every curly one, and lower case.
 //
 // The fold includes it for a reason. Without it, no hyphenated alternative could match
 // the output of a model such as gpt-oss — "out-of-memory", "score-ranked",
 // "re-implement", "memory-optimised", every ISO date — because it types compound words,
 // identifiers and dates with U+2011 NON-BREAKING HYPHEN: an answer that says
 // "out‑of‑memory crashes (memory usage > 4 GB)" does not hold the ASCII "out-of-memory".
-//
-// Two predicates in the
-// bench carry an ASCII apostrophe and both are reached from here — `not_filler`'s "i'm
-// ready to help", where a miss reads as a PASS on filler, and `declinedPhrase`'s
-// "couldn't find" / "can't find", where a miss marks a correct refusal WRONG.
 //
 // It KEEPS its whitespace and its markup, and that is a decision rather than an
 // omission: see Loose.
@@ -321,6 +318,8 @@ func (n Norm) Contains(alternatives ...string) bool {
 // to reproduce: whitespace runs to one space, the typographic dashes and quotes to their
 // ASCII forms, and nothing else touched — no case folding, no stemming, no word removal,
 // because a quotation that differs in a WORD is not a quotation.
+//
+// Nothing outside this package's tests calls Quoted.
 //
 // An answer can carry U+202F NARROW NO-BREAK SPACE inside a date, U+2019 for an
 // apostrophe, and a paragraph break rendered as one space, against a document holding

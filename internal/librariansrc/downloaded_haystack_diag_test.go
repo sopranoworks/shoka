@@ -6,19 +6,19 @@ package librariansrc_test
 //
 //	4. Corpus is MMLU real data downloaded from huggingface.co — NOT procedurally generated
 //
-// It exists because generated text must not WEAR THE NAME of a benchmark. The defect
-// to avoid is not that text is generated; it is that generated text carries a benchmark's
-// name, so a report saying "820 MMLU files" describes a corpus the same hand wrote beside
-// the question and the rubric — a haystack that cannot pose a contest, described as one
+// It exists because procedurally generated text with MMLU category names is not benchmark
+// data. The defect to avoid is not that text is generated. It is that generated text WEARS
+// THE NAME of a benchmark, so a report saying "820 MMLU files" describes a corpus the same
+// hand wrote beside the question — a haystack that cannot pose a contest, described as one
 // that can.
 //
 // # Which gates rest on generated corpora, and what it costs
 //
 // The four `generated-*` cases (generatedrecall.go, generatedsynthesis.go) are the our-code
-// halves of the four `mmlu-*` gates, so that the halves which do not need a model can run
-// in a suite that must not fetch. Everything about them except the surrounding documents is
-// the mmlu-* case's own: the same planted documents, the same question, the same rubric,
-// called and not copied.
+// halves of the four `mmlu-*` gates, written so that the halves which do not need a model
+// could run in a suite that must not fetch. Everything about them except the surrounding
+// documents is the mmlu-* case's own: the same planted documents, the same question, called
+// and not copied.
 //
 // What they cannot pose is the downloaded haystack's contest — six categories of real MMLU
 // prose, ten QuALITY passages and ten legal documents, competing in ordinary English. The
@@ -62,8 +62,8 @@ type downloadedFor struct {
 	// answering are the documents that hold what the question asks for. Not reaching
 	// one is a retrieval miss and the gate fails on it.
 	answering []string
-	// contested are documents the case needs SERVED for a rubric element to mean
-	// anything — the decoy `decoy_absent` is about. Not serving one is not a retrieval
+	// contested are documents the case needs among the rows for its contest to mean
+	// anything — the decoy beside the answer. Not returning one is not a retrieval
 	// miss; it is the case's own contest failing to be posed over this corpus, which is
 	// a different finding and says so.
 	contested []string
@@ -105,8 +105,8 @@ func TestDiagTheMovedGatesOverTheDownloadedHaystack(t *testing.T) {
 			c := libbench.Cases[p.downloaded]
 
 			// The fixture first, as always: what the question retrieves, before anything
-			// is graded. A subject that is not reached means the gate would be blaming a
-			// model for a retrieval miss.
+			// is asserted. A document that is not reached is a retrieval miss, and the
+			// assertions below would be measuring nothing.
 			ranked := quoteRetrieval(t, cfg, c, 20)
 			requireRetrieved(t, ranked, p.answering...)
 
@@ -114,8 +114,8 @@ func TestDiagTheMovedGatesOverTheDownloadedHaystack(t *testing.T) {
 			requireRead(t, rec)
 
 			// The contested documents, which are a different statement. A decoy the rows
-			// never contain is not resisted by the reader of them - it is not there to be
-			// resisted, and that is the fixture failing to pose the case's own difference
+			// never contain is not posed - it is not there to be
+			// confused with the answer, and that is the fixture failing to pose the case's own difference
 			// over this corpus.
 			for _, d := range rec.Decoys {
 				if d.Place > 0 {

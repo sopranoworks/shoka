@@ -11,6 +11,7 @@ package librariansrc_test
 // a slow model, it is one that has stopped answering — and a gate's budget is never raised
 // to find out which.
 //
+// When a row fails, it fails on a document the search does not return.
 
 // The reach check's FUSED column, measured with the embedder the configuration names.
 //
@@ -25,12 +26,12 @@ package librariansrc_test
 //
 // # Why it is on the ladder and not in the ordinary suite
 //
-// It needs an embedding endpoint. Every session must be able to check that the product
-// works with no config file, no credential and no endpoint — the constraint the other
-// way — so the ordinary suite keeps the TERM route
-// (`TestEverySubjectReachesTheAnswerer`), which needs nothing, and the fused column goes
-// here, beside `TestSearch_SemanticMatch_Integration`, where "a test that cannot run
-// fails" already governs and where a reader of a red knows to look for a deployment.
+// It needs an embedding endpoint. The opposite constraint holds too: every session must
+// be able to check that the product works with no config file, no credential and no
+// endpoint — so the ordinary suite keeps the stand-in embedder's reach gates
+// (reach_gates_test.go), which need nothing, and the fused column goes here, beside
+// `TestSearch_SemanticMatch_Integration`, where "a test that cannot run fails" already
+// governs and where a reader of a red knows to look for a deployment.
 //
 // # What it contacts, and what it does not
 //
@@ -51,8 +52,8 @@ package librariansrc_test
 //
 // Its FIRST RUN is the experiment `0d86967` named and could not perform. If any
 // of them survives a real embedder, that row is a finding about the FIXTURE — the case's
-// corpus or its question — and the failure names the element and both ranks. It is not
-// fixed by narrowing the element: an element nothing serves is not made less inert by
+// corpus or its question — and the failure names the document and both ranks. It is not
+// fixed by narrowing the finding: a document nothing serves is not made less inert by
 // being worded more precisely.
 //
 // # How to run it
@@ -90,20 +91,20 @@ import (
 )
 
 // fusedReachLimit is the search limit the term-route gate uses, kept the same so the two
-// tables are comparable. The SERVED window inside it is the loop's own
+// tables are comparable. The read window inside it is the search's own
 // `librarian.AutoReadPlaces()`, which `libbench.CheckSubjectsReach` reads from
 // pkg/librarian rather than spelling again.
 const fusedReachLimit = 10
 
-// TestLibrarianGate_SubjectReachOnTheFusedRoute measures every subject element's reach on
+// TestLibrarianGate_SubjectReachOnTheFusedRoute measures every answering document's reach on
 // BOTH routes with the configured embedder in play, over both corpora and every phrasing,
 // and fails on a subject the fused route does not serve.
 //
-// The rule it applies is the term-derivation gate's, on the route production
-// actually takes: an element's subject must be reachable by the case's own question into
-// the window that SERVES the answerer. That gate applies it to the term
-// derivation because that is what a session with no backend can run; nothing had ever
-// applied it to the fused one.
+// The rule it applies is the one on the route production actually takes: a document the
+// case names as answering must be reachable by the case's own question into the window of
+// rows that are read. The ordinary suite's reach gates apply it with the stand-in embedder
+// because that is what a session with no backend can run; this applies it to the real
+// embedder's fused route.
 func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_SubjectReachOnTheFusedRoute")()
 	const unchecked = "whether every document a case names as answering its question is among the rows read on the FUSED " +
@@ -111,10 +112,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		"and so whether the crossings seen under the stand-in hash are the hash's " +
 		"geometry or the fixtures'"
 
-	// Where each subject lands on the fused route is the configured embedder's geometry —
-	// that is the whole reason this row exists rather than the stand-in answering it: a
-	// stand-in's geometry moves subjects across the cut on the same
-	// question. A different embedder's table is a different measurement, not a red. So it
+	// A different embedder's table is a different measurement, not a red. So it
 	// is a rung (calibration_test.go).
 	st := requireCalibrated(t, libbench.RoleEmbedder, unchecked)
 
@@ -229,13 +227,11 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	}
 	require.NotZero(t, sweep.rows, "no document row was measured: the sweep ran over nothing")
 	sort.Strings(sweep.noSubject)
-	t.Logf("no subject elements (%d): %s", len(sweep.noSubject), strings.Join(sweep.noSubject, ", "))
-	// wantNoSubject is every case known, today, to have a rubric with
-	// nothing for retrieval to reach — the same set libbench/elementcheck_test.go's
-	// TestEverySubjectReachesTheAnswerer pins by name, for the same reason: a case moving
-	// into or out of this list, unannounced, is either a rubric change or
-	// SubjectElementNames under-reporting, and a bare count cannot tell those apart from a
-	// case that always had nothing to measure.
+	t.Logf("cases naming no answering document (%d): %s", len(sweep.noSubject), strings.Join(sweep.noSubject, ", "))
+	// A case that names no answering document gives retrieval nothing to
+	// reach; one landing here unannounced is either a fixture change or the probe
+	// under-reporting, and a bare count cannot tell those apart from a case that always had
+	// nothing to measure.
 	require.Empty(t, sweep.noSubject,
 		"a registered case names no document that answers its question, so the fused route has "+
 			"nothing to measure for it")
@@ -267,7 +263,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 				"never fetches while it runs. Pass the same TMPDIR here afterwards",
 			what, len(wantedCache), strings.Join(wantedCache, ", "),
 			strings.Join(libbench.DatasetCacheDirs(), ", ")),
-			"the FUSED-route reach of every subject element of the downloaded-tier cases over the "+
+			"the FUSED-route reach of every answering document of the downloaded-tier cases over the "+
 				"MMLU haystack, and so which of the mmlu crossings "+
 				"survive a real embedder. The hermetic half above DID run, and its table stands")
 	}
@@ -287,18 +283,16 @@ type fusedReachSweep struct {
 	heldOut   []string
 
 	// measured is one entry per case that produced at least one row: a
-	// case handed to sweep.run whose questions ALL come back with zero subject elements —
-	// SubjectElementNames under-reporting, or a probe returning an empty table — logs
-	// "no subject elements" and returns without ever appearing here, which is exactly the
+	// case handed to sweep.run whose questions ALL come back with zero answering documents —
+	// the probe under-reporting, or returning an empty table — logs
+	// "no needed documents" and returns without ever appearing here, which is exactly the
 	// silent drop this guards against.
 	measured []string
 
 	// noSubject is the other side of the same split: a case that WAS handed to sweep.run
-	// but produced zero rows, because its rubric genuinely has no subject element (an
-	// answer/result-object-only rubric — the same condition libbench/elementcheck_test.go's
-	// TestEverySubjectReachesTheAnswerer names). A count alone cannot tell that apart from
-	// SubjectElementNames under-reporting for a case that DOES have one — both are "zero"
-	// the same way — so this is checked by NAME against the known set below, not by count.
+	// but produced zero rows, because the case names no answering document. A count alone
+	// cannot tell that apart from the probe under-reporting for a case that DOES name one —
+	// both are "zero" the same way — so the assertion above is that none lands here.
 	noSubject []string
 }
 
@@ -331,7 +325,7 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 			t.Log(p.String())
 			s.rows++
 			// Errorf and not require, throughout: the reader needs the whole table. A stop
-			// at the first row reports one element of one phrasing of one case, which is
+			// at the first row reports one document of one phrasing of one case, which is
 			// the shape of red that gets called a flake.
 			if p.Fused.Scored == 0 {
 				cause := p.Fused.DegradeCause

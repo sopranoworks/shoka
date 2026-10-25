@@ -2,16 +2,17 @@ package storage
 
 // The band is the caller's, and it is the only cosine cut the product makes.
 // Through the door — SearchFilesForAnswer, the call the
-// librarian's corpus makes — a search at loose returns candidates a search at strong
+// ask_the_librarian search makes — a search at loose returns candidates a search at strong
 // does not, normal sits between, and a question nobody set a band on is a question at
 // normal.
 //
 // # It used to read the other door, and what it asserted is unchanged
 //
-// These two pins run through the door the librarian speaks through, because that is where
-// the band is. `search_files` does not take the word on the wire: a caller that is handed
-// rows, each with its score and its provenance, needs nothing from the product to help it
-// ignore one, and the tool whose reader never sees a row is `ask_the_librarian`.
+// These two pins run through the door `ask_the_librarian` speaks through, because that is
+// where the band is. `search_files` does not take the word on the wire: a caller that is
+// handed rows, each with its score and its provenance, needs nothing from the product to
+// help it ignore one, and the tool that hands its caller passages without their scores or
+// provenance is `ask_the_librarian`.
 //
 // The third pin below is that `search_files`' own door asks at normal, although it takes
 // no band parameter.

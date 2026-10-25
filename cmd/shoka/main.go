@@ -1015,15 +1015,15 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		Description: "Remove a change-notification pattern previously registered with subscribe; omit the pattern to clear ALL of this session's subscriptions (Redis UNSUBSCRIBE semantics)",
 	}, tools.LoggedTool(logger, "unsubscribe", subMgr.UnsubscribeHandler()))
 
-	// ask_the_librarian: registered ONLY when the librarian is configured (conditional
-	// registration, as OAuth is). It is semantic search
+	// ask_the_librarian: registered ONLY when the librarian is configured (the
+	// translate_file/OAuth conditional-registration pattern). It is semantic search
 	// asked in a sentence: the ranked passages come back as the search produces them,
 	// with their markers, and nothing is composed over them. It rides AuthzMiddleware
 	// above (read-level), so the caller still needs the namespace/project scope.
 	// The librarian and the classifier are INDEPENDENT capabilities with their own
 	// gates. The classifier is not nested inside the librarian's gate, so semantic
-	// search (search_files mode:"hybrid", the vector worker) can run with the chat
-	// tool switched off. All four combinations are expressible:
+	// search (search_files mode:"hybrid", the vector worker) can run with
+	// ask_the_librarian switched off. All four combinations are expressible:
 	//   librarian on  + classifier on  → ask_the_librarian with vector search
 	//   librarian on  + classifier off → ask_the_librarian over the full-text corpus
 	//   librarian off + classifier on  → semantic search only, no ask_the_librarian

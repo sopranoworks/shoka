@@ -2,7 +2,6 @@ package librariansrc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -179,9 +178,4 @@ func TestCorpus_IgnoredExcludedThroughSearch(t *testing.T) {
 			t.Errorf("a row surfaced an ignored file: %+v", p)
 		}
 	}
-}
-
-func mustJSON(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
 }

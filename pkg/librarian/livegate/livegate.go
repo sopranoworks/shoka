@@ -154,7 +154,7 @@ func Unmet(t Reporter, missing, unchecked string) {
 }
 
 // Backend resolves the librarian backend THE DEPLOYMENT IS CONFIGURED WITH and
-// applies, in order, every precondition a live generation needs. The first one
+// applies, in order, every precondition a live gate needs. The first one
 // that does not hold goes to [Unmet] — so on a configured host the gate runs, and
 // on an unconfigured one it fails saying which rung it fell off, rather than
 // reporting a green nobody earned.
@@ -210,9 +210,8 @@ func Backend(t Reporter, unchecked string) livecfg.Backend {
 //
 // [Backend] resolves from PathEnv and then walks the whole ladder, which is right for a
 // gate whose subject IS the deployment's configuration. It is wrong for a gate that reads
-// the REPOSITORY's own test configuration, as eleven of the thirteen ladder rows now do:
-// those have a backend already and need the
-// rungs, not the resolution.
+// the REPOSITORY's own test configuration, as the ladder rows that read it do: those
+// have a backend already and need the rungs, not the resolution.
 //
 // It is the one implementation of the rungs, so that no gate copies them: dropping or
 // reordering one in a copy would make that gate's failure mean something different from
@@ -247,7 +246,7 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
 	if derr != nil {
 		Unmet(t, fmt.Sprintf(
-			"the configured backend is unreachable at %s (from %s): %v — ask_the_librarian cannot work without it",
+			"the configured backend is unreachable at %s (from %s): %v — the gate cannot run without it",
 			host, backend.Source, derr), unchecked)
 		return false
 	}

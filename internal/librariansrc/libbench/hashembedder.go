@@ -5,9 +5,8 @@ package libbench
 //
 // # What it is for
 //
-// A trial whose subject is the PATH — the index, the fusion, the reading rule, the
-// provenance object — needs an index, and an index needs vectors. It does not need
-// vectors that mean anything. This produces vectors deterministically, offline, with no
+// A trial whose subject is the PATH — the index, the fusion, the reading rule — needs an
+// index, and an index needs vectors. It does not need vectors that mean anything. This produces vectors deterministically, offline, with no
 // endpoint and no credential, and cosine over them tracks TOKEN OVERLAP.
 //
 // # What it is not

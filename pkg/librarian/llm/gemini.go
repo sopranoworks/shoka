@@ -15,7 +15,7 @@ import (
 )
 
 // geminiClient adapts the official google.golang.org/genai SDK to the neutral
-// Client seam, behind the same one-round-trip CreateMessage the loop drives.
+// Client seam, behind the same one-round-trip CreateMessage every chat caller drives.
 // Like the anthropic/openai clients, only the base URL varies (HTTPOptions.BaseURL,
 // for a proxy/gateway); the key is read by the SDK from the environment —
 // GEMINI_API_KEY or GOOGLE_API_KEY (GOOGLE_API_KEY wins if both are set) — never
@@ -106,7 +106,7 @@ func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 // prompt nonetheless tells the model to use them), and its SAFETY, RECITATION and other refusals.
 //
 // Without this such a response became a Message with no content, and a caller read an empty
-// reply as the model having said nothing - the librarian's reduction recorded it as "(no relevant
+// reply as the model having said nothing - the librarian's reduction (since removed) recorded it as "(no relevant
 // content)" about a document the model never judged. It is an error now, with the endpoint's own
 // reason and message, so a caller marks the request as not served instead of as empty. A reply
 // that finished (STOP) or ran out of tokens (MAX_TOKENS) is the model's, empty or not, and is
@@ -256,7 +256,7 @@ func redactSignatures(s string) string {
 }
 
 // fromGeminiResponse converts a genai reply to a neutral assistant Message,
-// keeping the text and the function calls the loop acts on. Thought (reasoning)
+// keeping the text and the function calls a caller acts on. Thought (reasoning)
 // parts are skipped — they are not the answer, and Shoka never sends them back, so
 // any signature riding on one is not needed.
 func fromGeminiResponse(resp *genai.GenerateContentResponse) Message {

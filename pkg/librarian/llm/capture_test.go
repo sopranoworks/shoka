@@ -73,7 +73,7 @@ func TestCapturingClient_RecordsTheRequestBodyOfEveryProviderAndNoCredential(t *
 
 // A Gemini response that ended for a reason other than finishing and carries neither text nor a
 // tool call is an error naming the endpoint's reason, not an empty message: the librarian's
-// reduction read the empty message as "(no relevant content)" about a document the model never
+// reduction (since removed) read the empty message as "(no relevant content)" about a document the model never
 // judged. A reply that finished is the model's, empty or not.
 func TestGemini_AResponseThatEndedMalformedAndSaidNothingIsAnError(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestGemini_AResponseThatEndedMalformedAndSaidNothingIsAnError")()

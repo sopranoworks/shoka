@@ -159,7 +159,7 @@ func TestTheAnswerKeepsTheNewestDocumentWhenItCuts(t *testing.T) {
 // the newest document has to survive an answer whose bound counts every row.
 //
 // A question asked with BoundingTheAnswer is the LIBRARIAN's: its `limit` bounds every row
-// rather than the additions alone, because its reader is a context window and a document
+// rather than the additions alone, because its result is a bounded set of passages and a row
 // is not smaller for having been found by the substring walk. If substring matches were
 // exempt from that bound, a corpus in which EVERY document contains the query as a literal
 // would produce an answer where nothing is an addition and nothing is cut, and a positional

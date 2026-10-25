@@ -108,12 +108,11 @@ func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 //
 // # The coverage half
 //
-// Degraded means the SEMANTIC derivation did not run, and
-// the TERM derivation — the one that measures coverage — ran and measured. Discarding a
-// measurement it had made the not-found detector structurally inert wherever the vector
-// half is absent (an embedder-less deployment, an unreadable index, the degrade route).
-// It now
-// asserts the rule: a degraded answer is still an answer, and its degrade facts are carried.
+// Degraded means the SEMANTIC derivation did not run, and the TERM derivation — the one that measures
+// coverage — ran and measured. Discarding a measurement it had made the not-found detector
+// structurally inert wherever the vector half is absent (an embedder-less deployment, an unreadable
+// index, the degrade route). It now asserts the
+// rule: a degraded answer is still an answer, and its degrade facts are carried.
 func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSearch_ADegradedAnswerIsStillAnAnswer")()
 	s := newStore(t)
@@ -143,7 +142,7 @@ func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 }
 
 // TestSearch_ResultLimit: the librarian's own bound, which is the one thing this adapter
-// still applies to an answer — it has a context window to fit and the path does not.
+// still applies to an answer — the search returns a bounded set of rows and the path does not.
 // TestSearch_ResultLimit is now about where the limit is APPLIED, which is the door.
 func TestSearch_ResultLimit(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSearch_ResultLimit")()

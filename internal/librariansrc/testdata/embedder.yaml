@@ -33,8 +33,9 @@
 # No credential, and no placeholder standing in for one. The provider decides
 # which variable the SDK reads, and the gate's ladder checks that the environment has it.
 #
-# THE CHAT ARM. `model` is the chat model, for the live gates that ask one. It is named
-# here because a gate must not read the deployment's config file.
+# THE CHAT ARM. `model` is the chat model, read by the chat-wire diagnostics and the
+# ranking judge's. It is named here because a test must not read the deployment's
+# config file.
 #
 #   model  `example-model` is a placeholder: set it to the chat model of whoever runs the
 #          live tests. No environment variable changes what is read
@@ -85,17 +86,9 @@
 #
 # WHY THE KEYS EXIST HERE AT ALL, THEN.
 #
-# WHAT FILLING THEM CHANGES, BY NAME. Every gate below reads this file through
-# `testConfiguredBackend` (testconfig_test.go) and passes these two fields into its
-# `libbench.Config`:
+# WHAT FILLING THEM CHANGES, BY NAME. This holds for any row that ranks through this arm:
 #
-#   TestLibrarianGate_ProductionPath      (via gateBenchConfig, librarian_gate_test.go)
-#   TestLibrarianGate_SynthesisCases      (via gateBenchConfig)
-#   TestLibrarianGate_LiveBackend         (librarian_livegate_test.go)
-#   TestLibrarianGate_TemporalSameDay     (via runTemporalGate, librarian_livegate_test.go)
-#   TestTemporalScaleRequiresALift        (via runTemporalGate; a diagnostic, not a gate)
-#
-# Empty, each of those ranks by the fusion alone. Filled, each of them installs the
+# Empty, it ranks by the fusion alone. Filled, it installs the
 # configured ranker as the judge of the ranking itself, and its quality figures become figures
 # about a DIFFERENT ranking - not a better-measured one. A result taken before and a result
 # taken after are not comparable, and neither is wrong.
@@ -130,8 +123,6 @@
 # not disturbed here.
 #
 # `base_url` is UNCHANGED: `127.0.0.1:11434` is the address this value already resolves to.
-#
-# NOTHING here is re-registered or re-calibrated to make a row run.
 configs:
   - name: local-backend
     provider: openai
@@ -142,8 +133,7 @@ configs:
     # so a model is sent.
     #
     # The entry's own rerank_* keys name the ranker the PRODUCT SHIPS: the decision model,
-    # systemone, which every row that ranks reads - ProductionPath, LiveBackend,
-    # TemporalSameDay and the rest. The address and the model are the ones
+    # systemone, which every row that ranks reads. The address and the model are the ones
     # testdata/decision.yaml names (TestTheShippedRankerIsTheDecisionModelDecisionYamlNames).
     rerank_provider: "systemone"
     rerank_url: "http://127.0.0.1:11434/v1/systemone"

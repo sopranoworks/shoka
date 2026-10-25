@@ -1,11 +1,10 @@
 package librariansrc
 
-// TestCorpusRecordsTheDegradeCauseOfItsOwnSearch: a fused route that degraded to
-// the term derivation used to carry no cause anywhere a reader could see —
-// HybridSearchResult had no field for it, and the corpus discarded its own "corpus search"
-// log line wherever a real logger was not installed. Proved here at the seam:
-// storage.HybridSearchResult carries the cause, and Corpus.hybridSearch notes it exactly
-// the way it already notes coverage, truncation and unindexed.
+// TestCorpusRecordsTheDegradeCauseOfItsOwnSearch pins that a fused route that degraded to the
+// term derivation carries its cause where a reader can see it. The corpus's own "corpus search"
+// log line is not enough: it is discarded wherever a real logger is not installed. Proved here
+// at the seam: storage.HybridSearchResult carries the cause, and Corpus.hybridSearch notes it
+// exactly the way it notes truncation, spread and unindexed.
 
 import (
 	"context"

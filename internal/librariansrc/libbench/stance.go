@@ -15,8 +15,8 @@ package libbench
 // nothing. Every claim that is not tuned — the path, the answer being non-empty, a marker
 // the run never handed out — decides the gate on every model.
 //
-// No rubric element, threshold or alternative is changed by this: the predicate each tuned
-// element asks is the one it always asked. What moved is whether its verdict is a verdict
+// The stance does not touch a claim's predicate: a tuned claim asks the same thing on every
+// model. What differs is whether its verdict is a verdict
 // of the gate or a record of the run, and that is decided by the registry, not by a name.
 
 import (

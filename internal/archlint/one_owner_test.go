@@ -33,8 +33,7 @@ import (
 //   - internal/librariansrc/libbench builds a store of its OWN, for a benchmark, from a
 //     configuration of its own that never reaches a server. It is a harness, not a second
 //     owner, and it is named here rather than left to a reader's judgement.
-//   - pkg/librarian DEFINES the loop's own setters, and WithContextWindow calls
-//     SetContextWindow one line below it. A type may use its own methods.
+//   - pkg/librarian is listed so that a type may use its own methods.
 var judgeOwners = []string{
 	"internal/libconfig",
 	"internal/librariansrc/libbench",
@@ -136,8 +135,9 @@ func inOwner(rel string) bool {
 // know it had to repeat a call it could not see.
 //
 // The judge is one of eight. `llm.NewClient` and `llm.NewEmbedder` build the other two
-// derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` install what
-// describes the backend the loop talks to; `SetVectorConfig` installs the classifier's
+// derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` name what
+// describes a backend (they are listed in configInstallers);
+// `SetVectorConfig` installs the classifier's
 // index. A gap is a caller having called SOME of them,
 // so the rule is over the set: outside the owner, none of them is called at all.
 func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {

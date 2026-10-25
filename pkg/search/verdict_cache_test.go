@@ -23,7 +23,7 @@ var errFixtureJudge = errors.New("the fixture's judge refuses")
 // half and is asserted here too.
 //
 // The question is the field's, so asking it twice is asking one field twice — which is
-// exactly the case pkg/librarian's reranker cached for (a loop re-issuing a query) and
+// exactly the case pkg/librarian's reranker cached for (the composing loop, since removed, re-issuing a query) and
 // exactly the case that stopped being cached when the stage moved inside the path.
 //
 //	--- FAIL: Not equal: expected: 1 actual: 2

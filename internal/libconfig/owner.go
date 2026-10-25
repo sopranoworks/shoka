@@ -103,7 +103,7 @@ type State struct {
 // last observation of whether the backend it names is usable.
 //
 // Its data is private. What is exported is what a caller needs done — Apply, Reload,
-// SetBaseURL, SetMaxSteps — and what a caller needs told: State, Status, and the questions
+// RefreshStatus, SeedStartupHealth — and what a caller needs told: State, Status, and the questions
 // asked often enough to deserve their own name.
 type Owner struct {
 	// configPath is the file the owner re-reads on a reload. It is the authoritative
@@ -186,8 +186,8 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // own. That inheritance was written twice — here and in the startup capability probe — and
 // the two spellings disagreed about nothing only by luck.
 //
-// It inherits the RESOLVED base URL, so the web UI's endpoint override reaches the embedder
-// the same way on both paths, startup and reload.
+// It inherits the RESOLVED base URL, so the chat address reaches the embedder the same way on
+// both paths, startup and reload.
 //
 // It also resolves how many requests the embedder has at the endpoint at once
 // (`librarian.embedding.in_flight` → LLMConfig.InFlight). The key is a property of the

@@ -35,8 +35,8 @@ run() {
 #
 # Two packages are held out of this list, each for a stated reason:
 #
-#   internal/librariansrc — 95 tests, most of them opt-in diagnostics that drive a
-#       live model for minutes at a time (see the package's own doc comment). It is
+#   internal/librariansrc — 94 tests, 40 of them opt-in diagnostics that drive a
+#       live endpoint for minutes at a time (see the package's own doc comment). It is
 #       NOT dropped: it runs below, narrowed by -run to the tests that are part of
 #       the gate rather than of an investigation.
 #

@@ -26,10 +26,9 @@ import (
 //     a limit is only useful next to the address it applies to, and the embedder's address
 //     lives in the embedding block with five other properties of that endpoint.
 //
-// What is NOT pinned, because it is a judgement and not a rule: that chat's key is
-// unprefixed. Under `librarian:` the chat model's keys are all unprefixed — `provider`,
-// `model`, `base_url`, `max_steps`, `temperature`, `request_timeout` — so prefixing this
-// one alone would make it the only chat key that names chat. See LLMConfig.ContextTokens.
+// What is NOT pinned, because it is a judgement and not a rule: that the chat
+// endpoint's keys are unprefixed. Under `librarian:` they all are — `provider`, `model`,
+// `base_url`, `temperature`, `request_timeout` — and the chat role has no bound key.
 
 // yamlKeys reads the yaml tag names declared on a struct type, in declaration order.
 func yamlKeys(t reflect.Type) []string {

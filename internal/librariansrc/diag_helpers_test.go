@@ -35,13 +35,6 @@ func defaultBenchConfig(t *testing.T) libbench.Config {
 	return cfg
 }
 
-func denv(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
 func diagBase() string { return diagBackendOnce().BaseURL }
 
 func diagEmbed() string { return diagBackendOnce().Classifier.Model }
@@ -125,13 +118,6 @@ var testCrossEncoder = sync.OnceValue(func() libbench.Ranker {
 	}
 	return configs[0].CrossEncoder
 })
-
-func truncateLive(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
 
 // --- The diagnostics' backend comes from configuration too -------------------
 //
