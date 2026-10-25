@@ -655,7 +655,7 @@ request entirely rather than filled in with a name of Shoka's choosing.
 
 **What is common to every ranking WIRE**, because it is the role's and not a wire's: a ranking
 is one job on the ranking pool (`rerank_in_flight`); each request is bounded by
-`request_timeout`, the same ceiling the chat model's round trips get; a passage is cut to
+`request_timeout`, the same ceiling the chat-wire judge's writer gets; a passage is cut to
 `rerank_input_tokens` before any wire sees it; a refusal from the service is read by
 its **status** (a `401` is `auth_failed`, a `503` is `unreachable`) rather than as text;
 a missing credential refuses the ranking **before any request is made**, naming the
