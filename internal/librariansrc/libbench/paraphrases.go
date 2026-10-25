@@ -8,7 +8,7 @@ package libbench
 // property that makes them legitimate:
 //
 //   - every member asks for the SAME fact, of the SAME documents, and is graded by the
-//     case's rubric unchanged;
+//     case's Needed documents unchanged;
 //   - no member is written towards the corpus. The temptation the criterion names is
 //     "fixed strings the coder can tune against", and a family whose members all share
 //     the answering document's vocabulary is one fixed string in five costumes. So each
@@ -17,10 +17,10 @@ package libbench
 //     written next to their answers and it shows.
 //
 // Nothing here is measured against a target. What the phrasings must satisfy is checked,
-// not asserted: TestEverySubjectReachesTheAnswerer (hermetic) and
-// TestDiagSubjectReachOverTheDownloadedHaystack (the downloaded tier) run every one of them
-// through the real retrieval path and require the case's declared element subjects to be
-// SERVED — to reach the answerer, not merely to be retrieved.
+// not asserted: TestDiagSubjectReachOverTheDownloadedHaystack (the downloaded tier) and
+// TestLibrarianGate_SubjectReachOnTheFusedRoute run every one of them through the real
+// retrieval path and require the case's answering documents to be SERVED — among the rows
+// that are read, not merely retrieved.
 //
 // # A family is per CORPUS, not per question (2026-08-26)
 //
@@ -34,8 +34,8 @@ package libbench
 //
 // So the family is declared once and each case returns the subset that holds over ITS OWN
 // corpus. A phrasing that does not serve a subject is not a harder question — it is a family
-// member the case's rubric cannot grade, because no answer it can produce was written from
-// the document the element is about. A phrasing that does not reach them is not a harder question, it is a
+// member the case's reach check cannot hold, because the document that answers it is not
+// among the rows. A phrasing that does not reach them is not a harder question, it is a
 // broken fixture, and it goes red the day it is written.
 
 // smoke and mmlu-recall (and generated-recall, which delegates) ask the same question of
@@ -107,7 +107,8 @@ func (mmluRecall) Paraphrases() []string { return needleParaphrases()[:3] }
 // nothing and the needle is still reached. Over this case's 150-document generated
 // haystack plus twelve near-misses written in the question's own language, the phrasing
 // reaches NOTHING in the top ten — measured by
-// TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout, which is why it is not here.
+// the subject-reach check that was then TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout
+// (since removed), which is why it is not here.
 //
 // That is a statement about the STAND-IN EMBEDDER and not about the phrasing. This case
 // runs the lexical route on purpose (see generatedrecall.go: the feature-hashed stand-in
@@ -122,7 +123,7 @@ func (generatedRecall) Paraphrases() []string {
 }
 
 // The three synthesis families. Each phrasing asks for the same facts of the same
-// planted changelog and status documents; none of them names a rubric alternative.
+// planted changelog and status documents; none of them names a word of the answer.
 // multiFactParaphrases is the full family. Its FIRST member — "Tell me the full story…" —
 // holds over the generated haystack and not over the downloaded one: measured 2026-08-26 it
 // serves changelog/2026-07-06-scoring-revert.md and two QuALITY passages, and the
@@ -171,14 +172,14 @@ func (mmluCompound) Paraphrases() []string {
 }
 
 // The two temporal cases pose the same question of the same two document bodies, so
-// they share a family for the same reason they share a rubric.
+// they share a family for the same reason they share a question.
 //
 // The SECOND member gained `currently` on 2026-09-09, for the reason temporalQuestion did
 // (cases.go): measured over the same-day corpus it was the one phrasing of the four that
 // held no term the stale document has and the ten saturated notes do not, so once the term
 // half stopped searching ordinary words it served the notes and the corrective and left the
-// stale document unretrieved — less than the canonical question serves, which is what the
-// relative half of TestEverySubjectReachesTheAnswerer forbids. The first and third members
+// stale document unretrieved — less than the canonical question serves, which the
+// relative half of the subject-reach check (since removed) forbade. The first and third members
 // were re-measured on the same day and needed nothing: the first carries `working` and
 // `tree`, the third reaches the stale document on its own, and both serve it at rank 1.
 func temporalParaphrases() []string {

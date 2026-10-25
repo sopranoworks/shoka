@@ -61,7 +61,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -75,7 +74,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 	"github.com/sopranoworks/shoka/pkg/search"
 )
 
@@ -1072,83 +1070,6 @@ func TestDiagDecisionModel(t *testing.T) {
 		}
 		summary["3.5-relevance"] = rows
 	})
-
-	// ---- §3.6 has the answer declined ------------------------------------------------------
-	t.Run("3.6-decline", func(t *testing.T) {
-		phrases := declinedPhrasesFromSource(t)
-		type item struct {
-			ID, Question, Answer, Source string
-			Declines                     bool
-		}
-		var items []item
-		sameDay := libbench.Cases["temporal-same-day"]
-		for _, name := range []string{"draw-note-009", "draw-note-00X", "draw-gityard-note-009", "draw-gityard-note-009-b"} {
-			b, rerr := os.ReadFile(filepath.Join("testdata", "whoseshortname", name+".json"))
-			if rerr != nil {
-				t.Fatalf("DIAG FAIL: %v", rerr)
-			}
-			var d struct {
-				RawAnswer string `json:"raw_answer"`
-			}
-			if jerr := json.Unmarshal(b, &d); jerr != nil {
-				t.Fatalf("DIAG FAIL: %s: %v", name, jerr)
-			}
-			items = append(items, item{ID: name, Question: sameDay.Question(), Answer: d.RawAnswer, Source: "testdata/whoseshortname/" + name + ".json (temporal-same-day against the configured backend)", Declines: false})
-		}
-		raw, rerr := os.ReadFile(filepath.Join("testdata", "decision_declines.json"))
-		if rerr != nil {
-			t.Fatalf("DIAG FAIL: %v", rerr)
-		}
-		var extra struct {
-			Items []struct {
-				ID       string  `json:"id"`
-				Question *string `json:"question"`
-				Answer   string  `json:"answer"`
-				Declines bool    `json:"declines"`
-				Source   string  `json:"source"`
-			} `json:"items"`
-		}
-		if jerr := json.Unmarshal(raw, &extra); jerr != nil {
-			t.Fatalf("DIAG FAIL: %v", jerr)
-		}
-		for _, e := range extra.Items {
-			q := ""
-			if e.Question != nil {
-				q = *e.Question
-			}
-			items = append(items, item{ID: e.ID, Question: q, Answer: e.Answer, Source: e.Source, Declines: e.Declines})
-		}
-		var rows []map[string]any
-		for _, it := range items {
-			phrase := false
-			norm := textfold.Lower(it.Answer).String()
-			for _, p := range phrases {
-				if strings.Contains(norm, p) {
-					phrase = true
-				}
-			}
-			var withQ, withoutQ *float64
-			if it.Question != "" {
-				rctx, rc := context.WithTimeout(ctx, cfg.RequestTimeout)
-				res := d1.ask(rctx, "3.6-decline", it.ID+" with the question", d1.noulRequest(
-					map[string]string{"question": it.Question, "answer": it.Answer}, "Does the answer give the information the question asks for?"))
-				rc()
-				if res.ok() && res.Answers["q"].Noul != nil {
-					withQ = res.Answers["q"].Noul
-				}
-			}
-			rctx, rc := context.WithTimeout(ctx, cfg.RequestTimeout)
-			res := d1.ask(rctx, "3.6-decline", it.ID+" declines?", d1.noulRequest(map[string]string{"answer": it.Answer}, "Does the answer decline to answer?"))
-			rc()
-			if res.ok() && res.Answers["q"].Noul != nil {
-				withoutQ = res.Answers["q"].Noul
-			}
-			rows = append(rows, map[string]any{"id": it.ID, "truth_declines": it.Declines, "declinedPhrase": phrase,
-				"d1_P_gives_the_information": withQ, "d1_P_declines": withoutQ, "source": it.Source})
-			t.Logf("%-26s truth declines=%-5v | declinedPhrase=%-5v | d1 P(gives the information)=%s | d1 P(declines)=%s", it.ID, it.Declines, phrase, dmPf(withQ), dmPf(withoutQ))
-		}
-		summary["3.6-decline"] = rows
-	})
 }
 
 // --- small helpers -------------------------------------------------------------
@@ -1188,38 +1109,6 @@ func dmPf(p *float64) string {
 		return "n/a"
 	}
 	return fmt.Sprintf("%.3f", *p)
-}
-
-// declinedPhrasesFromSource reads declinedPhrase's pattern list out of its own source, so the
-// comparison in 3.6 is against the list as it stands and cannot drift from a copy.
-func declinedPhrasesFromSource(t *testing.T) []string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("libbench", "notfound_cases.go"))
-	if err != nil {
-		t.Fatalf("DIAG FAIL: %v", err)
-	}
-	src := string(b)
-	i := strings.Index(src, "func declinedPhrase(")
-	if i < 0 {
-		t.Fatalf("DIAG FAIL: declinedPhrase is not in notfound_cases.go")
-	}
-	body := src[i:]
-	if j := strings.Index(body, "\n}\n"); j > 0 {
-		body = body[:j]
-	}
-	var out []string
-	for _, line := range strings.Split(body, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "//") {
-			continue
-		}
-		for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(line, -1) {
-			out = append(out, m[1])
-		}
-	}
-	if len(out) < 10 {
-		t.Fatalf("DIAG FAIL: read only %d patterns out of declinedPhrase", len(out))
-	}
-	return out
 }
 
 type dmQuery struct {

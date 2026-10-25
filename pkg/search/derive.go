@@ -55,8 +55,8 @@ var ErrNotRetrieved = errors.New("search: a retrieval could not be read")
 // The measurement above says what the selection IS at each value; it does not say which
 // selection produces better ANSWERS, because nothing here can. Settling that needs an
 // end-to-end instrument whose verdict survives generation variance — many questions with
-// known answers, run per value, graded — which is the shape of the librarian gate and
-// costs a generation per question per value. Until such a run exists this value is argued
+// known answers, run per value, scored — which costs a full search per question per
+// value. Until such a run exists this value is argued
 // from the selections above and not from a score.
 //
 // It is a CONSTANT and an ARGUMENT both: written here, where the path is, and passed to

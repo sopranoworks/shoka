@@ -191,9 +191,8 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 
 		require.False(t, refused.Degraded,
 			"Degraded means a derivation did not run. Folding a judge refusal into it makes "+
-				"three callers wrong: search_files would tell a client 'returning exact and "+
-				"term matches only' about a fused answer, librariansrc.coverageOf would "+
-				"discard a term coverage that is fully known, and libbench would drop a "+
+				"its readers wrong: search_files would tell a client 'returning exact and "+
+				"term matches only' about a fused answer, and libbench would drop a "+
 				"measurable row")
 		require.Empty(t, refused.Notice)
 	})

@@ -13,7 +13,7 @@ package libbench
 // logger, and until 2026-08-28 nothing here set one. That silence was **defaulted, not
 // deliberate**: this package hands `discardLogger()` to the librarian (bench.go) and to the
 // corpus, in both cases explicitly and with a reason — a trial reads structural facts from
-// `Result.Trace`, not from logs — and the store simply never came up. So five live gates
+// the result, not from logs — and the store simply never came up. So five live gates
 // ranked with a cross-encoder and could not say whether it had been asked, and the run
 // report for `93ff89a` had to record that the absence of the Warn was evidence of nothing.
 //
@@ -27,13 +27,13 @@ package libbench
 //
 // # Why the trial RECORD carries the outcome, and not a log the gate greps
 //
-// The directive's two options were a logger the gate reads and a field on `TrialRecord`.
-// The record, for what a gate does with it: `runGateCase` already asserts on a
-// `TrialRecord` — the grade, the leak flags, the citations — and a judge that refused is a
-// fact about the trial that produced the answer, exactly like the citations beside it. A
-// gate reading log text would be parsing prose to decide a verdict, and every consumer of a
-// trial that is not a gate — the bench runner's rows, the replay records, a diagnostic's
-// table — would still be unable to see it.
+// The directive's two options were a logger the gate reads and a field on the trial's
+// record (then `TrialRecord`, now [ReachRecord]). The record, for what a gate does with it:
+// a gate asserts on the record — the rows, where each answering document stands — and a
+// judge that refused is a fact about the trial that produced those rows, exactly like the
+// rows beside it. A gate reading log text would be parsing prose to decide a verdict, and
+// every consumer of a trial that is not a gate — a diagnostic's table, a replay record —
+// would still be unable to see it.
 //
 // The fact is not stated twice. `noteJudgeOutcome` remains its only producer; this is the
 // wire it travels on, and nothing else in this package reads that logger.
@@ -51,7 +51,7 @@ import (
 // It is a string shared with `internal/storage/hybrid_search.go` and nothing enforces the
 // coupling at compile time. What enforces it is a test that drives a real search through a
 // real store with a refusing judge and requires this to have heard it
-// (`TestARefusingJudgeReachesTheTrialRecord`), so a rename on either side is red rather
+// (`TestGate_ARefusingJudgeIsOnTheTrialRecord`), so a rename on either side is red rather
 // than a quietly empty column.
 const judgeRecordPrefix = "hybrid search: the ranking judge"
 

@@ -45,13 +45,6 @@ func defaultBenchConfig(t *testing.T) libbench.Config {
 	return cfg
 }
 
-func denv(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
 func diagBase() string { return diagBackendOnce().BaseURL }
 
 func diagEmbed() string { return diagBackendOnce().Classifier.Model }
@@ -134,8 +127,8 @@ func gateBenchConfig(t *testing.T) libbench.Config {
 
 // slotAutoReadN was `const slotAutoReadN = 3`, with the comment "mirrors pkg/librarian's
 // autoReadCount" — a copy that said it was a copy. It is the one declaration now
-// (2026-08-28); librarian.AutoReadPlaces exists so that a check and the loop cannot disagree
-// about how many rows are served.
+// (2026-08-28); librarian.AutoReadPlaces exists so that a check and the search cannot disagree
+// about how many rows are read.
 var slotAutoReadN = librarian.AutoReadPlaces()
 
 func slotDiagCorpus(t *testing.T) (*storage.FSGitStorage, *librariansrc.Corpus, string, string) {
@@ -190,13 +183,6 @@ var testCrossEncoder = sync.OnceValue(func() libbench.Ranker {
 	}
 	return configs[0].CrossEncoder
 })
-
-func truncateLive(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
 
 func vecSha(v *vector.EvaluationVector) string {
 	var b strings.Builder

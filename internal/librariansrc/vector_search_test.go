@@ -114,8 +114,9 @@ func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 // the TERM derivation — the one that measures coverage — ran and measured. Discarding a
 // measurement it had made the not-found detector structurally inert wherever the vector
 // half is absent (an embedder-less deployment, an unreadable index, the degrade route).
-// `manifest/always-hold.md` §2f records the rule and re-pins the adapter's own test
-// (`TestCoverageOf_DegradedIsUnknownNotUncovered` → `TestCoverageOf_UnmeasuredIsUnknownNotUncovered`);
+// `manifest/always-hold.md` §2f recorded the rule and re-pinned the adapter's own test
+// (`TestCoverageOf_DegradedIsUnknownNotUncovered` → `TestCoverageOf_UnmeasuredIsUnknownNotUncovered`;
+// §2f and the coverage tests went with the not-found detector, 2026-10-24);
 // this reader-side pin was left asserting the old rule and has been red since that commit,
 // found while running the ordinary suite for `2026-08-29-bound-the-concurrency.md`. It now
 // asserts the rule: a degraded answer is still an answer, and its degrade facts are carried.
@@ -148,7 +149,7 @@ func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 }
 
 // TestSearch_ResultLimit: the librarian's own bound, which is the one thing this adapter
-// still applies to an answer — it has a context window to fit and the path does not.
+// still applies to an answer — the search returns a bounded set of rows and the path does not.
 // TestSearch_ResultLimit is now about where the limit is APPLIED, which is the door.
 func TestSearch_ResultLimit(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSearch_ResultLimit")()

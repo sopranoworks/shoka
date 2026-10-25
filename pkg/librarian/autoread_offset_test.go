@@ -43,9 +43,9 @@ func (c *offsetCorpus) Read(ctx context.Context, path string, offset, limit int)
 //
 // Search ranked the right document, gave it the right offset, and quoted the right
 // section beside it — and then the auto-read read the file from character zero and
-// cut at autoReadMaxChars, so what reached the model was the title page. On the
+// cut at autoReadMaxChars, so what reached the reader was the title page. On the
 // measured corpus the answering sentence sat ~5,500 characters in and was never in
-// the synthesis context at all, across every run of a week of investigation.
+// the rows at all, across every run of a week of investigation.
 func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAutoRead_ReadsAtTheMatchNotFromTheTop")()
 	root := t.TempDir()

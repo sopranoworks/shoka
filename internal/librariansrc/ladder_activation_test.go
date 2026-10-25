@@ -7,17 +7,17 @@ package librariansrc_test
 //
 // `a9d63410` separated the tuned tests, made them declare their model, and made the model
 // come from configuration. It changed nothing about WHERE they run. Whether one of the
-// thirteen rows `manifest/always-hold.md` §4 holds runs at all is decided by the `-run`
+// three rows `manifest/always-hold.md` §4 holds runs at all is decided by the `-run`
 // pattern a caller supplies, and for this package that pattern is derived by
 // `scripts/ci/go-test.sh` in shell, from FILENAMES. Two things follow, and neither is
 // visible from inside a run:
 //
 //   - Nothing in the language guarantees a row is in that pattern. A row moved into a
 //     `*_diag_test.go` file, or a new one written there, leaves the ordinary suite silently,
-//     and every green after that is a green of twelve.
+//     and every green after that is a green of fewer than three.
 //   - "Which rows does this configuration activate" had no answer short of running them.
 //     A session whose arm names no `rerank_url` could not know, before the run, that one of
-//     the thirteen had nothing to ask.
+//     the three had nothing to ask.
 //
 // These checks are that answer, and they are all OFFLINE: nothing here dials, resolves the
 // deployment's configuration, reads the environment or sets anything. What they read is the
@@ -27,10 +27,11 @@ package librariansrc_test
 // # What they do NOT do
 //
 // They do not run a row, weaken one, or take over a row's preconditions. Each row still
-// walks its own ladder at run time, and the run-time rungs — dial, credential, tool
-// usability, calibration — are not predictable from a file and are not predicted here.
+// walks its own ladder at run time, and the run-time rungs — dial, credential,
+// calibration — are not predictable from a file and are not predicted here.
 // (That list said "residency" until 2026-09-03: item AO deleted that rung and item AQ put
-// the tool-usability one at the end of the ladder in its place.)
+// the tool-usability one at the end of the ladder in its place; that one went with the
+// chat-model rows.)
 
 import (
 	"fmt"
@@ -66,7 +67,8 @@ const ladderRepoRoot = "../.."
 // script that drops a row is red here instead of silent there.
 const ciScriptPath = ladderRepoRoot + "/scripts/ci/go-test.sh"
 
-// theThirteen is the count `manifest/always-hold.md` §4 holds. It is asserted rather than
+// theThirteen is the count `manifest/always-hold.md` §4 holds - three since the chat-model
+// rows went; the name is from the thirteen-row ladder. It is asserted rather than
 // derived so that a row quietly leaving the registry is a failure and not a smaller number
 // nobody compared against anything.
 const theThirteen = 3
@@ -106,7 +108,7 @@ func TestTheLadderRegistryIsWellFormed(t *testing.T) {
 		strings.Join(l.Malformed(), "\n  "))
 
 	// Equal on the COUNT, not Len on the slice: a failing Len prints every row's every
-	// field, and a thirteen-row registry of paragraphs buries its own message.
+	// field, and a registry of paragraphs buries its own message.
 	require.Equalf(t, theThirteen, len(l.Rows),
 		"manifest/always-hold.md §4 holds %d rows and the registry must hold the same %d. "+
 			"A row added to the ladder without an entry here, or removed from the ladder without "+
@@ -362,7 +364,7 @@ func TestTheOrdinarySuiteSelectsEveryLadderRow(t *testing.T) {
 	// The other package is reached by a plain package run, and the script must not be
 	// excluding it: `pkg/librarian` is in the pkg module's own `./...`.
 	require.Containsf(t, script, "go test -C pkg",
-		"%s must still run the pkg module, which is the only thing that reaches the two rows there",
+		"%s must still run the pkg module",
 		ciScriptPath)
 
 	inPkg := 0
@@ -476,7 +478,7 @@ func TestTheActivationIsDecidedByTheConfiguration(t *testing.T) {
 // committed test configuration activates and what it does not.
 //
 // This is the line that was missing. A session read a green and could not tell whether the
-// thirteen rows had run, had failed on the ladder, or had never been selected; the plan says
+// three rows had run, had failed on the ladder, or had never been selected; the plan says
 // which rows this configuration has a subject for, before any of them is asked anything.
 //
 // It reads the configuration by path and asserts nothing about its VALUES — a deployment
@@ -516,11 +518,10 @@ func TestTheLadderActivationPlan(t *testing.T) {
 // AND CALIBRATES, rather than leaving the second half to be discovered one row at a time
 // during a run.
 //
-// Which roles a row needs is asked of its CASE, never listed: `libbench.TunedRoles` reads
-// the case's own rubric, so a rubric that gains or loses a tuned element changes this plan
-// without anybody editing it. A row that declares no case, or a case that declares no tuned
-// element, needs no calibration and says so — so "no calibration needed" is legible as
-// itself rather than as a check that did not run.
+// Which roles a row needs is read from the tuning registry's `kind: row` entries
+// (`ladderRowRoles`), never listed beside the rows. A row with no such entry needs no
+// calibration and says so — so "no calibration needed" is legible as itself rather than as
+// a check that did not run.
 func ladderCalibrationPlan(t *testing.T, l libbench.LadderFile, arm libbench.Config) string {
 	t.Helper()
 	cal := loadCalibrationRegistry(t)
@@ -559,8 +560,8 @@ const (
 //
 // **That declaration is gone, and with it the state the verdict described.** The fact it
 // declared — that the configured backend calls a tool at all — was never a per-model
-// calibration; it is an access fact, and it is `livegate.ToolsUsable`, a rung the ladder
-// heads walk after the dial. No row can now be calibrated-but-not-refusing, so a verdict for
+// calibration; it is an access fact, and it was `livegate.ToolsUsable`, a rung the ladder
+// heads walked after the dial (removed with the chat-model rows). No row can now be calibrated-but-not-refusing, so a verdict for
 // that state has nothing to name.
 //
 // **What is NOT withdrawn.** L's finding stands: the plan printed REFUSED for a row that
@@ -586,16 +587,15 @@ type ladderRowVerdict struct {
 //
 // **The declaration went the next day (item AQ), so there is nothing left to read.** The one
 // `false` among the thirteen ladder rows declared a fact that is not a calibration: that the
-// configured backend calls a tool at all. It is a rung now (`livegate.ToolsUsable`), walked by
-// the ladder heads, and both registry entries for it are deleted. Every row entry that
+// configured backend calls a tool at all. It became a rung (`livegate.ToolsUsable`, since removed with the chat-model rows), and both
+// registry entries for it are deleted. Every row entry that
 // remains either refuses on a mismatch or is hermetic and reads no configuration to refuse
 // over, so the verdict a row gets is decided by the two routes below and by nothing else.
 //
 // The two routes, asked apart rather than defaulted together: a `kind: row` entry is a
-// declaration ABOUT THE ROW; a role the row needs because its CASE grades a tuned element
-// carries no such declaration, and the row applies `requireCalibratedForCase` for every role
-// the rubric names. The absence of a registry entry is therefore GENERAL — the row is not
-// tuned — and a role that IS claimed and not matched is REFUSED.
+// declaration ABOUT THE ROW; a role is claimed there and nowhere else (the
+// case-derived route went with the rubrics). The absence of a registry entry is therefore
+// GENERAL — the row is not tuned — and a role that IS claimed and not matched is RECORDED.
 func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRow, arm libbench.Config) ([]ladderRowVerdict, string) {
 	roles, why := ladderRowRoles(cal, r)
 	if len(roles) == 0 {
@@ -628,7 +628,7 @@ func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRo
 	return out, why
 }
 
-// ladderRowRoles is which model roles one ladder row's grading depends on, and where that
+// ladderRowRoles is which model roles one ladder row's tuned claims depend on, and where that
 // was read from.
 //
 // One source: the tuning registry's ROW entries, keyed on the function's own name. A row
@@ -717,12 +717,9 @@ func calibrationRungDefinedIn(t *testing.T, pkgDir string) bool {
 // all: the helper is declared nowhere in that package, so neither row can refuse, and a plan
 // line predicting a refusal there is wrong however the entry is written.
 //
-// For the root module's case-graded rows the two routes share the case registry — the plan
-// derives the roles from the rubric and the row applies the rung for the roles the rubric
-// declares — and the check is correspondingly weaker: it establishes that the rung is
-// reachable where a refusal is predicted, not that the rubric was read twice the same way.
-// `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` holds the other half, binding each
-// registry ROW entry to its own source.
+// For the root module's rows the check is correspondingly weaker: it establishes that the
+// rung is reachable where a record is predicted. `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow`
+// (in `libbench`) holds the other half, binding each registry ROW entry to its own source.
 //
 // Offline: it loads three committed files and reads sources by path. Nothing dials, nothing
 // reads the environment, nothing is set.
@@ -768,12 +765,8 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 		if len(vs) == 0 {
 			seen[planGeneral]++
 			// What a GENERAL prediction can be checked against, and what it cannot. It
-			// cannot be checked against the row's source: one file declares several rows
-			// (`librarian_gate_test.go` holds two, and one of them IS calibrated through
-			// the shared `runGateCase`), so the helper appearing in a file says nothing
-			// about a particular row in it — and a case-graded row calls
-			// `requireCalibratedForCase` whether or not its case declares a tuned
-			// element, because reading the rubric is that helper's job. What IS checkable
+			// cannot be checked against the row's source: a file can declare several rows, so the helper appearing in a file says nothing
+			// about a particular row in it. What IS checkable
 			// is that no registry entry claims the row: an entry the plan's role
 			// derivation failed to pick up would make this line a silent "no calibration
 			// needed" over a declared one.
@@ -809,7 +802,7 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	t.Logf("%s", b.String())
 
 	// The distinction is what this test is for, so a run that saw only one side of it has
-	// not exercised it. Both must occur over the thirteen.
+	// not exercised it. Both must occur over the ladder rows.
 	require.NotZerof(t, seen[planRecorded], "no row was predicted to record its tuned claims; the check is vacuous")
 
 	// # TWO VERDICTS, and the pin that kept it at two is REMOVED — 2026-09-03, item AT
@@ -831,10 +824,11 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	//
 	// **What is NOT claimed by the removal**: that the state is unreachable. It is reachable.
 	// The rungs above decide ACCESS — configuration, model, base_url, credential, dial,
-	// `livegate.ToolsUsable` — and none of them compares the configured model against the
-	// calibrated one. A ladder row on a backend that is up and calls tools, configured with a
-	// model nothing has in scope, clears every rung and runs. What stops it running
-	// mis-calibrated is `requireCalibrated` in its body, and that is now what is pinned.
+	// `livegate.ToolsUsable` (since removed) — and none of them compares the configured model against the
+	// calibrated one. A ladder row on a backend that is up, configured with a
+	// model nothing has in scope, clears every rung and runs. What decides which of its claims
+	// are recorded and not judged on that model is `requireCalibrated` in its body (a mismatch RUNS
+	// since 2026-10-22), and that is now what is pinned.
 
 	// A fourth verdict (MISMATCHED) and a vacuity guard for it stood here until 2026-09-03
 	// (open.md item AQ). Its only subject was the one row declared skip_on_mismatch: false,

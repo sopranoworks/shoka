@@ -2,11 +2,10 @@ package libbench
 
 // The dataset question set as a bench case (directive 2026-10-17-questions-over-the-datasets, 1).
 //
-// A [Case] poses ONE question and grades the librarian's answer; this is a different shape - one
-// corpus and many questions, each with the documents that answer it, asked of the SEARCH (the
-// ranking is the subject) - so it has its own registry, [SetCases], beside [Cases] and
-// [NotFoundCases], and joins neither. The registry of Cases is the fixed set a baseline is diffed
-// against (genrunner_test.go, TestGenRunner_CasesRegistryUnchanged) and stays so.
+// A [Case] poses ONE question and names the documents that answer it; this is a different shape -
+// one corpus and many questions, each with the documents that answer it, asked of the SEARCH (the
+// ranking is the subject) - so it has its own registry, [SetCases], beside [Cases], and does not
+// join it. The registry of Cases is the fixed set a baseline is diffed against and stays so.
 //
 // WHERE IT SITS, AND WHY THE HERMETIC SCOPE DOES NOT REACH IT
 //
@@ -202,7 +201,7 @@ func checkAnswerDocs(f QuestionSetFile, docs []PassageDoc) error {
 type SetAnswer struct {
 	Paths    []string // the rows returned, in order
 	AnswerAt int      // 1-based rank of the best answering document among Paths; 0 = not returned
-	Read     []string // the paths the answer says to read
+	Read     []string // the paths of the rows returned as read (status `read`)
 	Degraded bool
 	Notice   string
 	Err      string

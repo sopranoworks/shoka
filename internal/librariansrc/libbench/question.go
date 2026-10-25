@@ -11,12 +11,12 @@ package libbench
 //
 // # What §9 is protecting against
 //
-// Every case carried ONE question, written into the source beside the corpus and the
-// rubric by the same hand. Nothing stops that arrangement from being tuned until it
+// Every case carried ONE question, written into the source beside the corpus and its
+// grading by the same hand. Nothing stops that arrangement from being tuned until it
 // passes: a phrase added to a corpus document, a word dropped from the question, a
-// rubric alternative widened — each of them invisible in a green run, and each of them
-// making the gate a statement about one string rather than about whether the product
-// answers the question. §11's stop-word list and the "fuzzy tolerance" reverted with it
+// rubric alternative widened (the rubric is gone, 2026-10-24) — each of them invisible in
+// a green run, and each of them making the gate a statement about one string rather than
+// about whether the product finds the answer. §11's stop-word list and the "fuzzy tolerance" reverted with it
 // (`819105e`, reverted `d9260e1`) are what that looks like when it happens.
 //
 // A single fixed question is also a much weaker measurement than it appears. "When was
@@ -31,24 +31,22 @@ package libbench
 //
 //   - The seed is drawn at RUNTIME, from the clock, unless SHOKA_BENCH_QUESTION_SEED
 //     names one — which exists so a run that found something can be repeated exactly.
-//   - The seed and the drawn phrasing are both recorded on the TrialRecord, so a result
+//   - The seed and the drawn phrasing are both recorded on the ReachRecord, so a result
 //     says what it asked and a reader can reproduce it. A randomization that cannot be
 //     replayed is not a measurement, it is noise.
 //   - A caller that needs one specific phrasing passes it (Config.Question). The moved
 //     wiring gates do NOT do that: they run the WHOLE family and assert on every member,
 //     which is stronger than a fixed string and still deterministic.
 //
-// # How a rubric element survives a question it did not know in advance
+// # How a check survives a question it did not know in advance
 //
-// Because no element is about the question. A subject element asks whether the answer
-// carries what a particular corpus document says, and that document says the same thing
-// however the question was phrased; the object elements read the provenance, the
-// citations and the trace, which are facts about the run. What a phrasing CAN change is
-// retrieval — whether the answering document is reached at all — and that is a property
-// of the fixture, so it is measured rather than assumed:
-// TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout runs every phrasing of every
-// family through the real retrieval path and requires each of the case's declared
-// element subjects to be reached.
+// What is asked of a case is whether its answering documents (Needed) are among the rows,
+// and a document says the same thing however the question was phrased. What a phrasing
+// CAN change is retrieval — whether the answering document is reached at all — and that is
+// a property of the fixture, so it is measured rather than assumed:
+// TestDiagSubjectReachOverTheDownloadedHaystack and
+// TestLibrarianGate_SubjectReachOnTheFusedRoute run every phrasing of every family through
+// the real retrieval path and report where each answering document lands.
 //
 // That check is what makes adding a phrasing safe and makes tuning one hard: a phrasing
 // bent towards the corpus still has to pass beside its siblings, and a corpus bent

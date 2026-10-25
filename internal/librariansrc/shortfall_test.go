@@ -5,19 +5,18 @@ package librariansrc
 // `4508a689` established one number — how many of a project's documents the chunk index
 // does not hold, as of the pass that last concluded — and carried it to the search door,
 // onto `search_files`' wire answer and into the contract. It stopped at THIS adapter: the
-// librarian read the same result, took its rows and its term coverage, and dropped the
-// field, so `ask_the_librarian` synthesised over a short corpus and said nothing.
+// librarian read the same result, took its rows, and dropped the
+// field, so `ask_the_librarian` searched a short corpus and said nothing.
 //
 // These are the two hermetic pins. Neither contacts anything: the store is real, the
-// embedder is a stand-in that REFUSES one document, and the chat backend is a scripted
-// client in this package. The third pin — the same fact through the MCP door — is
+// embedder is a stand-in that REFUSES one document. The third pin — the same fact through the MCP door — is
 // tests/librarian_shortfall_mcp_test.go, because a Go struct field says nothing about
 // what a caller received.
 //
 // What each holds:
 //
-//   - TestTheShortfallReachesTheLibrariansAnswer: a project one of whose documents the
-//     embedder refuses answers with Trace.Unindexed equal to what the DOOR says, and the
+//   - TestTheShortfallReachesTheSearchResult: a project one of whose documents the
+//     embedder refuses answers with SearchResult.Unindexed equal to what the DOOR says, and the
 //     door is asked separately so the number is proved carried rather than recounted.
 //   - TestAWholeProjectCarriesNoShortfallToTheResult: the complement, so the first cannot
 //     be satisfied by a field that is always set — the shape 4508a689's

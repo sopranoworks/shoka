@@ -392,8 +392,8 @@ func (p *pool) door(reading func(error) (endpointReading, time.Duration), ceilin
 // configuration.
 //
 // reports/2026-09-10-inside-the-pool.md §4.6 measured what the wide version cost:
-// `livegate.ToolsUsable` builds a client of its own before every chat ladder row, and an
-// instrument built a second, so the pool's belief about the endpoint was wiped by two
+// `livegate.ToolsUsable` (since removed) built a client of its own before every chat ladder
+// row, and an instrument built a second, so the pool's belief about the endpoint was wiped by two
 // unrelated constructions and every figure in that report was taken under a state
 // something else had reset.
 //

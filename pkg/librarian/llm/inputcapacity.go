@@ -31,8 +31,8 @@ import (
 // ladder, and every rung is something the endpoint said rather than something a table said
 // about it:
 //
-//   - its METADATA, read by field name — the same walk the chat window already uses
-//     (window.go), which reads names rather than detecting providers, so a proxy or an
+//   - its METADATA, read by field name — the same walk window.go holds (it
+//     once served the chat window as well), which reads names rather than detecting providers, so a proxy or an
 //     unfamiliar server is read correctly or not at all;
 //   - a PROBE — one embedding request, of the size the caller is about to chunk at. Its
 //     refusal names the endpoint's own context (`InputLimitFrom`), and its acceptance is
@@ -153,8 +153,7 @@ type inputCapacityStater interface {
 // This is the former `deriveMaxBytes` vendor branch, and moving it here is the point: it
 // was the implementation for one family with every other backend as the fallback, and it
 // is now one rung of a ladder that every endpoint climbs, ranked BELOW whatever the
-// endpoint says about itself. Its standing is exactly that of managedWindows in window.go
-// and it is legitimate for exactly the same reason — a managed API's published name
+// endpoint says about itself. It is legitimate because a managed API's published name
 // identifies fixed weights with a documented limit, and a local runtime's tag does not.
 //
 // 8191 is OpenAI's documented maximum input for the text-embedding-3 family. It is

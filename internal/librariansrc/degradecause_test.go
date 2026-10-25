@@ -6,7 +6,7 @@ package librariansrc
 // log line wherever a real logger was not installed (item CM's other half, proved at the
 // libbench trial level separately). Proved here at the seam CK's own closing line names:
 // storage.HybridSearchResult carries the cause, and Corpus.hybridSearch notes it exactly
-// the way it already notes coverage, truncation and unindexed.
+// the way it already notes truncation, spread and unindexed.
 
 import (
 	"context"

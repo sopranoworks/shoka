@@ -3,8 +3,8 @@ package libbench
 // The Case adapter for a generated corpus (2026-08-09).
 //
 // A generated question runs through exactly the path every hand-planted case runs through
-// — RunTrial builds a fresh temp store, writes the corpus, optionally indexes it, and
-// calls librarian.Ask — so nothing about the instrument is special-cased downstream.
+// — RunReach builds a fresh temp store, writes the corpus, optionally indexes it, and
+// puts the question to the search — so nothing about the instrument is special-cased downstream.
 //
 // It does NOT join the Cases registry. Cases is a fixed set of named, reproducible trials
 // that a baseline can be diffed against; a generated case exists only for the run that
@@ -24,8 +24,8 @@ type GenCase struct {
 
 // Cases adapts every planted question to the bench's Case interface.
 //
-// The cost, stated rather than discovered: Case.Build writes the corpus, and RunTrial
-// calls it once per trial — so running N questions over a 1000-document corpus builds and
+// The cost, stated rather than discovered: Case.Build writes the corpus, and RunReach
+// calls it once per check — so running N questions over a 1000-document corpus builds and
 // indexes that corpus N times. That is the existing runner's contract, not a property of
 // the generator, and a batch runner that builds once and asks many is the obvious
 // follow-up. It is not built here: this directive builds the instrument and measures

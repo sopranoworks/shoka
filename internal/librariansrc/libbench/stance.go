@@ -7,7 +7,8 @@ package libbench
 // A tuned row used to REFUSE a model it was not calibrated against (`livegate.Unmet`). That
 // kept a model's spelling out of the gate and kept the model out of the measurement: a
 // commercial model, whose name no registry will ever hold for long, was never graded on the
-// four rows that grade a chat template's leak forms, and nothing recorded what it did there.
+// four rows that grade a chat template's leak forms (removed with the composition,
+// 2026-10-24), and nothing recorded what it did there.
 //
 // The row runs now. What it does not do on a model it was not calibrated against is let a
 // TUNED claim decide the gate: the claim is evaluated, its outcome is logged on a line a
@@ -15,8 +16,8 @@ package libbench
 // nothing. Every claim that is not tuned — the path, the answer being non-empty, a marker
 // the run never handed out — decides the gate on every model, as before.
 //
-// No rubric element, threshold or alternative is changed by this: the predicate each tuned
-// element asks is the one it always asked. What moved is whether its verdict is a verdict
+// No rubric element, threshold or alternative was changed by this (the rubric itself went
+// 2026-10-24): the predicate each tuned element asked was the one it always asked. What moved is whether its verdict is a verdict
 // of the gate or a record of the run, and that is decided by the registry, not by a name.
 
 import (

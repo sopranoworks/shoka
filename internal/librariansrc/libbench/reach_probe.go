@@ -83,8 +83,8 @@ func (f ReachFinding) String() string {
 }
 
 // CheckSubjectsReach runs one phrasing of a case's question through the real retrieval
-// path and reports, per subject element, whether the element's subject reached the
-// answerer.
+// path and reports, per needed document, whether it is among the rows that are
+// read.
 //
 // It drives Corpus.SearchReading through the trial's own environment — the same door
 // internal/tools/librarian.go wires and pkg/librarian/tools.go calls — because a bare
@@ -180,7 +180,7 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 		served[path] = true
 	}
 	// The cause behind THIS search's own degrade, if any — read once, off the corpus's
-	// own record, rather than re-derived per element below (item CK).
+	// own record, rather than re-derived per subject below (item CK).
 	var degradeCause string
 	if degraded, _, cause := p.env.corpus.DegradedLastSearch(); degraded && cause != nil {
 		degradeCause = cause.Error()
@@ -284,7 +284,7 @@ func (p ReachPair) String() string {
 		reachCell(p.Term), reachCell(p.Fused), p.Term.Subject)
 }
 
-// Cell is one route's verdict on this element, short enough for two to sit on a line —
+// Cell is one route's verdict on this subject, short enough for two to sit on a line —
 // "SERVED (rank 2 of 10)", "INERT (rank 7 of 10)", "INERT (unretrieved of 10)".
 //
 // It is exported because a caller outside this package needs to name one half of a pair in
@@ -307,7 +307,7 @@ func reachCell(f ReachFinding) string {
 
 // CheckSubjectsReachOnBothRoutes runs the reach check twice over the same case and the
 // same question — once with the vector half out of play and once with it in — and pairs
-// the two tables per element.
+// the two tables per subject.
 //
 // It returns both corpus manifests rather than one, because the claim the comparison
 // rests on is that the two routes ranked the SAME documents: two tables over two corpora

@@ -45,7 +45,7 @@ import (
 //
 // A file is a second declaration when it names three or more members of a family as rune
 // literals in CODE. Three and not one, because a single member appears legitimately —
-// `citations_test.go` builds a fixture with U+2015, and a comment quoting one rune is not a
+// a test may build a fixture with U+2015, and a comment quoting one rune is not a
 // table.
 func familyFolding(to rune) []rune {
 	var out []rune
@@ -334,16 +334,4 @@ func TestTheNotifyDeliveryDepthIsDeclaredOnce(t *testing.T) {
 	if scanned < 400 {
 		t.Fatalf("scanned only %d Go files; the walker is broken, not the repository clean", scanned)
 	}
-}
-
-// rubricConstructors are the element constructors whose variadic tail is the list of
-// spellings an answer may use, mapped to the number of leading arguments that are NOT
-// alternatives (a name, and for the subject elements a subject).
-var rubricConstructors = map[string]int{
-	"Says":        2,
-	"SaysAll":     2,
-	"Lacks":       2,
-	"FormLacks":   1,
-	"anyOf":       0,
-	"ContainsAny": 1,
 }

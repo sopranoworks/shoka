@@ -9,7 +9,7 @@ package libbench
 //
 // This generator removes the dependence and the temptation together. The corpus is
 // different every run, so nothing can be fitted to it; and the answers are planted rather
-// than found, so grading never has to read a document to know what is true.
+// than found, so a check never has to read a document to know what is true.
 //
 // HOW THE TEXT IS PRODUCED, and why it cannot reproduce one domain's vocabulary:
 //
@@ -362,8 +362,8 @@ func DefaultSpec() Spec {
 
 // GenQuestion is one planted question AND its ground truth. The two are emitted together
 // because that is the whole point: the generator knows which document answers this and
-// where, since it put it there. Grading reads this record and the model's answer. It never
-// opens a document.
+// where, since it put it there. A check reads this record and the rows a search returned.
+// It never opens a document.
 type GenQuestion struct {
 	ID         string `json:"id"`
 	Text       string `json:"text"`
@@ -374,8 +374,9 @@ type GenQuestion struct {
 	AnswerPath string `json:"answer_path"`
 	AnswerLine int    `json:"answer_line"`
 
-	// MustContain is what a correct answer has to say. Forbidden is the value that would
-	// have answered an unanswerable question — minted, planted nowhere, and asserted
+	// MustContain is the value a correct answer carries (nothing grades an answer now; the
+	// fixture checks hold it to where the manifest says it is). Forbidden is the value that
+	// would have answered an unanswerable question — minted, planted nowhere, and asserted
 	// absent, so "there is no answer" is a checked property rather than an assumption.
 	MustContain []string `json:"must_contain"`
 	Forbidden   []string `json:"forbidden"`
@@ -396,8 +397,9 @@ type GenQuestion struct {
 	Facets  ShapeFacets `json:"facets"`
 
 	// SupersededPath/SupersededValue name an EARLIER document carrying a different value.
-	// The stale value is recorded but NOT graded against: an answer may legitimately
-	// mention the history, and a rubric that punished it would be measuring prose style.
+	// The stale value is recorded but nothing holds an answer against it: an answer may
+	// legitimately mention the history (a rubric that punished it would have been measuring
+	// prose style).
 	SupersededPath  string `json:"superseded_path,omitempty"`
 	SupersededValue string `json:"superseded_value,omitempty"`
 
@@ -435,7 +437,7 @@ type GenQuestion struct {
 	// `single` cell, several in a `duplicated` one. ComplementPath carries the SECOND fact
 	// in a `split` cell and is empty in a `whole` one, where the group's documents carry
 	// both. ComplementValue is that second fact's value, recorded separately so a PARTIAL
-	// answer — one fact of two — is graded rather than judged.
+	// answer — one fact of two — can be told from a whole one by the record.
 	RedCell         string   `json:"red_cell,omitempty"`
 	RedDuplication  string   `json:"red_duplication,omitempty"`
 	RedCompleteness string   `json:"red_completeness,omitempty"`
@@ -1254,8 +1256,8 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		q.AnswerTime = ansAt
 
 		// Supersession: an EARLIER document with a different value, so the current answer
-		// is the later of two. The stale value is recorded in the manifest and is not
-		// graded — an answer may legitimately mention the history.
+		// is the later of two. The stale value is recorded in the manifest and nothing holds
+		// an answer against it — an answer may legitimately mention the history.
 		if supIdx >= 0 {
 			oldAt := when[supIdx]
 			old := g.value(supR)

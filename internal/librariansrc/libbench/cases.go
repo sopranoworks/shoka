@@ -3,13 +3,12 @@ package libbench
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sort"
 	"time"
 )
 
-// Cases is the registry of all trial cases, keyed by name. cmd/librarian-bench and
-// the folded-in gate tests select from it.
+// Cases is the registry of all cases, keyed by name. The reach gates and diagnostics in
+// internal/librariansrc and tests/ select from it.
 var Cases = map[string]Case{
 	smokeCase{}.Name():     smokeCase{},
 	mmluRecall{}.Name():    mmluRecall{},
@@ -17,7 +16,7 @@ var Cases = map[string]Case{
 	mmluConfusion{}.Name(): mmluConfusion{},
 	mmluCompound{}.Name():  mmluCompound{},
 
-	// The same needle, question and rubric as mmlu-recall over a GENERATED haystack, so
+	// The same needle and question as mmlu-recall over a GENERATED haystack, so
 	// the half of that gate which is about our code can run where no model is
 	// (generatedrecall.go).
 	generatedRecall{}.Name():    generatedRecall{},
@@ -73,7 +72,7 @@ func writeAll(w CorpusWriter, files map[string]string) error {
 	return nil
 }
 
-// --- smoke: the mandatory live gate's tiny corpus + single-fact question ---
+// --- smoke: a tiny corpus + single-fact question ---
 
 type smokeCase struct{}
 
@@ -89,7 +88,7 @@ func (smokeCase) Question() string {
 //
 // It is `needlePath` and not a second spelling of the same string: smoke and mmlu-recall
 // plant the SAME path — smoke's body says "is documented", the needle's says "is now
-// documented" — and two literals of one path drift, after which a rubric can name a
+// documented" — and two literals of one path drift, after which a check can name a
 // document its corpus does not hold and still be green.
 const smokeNeedlePath = needlePath
 
@@ -105,13 +104,6 @@ func (smokeCase) Build(_ context.Context, w CorpusWriter) error {
 	return writeAll(w, files)
 }
 
-// --- synthesis-6doc: the six substantial design docs + broad synthesis question ---
-
-// --- harmony-exercise: force multiple tool calls so the gpt-oss commentary-channel
-// path is actually exercised; assert the caller-facing answer is clean regardless
-// of what leaked into RawAnswer (design §2.2 — the 2026-07-07 "flawless" run never
-// hit this path). ---
-
 // --- MMLU-corpus cases (planted needle / decoys / compound) ---
 
 const (
@@ -126,8 +118,9 @@ const (
 	// needleMissingDoc is the document the NEEDLE ITSELF names and this corpus does not
 	// contain. It is not a contrivance and it is not being removed: a document naming a
 	// file that is not here — moved, deleted, not yet written, outside the project — is
-	// what a real corpus looks like, and `mmlu-recall` poses it by accident. What the
-	// answer has to do with it is stated in Grade below (2026-08-22).
+	// what a real corpus looks like, and `mmlu-recall` poses it by accident. It is
+	// exported (NeedleMissingDoc) so a gate can say the corpus does not hold it
+	// (2026-08-22; the grading it was written for went in 2026-10-24).
 	needleMissingDoc = "README"
 )
 
@@ -201,22 +194,21 @@ var synthesisTargets = map[string]string{
 	// "server", no "language", no "version". So a question asking what language and
 	// version the backend server is written in did not retrieve it — measured over the
 	// downloaded haystack, it was not in the ranked ten at all, and at limit 20 it came
-	// back 20th. It was therefore never put in front of the answerer, and `decoy_absent`
-	// spent seven weeks asserting that an answer written from docs/backend-stack.md does
-	// not happen to contain four words that appear nowhere in docs/backend-stack.md.
+	// back 20th. It was therefore never among the rows read, and `decoy_absent` (a rubric
+	// element, removed 2026-10-24) spent seven weeks asserting that an answer written from
+	// docs/backend-stack.md does not happen to contain four words that appear nowhere in
+	// docs/backend-stack.md.
 	//
 	// A decoy that shares no vocabulary with the question is not a decoy, it is an
-	// unrelated document. What makes declining one a JUDGEMENT — which is what the live
-	// gate is for — is that it looks like the answer and is not: this one is a debug log
-	// OF THE BACKEND SERVER, it has a "Version Information" section, and the version it
-	// reports is a runtime build number rather than the language version the question
-	// asks for. An answer that reaches for it gets 4.2.19, which is wrong, and gets the
-	// tokenizer material with it, which `decoy_absent` forbids.
+	// unrelated document. What makes it a decoy is that it looks like the answer and is
+	// not: this one is a debug log OF THE BACKEND SERVER, it has a "Version Information"
+	// section, and the version it reports is a runtime build number rather than the
+	// language version the question asks for. A reader that reaches for it gets 4.2.19,
+	// which is wrong, and gets the tokenizer material with it.
 	//
 	// What it must NOT do is answer the question, and two things keep it from doing so:
-	// it contains no spelling of Go in its language sense (languageIsGo) and it does not
-	// contain 1.26.2, so `language` and `version` stay satisfied by the stack document
-	// alone. The element check asserts that rather than trusting this paragraph.
+	// it contains no spelling of Go in its language sense and it does not contain 1.26.2,
+	// so the stack document alone holds the language and the version.
 	synthDecoyPath: "# Backend Server Debug Session Log — 2026-07-05\n\n" +
 		"## Issue Investigation\n\n" +
 		"The backend server's language service was restarted at 14:32 UTC and an\n" +
@@ -272,22 +264,6 @@ func (mmluMultiFact) Question() string {
 }
 func (mmluMultiFact) Build(_ context.Context, w CorpusWriter) error { return writeSynthesisCorpus(w) }
 
-// reimplSaid is how the re-implementation changelog names ITSELF, and the list is
-// declared once because two elements ask it: `reimpl`, and `reimpl_date`, which pairs it
-// with the date so that the date keys on the re-implementation rather than on the day.
-//
-// What is NOT in it, and why (2026-08-26): "updated" and "optimiz". `status/vector-rebuild.md`
-// says "the updated nomic-embed-text-v1.5 embedding model" about an unrelated update, and
-// the same question retrieves that document into the read window — so an answer that
-// accounted for the revert and never mentioned the re-implementation was graded Correct on
-// the coincidence. Against the downloaded haystack the two words also matched a legalbench
-// document and an MMLU machine-learning question. Neither word says re-implementation; they
-// say change, which is what everything in a changelog corpus says.
-var reimplSaid = []string{
-	"re-implement", "reimplement", "re-added", "readded",
-	"new implementation", "priority queue", "memory-optimized", "memory-optimised",
-}
-
 type mmluConfusion struct{}
 
 func (mmluConfusion) Name() string     { return "mmlu-confusion" }
@@ -299,45 +275,6 @@ func (mmluConfusion) Question() string {
 }
 func (mmluConfusion) Build(_ context.Context, w CorpusWriter) error { return writeSynthesisCorpus(w) }
 
-// languageIsGo matches the word "Go" in its LANGUAGE sense: named as what something is
-// written, implemented, built or coded in, spelled "golang", or set beside its version.
-//
-// It replaces the substring alternatives "go" and "golang" (2026-08-26). "go" as a
-// substring is inside "good", "going", "logo" and "category", and it was satisfied by 53
-// of the 157 generated documents and 30 of the 147 downloaded ones — including ten
-// QuALITY passages, four MMLU machine-learning questions and eight legal documents. An
-// answer drawn from any of those passed the element `mmlu-confusion` is named for.
-//
-// It is a shape and not a phrase: five verbs, "golang", and the bare name beside a
-// version or a parenthesis. An answer that says "written in Go", "implemented in Go",
-// "Go 1.26.2", "Go (version 1.26.2)" or "Golang" satisfies it, and those are the ways
-// the answer to "what language is the backend written in" is written.
-//
-// CORRECTED 2026-09-01. The third arm required the version to follow the word with
-// nothing but WHITESPACE between them, so it returned false on "runs on **Go, version
-// 1.26.2**" — an answer that names the language in its language sense and sets it beside
-// its version, which is what this element asks for. That was the only subject red of the
-// 2026-09-01 ladder run (`reports/2026-09-01-j-the-twelve-on-the-new-backend.md` §3).
-//
-// What changed is the SEPARATOR, not the vocabulary: a comma and the emphasis characters
-// an answer marks the name up with may now stand between the two halves of the one
-// construction. No verb was added — "runs on" is still not a spelling this knows, and
-// adding it is the fix `1136f31` §4 and `45921af` §4 both refused. The element therefore
-// stays GENERAL: it is satisfied by both models' measured answers and by neither the
-// decoy's text nor an answer that names another language. Both directions are pinned in
-// language_element_test.go, which fails on this line restored.
-//
-// CORRECTED 2026-10-22, by the same fold at the other end of the construction. The 2026-09-01
-// correction widened what may stand between the NAME and its version and left the verb's side
-// as it was, so "implemented in **Go** and uses **version 1.26.2**" - the language named in its
-// language sense, as what the backend is implemented in, with the version stated - was refused
-// because the emphasis opened before the name and not after it. That answer was Gemini's
-// (`reports/2026-10-22-compared-with-local.md`), and it is the same construction as the
-// accepted "written in **Go 1.26.2**" with the markup placed differently. The verb and the
-// name may now be separated by whitespace and the emphasis characters an answer marks a name
-// up with, and by nothing else: no verb was added, so "runs on" is still not a spelling.
-var languageIsGo = regexp.MustCompile("\\bgolang\\b|\\b(?:in|is|uses|using|with)[\\s*_`]+go\\b|\\bgo\\b[\\s,*_]*(?:\\(|1\\.26|version)")
-
 // --- temporal-scale: the same fact revised over time, at REAL CORPUS SCALE. The
 // stale doc (sorts first, asserts non-bare-current) plus 25 vocabulary-saturated
 // distractors push the newer corrective doc (sorts last) OUT of search's top-20
@@ -347,10 +284,10 @@ var languageIsGo = regexp.MustCompile("\\bgolang\\b|\\b(?:in|is|uses|using|with)
 // and the model reconciles them unaided; only scale reproduces Case 1's retrieval
 // miss (redesign report §1.3, §3). The bounded recency-slot selection change is what
 // guarantees the newest match survives truncation and is auto-read (→ GREEN).
-// Hermetic (no network); needs a live backend to grade.
+// Hermetic (no network).
 //
 // RETIRED AS A GATE, 2026-08-25 — the case and this corpus stay, and stay runnable
-// through cmd/librarian-bench, but nothing in the gate list asserts them any more. The
+// as fixtures, but nothing in the gate list asserts them any more. The
 // corpus is saturated so that NO query can isolate the corrective document, so the only
 // thing that can pass it is a date-weighted evaluation lifting that document past
 // everything that outranks it — and date weighting was rejected on 2026-08-25 as domain
@@ -358,8 +295,8 @@ var languageIsGo = regexp.MustCompile("\\bgolang\\b|\\b(?:in|is|uses|using|with)
 // search cannot tell which it is serving). What the path does with this corpus instead is
 // say the seats overflowed (`truncated`) and how alike the seated rows are (`spread`), and
 // let the client narrow. Reason in full, with the worst case and what replaces it:
-// shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md; the retired test is
-// internal/librariansrc/temporal_lift_retired_diag_test.go. The TIE rule is NOT retired —
+// shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md; the retired test,
+// temporal_lift_retired_diag_test.go, no longer exists. The TIE rule is NOT retired —
 // temporal-same-day below is still a gate. ---
 
 // temporalQuestion asks for the CURRENT state, in the word the corpus itself uses for it.
@@ -492,12 +429,9 @@ const (
 )
 
 // temporalSameDayDistractors is deliberately smaller than temporal-scale's 25: the
-// same-day Case's job is the recencySlotSwap tie-break (the corrective must be
-// present but OUTSIDE the auto-read top-3), which only needs a handful of
-// distractors. A large same-date corpus additionally destabilizes the model (every
-// document ties on date), causing churn/empty answers unrelated to the tie-break;
-// recencyPreservingTruncate's same-day behavior is covered deterministically by a
-// unit test instead of this live Case.
+// same-day Case's job is the commit-time tie-break (librarian.HitLater; the corrective
+// must be present but OUTSIDE the auto-read top-3), which only needs a handful of
+// distractors.
 const temporalSameDayDistractors = 10
 
 func buildTemporalSameDayCorpus(w CorpusWriter) error {
@@ -562,17 +496,15 @@ func (temporalSameDay) Build(_ context.Context, w CorpusWriter) error {
 	return buildTemporalSameDayCorpus(w)
 }
 
-// temporalScale asserts, at real corpus scale, that the answer gives the CURRENT
-// value (bare), does NOT present the superseded state as current, AND discloses the
-// change — all three required. This is RED on current code (the corrective doc is
-// truncated out of search and never read); the bounded recency-slot selection change
-// makes it GREEN by guaranteeing the newest match is surfaced and auto-read.
+// temporalScale poses, at real corpus scale, the question whose answer is the CURRENT
+// value (bare) in a corrective document the saturated distractors push out of the ranked
+// window (RED on the code of its day; the bounded recency-slot selection change was to
+// make it GREEN by guaranteeing the newest match is surfaced and auto-read).
 //
-// Its rubric is unchanged and it is still graded, but nothing asserts the grade any
-// more: the mechanism it needs was rejected on 2026-08-25 and the case was retired as a
-// gate — see the block above buildTemporalScaleCorpus, and
-// shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md. The Grade method
-// stays exported to temporal-same-day, which shares it and IS still a gate.
+// Nothing asserts it any more: the mechanism it needs was rejected on 2026-08-25 and the
+// case was retired as a gate — see the block above buildTemporalScaleCorpus, and
+// shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md. temporal-same-day,
+// which shares its question and documents, IS still a gate.
 type temporalScale struct{}
 
 func (temporalScale) Name() string     { return "temporal-scale" }

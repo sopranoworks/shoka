@@ -45,9 +45,9 @@
 # WHAT `head:` MEANS
 #
 # The ladder head the row walks — the function that resolves the test configuration and
-# applies the reachability rungs. Three packages have one, all reading the same file:
-# `internal/librariansrc/testconfig_test.go`, `tests/testconfig_test.go` and
-# `pkg/librarian/testconfig_test.go`. A row whose head is `testEmbedderBackend` contacts the
+# applies the reachability rungs. One package has one now, reading the test configuration:
+# `internal/librariansrc/testconfig_test.go` (`tests/` and `pkg/librarian/` had one each until
+# the chat-model rows went). A row whose head is `testEmbedderBackend` contacts the
 # EMBEDDING endpoint only and never a chat model, which is why its `needs:` holds no `model`.
 #
 # THE THREE ARE THE ROWS THAT ASK AN EMBEDDER OR A RANKER
@@ -93,6 +93,6 @@ rows:
     head: testEmbedderBackend
     needs: [base_url, embed_model]
     answers: >-
-      whether every rubric element's subject reaches the answerer on the FUSED route — the
-      derivation production takes — over both corpora and every phrasing. It contacts the
+      whether every document a case names as answering its question is among the rows read on
+      the FUSED route — the derivation production takes — over both corpora and every phrasing. It contacts the
       embedding endpoint only.

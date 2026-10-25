@@ -1038,7 +1038,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	// The librarian and the classifier are INDEPENDENT capabilities with their own
 	// gates (2026-07-30 enablement directive). The classifier is no longer nested
 	// inside the librarian's gate, so semantic search (search_files mode:"hybrid",
-	// the vector worker) can run with the chat tool switched off — the cell that was
+	// the vector worker) can run with ask_the_librarian switched off — the cell that was
 	// previously impossible. All four combinations are expressible:
 	//   librarian on  + classifier on  → ask_the_librarian with vector search
 	//   librarian on  + classifier off → ask_the_librarian over the full-text corpus

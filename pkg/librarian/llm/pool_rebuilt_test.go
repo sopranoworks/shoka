@@ -473,7 +473,8 @@ func TestRecoveryIsNotAStampede(t *testing.T) {
 //
 // llm.NewClient called clientBuilt, whose owner arm cleared the state unconditionally.
 // reports/2026-09-10-inside-the-pool.md §4.6 measured the consequence: livegate.ToolsUsable
-// builds a client of its own before every chat ladder row and an instrument built a second,
+// (since removed) built a client of its own before every chat ladder row and an instrument
+// built a second,
 // so the pool's belief about the endpoint was wiped by two unrelated constructions, and
 // every figure in that report was taken under a state something else had reset.
 //
@@ -532,7 +533,7 @@ func TestBuildingAClientDoesNotEraseWhatThePoolMeasured(t *testing.T) {
 
 // TestTheShippedConstructorsDoNotEraseWhatThePoolMeasured is the same through the wiring
 // that produced the defect: two NewEmbedder calls against one address, the way
-// livegate.ToolsUsable and an instrument produced two clients against one backend.
+// the removed livegate.ToolsUsable and an instrument produced two clients against one backend.
 func TestTheShippedConstructorsDoNotEraseWhatThePoolMeasured(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheShippedConstructorsDoNotEraseWhatThePoolMeasured")()
 	t.Setenv("OPENAI_API_KEY", "placeholder-for-a-loopback-stand-in")

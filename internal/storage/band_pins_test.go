@@ -2,7 +2,7 @@ package storage
 
 // The band is the caller's, and it is the only cosine cut the product makes
 // (2026-09-04, open.md H). Through the door — SearchFilesForAnswer, the call the
-// librarian's corpus makes — a search at loose returns candidates a search at strong
+// ask_the_librarian search makes — a search at loose returns candidates a search at strong
 // does not, normal sits between, and a question nobody set a band on is a question at
 // normal.
 //
@@ -11,8 +11,8 @@ package storage
 // Until 2026-09-04 these two pins ran through SearchFilesHybrid, because that was where
 // the band was: `search_files` took the word on the wire. It does not any more — a caller
 // that is handed rows, each with its score and its provenance, needs nothing from the
-// product to help it ignore one, and the tool whose reader never sees a row is
-// `ask_the_librarian`. So the band moved to the door the librarian speaks through and
+// product to help it ignore one, and the tool that hands its caller passages without their scores or provenance is
+// `ask_the_librarian`. So the band moved to the door that tool speaks through and
 // these moved with it. The claims are the same three; the door is the other one.
 //
 // The third pin below is the one BB adds: `search_files`' own door still asks at normal,

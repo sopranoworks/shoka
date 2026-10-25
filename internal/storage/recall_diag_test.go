@@ -2,7 +2,8 @@ package storage
 
 // Diagnostic harness for the 2026-08-04 recall investigation. It answers §2
 // directly and DETERMINISTICALLY (no model in the loop): for each query the
-// model actually issued, what does each half of the librarian's search return,
+// composing model actually issued (that model is since removed), what does each half of
+// the ask_the_librarian search return,
 // where does the target document rank, and what outranks it.
 //
 // It is INERT unless SHOKA_RECALL_CORPUS points at a copy of a Shoka data
@@ -113,11 +114,11 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 			}
 		}
 
-		// The exact (substring) half, in walk order — what the librarian merges FIRST.
+		// The exact (substring) half, in walk order — what the search merges FIRST.
 		ftm, ferr := exactSearch(s, ns, proj, textQuery(t, q), "content")
 		require.NoError(t, ferr)
 
-		// What production actually returns to the librarian: floored, top-5.
+		// What production actually returned to the search's caller then: floored, top-5.
 		prod, verr := s.VectorSearch(ctx, ns, proj, q, vectorDiagLimit)
 		require.NoError(t, verr)
 

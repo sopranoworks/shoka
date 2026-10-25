@@ -13,9 +13,9 @@ import (
 // TestClassifyError_ThroughWrapping is the load-bearing property behind the curated
 // tool-caller error (2026-07-30 §3.2): a call-time failure must classify into the
 // SAME taxonomy the startup probe uses, derived from the error that already
-// happened — including THROUGH the librarian loop's `fmt.Errorf("...: %w", err)`
-// wrapping. If errors.As did not reach the SDK error here, ask_the_librarian would
-// have to make a second network call just to label a failure.
+// happened — including THROUGH a caller's `fmt.Errorf("...: %w", err)`
+// wrapping. If errors.As did not reach the SDK error here, a caller would have to make a
+// second network call just to label a failure.
 func TestClassifyError_ThroughWrapping(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestClassifyError_ThroughWrapping")()
 	cases := []struct {

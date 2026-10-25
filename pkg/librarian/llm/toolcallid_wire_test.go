@@ -13,8 +13,8 @@ import (
 // Every provider must carry a CLIENT-CHOSEN tool-call id through both halves of the
 // pairing (2026-08-06).
 //
-// The loop now substitutes a deterministic id for the one the backend minted, so each
-// converter has to round-trip whatever it is given rather than anything it issued itself.
+// The librarian's loop substituted a deterministic id for the one the backend minted (the
+// loop has since been removed), so each converter has to round-trip whatever it is given rather than anything it issued itself.
 // 8565b3a exercised only the openai path; these cover the three Shoka speaks.
 //
 // The constraint the providers actually impose is INTERNAL consistency — the tool result's

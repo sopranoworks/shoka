@@ -15,7 +15,7 @@ import (
 // The opaque round-trip token (2026-08-05).
 //
 // Gemini 3 rejects a functionCall returned without the thoughtSignature it issued,
-// which made ask_the_librarian impossible on that provider — reproduced 3 of 3 in
+// which made the librarian's loop (since removed) impossible on that provider — reproduced 3 of 3 in
 // reports/2026-08-05-compare-four-synthesis-models-complete.md §4.4, failing at the
 // second round-trip every time.
 //

@@ -11,7 +11,7 @@ package librariansrc_test
 // a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
 // forbids raising a gate's budget to find out which.
 //
-// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+// It has never fired in a recorded run; when a row fails, it fails on its assertions.
 
 // A gate can say whether the ranking judge was asked, and whether it refused.
 //
@@ -22,7 +22,7 @@ package librariansrc_test
 // indistinguishable from one that was never configured". Running the twelve on 2026-08-28
 // established that the fix had landed in a harness that could not hear it: the store's
 // logger is `slog.DiscardHandler` unless something sets one and `libbench` set none, and
-// `TrialRecord` carried no rerank field — so the five gates that rank with a cross-encoder
+// `TrialRecord` (now `ReachRecord`) carried no rerank field — so the five gates that rank with a cross-encoder
 // had two independent reasons they could not say whether the judge was reached, and the
 // run's report had to record that the absence of the Warn was evidence of nothing
 // (reports/2026-08-28-the-twelve-again.md §3.1).

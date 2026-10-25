@@ -6,8 +6,8 @@ package libbench
 //
 // # Why the check is here and not beside each tuned test
 //
-// Because the questions it asks are about the WHOLE set. "Is this element registered" can
-// be asked one element at a time; "does every property of this role have a test for every
+// Because the questions it asks are about the WHOLE set. "Is this test registered" can
+// be asked one test at a time; "does every property of this role have a test for every
 // model in scope" cannot be asked anywhere except where all of them are visible. That is
 // the shape `principles/gate-test-acceptance.md` §8 was reaching for, and it is why the
 // registry is one file rather than a declaration scattered over the tests.
@@ -163,8 +163,9 @@ func TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow(t *testing.T) {
 }
 
 // calibrationHelpers is what a row calls to refuse a model it was not calibrated against —
-// the rung itself and the form that applies it for every role a case's rubric declares. Both
-// count: a row that reaches the rung through the case wrapper has applied it.
+// the rung itself, and the form that applied it for every role a case's rubric declared
+// (`requireCalibratedForCase`, which no longer exists; the name stays in the list and
+// matches nothing). A row that reaches the rung through either has applied it.
 //
 // They are spelled once, here, because a check for a name nobody uses passes vacuously.
 var calibrationHelpers = []string{"requireCalibrated", "requireCalibratedForCase"}

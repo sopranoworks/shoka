@@ -206,7 +206,7 @@ func (a *Agent) callTool(ctx context.Context, seq, turn int, name string, input 
 		_ = json.Unmarshal(input, &args)
 	}
 	// DERIVED: the bound on one tool call is Config.CallTimeout, which the invocation states from the
-	// server's own per-round-trip ceiling and step budget; this applies it and decides nothing.
+	// server's own per-round-trip ceiling; this applies it and decides nothing.
 	cctx, cancel := context.WithTimeout(ctx, a.cfg.CallTimeout)
 	defer cancel()
 	res, err := a.session.CallTool(cctx, &mcp.CallToolParams{Name: name, Arguments: args})

@@ -156,8 +156,7 @@ func repoRoot(t *testing.T) string {
 }
 
 // A backend with no BaseURL is the vendor's own hosted endpoint: Reachable has no address of
-// the operator's to connect to and says so by returning true without a report, leaving the
-// first request to ToolsUsable.
+// the operator's to connect to and says so by returning true without a report.
 func TestReachable_AHostedVendorEndpointIsNotDialled(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestReachable_AHostedVendorEndpointIsNotDialled")()
 	if !livegate.Reachable(&failOnReport{t: t}, livecfg.Backend{Provider: "anthropic", Model: "m"}, "nothing") {

@@ -21,9 +21,9 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 )
 
-// ServerConfigYAML is the server's configuration for one arm: the librarian (chat) backend, the
-// embedder, the ranking judge, two loopback ports, no authentication, and the log at debug so that the
-// librarian's own searches can be read afterwards. Values come from the arm; nothing is a constant here
+// ServerConfigYAML is the server's configuration for one arm: the librarian block's chat backend (the
+// ranking judge's writer), the embedder, the ranking judge, two loopback ports, no authentication, and the
+// log at debug. Values come from the arm; nothing is a constant here
 // but the shape.
 func ServerConfigYAML(c libbench.Config, baseDir string, httpPort, mcpPort int) string {
 	var b strings.Builder

@@ -13,8 +13,8 @@ import (
 )
 
 // This file holds the dataset loaders and document renderers moved out of
-// internal/librariansrc/librarian_gate_test.go so both the gate tests and the
-// bench command share one implementation (design §3). They download real
+// internal/librariansrc/librarian_gate_test.go (since removed) so the gate tests and the
+// commands under cmd/ share one implementation (design §3). They download real
 // benchmark corpora (MMLU MIT, QuALITY / legalbench CC-BY-4.0) from HuggingFace at
 // run time, cache the JSON under os.TempDir(), and render each row to a markdown
 // document. Converted from the test helpers' t.Skipf/t.Logf to error returns.
@@ -39,7 +39,7 @@ const mmluPerCategory = 20
 //
 // It exists because the alternative was in the tree and shipped: writeQuality and
 // writeLegal answered a failed download with (0, nil), so a mixed corpus missing both
-// datasets built 121 documents instead of 141, ran, graded, and said nothing. A corpus
+// datasets built 121 documents instead of 141, ran, was measured, and said nothing. A corpus
 // that is sometimes one size and sometimes another is not a fixture, and every trial
 // additionally builds its vector index from it — so the work put on the GPU was not
 // determined either. There is no degraded mode now: short is an error, immediately,
@@ -54,7 +54,7 @@ func shortCorpus(what string, got, want int) error {
 		ErrShortCorpus, what, got, want)
 }
 
-// mmluCategories6 is the 6-category set used by the production-path case.
+// mmluCategories6 is the 6-category set the mixed haystack uses.
 var mmluCategories6 = []string{
 	"abstract_algebra", "anatomy", "astronomy",
 	"computer_security", "machine_learning", "international_law",

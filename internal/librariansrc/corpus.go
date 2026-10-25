@@ -42,7 +42,7 @@ type Store interface {
 // *storage.FSGitStorage satisfies it via SearchFilesForAnswer, and it is the only thing
 // this adapter ever attaches. SearchFilesForAnswer rather than SearchFilesHybrid because
 // the two callers' `limit` bounds different things: the tool's reader can scroll past a
-// substring match the number does not cover, and this one is a context window. Saying so
+// substring match the number does not cover, and this one bounds every row the search returns. Saying so
 // in the QUESTION is what lets the answer's cut — and the guarantee that the newest
 // document survives it — stay in one place.
 //
@@ -108,9 +108,10 @@ type Corpus struct {
 // than ENDED: the substring walk had more matching documents than the answer had room
 // for (storage.ExactSearchResult.Truncated, HybridSearchResult.Truncated).
 //
-// It is recorded here rather than added to librarian.SearchCoverage because that type is
-// in the published pkg/librarian module and this is an internal fact about one adapter's
-// last call. Nothing in the loop acts on it yet — what this change requires is that the
+// It is recorded here rather than added to the published pkg/librarian module's types
+// because this is an internal fact about one adapter's
+// last call (librarian.SearchCoverage, the type it was once weighed against, is gone).
+// Nothing acts on it yet — what this change requires is that the
 // fact is not lost at the boundary, which is what recording and exposing it is.
 func (c *Corpus) TruncatedLastSearch() bool {
 	c.covMu.Lock()
@@ -132,7 +133,7 @@ func (c *Corpus) noteTruncated(cut bool) {
 // Observing-only, like TruncatedLastSearch and for the same reason: it is an
 // answer-level fact, so it cannot ride librarian.Hit, and it is an internal fact
 // about one adapter's last call, so it does not join the published module's
-// types. Nothing in the loop acts on it; recording and exposing it is what keeps
+// types. Nothing acts on it; recording and exposing it is what keeps
 // the fact from being lost at this boundary.
 func (c *Corpus) SpreadOfLastSearch() *float64 {
 	c.covMu.Lock()
@@ -152,10 +153,9 @@ func (c *Corpus) noteSpread(sd *float64) {
 // (storage.HybridSearchResult.Unindexed) and as `search_files` reports it on the wire.
 //
 // Unlike TruncatedLastSearch and SpreadOfLastSearch, this one is READ. The librarian
-// carries it to Result.Trace.Unindexed and the tool puts it on its own answer, because a
-// reader of the librarian never sees the rows: they are handed prose, so an absence they
-// could have noticed in a row set is one nothing but this can tell them about. What reads
-// it and what it is forbidden to weigh is at librarian.Trace.Unindexed.
+// carries it to SearchResult.Unindexed and the tool puts it on its own answer
+// (`unindexed`), because a caller handed only the rows cannot tell what the index did not
+// hold: nothing but this can tell them about it.
 //
 // Zero is "nothing to say" — the index holds every document, or no pass has concluded —
 // and it is deliberately not distinguished here, for the reason
@@ -178,9 +178,9 @@ func (c *Corpus) noteUnindexed(n int) {
 // reader-facing notice, and the derivation's own cause behind it (nil unless degraded).
 //
 // Observing-only, like TruncatedLastSearch and SpreadOfLastSearch: an internal fact about
-// one adapter's last call, kept so it is not lost at this boundary rather than because the
-// loop acts on it. A caller that wants it as a product decision (a reach probe printing it,
-// a trial record keeping it) reads it here rather than parsing a log line, which is what
+// one adapter's last call, kept so it is not lost at this boundary rather than because
+// anything acts on it. A caller that wants it as a product decision (a reach probe printing it,
+// a reach record keeping it) reads it here rather than parsing a log line, which is what
 // libbench's own corpus logger being discarded used to cost (item CM).
 func (c *Corpus) DegradedLastSearch() (degraded bool, notice string, cause error) {
 	c.covMu.Lock()
@@ -203,8 +203,7 @@ func NewCorpus(store Store, namespace, project string) *Corpus {
 // WithBand fixes the band every search of this corpus asks at: the caller's word, parsed
 // at the door that took it (internal/tools.AskTheLibrarianHandler), so nothing here can
 // turn a typo into a search. It is on the corpus rather than in Search's arguments
-// because it is a property of the ASK — one question, one band, however many searches
-// the loop issues to answer it — and because librarian.Corpus is the published module's
+// because it is a property of the ASK — one question, one band — and because librarian.Corpus is the published module's
 // interface and this is not its business.
 //
 // The zero value searches at normal; see storage.SearchFilesForAnswer for why that is
@@ -252,7 +251,7 @@ var (
 // (fulltextSearch). Either way this function joins nothing, orders nothing and
 // re-scores nothing: the rows arrive in the order the answer put them in, and what
 // happens here afterwards is the librarian's own two facts — the modified times its
-// recency slot needs, and the bound its context window needs.
+// recency slot needs, and the bound its limit needs.
 //
 // It used to have a third route, and that route ASSEMBLED. It ran the lexical half
 // and the cosine scan in parallel, built a result row per hit, joined the two by
@@ -270,10 +269,9 @@ var (
 // measured question), and no ordering change reaches that — see the diagnosis's C5.
 //
 // defaultSearchLimit is how many results a search returns when the caller names no
-// limit. It is a named constant because the not-found detector's observation window has
-// to be the same number — a limit-less search must be observed over the same window
-// whether or not a reranker widened the underlying fetch — and two copies of it would
-// drift into exactly the deployment-dependent verdict a second copy exists to produce.
+// limit. It is a named constant because Search and SearchReading must agree on it — a limit-less
+// search must be bounded by the same number whether or not a reranker widened the
+// underlying fetch — and two copies of it would drift.
 const defaultSearchLimit = 20
 
 func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
@@ -346,8 +344,8 @@ func (c *Corpus) SearchReading(ctx context.Context, query string, limit, places 
 // than a second kind of answer for this function to bound by hand.
 //
 // The librarian differs from the search_files tool surface in one way, and it is
-// deliberate: the tool never drops a substring match, whereas the librarian must fit a
-// context window, so its `limit` bounds every row. That difference is in the QUESTION now
+// deliberate: the tool never drops a substring match, whereas the librarian's search
+// returns a bounded set of rows, so its `limit` bounds every row. That difference is in the QUESTION now
 // (SearchFilesForAnswer → search.Q.BoundingTheAnswer) rather than in a cut applied here
 // afterwards, which is what lets the answer's own guarantee — the newest document keeps
 // the last place — hold for both callers from one rule.
@@ -368,7 +366,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	c.noteSpread(res.Spread)
 	// What the last concluded sweep left out of this project's chunk index, as the
 	// answer reported it. Read and carried — never counted here — and it is the one of
-	// these three the loop acts on (UnindexedOfLastSearch says why).
+	// these three that is read (UnindexedOfLastSearch says why).
 	c.noteUnindexed(res.Unindexed)
 	c.noteDegraded(res.Degraded, res.Notice, res.Cause)
 	hits := hitsFromMatches(res.Matches)

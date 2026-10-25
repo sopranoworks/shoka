@@ -2,7 +2,7 @@ package agenttrial
 
 // Reading a tool result for the documents it named. Each of the product's tools returns JSON; the
 // documents are in fields whose names the contract fixes (docs/contracts/mcp-v1.md): ask_the_librarian
-// `sources[].path` and `references[].{path,status}`, search_files `matches[].{path,match,similarity}`,
+// `passages[].{path,status,text}`, search_files `matches[].{path,match,similarity}`,
 // list_files `files[]`. Nothing here interprets prose.
 
 import (
