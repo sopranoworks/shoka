@@ -180,8 +180,12 @@ It does **not** go through the MCP endpoint. Each MCP listener also serves
 `PUT /upload/<namespace>/<project>/<path>` (the Web UI's drag-and-drop add over plain
 HTTP, behind the listener's own authentication), and the CLI streams the file to it as the
 body. So a file is not held to the MCP request size limit (4 MiB), and nothing in Shoka
-limits it; the bounds are the server's memory (the whole file is written in one piece) and
-any reverse proxy in front of the listener (for nginx, `client_max_body_size`). The CLI
+limits it; the bounds are the server's memory and any reverse proxy in front of the listener
+(for nginx, `client_max_body_size`). The memory is the one to plan for: the file is written in
+one piece and indexed for search, and indexing measured about 75 times the file's size at
+8 MiB (a server that held 39 MB idle held 674 MB after four files up to 8 MiB). A file of
+hundreds of megabytes took a test server past 20 GB and it was killed by the kernel; the Web
+UI's drag-and-drop does the same write. The CLI
 finds the route from the endpoint `shoka-cli auth` stored. (Contract:
 [`mcp-v1.md` § 2](contracts/mcp-v1.md).)
 
