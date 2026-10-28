@@ -53,7 +53,7 @@ c — not built yet) or asks the user, rather than assuming a default.
 | Layer | What it holds | Scope | Where |
 |-------|---------------|-------|-------|
 | **Connection** | endpoint + token | user-level, per-environment | `os.UserConfigDir()/shoka/<env>/config.yaml` (`internal/clientconfig`) |
-| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | same `config.yaml` — defaults for the human operator's `shoka-cli file add` relative-dest resolution |
+| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | same `config.yaml` — defaults for `shoka-cli file add`'s relative destinations |
 | **Agent assignment** | `namespace` / `project` (+ optional `environment`) | **per-working-dir** | the **workspace JSON** in the runtime convention dir |
 
 The workspace JSON is the new, separate **assignment** layer. It is not a reuse

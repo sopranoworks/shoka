@@ -158,6 +158,33 @@ set; `skill install <name>` and `skill list` exist for targeted/visibility use.
 not the whole repository. See [`docs/agents/README.md`](agents/README.md) for the
 agent-facing detail.
 
+### Uploading files (`shoka-cli file add`)
+
+`shoka-cli file add` puts local files into a project, byte for byte:
+
+```sh
+shoka-cli file add notes.md docs/notes.md             # one file; the second argument is its path in the project
+shoka-cli file add ./docs /ns/proj/imported            # a directory: its tree, same relative paths under the destination
+shoka-cli file add a.md b.yaml /ns/proj/inbox          # several files, each under its own name in the destination directory
+shoka-cli file add --overwrite notes.md docs/notes.md  # replace a file that is already there
+```
+
+A destination is a path in the project (using `--namespace`/`--project`, or the defaults
+`shoka-cli auth` stored) or a full `/namespace/project/path`. It accepts `.md`,
+`.markdown`, `.json`, `.yaml` and `.yml` files; the server refuses anything else, and
+refuses an existing name unless `--overwrite` is given (the Web UI asks before replacing,
+and this is the same check). Files go one at a time, one commit each; a refused file does
+not stop the rest, and the exit status is non-zero if any was not added.
+
+It does **not** go through the MCP endpoint. Each MCP listener also serves
+`PUT /upload/<namespace>/<project>/<path>` (the Web UI's drag-and-drop add over plain
+HTTP, behind the listener's own authentication), and the CLI streams the file to it as the
+body. So a file is not held to the MCP request size limit (4 MiB), and nothing in Shoka
+limits it; the bounds are the server's memory (the whole file is written in one piece) and
+any reverse proxy in front of the listener (for nginx, `client_max_body_size`). The CLI
+finds the route from the endpoint `shoka-cli auth` stored. (Contract:
+[`mcp-v1.md` § 2](contracts/mcp-v1.md).)
+
 ## Running
 
 ```sh

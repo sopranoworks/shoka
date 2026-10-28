@@ -130,6 +130,32 @@ flagged inline.
   the SDK env var `MCPGODEBUG=disablelocalhostprotection=1`. (Source: SDK
   `go-sdk@v1.6.0/mcp/streamable.go:252-258`.)
 
+- **The upload route (not MCP):** each MCP listener also serves
+  **`PUT /upload/<namespace>/<project>/<path>`** beside `/mcp`, behind the same
+  credential check. It is not a tool and is absent from `tools/list`; it exists for
+  `shoka-cli file add`, because the MCP handler refuses a request body over the SDK's
+  **4 MiB** default (`DefaultMaxRequestBodyBytes`), which bounded every file sent as
+  base64 inside a `write_file` call to about 3 MiB. The body is the file's **raw
+  bytes** (nothing is encoded); no size limit is applied by the route. It is the Web
+  UI's drag-and-drop add (`/ws/ui` `SAVE_FILE` with `content_encoding: "base64"`)
+  reached over plain HTTP, and both end in the same write, so the two refuse the
+  same things and make the same commit (`Update <path>`, authored by the
+  authenticated principal):
+  - the closed format allowlist (`.md` `.markdown` `.json` `.yaml` `.yml`) →
+    **`415`**, `reason: "format_rejected"`;
+  - write access to the target namespace/project (the scope gate every tool call
+    and `/ws/ui` message passes) → **`403`**; no or a wrong credential → `401` from
+    the listener;
+  - a name that already exists → **`409`** with `current_etag`, and nothing is
+    changed; resending with **`If-Match: <current_etag>`** replaces it (a stale
+    `If-Match` is `409` again);
+  - a malformed address or method → `400` / `405`.
+
+  Success is **`200`** with `{"path","etag"}`. Every reply is JSON. One file per
+  request. (Source: `internal/ui/upload.go` (`ServeUpload`); `internal/ui/manager.go`
+  (`saveIngested`); `cmd/shoka/main.go` (`withUploadRoute`); `internal/ingest/ingest.go`
+  (`CheckFormat`).)
+
 [st]: https://modelcontextprotocol.io/specification/2025-03-26/basic/transports
 
 (Source: `pkg/mcpserve/mcpserve.go` (`NewHandler`); SDK
@@ -447,7 +473,11 @@ Apply to every tool unless noted:
   `content` as literal text; `"base64"` decodes `content` from standard base64 to
   raw bytes before writing, for byte-faithful ingest of an existing file whose
   bytes may not be valid UTF-8). The decode happens server-side, before the
-  ordinary guarded write path — there is no separate ingest path.
+  ordinary guarded write path. `content` is the file's **text itself**: the tool
+  cannot read a file from the caller's machine, and a path passed as `content` is
+  written as the file's text. To put a local file into a project, run
+  `shoka-cli file add` where a shell is available; it uploads over the upload route
+  (§ 2), not through this tool, so the file is not bounded by the MCP request cap.
 - **Output (success):** `message` (string), `etag` (string — the new content
   etag).
 - **Output (conflict):** `isError: true`; structured `conflict: true`,
