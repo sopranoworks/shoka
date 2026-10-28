@@ -51,6 +51,18 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
    **does not overwrite** — the call fails if the destination path already exists.
    The source is left unchanged (this is copy, not move). Useful for templates or
    correcting a misplaced write.
+10. **Put a local file into a project:** `write_file`'s `content` is the file's text
+   itself — the server cannot read a file on your machine, and a path passed as
+   `content` is written as the text of the file. Where you have a shell, run
+   `shoka-cli file add <file> <dest>` instead: it reads the file itself and uploads
+   it over the server's own route, so the file does not pass through your context
+   and is not held to the MCP request size limit. `<dest>` is a path in the
+   project (`notes/a.md`) or a full `/namespace/project/path`. A directory
+   (`file add <dir> <dest-dir>`) keeps its relative paths, and several files go to a
+   destination directory (`file add a.md b.md <dest-dir>`). Only `.md`, `.markdown`,
+   `.json`, `.yaml` and `.yml` are accepted, and an existing file is refused
+   unless you pass `--overwrite`. It needs `shoka-cli` installed and authenticated
+   where the shell runs (`shoka-cli auth`, or `shoka-cli init`).
 
 ## ask_the_librarian — semantic search
 
