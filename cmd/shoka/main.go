@@ -683,11 +683,16 @@ func main() {
 	// them instead of being re-derived per service (which is how that defect spread
 	// in the first place).
 	mcpSessionTimeout := cfg.Server.MCP.SessionTimeout.Std()
+	//
+	// Each MCP listener also serves the shoka-cli upload route (ui.UploadRoutePrefix) beside
+	// the MCP handler. It is not an MCP tool and does not pass through the MCP handler, whose
+	// 4 MiB request body cap would otherwise bound every file; it sits behind the same
+	// per-listener authenticator as /mcp, so the CLI's one endpoint and one bearer reach it.
 	newMCPHandler := func() http.Handler {
-		return mcpserve.NewHandler(mcpServer, mcpserve.Options{
+		return withUploadRoute(mcpserve.NewHandler(mcpServer, mcpserve.Options{
 			Logger:         logger,
 			SessionTimeout: mcpSessionTimeout,
-		})
+		}), uim.ServeUpload)
 	}
 
 	// Authenticators are built here, ahead of the listeners, because the MCP
@@ -1155,6 +1160,17 @@ func describeStartupPostures(cfg *config.Config) []startupPosture {
 	}
 	out = append(out, startupPosture{Surface: "web", Auth: "oauth-free", Policy: webPolicy})
 	return out
+}
+
+// withUploadRoute serves the shoka-cli upload route (ui.UploadRoutePrefix) beside the MCP
+// handler on one MCP listener: that prefix goes to upload, every other path to the
+// path-agnostic MCP handler. The listener's authenticator wraps the result, so both sit behind
+// the same credential check.
+func withUploadRoute(mcpHandler http.Handler, upload http.HandlerFunc) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(ui.UploadRoutePrefix, upload)
+	mux.Handle("/", mcpHandler)
+	return mux
 }
 
 func setupWebHandler(s *storage.FSGitStorage, dm *drafts.Manager, uim *ui.Manager, authenticator *auth.Authenticator, authHandler *authapi.Handler, backupSweepCfg storage.SnapshotSweepConfig) (http.Handler, error) {

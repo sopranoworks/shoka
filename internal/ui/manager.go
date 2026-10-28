@@ -1366,39 +1366,19 @@ func (m *Manager) handleSaveFile(client *uiws.Client, payload json.RawMessage) {
 		ifMatch = &p.IfMatch
 	}
 
-	// No-silent-overwrite on the base64 ingest (drag-and-drop ADD) path (B-28,
-	// operator decision ②). A dropped file landing on an existing name must be
-	// REFUSED rather than silently clobbered — mirroring move_file's policy
-	// (storage.Move: a target that exists with no ifMatch is refused). The guard is
-	// scoped to the base64 path so the existing utf8 create/editor flow is
-	// unchanged: the client re-sends with the current etag as if_match to confirm an
-	// intentional overwrite. The check is server-authoritative (a client cannot
-	// bypass it); the etag carried back lets the client confirm-then-overwrite.
-	if p.ContentEncoding == "base64" && ifMatch == nil {
-		if _, curETag, rerr := m.storage.ReadFileWithETag(p.Namespace, p.ProjectName, p.Path); rerr == nil {
-			client.SendResponse(MsgConflict, ConflictPayload{
-				Path:        p.Path,
-				CurrentETag: curETag,
-				Message:     "A file already exists at this path; confirm to overwrite it",
-			})
-			return
-		}
-	}
-
-	etag, err := m.storage.Write(ctx, "", p.Namespace, p.ProjectName, p.Path, content, ifMatch)
-	if err != nil {
-		var conflict *storage.VersionConflictError
-		if errors.As(err, &conflict) {
-			client.SendResponse(MsgConflict, ConflictPayload{
-				Path:        p.Path,
-				CurrentETag: conflict.Current,
-				Message:     "File was modified by someone else",
-			})
-			return
-		}
-		client.SendError(fmt.Sprintf("Failed to save file: %v", err))
+	// The no-silent-overwrite guard is scoped to the base64 path so the existing utf8
+	// create/editor flow is unchanged; the rest is saveIngested, which the shoka-cli
+	// upload route (upload.go) shares.
+	out := m.saveIngested(ctx, p.Namespace, p.ProjectName, p.Path, content, ifMatch, p.ContentEncoding == "base64" && ifMatch == nil)
+	if out.conflict != nil {
+		client.SendResponse(MsgConflict, *out.conflict)
 		return
 	}
+	if out.err != nil {
+		client.SendError(fmt.Sprintf("Failed to save file: %v", out.err))
+		return
+	}
+	etag := out.etag
 
 	// Return the new etag so the client can use it as if_match for its next save
 	// (the editor's read-modify-write loop).
@@ -1407,4 +1387,46 @@ func (m *Manager) handleSaveFile(client *uiws.Client, payload json.RawMessage) {
 		"status": "ok",
 		"etag":   etag,
 	})
+}
+
+// saveOutcome is what saveIngested did: it wrote and carries the new etag, or it
+// refused with a conflict, or it failed.
+type saveOutcome struct {
+	etag     string
+	conflict *ConflictPayload
+	err      error
+}
+
+// saveIngested is the write behind every ingest front door of the Web UI's: the
+// /ws/ui SAVE_FILE handler and the shoka-cli upload route (ServeUpload) both end here, so
+// the two cannot differ in what they refuse or in the commit they make.
+//
+// No-silent-overwrite (B-28, operator decision ②): with refuseExisting set, a file landing
+// on an existing name is REFUSED rather than clobbered — mirroring move_file's policy
+// (storage.Move: a target that exists with no ifMatch is refused). The check is
+// server-authoritative (a client cannot bypass it); the etag carried back lets the client
+// confirm-then-overwrite by resending it as if_match.
+func (m *Manager) saveIngested(ctx context.Context, namespace, project, path, content string, ifMatch *string, refuseExisting bool) saveOutcome {
+	if refuseExisting {
+		if _, curETag, rerr := m.storage.ReadFileWithETag(namespace, project, path); rerr == nil {
+			return saveOutcome{conflict: &ConflictPayload{
+				Path:        path,
+				CurrentETag: curETag,
+				Message:     "A file already exists at this path; confirm to overwrite it",
+			}}
+		}
+	}
+	etag, err := m.storage.Write(ctx, "", namespace, project, path, content, ifMatch)
+	if err != nil {
+		var conflict *storage.VersionConflictError
+		if errors.As(err, &conflict) {
+			return saveOutcome{conflict: &ConflictPayload{
+				Path:        path,
+				CurrentETag: conflict.Current,
+				Message:     "File was modified by someone else",
+			}}
+		}
+		return saveOutcome{err: err}
+	}
+	return saveOutcome{etag: etag}
 }
