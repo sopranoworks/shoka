@@ -9,6 +9,7 @@ package main
 // it has never fired in a recorded run.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -162,17 +163,22 @@ func TestEndToEndCredentialPath(t *testing.T) {
 }
 
 // TestEndToEndFileAdd proves `shoka-cli file add` end to end against a real
-// auth-enforced MCP server (the B-45b/B-46b real-client lineage): the actual
-// cmdFileAdd subcommand reads a local file, base64-encodes it, resolves the B-47
-// destination, and calls the real write_file tool over a Bearer-authenticated
-// Streamable-HTTP connection. It exercises the five directive cases:
+// auth-enforced listener (the B-45b/B-46b real-client lineage): the actual cmdFileAdd
+// subcommand resolves the B-47 destination and PUTs the file to the upload route the MCP
+// listeners serve beside /mcp (ui.UploadRoutePrefix), Bearer-authenticated, the file as the
+// body. It exercises the five original cases, then the forms the route made possible:
 //
 //	(a) a UTF-8 markdown file lands byte-faithful at the resolved dest;
 //	(b) a file with genuinely non-UTF-8 bytes survives intact via base64
 //	    (the B-46a failure case, closed);
 //	(c) a disallowed format is rejected server-side (the client surfaces it);
 //	(d) a relative dest uses the config default namespace/project;
-//	(e) an absolute /namespace/project/path dest is split and honoured.
+//	(e) an absolute /namespace/project/path dest is split and honoured;
+//	(f) an existing name is refused unless --overwrite;
+//	(g) a directory keeps its relative paths under the destination, and several files
+//	    go to a destination directory;
+//	(h) a file over 4 MiB (the MCP request cap) is stored byte-identical;
+//	(i) a wrong token is refused.
 func TestEndToEndFileAdd(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestEndToEndFileAdd")()
 	dir := t.TempDir()
@@ -203,7 +209,15 @@ func TestEndToEndFileAdd(t *testing.T) {
 	// The auth-enforced MCP server exposing the real write_file tool.
 	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
 	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "write_file", Description: "write a file"}, tools.WriteFileHandler(s))
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, nil)
+	dm, err := drafts.NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The MCP handler with the upload route beside it, as an MCP listener serves them.
+	mux := http.NewServeMux()
+	mux.HandleFunc(ui.UploadRoutePrefix, ui.NewManager(s, dm, nil).ServeUpload)
+	mux.Handle("/", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, nil))
+	mcpHandler := http.Handler(mux)
 	validate := func(token string) (auth.Principal, auth.RejectReason, bool) {
 		if token == "" {
 			return auth.Principal{}, auth.ReasonMissingBearer, false
@@ -282,6 +296,77 @@ func TestEndToEndFileAdd(t *testing.T) {
 	}
 	if _, _, rerr := s.ReadFileWithETag("ns", "proj", "foreign.pdf"); rerr == nil {
 		t.Fatal("(c) rejected ingest must not write the file")
+	}
+
+	// (f) An existing name is refused, the file untouched; --overwrite replaces it.
+	if err := cmdFileAdd([]string{writeLocal("doc2.md", []byte("replacement\n")), "notes/doc.md"}); err == nil {
+		t.Fatal("(f) adding onto an existing name must be refused")
+	}
+	if got, _, _ := s.ReadFileWithETag("ns", "proj", "notes/doc.md"); got != string(utf8Doc) {
+		t.Fatalf("(f) a refused add changed the file: %q", got)
+	}
+	if err := cmdFileAdd([]string{"--overwrite", writeLocal("doc2.md", []byte("replacement\n")), "notes/doc.md"}); err != nil {
+		t.Fatalf("(f) --overwrite: %v", err)
+	}
+	if got, _, _ := s.ReadFileWithETag("ns", "proj", "notes/doc.md"); got != "replacement\n" {
+		t.Fatalf("(f) --overwrite did not replace the file: %q", got)
+	}
+
+	// (g) A directory's tree keeps its relative paths under the destination; a refused
+	// type inside it does not stop the others, and the exit is an error.
+	tree := dir + "/tree"
+	for p, body := range map[string]string{"top.md": "top\n", "sub/deep.json": "{\"a\":1}\n", "sub/skip.png": "png"} {
+		if err := os.MkdirAll(tree+"/"+p[:strings.LastIndex(p, "/")+1], 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tree+"/"+p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cmdFileAdd([]string{tree, "/ns/proj/imported"}); err == nil {
+		t.Fatal("(g) a tree holding a refused type must exit non-zero")
+	}
+	for p, want := range map[string]string{"imported/top.md": "top\n", "imported/sub/deep.json": "{\"a\":1}\n"} {
+		if got, _, _ := s.ReadFileWithETag("ns", "proj", p); got != want {
+			t.Fatalf("(g) %s = %q, want %q", p, got, want)
+		}
+	}
+	if _, _, rerr := s.ReadFileWithETag("ns", "proj", "imported/sub/skip.png"); rerr == nil {
+		t.Fatal("(g) the refused type must not be written")
+	}
+	// Several files go to a destination directory, each under its base name.
+	if err := cmdFileAdd([]string{writeLocal("m1.md", []byte("m1\n")), writeLocal("m2.yaml", []byte("k: v\n")), "several"}); err != nil {
+		t.Fatalf("(g) several files: %v", err)
+	}
+	for p, want := range map[string]string{"several/m1.md": "m1\n", "several/m2.yaml": "k: v\n"} {
+		if got, _, _ := s.ReadFileWithETag("ns", "proj", p); got != want {
+			t.Fatalf("(g) %s = %q, want %q", p, got, want)
+		}
+	}
+
+	// (h) A file over the MCP request cap (4 MiB) is stored byte-identical.
+	big := bytes.Repeat([]byte("a large markdown file, 日本語 \xff\n"), 6<<20/36)
+	if len(big) <= 4<<20 {
+		t.Fatalf("fixture is %d bytes, want over 4 MiB", len(big))
+	}
+	if err := cmdFileAdd([]string{writeLocal("big.md", big), "big.md"}); err != nil {
+		t.Fatalf("(h) %d-byte file: %v", len(big), err)
+	}
+	if got, _, _ := s.ReadFileWithETag("ns", "proj", "big.md"); got != string(big) {
+		t.Fatalf("(h) stored %d bytes, want %d identical", len(got), len(big))
+	}
+
+	// (i) A wrong token is refused and nothing is written.
+	if err := clientconfig.Save(clientconfig.DefaultEnvironment, &clientconfig.Config{
+		Endpoint: mcpTS.URL, Token: "not-a-valid-token", DefaultNamespace: "ns", DefaultProject: "proj",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdFileAdd([]string{writeLocal("nope.md", []byte("x")), "nope.md"}); err == nil {
+		t.Fatal("(i) a wrong token must be refused")
+	}
+	if _, _, rerr := s.ReadFileWithETag("ns", "proj", "nope.md"); rerr == nil {
+		t.Fatal("(i) a refused upload must not write")
 	}
 }
 
