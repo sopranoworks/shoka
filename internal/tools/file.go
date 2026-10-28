@@ -121,7 +121,7 @@ type WriteFileInput struct {
 	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
 	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
 	Path        string  `json:"path" jsonschema:"required, the path to the file to write"`
-	Content     string  `json:"content" jsonschema:"required, the content to write to the file"`
+	Content     string  `json:"content" jsonschema:"required, the file's text itself; this tool cannot read a file from the caller's machine, so to put a local file into a project run 'shoka-cli file add' where a shell is available"`
 	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at (from read_file); if set and stale, the write is rejected with a conflict and no change is made"`
 	// ContentEncoding selects how 'content' is interpreted. Empty or "utf8" (the
 	// default) treats 'content' as the literal file text, unchanged. "base64"

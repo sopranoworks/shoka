@@ -116,6 +116,8 @@ project state.
     with frontmatter (`title`, `summary`, `status: active`, `tags`,
     `related`) and sections covering: outcome, what was done, tests run,
     deviations.
+    `write_file`'s `content` is the report's text itself; it cannot read a file from your
+    machine - to put a local file into the project, run `shoka-cli file add` where you have a shell.
 
 ## Forbidden behaviours
 
@@ -191,6 +193,8 @@ information that the next agent would need?" If yes, write the report.
 - Use `write_file` to commit it. Do not block on it; if Shoka is
   unavailable, note that to the operator and continue, then write the
   report retroactively when Shoka is reachable.
+  (`write_file`'s `content` is the text itself; to put a local file into the project, run
+  `shoka-cli file add` where you have a shell.)
 
 ## Constraints
 
