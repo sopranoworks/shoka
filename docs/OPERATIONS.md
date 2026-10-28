@@ -184,7 +184,7 @@ limits it; the bounds are the server's memory and any reverse proxy in front of 
 (for nginx, `client_max_body_size`). The memory is the one to plan for: the file is written in
 one piece and indexed for search, and indexing takes about 75 times the file's size at
 8 MiB (a server that holds 39 MB idle holds 674 MB after four files up to 8 MiB). A file of
-hundreds of megabytes can take the server past 20 GB and get it killed by the kernel; the Web
+hundreds of megabytes can get the server killed by the kernel (out of memory); the Web
 UI's drag-and-drop does the same write. The CLI
 finds the route from the endpoint `shoka-cli auth` stored. (Contract:
 [`mcp-v1.md` § 2](contracts/mcp-v1.md).)
