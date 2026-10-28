@@ -14,7 +14,7 @@
 //	shoka-cli auth      Store the display-once access token into the client config.
 //	shoka-cli projects  Connect with the stored token and list projects (a
 //	                    read-only credential check / smoke test).
-//	shoka-cli file      Byte-faithful ingest of a local file (file add).
+//	shoka-cli file      Byte-faithful upload of local files and directories (file add).
 //	shoka-cli skill     apt-model skill distribution: update/install/upgrade/
 //	                    outdated. git + filesystem only; no connection, no data
 //	                    path.
@@ -82,8 +82,10 @@ Usage:
   shoka-cli auth      [--env NAME] [--endpoint URL] [--token-file PATH] \
                       [--default-namespace NS] [--default-project PROJ]
   shoka-cli projects  [--env NAME]
-  shoka-cli file add  [--env NAME] [--namespace NS] [--project PROJ] \
-                      <local-path> <dest>
+  shoka-cli file add  [--env NAME] [--namespace NS] [--project PROJ] [--overwrite] \
+                      <local-file> <dest>           one file, to the path <dest>
+  shoka-cli file add  [...] <local-dir> <dest-dir>  a directory's tree, same relative paths
+  shoka-cli file add  [...] <local>... <dest-dir>   several files and directories
   shoka-cli skill update    --repo URL-OR-PATH [--ref REF]
   shoka-cli skill install   [--runtime claude|gemini] [--global] <name>
   shoka-cli skill upgrade   [--runtime claude|gemini] [--global]
@@ -101,9 +103,16 @@ The access token is read from --token-file or stdin (never from the command line
 which would leak it into shell history) and stored at
   <user-config-dir>/shoka/<env>/config.yaml  (file 0600, dir 0700).
 
+file add uploads over the server's own upload route, not through MCP, so a file is not
+bounded by the MCP request size limit. It accepts .md, .markdown, .json, .yaml and .yml
+files (the server refuses anything else) and refuses to replace a file that already exists
+unless --overwrite is given. Files are sent one at a time, one commit each; a failure does
+not stop the rest, and the exit status is non-zero if any was not added.
+
 A <dest> is a Shoka address: a relative in-project path (e.g. notes/foo.md) uses
 the namespace/project from --namespace/--project or the config defaults; an
-absolute /namespace/project/path names the project explicitly.
+absolute /namespace/project/path names the project explicitly. A <dest-dir> is the same
+without the file name: /namespace/project[/dir], or a relative dir ("." is the project root).
 
 skill distribution follows the apt model: "skill update" (the one network op)
 git-fetches the --repo skills repository into a local cache
