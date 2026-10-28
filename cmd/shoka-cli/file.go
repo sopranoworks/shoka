@@ -1,17 +1,19 @@
 package main
 
 import (
-	"context"
-	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/clientconfig"
-	"github.com/sopranoworks/shoka/pkg/mcpclient"
 )
 
 // cmdFile dispatches the `file` subcommand group. Today it has one member, `add`.
@@ -27,25 +29,48 @@ func cmdFile(args []string) error {
 	}
 }
 
-// cmdFileAdd ingests a LOCAL file into Shoka, byte-faithful. It is a thin client:
-// it reads the raw bytes, base64-encodes them, resolves <dest> in the Shoka
-// address grammar (B-47) into the write_file tool's namespace/project_name/path
-// fields, and calls write_file with content_encoding="base64". It carries NO
-// Shoka judgement — the format allowlist and the base64 decode are enforced
-// server-side; the only thing done here is the mechanical B-47 address split.
+// upload is one local file and the in-project path it goes to.
+type upload struct {
+	local string
+	path  string
+}
+
+// uploadResult is the server's JSON reply to one PUT /upload/…, whatever the status.
+type uploadResult struct {
+	Path        string `json:"path"`
+	ETag        string `json:"etag"`
+	CurrentETag string `json:"current_etag"`
+	Message     string `json:"message"`
+}
+
+// cmdFileAdd puts LOCAL files into Shoka, byte-faithful, over the server's upload route
+// (PUT /upload/<namespace>/<project>/<path>, the Web UI's drag-and-drop add reached over
+// plain HTTP) — not through the MCP endpoint, whose 4 MiB request cap bounded every file
+// when this sent base64 inside a write_file call. The body is the file itself, streamed
+// from disk; nothing is encoded. It carries NO Shoka judgement: the format allowlist and
+// the refusal to overwrite are the server's.
+//
+// Forms (<dest> is a Shoka address, see resolveDest / resolveDestDir):
+//
+//	file add <file> <dest>            one file, <dest> is its path (today's form)
+//	file add <dir>  <dest-dir>        the directory's tree, to the same relative paths under <dest-dir>
+//	file add <file-or-dir>... <dest-dir>   more than two arguments: the last is the directory
+//
+// An existing name is refused unless --overwrite is given, as the Web UI asks before
+// replacing; with it the file is resent with the current etag as If-Match.
 func cmdFileAdd(args []string) error {
 	fs := flag.NewFlagSet("file add", flag.ContinueOnError)
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
 	ns := fs.String("namespace", "", "namespace for a relative destination (overrides the config default)")
 	proj := fs.String("project", "", "project for a relative destination (overrides the config default)")
+	overwrite := fs.Bool("overwrite", false, "replace a file that already exists at the destination (default: refuse, as the Web UI does until confirmed)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	rest := fs.Args()
-	if len(rest) != 2 {
-		return fmt.Errorf("usage: shoka-cli file add [--env NAME] [--namespace NS] [--project PROJ] <local-path> <dest>")
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: shoka-cli file add [--env NAME] [--namespace NS] [--project PROJ] [--overwrite] <local-path>... <dest>")
 	}
-	localPath, dest := rest[0], rest[1]
 
 	cfg, err := clientconfig.Load(*env)
 	if err != nil {
@@ -55,56 +80,208 @@ func cmdFileAdd(args []string) error {
 		return fmt.Errorf("no token stored for environment %q; run `shoka-cli auth` first", *env)
 	}
 
-	// Resolve the destination BEFORE reading the file, so an addressing error is
-	// reported without side effects.
-	rNS, rProj, rPath, err := resolveDest(dest, *ns, *proj, cfg.DefaultNamespace, cfg.DefaultProject)
-	if err != nil {
-		return err
+	// Resolve the destination and list the files BEFORE sending any, so an addressing or
+	// reading error is reported without side effects.
+	locals, dest := rest[:len(rest)-1], rest[len(rest)-1]
+	oneFile := false
+	if len(locals) == 1 {
+		st, err := os.Stat(locals[0])
+		if err != nil {
+			return fmt.Errorf("read local file: %w", err)
+		}
+		oneFile = !st.IsDir()
 	}
-
-	// Read the raw bytes verbatim — no transformation, no LLM — and base64-encode
-	// so genuinely non-UTF-8 bytes ride the JSON wire intact (the server decodes).
-	data, err := os.ReadFile(localPath)
-	if err != nil {
-		return fmt.Errorf("read local file: %w", err)
-	}
-	encoded := base64.StdEncoding.EncodeToString(data)
-
-	ctx := context.Background()
-	sess, err := mcpclient.Connect(ctx, cfg.Endpoint, cfg.Token)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = sess.Close() }()
-
-	res, err := sess.CallTool(ctx, "write_file", map[string]any{
-		"namespace":        rNS,
-		"project_name":     rProj,
-		"path":             rPath,
-		"content":          encoded,
-		"content_encoding": "base64",
-	})
-	if err != nil {
-		return err
-	}
-	if res.IsError {
-		return fmt.Errorf("write_file rejected the ingest: %s", renderContent(res))
-	}
-
-	// Print the resolved destination back so the operator sees exactly where the
-	// file landed (B-47: the location must be unambiguous). The etag is read from
-	// the tool's own structured output — this is display only, not judgement.
-	etag := etagFromResult(res)
-	if etag != "" {
-		fmt.Printf("added -> namespace=%s project=%s path=%s (etag %s)\n", rNS, rProj, rPath, etag)
+	var rNS, rProj, rPath string
+	var ups []upload
+	if oneFile {
+		rNS, rProj, rPath, err = resolveDest(dest, *ns, *proj, cfg.DefaultNamespace, cfg.DefaultProject)
+		if err != nil {
+			return err
+		}
+		ups = []upload{{local: locals[0], path: rPath}}
 	} else {
-		fmt.Printf("added -> namespace=%s project=%s path=%s\n", rNS, rProj, rPath)
+		rNS, rProj, rPath, err = resolveDestDir(dest, *ns, *proj, cfg.DefaultNamespace, cfg.DefaultProject)
+		if err != nil {
+			return err
+		}
+		if ups, err = collectUploads(locals, rPath); err != nil {
+			return err
+		}
+	}
+
+	base, err := uploadBase(cfg.Endpoint)
+	if err != nil {
+		return err
+	}
+	// A redirect would turn the PUT into something else; the route is mounted at the root
+	// of the listener the endpoint names, so one is a misconfiguration to show, not follow.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	failed := 0
+	for _, u := range ups {
+		etag, err := putFile(client, base, cfg.Token, rNS, rProj, u, *overwrite)
+		if err != nil {
+			failed++
+			fmt.Fprintf(os.Stderr, "not added: %s -> namespace=%s project=%s path=%s: %v\n", u.local, rNS, rProj, u.path, err)
+			continue
+		}
+		// Print the resolved destination back so the operator sees exactly where the file
+		// landed (B-47: the location must be unambiguous).
+		if etag != "" {
+			fmt.Printf("added -> namespace=%s project=%s path=%s (etag %s)\n", rNS, rProj, u.path, etag)
+		} else {
+			fmt.Printf("added -> namespace=%s project=%s path=%s\n", rNS, rProj, u.path)
+		}
+	}
+	if failed > 0 {
+		if len(ups) == 1 {
+			return fmt.Errorf("the file was not added")
+		}
+		return fmt.Errorf("%d of %d files were not added", failed, len(ups))
 	}
 	return nil
 }
 
+// collectUploads lists what a multi-argument or directory `file add` sends: a file goes to
+// <destDir>/<its base name>; a directory contributes every regular file in its tree at the
+// same relative path under <destDir>. Symbolic links to files are followed, other special
+// files skipped. An unreadable argument is an error before anything is sent.
+func collectUploads(locals []string, destDir string) ([]upload, error) {
+	var ups []upload
+	for _, l := range locals {
+		st, err := os.Stat(l)
+		if err != nil {
+			return nil, fmt.Errorf("read local file: %w", err)
+		}
+		if !st.IsDir() {
+			ups = append(ups, upload{local: l, path: joinDest(destDir, filepath.Base(l))})
+			continue
+		}
+		err = filepath.WalkDir(l, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if fst, err := os.Stat(p); err != nil || !fst.Mode().IsRegular() {
+				return nil
+			}
+			rel, err := filepath.Rel(l, p)
+			if err != nil {
+				return err
+			}
+			ups = append(ups, upload{local: p, path: joinDest(destDir, filepath.ToSlash(rel))})
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("read local directory %s: %w", l, err)
+		}
+	}
+	if len(ups) == 0 {
+		return nil, fmt.Errorf("nothing to add: no files in %s", strings.Join(locals, ", "))
+	}
+	return ups, nil
+}
+
+func joinDest(dir, name string) string {
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+// uploadBase turns the configured MCP endpoint into the base the upload route hangs off:
+// the endpoint's scheme, host and any path in front of its final "/mcp".
+func uploadBase(endpoint string) (string, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("the configured endpoint %q is not a URL; run `shoka-cli auth` again", endpoint)
+	}
+	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/mcp")
+	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
+	return u.String(), nil
+}
+
+// uploadURL is base + the route + the escaped address.
+func uploadURL(base, ns, proj, p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return base + "/upload/" + url.PathEscape(ns) + "/" + url.PathEscape(proj) + "/" + strings.Join(segs, "/")
+}
+
+// putFile sends one file and returns the new etag. A name that exists comes back 409 with
+// the file's current etag; with overwrite the file is sent again with that etag as If-Match.
+func putFile(client *http.Client, base, token, ns, proj string, u upload, overwrite bool) (string, error) {
+	res, err := putOnce(client, uploadURL(base, ns, proj, u.path), token, u.local, "")
+	if err != nil {
+		return "", err
+	}
+	if res.status == http.StatusConflict && res.CurrentETag != "" {
+		if !overwrite {
+			return "", fmt.Errorf("a file already exists at that path; pass --overwrite to replace it")
+		}
+		if res, err = putOnce(client, uploadURL(base, ns, proj, u.path), token, u.local, res.CurrentETag); err != nil {
+			return "", err
+		}
+	}
+	if res.status != http.StatusOK {
+		return "", fmt.Errorf("the server refused it (%d): %s", res.status, res.Message)
+	}
+	return res.ETag, nil
+}
+
+type putResult struct {
+	uploadResult
+	status int
+}
+
+// putOnce streams the file as the request body (its length known, nothing read into
+// memory or encoded) and reads the JSON reply.
+func putOnce(client *http.Client, target, token, local, ifMatch string) (putResult, error) {
+	f, err := os.Open(local)
+	if err != nil {
+		return putResult{}, fmt.Errorf("read local file: %w", err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return putResult{}, fmt.Errorf("read local file: %w", err)
+	}
+	req, err := http.NewRequest(http.MethodPut, target, f)
+	if err != nil {
+		return putResult{}, err
+	}
+	req.ContentLength = st.Size()
+	if st.Size() == 0 {
+		req.Body = http.NoBody
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return putResult{}, fmt.Errorf("upload: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	out := putResult{status: resp.StatusCode}
+	if err := json.Unmarshal(raw, &out.uploadResult); err != nil {
+		// Not the route's JSON: an auth failure from the listener, a proxy, a redirect.
+		out.Message = strings.TrimSpace(string(raw))
+		if out.Message == "" {
+			out.Message = http.StatusText(resp.StatusCode)
+		}
+	}
+	return out, nil
+}
+
 // resolveDest applies the B-47 address grammar to a destination, filling the
-// write_file tool's namespace/project_name/path fields.
+// upload route's namespace, project and path.
 //
 //   - An ABSOLUTE dest (leading "/") is /namespace/project/path: the first two
 //     root-anchored segments are namespace and project, the remainder is the
@@ -145,16 +322,36 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// etagFromResult extracts the etag from a write_file result. The SDK mirrors the
-// handler's structured output into the result's text content as JSON, so the
-// etag is read from there. Best-effort: an empty string just omits the etag from
-// the printed confirmation (display only — not judgement logic).
-func etagFromResult(res *mcp.CallToolResult) string {
-	var out struct {
-		ETag string `json:"etag"`
+// resolveDestDir is resolveDest for a destination that is a DIRECTORY (a directory or
+// several files are being added): an absolute /namespace/project[/dir] or a relative
+// in-project directory, with "." or "" meaning the project root. The returned path is ""
+// at the project root.
+func resolveDestDir(dest, flagNS, flagProj, defNS, defProj string) (ns, proj, dir string, err error) {
+	if strings.HasPrefix(dest, "/") {
+		segs := strings.SplitN(strings.TrimPrefix(dest, "/"), "/", 3)
+		if len(segs) < 2 || segs[0] == "" || segs[1] == "" {
+			return "", "", "", fmt.Errorf("absolute destination must be /namespace/project[/dir], got %q", dest)
+		}
+		ns, proj = segs[0], segs[1]
+		if flagNS != "" && flagNS != ns {
+			return "", "", "", fmt.Errorf("conflicting namespace: absolute destination names %q but --namespace is %q", ns, flagNS)
+		}
+		if flagProj != "" && flagProj != proj {
+			return "", "", "", fmt.Errorf("conflicting project: absolute destination names %q but --project is %q", proj, flagProj)
+		}
+		if len(segs) == 3 {
+			dir = path.Clean(segs[2])
+		}
+	} else {
+		ns = firstNonEmpty(flagNS, defNS)
+		proj = firstNonEmpty(flagProj, defProj)
+		if ns == "" || proj == "" {
+			return "", "", "", fmt.Errorf("relative destination %q needs a namespace and project: pass --namespace/--project or set default_namespace/default_project in the client config (no silent \"default\")", dest)
+		}
+		dir = path.Clean(dest)
 	}
-	if err := json.Unmarshal([]byte(renderContent(res)), &out); err != nil {
-		return ""
+	if dir == "." || dir == "/" {
+		dir = ""
 	}
-	return out.ETag
+	return ns, proj, dir, nil
 }
