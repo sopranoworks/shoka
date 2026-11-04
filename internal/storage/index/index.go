@@ -28,9 +28,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
-	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -74,19 +76,61 @@ type IndexRecord struct {
 // for every true match. A query shorter than 2 runes has no bigram (returns nil);
 // the caller must fall back to the full scan for it.
 func Bigrams(s string) []string {
-	runes := []rune(strings.ToLower(s))
-	if len(runes) < 2 {
+	// The set is built over the runes of s as they go by. It does not hold strings.ToLower(s)
+	// (a second copy of the file), []rune of it (four bytes a rune, so four times the file),
+	// or a map sized for the number of positions: the set's size is the number of DISTINCT
+	// pairs, which is a property of the alphabet in use and not of the file's length, and a
+	// map presized for the length cost tens of times the file's size while holding a few
+	// hundred entries (internal/storage's TestBigramsMemory pins what it holds).
+	//
+	// The rune sequence is exactly the one []rune(strings.ToLower(s)) gives. strings.ToLower
+	// is Map(unicode.ToLower, s) for text that is not ASCII, and for ASCII it is the same
+	// mapping byte by byte; Map reads an invalid byte as utf8.RuneError and writes it back as
+	// U+FFFD, which is what DecodeRuneInString returns for it here. The bigrams, their set and
+	// their order are therefore the same ones: TestBigramsMatchTheReference compares this
+	// with the original implementation over invalid UTF-8, upper-case non-ASCII and
+	// multi-byte text.
+	var set map[uint64]struct{}
+	var prev rune
+	n := 0
+	for i, w := 0, 0; i < len(s); i += w {
+		var r rune
+		r, w = utf8.DecodeRuneInString(s[i:])
+		r = unicode.ToLower(r)
+		if n > 0 {
+			if set == nil {
+				set = make(map[uint64]struct{})
+			}
+			set[uint64(prev)<<32|uint64(uint32(r))] = struct{}{}
+		}
+		prev = r
+		n++
+	}
+	if n < 2 {
 		return nil
 	}
-	set := make(map[string]struct{}, len(runes)-1)
-	for i := 0; i+1 < len(runes); i++ {
-		set[string(runes[i:i+2])] = struct{}{}
+	keys := make([]uint64, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
 	}
-	out := make([]string, 0, len(set))
-	for bg := range set {
-		out = append(out, bg)
+	// Ordered by code point pair, which is the byte order of the pair's UTF-8: the encoding
+	// preserves code point order and no rune's encoding is a prefix of another's, so this is
+	// the order sort.Strings gave the strings.
+	slices.Sort(keys)
+	// One allocation for every pair's text; each element is a substring of it.
+	buf := make([]byte, 0, len(keys)*4)
+	for _, k := range keys {
+		buf = utf8.AppendRune(buf, rune(k>>32))
+		buf = utf8.AppendRune(buf, rune(uint32(k)))
 	}
-	sort.Strings(out)
+	all := string(buf)
+	out := make([]string, len(keys))
+	start := 0
+	for i, k := range keys {
+		end := start + utf8.RuneLen(rune(k>>32)) + utf8.RuneLen(rune(uint32(k)))
+		out[i] = all[start:end]
+		start = end
+	}
 	return out
 }
 

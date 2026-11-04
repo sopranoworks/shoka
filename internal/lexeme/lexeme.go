@@ -134,6 +134,7 @@ func Tokens(text string) iter.Seq[Token] {
 // ends, so the run is exactly as wide as the evidence for it.
 func splitScan(text string, yield func(Token) bool) bool {
 	at := 0
+	var buf runBuf
 	for i, w := 0, 0; i <= len(text); i += w {
 		w = 1
 		sep := true
@@ -146,7 +147,7 @@ func splitScan(text string, yield func(Token) bool) bool {
 		if !sep {
 			continue
 		}
-		if at < i && !runAt(text[at:i], at, yield) {
+		if at < i && !runAt(&buf, text[at:i], at, yield) {
 			return false
 		}
 		at = i + w
@@ -162,7 +163,11 @@ func splitScan(text string, yield func(Token) bool) bool {
 // Not a micro-optimisation: strings.ToLower is Map(unicode.ToLower) and can change a rune's
 // byte length, so a span into a lower-cased copy is not a span into the original. The rune
 // sequence is the same one, and the spans this yields are the original's.
-func runAt(s string, at int, yield func(Token) bool) bool { return offer(newRun(s, at), yield) }
+func runAt(buf *runBuf, s string, at int, yield func(Token) bool) bool {
+	ok := offer(buf.run(s, at), yield)
+	buf.release()
+	return ok
+}
 
 // newRun decodes a stretch of the text into a run: its lower-cased runes, their offsets in
 // the text handed in, its own bytes as written, and whether any of it is written in a script
@@ -172,7 +177,41 @@ func runAt(s string, at int, yield func(Token) bool) bool { return offer(newRun(
 // part of it hands that part back to be read as a stretch of its own — see japanese.tokens —
 // and the run it needs is built the same way from the same bytes.
 func newRun(s string, at int) run {
+	var b runBuf
+	return b.run(s, at)
+}
+
+// runBuf is the storage a run's runes and offsets are decoded into. splitScan holds one for
+// the whole scan and every run it offers is decoded into it, so a document is tokenised
+// with one pair of slices and not one pair per word.
+//
+// That is safe because a run is offered to the analysers and consumed before the next one
+// is built: no analyser keeps r.runes or r.offs after it returns (a token's text is a new
+// string, made from them), and a run built for an analyser's own neighbourhood
+// (japanese.tokens) comes from newRun, which has a buffer of its own. A run's slices are
+// therefore valid until release and not after.
+type runBuf struct {
+	runes []rune
+	offs  []int
+}
+
+// retainRunes is the longest run, in runes, whose storage is kept for the next run. A
+// run longer than this is a stretch with nothing in it to break at; its storage is the
+// largest the scan will hold, and keeping it would hold twelve bytes a rune for the rest of
+// the document on behalf of one run.
+const retainRunes = 1 << 12
+
+// run decodes s into the buffer and returns it as a run.
+func (b *runBuf) run(s string, at int) run {
 	r := run{text: s, off: at, end: at + len(s)}
+	// The count is the capacity, so the slices are made once at the size they will have
+	// instead of grown by appending: a word of six letters used to allocate four slices of
+	// each kind on the way to eight.
+	n := utf8.RuneCountInString(s)
+	if cap(b.runes) < n {
+		b.runes, b.offs = make([]rune, 0, n), make([]int, 0, n)
+	}
+	b.runes, b.offs = b.runes[:0], b.offs[:0]
 	for i, w := 0, 0; i < len(s); i += w {
 		var c rune
 		c, w = utf8.DecodeRuneInString(s[i:])
@@ -180,9 +219,18 @@ func newRun(s string, at int) run {
 		if unicode.Is(nonSpacingScript, c) {
 			r.nonSpacing = true
 		}
-		r.runes, r.offs = append(r.runes, c), append(r.offs, at+i)
+		b.runes, b.offs = append(b.runes, c), append(b.offs, at+i)
 	}
+	r.runes, r.offs = b.runes, b.offs
 	return r
+}
+
+// release ends the use of the run built last, dropping the storage if it grew past what is
+// worth keeping.
+func (b *runBuf) release() {
+	if cap(b.runes) > retainRunes {
+		b.runes, b.offs = nil, nil
+	}
 }
 
 // run is one separator-free stretch of the text, as it is offered to the analysers.
