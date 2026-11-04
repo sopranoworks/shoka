@@ -6,8 +6,9 @@ package librariansrc_test
 // the gate's -run pattern by scripts/ci/go-test.sh, which derives the pattern from the filenames.
 //
 // They read the dataset cache and make no network request when it is cached (corpus.go caches
-// each dataset's JSON under os.TempDir() and loadCache accepts it only at full row count); on a
-// cold cache the corpus build downloads, which is why they are opt-in rather than in the gate.
+// each dataset's JSON under libbench.DatasetRoot() and loadCache accepts it only at full row
+// count); on a cold cache they fetch it (libbench.EnsureDatasets), which is why they are
+// opt-in rather than in the gate.
 
 import (
 	"context"
@@ -22,13 +23,14 @@ import (
 // documents that answer their questions are among the rows that are read, over the corpus
 // `principles/gate-test-acceptance.md` §4 requires.
 //
-// It reads the dataset cache and makes no network request; run it with the same TMPDIR the
-// cache is under:
+// It reads the dataset cache under libbench.DatasetRoot(), and a cache that is not there is
+// fetched into it first (libbench.EnsureDatasets), so it makes a network request once per
+// machine and none after:
 //
-//	TMPDIR=<where the cache is> go test ./internal/librariansrc/ -run TestDiagSubjectReachOverTheDownloadedHaystack -v
+//	go test ./internal/librariansrc/ -run TestDiagSubjectReachOverTheDownloadedHaystack -v
 func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestDiagSubjectReachOverTheDownloadedHaystack")()
-	cached, what := libbench.DatasetCached()
+	cached, what := ensureDatasets(t)
 	if !cached {
 		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+
 			"  missing:     the downloaded haystack — %s\n"+
@@ -89,12 +91,13 @@ func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
 // two halves select the same window over REAL English, which the generated haystack — whose
 // invented vocabulary competes for none of a question's words — cannot answer.
 //
-// It reads the dataset cache and makes no network request:
+// It reads the dataset cache under libbench.DatasetRoot(), fetching it first when it is not
+// there (libbench.EnsureDatasets):
 //
-//	TMPDIR=<where the cache is> go test ./internal/librariansrc/ -run TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack -v
+//	go test ./internal/librariansrc/ -run TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack -v
 func TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack")()
-	cached, what := libbench.DatasetCached()
+	cached, what := ensureDatasets(t)
 	if !cached {
 		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+
 			"  missing:     the downloaded haystack — %s\n"+

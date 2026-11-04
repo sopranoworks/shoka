@@ -19,7 +19,7 @@ package librariansrc_test
 //
 // The store's capacity rung does not read the endpoint's metadata (nometadata_test.go).
 //
-//	TMPDIR=<root holding shoka-*-cache> SHOKA_DQ_WORK=<dir> SHOKA_DQ_OUT=<dir> \
+//	SHOKA_DQ_WORK=<dir> SHOKA_DQ_OUT=<dir> \
 //	SHOKA_DQ_EMBEDDERS=nomic-embed-text,embeddinggemma-2 SHOKA_DQ_REPEATS=2 [SHOKA_DQ_ARMS=fused] \
 //	shoka-test -scope diag -diag TestDiagRankersOnDatasetQuestions -i-understand-this-reaches-a-backend
 
@@ -72,7 +72,7 @@ func TestDiagRankersOnDatasetQuestions(t *testing.T) {
 		t.Fatalf("DIAG FAIL: testdata/decision.yaml names %d decision models, want the one", len(dcfg.Models))
 	}
 	if cached, what := libbench.QuestionSetCached(); !cached {
-		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets with the TMPDIR it is given.", what)
+		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets, which writes libbench.DatasetRoot().", what)
 	}
 	for _, d := range []string{work, out} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

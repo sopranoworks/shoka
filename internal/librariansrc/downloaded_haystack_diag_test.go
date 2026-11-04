@@ -51,7 +51,11 @@ package librariansrc_test
 //
 // # How to run it
 //
-//	TMPDIR=<where the cache is> go test ./internal/librariansrc/ -run TestDiagTheMovedGatesOverTheDownloadedHaystack -v
+//	go test ./internal/librariansrc/ -run TestDiagTheMovedGatesOverTheDownloadedHaystack -v
+//
+// The haystack is read from libbench.DatasetRoot() (under the home directory's
+// shoka-measurements/datasets); a haystack that is not there is fetched into it first
+// (libbench.EnsureDatasets), so this needs network access once per machine and not per run.
 
 import (
 	"testing"
@@ -92,7 +96,7 @@ func downloadedGatePairs() []downloadedFor {
 
 func TestDiagTheMovedGatesOverTheDownloadedHaystack(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestDiagTheMovedGatesOverTheDownloadedHaystack")()
-	cached, what := libbench.DatasetCached()
+	cached, what := ensureDatasets(t)
 	if !cached {
 		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+
 			"  missing:     the downloaded haystack — %s\n"+
@@ -101,8 +105,8 @@ func TestDiagTheMovedGatesOverTheDownloadedHaystack(t *testing.T) {
 			"requires of a gate corpus.\n"+
 			"  This test does NOT fall back to the generated corpus. Substituting generated text for "+
 			"a downloaded haystack is what §4 exists to prevent.\n"+
-			"  Populate the cache by running the mmlu-tier cases once with network access, then "+
-			"re-run with the same TMPDIR.", what)
+			"  The haystack is fetched into libbench.DatasetRoot() when it is missing, so this means "+
+			"the fetch failed; the account above carries its words.", what)
 	}
 	t.Logf("downloaded haystack: %s", what)
 

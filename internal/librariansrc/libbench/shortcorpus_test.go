@@ -51,7 +51,7 @@ func rowsBody(t *testing.T, n int, row any) string {
 // rows, nor writes into them, nor reaches the real datasets-server.
 func isolate(t *testing.T, srv *httptest.Server) *http.Client {
 	t.Helper()
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(DatasetRootEnv, t.TempDir())
 	prev := datasetsBaseURL
 	datasetsBaseURL = srv.URL
 	t.Cleanup(func() { datasetsBaseURL = prev })

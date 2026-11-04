@@ -15,35 +15,43 @@ The librarian gates' downloaded tier (`mmlu-recall`, `mmlu-multifact`, `mmlu-con
 | `legalbench` | 10 |
 
 `principles/gate-test-acceptance.md` §4 requires that data to be real and downloaded, and
-forbids substituting generated text for it — so it is not in the repository. It is cached
-under `TMPDIR`:
+forbids substituting generated text for it — so it is not in the repository. It is cached in
+`libbench.DatasetRoot()`, which is `~/shoka-measurements/datasets` unless `SHOKA_DATASET_DIR`
+names another directory:
 
 ```
-$TMPDIR/shoka-mmlu-cache   $TMPDIR/shoka-quality-cache   $TMPDIR/shoka-legal-cache
+<root>/shoka-mmlu-cache   <root>/shoka-quality-cache   <root>/shoka-legal-cache
 ```
 
 ```sh
-scripts/dev/fetch-bench-datasets.sh
 go test ./internal/librariansrc/ \
     -run '^TestLibrarianGate_SubjectReachOnTheFusedRoute$' -count=1 -v -timeout 60m
 ```
 
-**The one requirement is that the fetch and the gate get the same `TMPDIR`.** `/tmp` — what
-`os.TempDir()` answers when nothing names another — is the ordinary answer, and is what both
-commands above use. Name one explicitly if you prefer, and give it to both.
+**A missing cache is fetched by the test that needs it.** The live row
+`TestLibrarianGate_SubjectReachOnTheFusedRoute` and the three downloaded-haystack
+diagnostics (`always-run.md` §4b) call `libbench.EnsureDatasets`: if the haystack is whole
+it asks the network for nothing; if not, it fetches what is missing into the root, and the
+run's log says it did. The test finds the cache by calling `DatasetRoot()` — no test names a
+path and none depends on `TMPDIR`. So a machine needs network access to huggingface.co once,
+not on every run, and `scripts/dev/fetch-bench-datasets.sh` (below) is for filling it by
+hand ahead of time, or for a machine that is about to be offline.
 
-**The cache is disposable.** It is derived data with a one-command rebuild, and the system
-reaps it when it reaps it: `/tmp` at boot on most Linux hosts, a sandboxed session's scratch
-directory with the session. Nothing tries to outlive that — a directory nothing ever cleans
-up would be a worse thing to leave behind than a refetch. Expect to run the fetch again; that
-is the design, and what makes it harmless is the paragraph below.
+**The cache is durable.** It used to be under `TMPDIR`, which is `/tmp` — cleared at boot —
+or a session's scratch directory — removed with the session — and on 2026-11-04 the gate and
+the three diagnostics could not run, twice in a row, because what they pointed at was gone.
+The root is a directory nothing clears. It is still derived data with a one-command rebuild,
+so deleting it is safe; it is just not done for you.
 
-**The gates never fetch.** They read the cache (`libbench.DatasetCached`) and, when it is
-not there, they FAIL — naming the datasets they wanted and the directory they looked in.
-The hermetic cases run either way. An operator on a host that genuinely cannot reach
-huggingface.co declares the standing opt-out in the invocation, `SHOKA_GATE_ALLOW_SKIP=1`,
-and the run skips saying what it did not check; nothing in the tree ever sets that variable
-for itself.
+```sh
+scripts/dev/fetch-bench-datasets.sh
+```
+
+A fetch that fails (no route to huggingface.co, a dataset that moved, a short response) is a
+FAILURE carrying the fetch's own words and the directory it was writing, and never a smaller
+corpus: no partial set is used. A host that genuinely cannot reach huggingface.co and has no
+cache declares the standing opt-out in the invocation, `SHOKA_GATE_ALLOW_SKIP=1`; nothing in
+the tree ever sets that variable for itself.
 
 Re-running is safe: a dataset already cached in full is not re-fetched, and the run says
 which of the eight it downloaded and which were already there.

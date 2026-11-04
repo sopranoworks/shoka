@@ -11,25 +11,21 @@
 //
 // It used to be filled as a side effect: a gate ran, a case's Build reached the network,
 // and the cache appeared. That made the corpus a function of whether the machine happened
-// to have egress at the moment the sweep got there, and it made an absent cache look like
-// a note in a passing log rather than a precondition nobody met. Filling it is now a
-// deliberate step an operator takes, and the gates only ever READ it.
+// to have egress at the moment the sweep got there. Then it was filled only by this command
+// and the gates only READ it, because the cache was under TMPDIR and was reaped — which made
+// "could not run" the usual verdict after a reboot. Since 2026-11-04 the cache is in
+// libbench.DatasetRoot(), which nothing clears, and the live row and the downloaded-haystack
+// diagnostics fetch a missing one themselves (libbench.EnsureDatasets); this command is for
+// filling it ahead of time.
 //
 // # Where it writes
 //
-// $TMPDIR/shoka-mmlu-cache, $TMPDIR/shoka-quality-cache and $TMPDIR/shoka-legal-cache —
-// os.TempDir(), which is what libbench.DatasetCached reads. The one requirement is that the
-// gate afterwards gets the SAME TMPDIR; /tmp, which os.TempDir() answers when nothing names
-// another, is the ordinary answer.
+// libbench.DatasetRoot(): ~/shoka-measurements/datasets, or SHOKA_DATASET_DIR. The tests find
+// it by calling the same function, so nothing about TMPDIR matters.
 //
 //	go run ./cmd/bench-datasets
 //
-// The cache is disposable derived data and the system reaps it when it reaps it. Nothing
-// here tries to outlive that: what makes it harmless is that a gate whose cache is gone
-// FAILS and names this command, rather than passing with a note.
-//
-// scripts/dev/fetch-bench-datasets.sh wraps this with the TMPDIR check and the before/after
-// listing; prefer it.
+// scripts/dev/fetch-bench-datasets.sh wraps this with the before/after listing; prefer it.
 package main
 
 import (
@@ -40,7 +36,7 @@ import (
 )
 
 func main() {
-	fmt.Printf("TMPDIR=%s\n", os.TempDir())
+	fmt.Printf("dataset root=%s\n", libbench.DatasetRoot())
 	for _, dir := range libbench.DatasetCacheDirs() {
 		fmt.Printf("cache dir: %s\n", dir)
 	}

@@ -250,7 +250,7 @@ func TestDiagRealCorpora(t *testing.T) {
 // os.TempDir() (libbench.DatasetCached); a cache that is not there is NOT RUN and never a fetch -
 // cmd/bench-datasets is the setup step.
 //
-//	TMPDIR=<root holding shoka-*-cache> SHOKA_DS_WORK=<dir for the stores> SHOKA_DS_EMBEDDERS=a,b \
+//	SHOKA_DS_WORK=<dir for the stores> SHOKA_DS_EMBEDDERS=a,b \
 //	SHOKA_DS_OUT=<dir> SHOKA_DS_REPEATS=3 \
 //	go test ./internal/librariansrc -run '^TestDiagRankersOnDatasets$' -count=1 -v -timeout 6h
 
@@ -308,7 +308,7 @@ func TestDiagRankersOnDatasets(t *testing.T) {
 	}
 	if cached, what := libbench.DatasetCached(); !cached {
 		t.Fatalf("NOT RUN: the downloaded datasets are not cached - %s. This diagnostic never fetches; "+
-			"run cmd/bench-datasets with the TMPDIR it will be given.", what)
+			"run cmd/bench-datasets, which writes libbench.DatasetRoot().", what)
 	}
 	for _, d := range []string{work, out} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

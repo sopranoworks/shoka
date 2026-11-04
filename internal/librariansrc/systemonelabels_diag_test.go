@@ -42,7 +42,7 @@ package librariansrc_test
 //
 // Entered by name (the head refuses the hermetic scope):
 //
-//	TMPDIR=<root holding shoka-*-cache> SHOKA_LBL_WORK=<dir for the stores> SHOKA_LBL_OUT=<dir> \
+//	SHOKA_LBL_WORK=<dir for the stores> SHOKA_LBL_OUT=<dir> \
 //	SHOKA_LBL_EMBEDDERS=nomic-embed-text,embeddinggemma-2 \
 //	shoka-test -scope diag -diag TestDiagSystemOneLabels -i-understand-this-reaches-a-backend
 
