@@ -224,3 +224,66 @@ func applyPrincipal(ctx context.Context, h http.Header, resolvers []CredentialRe
 	}
 	return ctx, ErrUnrecognizedCredential
 }
+
+// LegHeader is the request header a listener stamps, with StampLeg, to say which of the
+// server's listeners (legs) the request came through. It is set — not added — by the
+// listener's own handler before the request reaches the MCP handler, replacing anything a
+// client sent, so the value that reaches tool dispatch is the listener's, never the client's.
+const LegHeader = "X-Shoka-Mcp-Leg"
+
+// StampLeg wraps next so that every request it serves carries LegHeader = name.
+func StampLeg(name string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(LegHeader, name)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// A LegResolver judges a request as the sole authenticator of the listener it came through.
+// *auth.Authenticator implements it (ResolveLeg).
+type LegResolver interface {
+	ResolveLeg(http.Header) (auth.Principal, auth.CredentialOutcome)
+}
+
+// PrincipalMiddlewareByLeg is PrincipalMiddleware for a server whose listeners stamp their
+// name (StampLeg): each request is judged by the leg it came through, and by that leg alone,
+// so the decision at tool dispatch is the one the listener's own authenticator made at the
+// HTTP layer.
+//
+// PrincipalMiddleware cannot do that: it does not know the leg, so it asks them all and a
+// permissive (disabled) leg has to answer "unknown" to a credential, lest it launder another
+// leg's rejected token into the no-principal posture. The consequence was that on a listener
+// with authentication off a presented token passed the HTTP layer and the upload route and
+// was then refused at tool dispatch (ErrUnrecognizedCredential). Naming the leg removes the
+// need for that caution: an unstamped request, or one naming a leg that is not registered, is
+// still refused (fail closed — it is a wiring bug), and a leg that does not recognise the
+// credential still refuses it.
+func PrincipalMiddlewareByLeg(legs map[string]LegResolver) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			extra := req.GetExtra()
+			if extra == nil || extra.Header == nil {
+				return next(ctx, method, req)
+			}
+			ctx, err := applyPrincipalByLeg(ctx, extra.Header, legs)
+			if err != nil {
+				return nil, err
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+func applyPrincipalByLeg(ctx context.Context, h http.Header, legs map[string]LegResolver) (context.Context, error) {
+	leg, ok := legs[h.Get(LegHeader)]
+	if !ok || leg == nil {
+		return ctx, ErrUnrecognizedCredential
+	}
+	switch p, outcome := leg.ResolveLeg(h); outcome {
+	case auth.CredentialPrincipal:
+		return auth.WithPrincipal(ctx, p), nil
+	case auth.CredentialAccepted:
+		return auth.WithoutPrincipal(ctx), nil
+	}
+	return ctx, ErrUnrecognizedCredential
+}

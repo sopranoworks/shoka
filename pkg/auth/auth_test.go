@@ -274,3 +274,27 @@ func indexOf(s, sub string) int {
 	}
 	return -1
 }
+
+// TestResolveLeg: ResolveLeg differs from ResolveHeader only for the disabled posture, which
+// accepts a presented credential (it judges none), where ResolveHeader says "unknown" so that
+// one permissive leg cannot clear another leg's rejection.
+func TestResolveLeg(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveLeg")()
+	h := http.Header{}
+	h.Set("Authorization", "Bearer dummy")
+	disabled := New(Config{})
+	if _, o := disabled.ResolveHeader(h); o != CredentialUnknown {
+		t.Fatalf("ResolveHeader(disabled, token) = %v, want Unknown", o)
+	}
+	if _, o := disabled.ResolveLeg(h); o != CredentialAccepted {
+		t.Fatalf("ResolveLeg(disabled, token) = %v, want Accepted", o)
+	}
+	static := New(Config{Enabled: true, Tokens: []string{"good"}})
+	if _, o := static.ResolveLeg(h); o != CredentialUnknown {
+		t.Fatalf("ResolveLeg(static, wrong token) = %v, want Unknown", o)
+	}
+	h.Set("Authorization", "Bearer good")
+	if _, o := static.ResolveLeg(h); o != CredentialAccepted {
+		t.Fatalf("ResolveLeg(static, right token) = %v, want Accepted", o)
+	}
+}
