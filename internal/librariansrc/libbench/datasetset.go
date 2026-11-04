@@ -9,7 +9,7 @@ package libbench
 //
 // WHERE IT SITS, AND WHY THE HERMETIC SCOPE DOES NOT REACH IT
 //
-//   - The corpus is built from downloaded datasets READ from the cache under os.TempDir()
+//   - The corpus is built from downloaded datasets READ from the cache under DatasetRoot()
 //     (QuestionSetDocs); a cache that is not there is [ErrNotCached] and never a fetch -
 //     cmd/bench-datasets is the setup step. Nothing in this file touches the network.
 //   - The questions are saved in testdata/dataset-questions.json, embedded in the package, so the

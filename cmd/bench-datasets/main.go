@@ -9,24 +9,16 @@
 // stand in for them, so the data cannot live in the repository and cannot
 // be manufactured locally.
 //
-// It used to be filled as a side effect: a gate ran, a case's Build reached the network,
-// and the cache appeared. That made the corpus a function of whether the machine happened
-// to have egress at the moment the sweep got there, and it made an absent cache look like
-// a note in a passing log rather than a precondition nobody met. Filling it is now a
-// deliberate step an operator takes, and the gates only ever READ it.
+// The cache is in libbench.DatasetRoot(), which nothing clears, and the live row and the
+// downloaded-haystack diagnostics fetch a missing one themselves (libbench.EnsureDatasets);
+// this command is for filling it ahead of time.
 //
 // # Where it writes
 //
-// $TMPDIR/shoka-mmlu-cache, $TMPDIR/shoka-quality-cache and $TMPDIR/shoka-legal-cache —
-// os.TempDir(), which is what libbench.DatasetCached reads. The one requirement is that the
-// gate afterwards gets the SAME TMPDIR; /tmp, which os.TempDir() answers when nothing names
-// another, is the ordinary answer.
+// libbench.DatasetRoot(): a datasets directory under the user's home, or SHOKA_DATASET_DIR. The tests find
+// it by calling the same function, so nothing about TMPDIR matters.
 //
 //	go run ./cmd/bench-datasets
-//
-// The cache is disposable derived data and the system reaps it when it reaps it. Nothing
-// here tries to outlive that: what makes it harmless is that a gate whose cache is gone
-// FAILS and names this command, rather than passing with a note.
 package main
 
 import (
@@ -37,7 +29,7 @@ import (
 )
 
 func main() {
-	fmt.Printf("TMPDIR=%s\n", os.TempDir())
+	fmt.Printf("dataset root=%s\n", libbench.DatasetRoot())
 	for _, dir := range libbench.DatasetCacheDirs() {
 		fmt.Printf("cache dir: %s\n", dir)
 	}

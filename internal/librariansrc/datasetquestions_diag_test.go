@@ -46,7 +46,7 @@ package librariansrc_test
 //
 // Entered by name (the head refuses the hermetic scope):
 //
-//	TMPDIR=<root holding shoka-*-cache> SHOKA_GEN_OUT=<dir> \
+//	SHOKA_GEN_OUT=<dir> \
 //	shoka-test -scope diag -diag TestDiagGenerateDatasetQuestions -i-understand-this-reaches-a-backend
 
 import (
@@ -397,7 +397,7 @@ func TestDiagGenerateDatasetQuestions(t *testing.T) {
 		t.Fatalf("NOT RUN: testdata/embedder.yaml names no chat model")
 	}
 	if cached, what := libbench.QuestionSetCached(); !cached {
-		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets with the TMPDIR it is given.", what)
+		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets, which writes libbench.DatasetRoot().", what)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatalf("DIAG FAIL: %v", err)

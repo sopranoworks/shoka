@@ -63,14 +63,14 @@ package librariansrc_test
 // The credential is the one thing the configuration does not hold and must not: the SDK
 // reads it from the environment, and a local endpoint ignores its value.
 //
-// The benchmark dataset cache has to be under the same `TMPDIR` this runs with — `/tmp`
-// unless something names another. It is filled by `go run ./cmd/bench-datasets`;
-// this gate only ever reads it, and never fetches. Expect to fill it more than once: the
-// cache is disposable derived data and the system reaps it when it reaps it, which is
-// harmless precisely because of what happens next. Without it the four downloaded-tier
-// cases cannot run, and that is a FAILURE naming the datasets it wanted and the directory
-// it looked in — not a note in a green log. The hermetic cases run either way, and an
-// operator who declares `SHOKA_GATE_ALLOW_SKIP=1` gets a skip that says what went unchecked.
+// The benchmark dataset cache is in libbench.DatasetRoot() (a directory under the
+// user's home unless SHOKA_DATASET_DIR names another), not under TMPDIR, which is
+// reaped. A cache that is not there is fetched by this gate before the downloaded-tier
+// cases are chosen (libbench.EnsureDatasets), once per machine.
+// A fetch that does not complete is a FAILURE naming the datasets it wanted, the
+// directory and the fetch's own words — not a note in a green log. The hermetic cases run
+// either way, and an operator who declares `SHOKA_GATE_ALLOW_SKIP=1` gets a skip that says
+// what went unchecked.
 
 import (
 	"context"
@@ -193,7 +193,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// mmlu-recall did not run, over these datasets, in this directory" is a precondition
 	// somebody can go and satisfy.
 	var wantedCache []string
-	cachedSet, what := libbench.DatasetCached()
+	cachedSet, what := ensureDatasets(t)
 	for _, name := range libbench.CaseNames() {
 		c := libbench.Cases[name]
 		downloaded := c.Tier() == libbench.TierMMLU
@@ -241,6 +241,12 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 
 	// The dataset cache is a PRECONDITION, and one that did not hold is not a note.
 	//
+	// Since 2026-11-04 a cache that is not there is FETCHED (ensureDatasets above) into
+	// libbench.DatasetRoot(), which nothing clears, so this verdict is reached only when the
+	// fetch itself failed, and then it carries the fetch's own words. Before that the cache
+	// was under TMPDIR, was reaped, and the verdict was reached on every machine that had
+	// rebooted since the last fill.
+	//
 	// The four downloaded-tier cases do not go into NOT CHECKED HERE and let the gate
 	// go GREEN: a machine whose cache had been reaped would report success over the
 	// hermetic half while the mmlu crossings stayed unmeasured, and the only trace would
@@ -258,9 +264,9 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	if len(wantedCache) > 0 {
 		livegate.Unmet(t, fmt.Sprintf(
 			"the benchmark dataset cache — %s. The %d case(s) that need it did not run: %s. "+
-				"The cache is filled deliberately, by "+
-				"go run ./cmd/bench-datasets, which writes %s; this gate only reads it, and "+
-				"never fetches while it runs. Pass the same TMPDIR here afterwards",
+				"The gate fetches a missing cache itself (libbench.EnsureDatasets) and the fetch "+
+				"above did not complete; the cache is at %s, and "+
+				"go run ./cmd/bench-datasets fills it by hand",
 			what, len(wantedCache), strings.Join(wantedCache, ", "),
 			strings.Join(libbench.DatasetCacheDirs(), ", ")),
 			"the FUSED-route reach of every answering document of the downloaded-tier cases over the "+
