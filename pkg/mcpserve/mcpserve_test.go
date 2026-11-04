@@ -162,3 +162,71 @@ func TestFixedResolver(t *testing.T) {
 		t.Fatalf("rejected credential: err = %v, want ErrUnrecognizedCredential", err)
 	}
 }
+
+// TestApplyPrincipalByLeg: a request is judged by the leg it came through and by that leg
+// alone. A disabled (unauthenticated) leg accepts a presented credential — it judges none —
+// where the combined path (TestApplyPrincipal) must refuse it so a permissive leg cannot
+// launder another leg's rejection; an enforcing leg still refuses what it does not
+// recognise, an unstamped request or an unregistered leg name fails closed, and one leg's
+// acceptance never decides for another.
+func TestApplyPrincipalByLeg(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestApplyPrincipalByLeg")()
+	oauth := oauthLeg(map[string]string{"tok-bob": "nsB:admin"})
+	disabled := auth.New(auth.Config{})
+	legs := map[string]LegResolver{"plain": disabled, "oauth": oauth}
+
+	tests := []struct {
+		name    string
+		leg     string
+		bearer  string
+		want    string
+		wantErr bool
+	}{
+		{"unauthenticated leg, no credential", "plain", "", "", false},
+		{"unauthenticated leg accepts a presented token", "plain", "dummy", "", false},
+		{"oauth leg resolves its token", "oauth", "tok-bob", "tok-bob", false},
+		{"oauth leg refuses what it does not recognise, though another leg is permissive", "oauth", "tok-unknown", "", true},
+		{"oauth leg refuses no credential", "oauth", "", "", true},
+		{"unstamped request fails closed", "", "dummy", "", true},
+		{"unregistered leg name fails closed", "other", "dummy", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := header(tt.bearer)
+			if tt.leg != "" {
+				h.Set(LegHeader, tt.leg)
+			}
+			ctx, err := applyPrincipalByLeg(pinned(), h, legs)
+			if tt.wantErr {
+				if !errors.Is(err, ErrUnrecognizedCredential) {
+					t.Fatalf("err = %v, want ErrUnrecognizedCredential", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			p, ok := auth.PrincipalFrom(ctx)
+			if tt.want == "" && ok {
+				t.Fatalf("principal = %+v, want none — the pinned principal survived", p)
+			}
+			if tt.want != "" && (!ok || p.Name != tt.want) {
+				t.Fatalf("principal = %+v ok=%v, want %q", p, ok, tt.want)
+			}
+		})
+	}
+}
+
+// TestStampLegReplacesWhatAClientSent: the leg is the listener's word, not the client's.
+func TestStampLegReplacesWhatAClientSent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStampLegReplacesWhatAClientSent")()
+	var seen string
+	h := StampLeg("plain", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.Header.Get(LegHeader) }))
+	req, _ := http.NewRequest("POST", "/mcp", nil)
+	req.Header.Set(LegHeader, "oauth")
+	req.Header.Add(LegHeader, "oauth")
+	h.ServeHTTP(nil, req)
+	if seen != "plain" || len(req.Header.Values(LegHeader)) != 1 {
+		t.Fatalf("leg = %q (%v), want exactly [plain]", seen, req.Header.Values(LegHeader))
+	}
+}

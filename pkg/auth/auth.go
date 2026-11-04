@@ -179,6 +179,25 @@ func (a *Authenticator) ResolveHeader(h http.Header) (Principal, CredentialOutco
 	}
 }
 
+// ResolveLeg judges the credential a request carries when this Authenticator is the ONLY
+// one that vouches for the listener the request arrived on. It is ResolveHeader with one
+// difference, the disabled (allow-all) posture: there it accepts every request, whatever
+// credential it carries, because that is what Middleware does for it — a listener
+// configured without authentication does not judge a token, so a client that presents one
+// (shoka-cli always does) is not refused at tool dispatch for presenting it.
+//
+// ResolveHeader refuses that case on purpose: it is the vote of one leg among several, and
+// a permissive leg must not launder another leg's rejected token into the no-principal
+// posture. ResolveLeg is for a caller that already knows which leg the request came through
+// and asks that leg alone (mcpserve.PrincipalMiddlewareByLeg), where there is no other
+// leg's rejection to launder.
+func (a *Authenticator) ResolveLeg(h http.Header) (Principal, CredentialOutcome) {
+	if a.validateToken == nil && !a.enabled {
+		return Principal{}, CredentialAccepted
+	}
+	return a.ResolveHeader(h)
+}
+
 // Config configures the Authenticator. The zero value is a disabled
 // authenticator that allows everything.
 type Config struct {
