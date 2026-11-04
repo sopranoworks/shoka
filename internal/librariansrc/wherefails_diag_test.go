@@ -55,7 +55,7 @@ package librariansrc_test
 // No ranker is a judge of what is kept. Which questions are "failed" is read from the capture's pool in
 // the analysis. The store's capacity rung does not read the endpoint's metadata (nometadata_test.go).
 //
-//	TMPDIR=<root holding shoka-*-cache> SHOKA_WF_MODE=measure SHOKA_WF_MATERIAL=<material.json> \
+//	SHOKA_WF_MODE=measure SHOKA_WF_MATERIAL=<material.json> \
 //	SHOKA_WF_WORK=<dir> SHOKA_WF_OUT=<dir> SHOKA_WF_EMBEDDERS=nomic-embed-text,embeddinggemma-2 \
 //	shoka-test -scope diag -diag TestDiagWhereRetrievalFails -i-understand-this-reaches-a-backend
 

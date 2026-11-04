@@ -42,7 +42,7 @@ package librariansrc_test
 //
 // Entered by name (the head refuses the hermetic scope):
 //
-//	TMPDIR=<root holding shoka-*-cache> SHOKA_WF_OUT=<dir> \
+//	SHOKA_WF_OUT=<dir> \
 //	shoka-test -scope diag -diag TestDiagGenerateFailureMaterial -i-understand-this-reaches-a-backend
 
 import (

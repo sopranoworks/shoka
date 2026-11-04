@@ -100,7 +100,7 @@ func TestPagedRowsRefusesAShortPageAndNamesIt(t *testing.T) {
 
 func TestTheQuestionSetCaseRefusesWhenTheDatasetsAreNotCached(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheQuestionSetCaseRefusesWhenTheDatasetsAreNotCached")()
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(DatasetRootEnv, t.TempDir())
 	_, err := QuestionSetDocs()
 	require.ErrorIs(t, err, ErrNotCached)
 	require.Contains(t, err.Error(), "cmd/bench-datasets")

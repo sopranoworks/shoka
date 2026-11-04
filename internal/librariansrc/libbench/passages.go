@@ -57,7 +57,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -99,8 +98,8 @@ type squadRow struct {
 	} `json:"answers"`
 }
 
-func wikiCacheDir() string  { return filepath.Join(os.TempDir(), "shoka-wiki-cache") }
-func squadCacheDir() string { return filepath.Join(os.TempDir(), "shoka-squad-cache") }
+func wikiCacheDir() string  { return filepath.Join(DatasetRoot(), "shoka-wiki-cache") }
+func squadCacheDir() string { return filepath.Join(DatasetRoot(), "shoka-squad-cache") }
 
 func wikiCacheKey() string {
 	return fmt.Sprintf("wiki-simple-%dx%d-s%d", wikiPages, wikiPageRows, wikiStride)
@@ -209,7 +208,7 @@ func QuestionSetCached() (bool, string) {
 		missing = append(missing, "squad")
 	}
 	if len(missing) == 0 {
-		return true, "mmlu + quality + legalbench + wikipedia + squad, all cached under " + os.TempDir()
+		return true, "mmlu + quality + legalbench + wikipedia + squad, all cached under " + DatasetRoot()
 	}
 	return false, strings.Join(missing, "; ")
 }

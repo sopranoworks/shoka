@@ -16,7 +16,7 @@ import (
 // internal/librariansrc/librarian_gate_test.go (since removed) so the gate tests and the
 // commands under cmd/ share one implementation (design §3). They download real
 // benchmark corpora (MMLU MIT, QuALITY / legalbench CC-BY-4.0) from HuggingFace at
-// run time, cache the JSON under os.TempDir(), and render each row to a markdown
+// run time, cache the JSON under DatasetRoot(), and render each row to a markdown
 // document. Converted from the test helpers' t.Skipf/t.Logf to error returns.
 
 var answerLetters = [...]string{"A", "B", "C", "D"}
@@ -343,9 +343,47 @@ func writeLegal(client *http.Client, w CorpusWriter, count int) (int, error) {
 
 // --- generic temp-dir JSON cache (identical behavior to the gate's per-dataset caches) ---
 
-func mmluCacheDir() string    { return filepath.Join(os.TempDir(), "shoka-mmlu-cache") }
-func qualityCacheDir() string { return filepath.Join(os.TempDir(), "shoka-quality-cache") }
-func legalCacheDir() string   { return filepath.Join(os.TempDir(), "shoka-legal-cache") }
+// DatasetRootEnv names the one environment variable that moves the dataset caches. Unset,
+// they are under [DatasetRoot]'s default.
+const DatasetRootEnv = "SHOKA_DATASET_DIR"
+
+// DatasetRoot is the directory the benchmark dataset caches live in: shoka-mmlu-cache,
+// shoka-quality-cache, shoka-legal-cache, shoka-wiki-cache and shoka-squad-cache, each a
+// directory of JSON files.
+//
+// # Where, and why not os.TempDir()
+//
+// It is `shoka-measurements/datasets` under the operator's home directory, beside the other
+// records of what was measured, and it is NOT under os.TempDir(). The caches were under
+// TMPDIR, which is /tmp unless a session names another, and /tmp is cleared at boot and
+// symlinked from session scratch directories that are removed with the session: on
+// 2026-11-04 the symlinks were dangling at two runs in a row, and the gate and the three
+// diagnostics that read them could not run, while the datasets themselves are public and
+// unchanged. A cache that is rebuilt from the network after every reboot is paid for in the
+// network, in the run that needed it, and in a report line that says "could not run" about
+// a precondition nobody had reason to expect.
+//
+// # How a test finds it
+//
+// By calling this: every cache directory below is joined to it, and nothing in a test
+// names a path. [DatasetRootEnv] (SHOKA_DATASET_DIR) overrides it for a machine whose home
+// is not where the measurements are kept, and for the tests in this package that must not
+// read or write the real one. When neither the variable nor the home directory can be
+// resolved it falls back to os.TempDir(), which is the old behaviour and is what a bare
+// container gets.
+func DatasetRoot() string {
+	if d := os.Getenv(DatasetRootEnv); d != "" {
+		return d
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		return filepath.Join(h, "shoka-measurements", "datasets")
+	}
+	return os.TempDir()
+}
+
+func mmluCacheDir() string    { return filepath.Join(DatasetRoot(), "shoka-mmlu-cache") }
+func qualityCacheDir() string { return filepath.Join(DatasetRoot(), "shoka-quality-cache") }
+func legalCacheDir() string   { return filepath.Join(DatasetRoot(), "shoka-legal-cache") }
 
 // loadCache reads a cached dataset, and accepts it only if it holds exactly the number
 // of rows the caller expects.
@@ -406,9 +444,40 @@ func DatasetCached() (bool, string) {
 		missing = append(missing, "legalbench")
 	}
 	if len(missing) == 0 {
-		return true, "mmlu(" + strings.Join(mmluCategories6, ",") + ") + quality(10) + legalbench(10), all cached under " + os.TempDir()
+		return true, "mmlu(" + strings.Join(mmluCategories6, ",") + ") + quality(10) + legalbench(10), all cached under " + DatasetRoot()
 	}
-	return false, "not cached under " + os.TempDir() + ": " + strings.Join(missing, ", ")
+	return false, "not cached under " + DatasetRoot() + ": " + strings.Join(missing, ", ")
+}
+
+// EnsureDatasets is what a test that needs the downloaded haystack calls instead of
+// [DatasetCached] alone: when the haystack is whole it does nothing and asks the network for
+// nothing, and when it is not it fetches what is missing, once, into [DatasetRoot] where it
+// stays.
+//
+// This replaces the rule that stood here until 2026-11-04, that a test only ever READS the
+// cache and a missing one is "could not run". The reason for that rule was that a cache
+// under TMPDIR was reaped by the system and a fetch inside a sweep then made the corpus a
+// function of the network at that moment. The cache is no longer reaped: it is fetched once
+// per machine, into a directory nothing clears, and a fetch that fails (no route to
+// huggingface.co, a dataset that moved) is a failure with its own words, not an unmet
+// precondition. The corpus is still never a substitute: a short or failed dataset is an
+// error and no partial set is used (see [FetchDatasets]).
+//
+// fetched reports whether this call went to the network. what is DatasetCached's account of
+// the haystack afterwards.
+func EnsureDatasets() (fetched bool, what string, err error) {
+	if ok, w := DatasetCached(); ok {
+		return false, w, nil
+	}
+	if _, err := FetchDatasets(); err != nil {
+		_, w := DatasetCached()
+		return true, w, fmt.Errorf("fetching the downloaded haystack into %s: %w", DatasetRoot(), err)
+	}
+	ok, w := DatasetCached()
+	if !ok {
+		return true, w, fmt.Errorf("every dataset was fetched into %s and DatasetCached still says no: %s", DatasetRoot(), w)
+	}
+	return true, w, nil
 }
 
 // DatasetFetch is one dataset's outcome from [FetchDatasets]: what it is, how many rows it
@@ -438,11 +507,11 @@ func DatasetCacheDirs() []string {
 // downloaders — the same URLs at the same row counts writing the same cache files — so
 // there is no second definition of what the corpus is that could drift from the first.
 //
-// It is the SETUP STEP, and it is deliberately not something a test does on the way past.
-// A gate that fetches while it runs decides for the operator that this machine may reach
-// huggingface.co now, at whatever moment the sweep gets there, and makes the corpus a
-// function of the network rather than of the machine's state. The gate therefore only ever
-// READS the cache (DatasetCached), and this is the only thing in the tree that fills it.
+// It is the SETUP STEP: cmd/bench-datasets runs it deliberately, and [EnsureDatasets] runs it
+// for a test that finds the cache empty. Until 2026-11-04 a test never did, because the cache
+// was under TMPDIR and was reaped, so a fetch inside a sweep made the corpus a function of
+// the network at that moment; the cache is now in [DatasetRoot], which nothing clears, and a
+// machine fetches once.
 //
 // A short or failed dataset is an error and no partial set is returned as if it were the
 // corpus — ErrShortCorpus's reason, one level up from the writers.
