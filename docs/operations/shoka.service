@@ -46,13 +46,13 @@ RestartSec=5
 # CRITICAL — graceful-shutdown window. systemd stops the service by sending
 # SIGTERM (the KillSignal default), which is exactly the signal Shoka handles.
 # On stop Shoka drains IN ORDER:
-#   HTTP in-flight requests (up to 5s)
+#   HTTP in-flight requests (up to server.shutdown_grace, default 1s)
 #     -> leftover-relocation wait (B-42)
-#     -> WAL worker pool drain (UP TO 30s — internal/storage/fs_git.go:329)
+#     -> WAL worker pool drain (UP TO 30s — FSGitStorage.Close, internal/storage/fs_git.go)
 #     -> store/index close
 #     -> webhook delivery drain.
 # A TimeoutStopSec shorter than ~35s lets systemd SIGKILL mid-drain and risk a
-# dirty stop (a half-flushed WAL). 45s = 30s pool + 5s HTTP + margin.
+# dirty stop (a half-flushed WAL). 45s = 30s pool + shutdown_grace (1s by default) + margin; raise it with shutdown_grace.
 # DO NOT lower this below ~40s.
 TimeoutStopSec=45
 

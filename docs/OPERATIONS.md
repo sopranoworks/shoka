@@ -224,8 +224,9 @@ ship in [`docs/operations/`](operations/): `shoka.service` (systemd) and
 placeholder to fill in.
 
 > **The load-bearing setting — `TimeoutStopSec`.** Shoka's graceful stop can take
-> up to ~35s (the WAL worker pool alone drains for up to **30s** —
-> `internal/storage/fs_git.go:329` — on top of the 5s HTTP drain). The systemd
+> up to ~31s (the WAL worker pool alone drains for up to **30s** —
+> `FSGitStorage.Close` in `internal/storage/fs_git.go` — on top of the HTTP drain,
+> `server.shutdown_grace`, 1s by default). The systemd
 > unit sets **`TimeoutStopSec=45`** so systemd does not `SIGKILL` Shoka mid-drain
 > and leave a half-flushed WAL. **Do not lower it below ~40s.** (macOS launchd has
 > no exact equivalent — see the caveat below.)

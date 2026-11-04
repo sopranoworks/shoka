@@ -45,8 +45,8 @@ Shape (minimal):
 It is **per-working-directory** (like `.git/config` is per-repo): each working
 directory declares its own assignment. Skills that operate on Shoka read this
 file for their namespace/project instead of hard-coding it; if it is absent, the
-agent runs the initial-setup guidance skill (`shoka-workspace-setup`, B-15 step
-c — not built yet) or asks the user, rather than assuming a default.
+agent runs the initial-setup guidance skill (`shoka-workspace-setup`, below) or
+asks the user, rather than assuming a default.
 
 ### Three distinct layers — do not conflate
 
@@ -70,3 +70,8 @@ the reader, by following the skill prose.
 - **`shoka-directive-onboarding/`** — the prototype "how to use Shoka" skill:
   fetch and execute the latest directive from Shoka, writing progress reports at
   decision points. Reads its namespace/project from the workspace JSON.
+- **`shoka-workspace-setup/`** — the initial-setup fallback the onboarding skill
+  sends an agent to when no workspace JSON exists: it lists the real
+  namespaces/projects (`list_projects`), leads the user to choose one, and records the
+  choice with `shoka-cli workspace set`. It sets the assignment only, never the
+  connection.
