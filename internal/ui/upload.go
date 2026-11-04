@@ -15,6 +15,27 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
+// readBody reads the request's body as the text the storage takes, held once.
+//
+// io.ReadAll grows its buffer by appending, so a body of n bytes is read through allocations
+// that add up to several n with two of them alive together at the end, and the string the
+// storage takes is a third copy made from the result. A strings.Builder sized from
+// Content-Length is filled in place and hands over its storage as the string: one copy of
+// the body, which is what the write needs. A body with no declared length (chunked) grows
+// as it comes, as before. The size is a hint and not a limit: a body longer or shorter than
+// it is read to its end, and the allocation is address space the kernel commits as the
+// bytes arrive.
+func readBody(r *http.Request) (string, error) {
+	var sb strings.Builder
+	if n := r.ContentLength; n > 0 && n < 1<<31 {
+		sb.Grow(int(n))
+	}
+	if _, err := io.Copy(&sb, r.Body); err != nil {
+		return "", err
+	}
+	return sb.String(), nil
+}
+
 // UploadRoutePrefix is where the upload route is mounted on the MCP listeners. It is NOT an
 // MCP tool and is not served by the MCP handler: the MCP Streamable-HTTP handler caps a
 // request body at the SDK's DefaultMaxRequestBodyBytes (4 MiB), and a file put there had to
@@ -95,7 +116,7 @@ func (m *Manager) ServeUpload(w http.ResponseWriter, r *http.Request) {
 		ifMatch = &v
 	}
 
-	body, err := io.ReadAll(r.Body)
+	body, err := readBody(r)
 	if err != nil {
 		reply(http.StatusBadRequest, uploadReply{Message: fmt.Sprintf("reading the request body: %v", err)})
 		return
@@ -103,7 +124,7 @@ func (m *Manager) ServeUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx = identity.WithUser(ctx, identity.User{Name: p.Name, Email: p.Email})
 	ctx = notify.WithSender(ctx, uploadSender)
-	out := m.saveIngested(ctx, namespace, project, path, string(body), ifMatch, ifMatch == nil)
+	out := m.saveIngested(ctx, namespace, project, path, body, ifMatch, ifMatch == nil)
 	switch {
 	case out.conflict != nil:
 		reply(http.StatusConflict, uploadReply{Path: out.conflict.Path, CurrentETag: out.conflict.CurrentETag, Message: out.conflict.Message})
