@@ -170,13 +170,12 @@ webhooks).
 misplaced key fails startup loudly, naming the key, instead of being silently ignored.
 Run `shoka --config-check --config shoka.yaml` to load + validate it without starting
 the server or binding a port: exit `0` and `config OK`, or non-zero with the exact
-error. **Upgrading?** `librarian.rerank` was removed — reranking is now a stage of the
-search ranking itself, configured by `librarian.rerank_provider` (the wire the judge
+error. **Upgrading?** Reranking is a stage of the search ranking itself, configured by `librarian.rerank_provider` (the wire the judge
 speaks; `systemone` when absent) or `librarian.rerank_url` (an address alone is the
 `systemone` wire — a `/v1/rerank` server now names `rerank_provider: crossencoder`), with
 optional `librarian.rerank_model`; neither key means no reranker rather than a broken
-one. The judge adds a bonus to retrieval's order and never replaces it. A config file
-still carrying `rerank` fails startup; `--config-check` names the key and its line. See
+one. The judge adds a bonus to retrieval's order and never replaces it. (A file that
+has a `librarian.rerank` key fails startup.) See
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the `librarian` table for
 `rerank_provider` and `rerank_url`). `librarian.max_steps`, `librarian.context_tokens`
 and `librarian.return_passages` were removed with the composed answer
