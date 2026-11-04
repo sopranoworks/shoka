@@ -86,8 +86,10 @@ Usage:
                       <local-file> <dest>           one file, to the path <dest>
   shoka-cli file add  [...] <local-dir> <dest-dir>  a directory's tree, same relative paths
   shoka-cli file add  [...] <local>... <dest-dir>   several files and directories
-  shoka-cli skill update    --repo URL-OR-PATH [--ref REF]
-  shoka-cli skill install   [--runtime claude|gemini] [--global] <name>
+  shoka-cli skill update    [--repo URL-OR-PATH] [--ref REF]
+  shoka-cli skill install   [--repo URL-OR-PATH] [--runtime claude|gemini] [--global] [<name>]
+                            (no <name>: every skill of the set)
+  shoka-cli skill list      [--repo URL-OR-PATH] [--runtime claude|gemini] [--global]
   shoka-cli skill upgrade   [--runtime claude|gemini] [--global]
   shoka-cli skill outdated  [--runtime claude|gemini] [--global]
   shoka-cli workspace set   --namespace NS --project PROJ [--environment E] \
@@ -115,7 +117,7 @@ absolute /namespace/project/path names the project explicitly. A <dest-dir> is t
 without the file name: /namespace/project[/dir], or a relative dir ("." is the project root).
 
 skill distribution follows the apt model: "skill update" (the one network op)
-git-fetches the --repo skills repository into a local cache
+git-fetches the skills repository (--repo, default the project's own public repo) into a local cache
 (<user-cache-dir>/shoka/skills); "skill install"/"upgrade" copy from that cache
 into the runtime convention dir (.claude/skills or .gemini/skills, or the
 user-level dir with --global) and work offline. Skills are not Shoka data and
