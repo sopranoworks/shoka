@@ -688,18 +688,18 @@ func main() {
 	// the MCP handler. It is not an MCP tool and does not pass through the MCP handler, whose
 	// 4 MiB request body cap would otherwise bound every file; it sits behind the same
 	// per-listener authenticator as /mcp, so the CLI's one endpoint and one bearer reach it.
-	newMCPHandler := func() http.Handler {
-		return withUploadRoute(mcpserve.NewHandler(mcpServer, mcpserve.Options{
+	newMCPHandler := func(leg string) http.Handler {
+		return withUploadRoute(mcpserve.StampLeg(leg, mcpserve.NewHandler(mcpServer, mcpserve.Options{
 			Logger:         logger,
 			SessionTimeout: mcpSessionTimeout,
-		}), uim.ServeUpload)
+		})), uim.ServeUpload)
 	}
 
 	// Authenticators are built here, ahead of the listeners, because the MCP
 	// principal middleware needs every leg's credential policy: it re-derives the
 	// caller's identity per request from the credential the request carries, and can
 	// only do that for legs it knows about.
-	var mcpLegs []mcpserve.CredentialResolver
+	mcpLegs := map[string]mcpserve.LegResolver{}
 	var plainAuth, oauthAuth *auth.Authenticator
 	if cfg.Server.MCP.Plain.Listen != "" {
 		if cfg.Server.MCP.Plain.BearerAuth {
@@ -707,7 +707,7 @@ func main() {
 		} else {
 			plainAuth = auth.New(auth.Config{}) // disabled → allows all (loopback use)
 		}
-		mcpLegs = append(mcpLegs, plainAuth)
+		mcpLegs[legPlain] = plainAuth
 	}
 	if cfg.Server.MCP.OAuth.Listen != "" {
 		oauthAuth = auth.New(auth.Config{
@@ -715,13 +715,13 @@ func main() {
 			ValidateToken:       authConfig.ValidateToken,
 			Logger:              logger,
 		})
-		mcpLegs = append(mcpLegs, oauthAuth)
+		mcpLegs[legOAuth] = oauthAuth
 	}
 	// Registered LAST so it runs FIRST: the SDK wraps each newly-added receiving
 	// middleware around the existing chain, so this executes ahead of the authz gate
 	// installed in setupMCPServer — which is required, since that gate reads the
 	// principal this middleware refreshes.
-	mcpServer.AddReceivingMiddleware(mcpserve.PrincipalMiddleware(mcpLegs...))
+	mcpServer.AddReceivingMiddleware(mcpserve.PrincipalMiddlewareByLeg(mcpLegs))
 
 	// Plain (internal) transport: static-bearer iff bearer_auth (validated against
 	// server.auth.tokens), else unauthenticated loopback use. Never OAuth — no
@@ -735,7 +735,7 @@ func main() {
 		// record, and response record (status+reason+route) — shared by httplog/auth's
 		// lines via the context id.
 		plainHandler := tracedHandler(logger, "mcp-plain", dumpHTTP,
-			httplog.Middleware(logger)(plainAuth.Middleware(reqtrace.Route("mcp-dispatch", newMCPHandler()))))
+			httplog.Middleware(logger)(plainAuth.Middleware(reqtrace.Route("mcp-dispatch", newMCPHandler(legPlain)))))
 		g.Go(func() error {
 			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger, portRep.onBound, cfg.Server.ShutdownGrace.Std())
 		})
@@ -756,7 +756,7 @@ func main() {
 		// MCP lines under one per-request id and adds the entry + response records — so
 		// the live token-bearing initialize that 401s on path=/ is traceable end to end.
 		oauthHandler := tracedHandler(logger, "mcp-oauth", dumpHTTP,
-			httplog.Middleware(logger)(oauth.ListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth, "mcp-dispatch")))
+			httplog.Middleware(logger)(oauth.ListenerHandler(discoveryCfg, authServer, newMCPHandler(legOAuth), oauthAuth, "mcp-dispatch")))
 		g.Go(func() error {
 			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger, portRep.onBound, cfg.Server.ShutdownGrace.Std())
 		})
@@ -1161,6 +1161,13 @@ func describeStartupPostures(cfg *config.Config) []startupPosture {
 	out = append(out, startupPosture{Surface: "web", Auth: "oauth-free", Policy: webPolicy})
 	return out
 }
+
+// The names the MCP listeners stamp on their requests (mcpserve.StampLeg), which tool dispatch
+// uses to judge a request by the listener it came through.
+const (
+	legPlain = "plain"
+	legOAuth = "oauth"
+)
 
 // withUploadRoute serves the shoka-cli upload route (ui.UploadRoutePrefix) beside the MCP
 // handler on one MCP listener: that prefix goes to upload, every other path to the
