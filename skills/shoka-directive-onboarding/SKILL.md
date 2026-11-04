@@ -96,6 +96,9 @@ project state.
    namespace/project. Use `read_file` for each. (Paths starting with `../`
    may resolve outside the project; for those, ask the operator how to
    access them rather than guessing a filesystem path.)
+   To find which documents bear on a question, `ask_the_librarian` returns the ranked
+   passages with their `[[ref:N]]` references and paths - not an answer; read them and
+   draw your own conclusion.
 7. **Present a concise summary to the operator** before starting:
    - directive title (from frontmatter)
    - what it asks to be done (one paragraph)
@@ -117,7 +120,8 @@ project state.
     `related`) and sections covering: outcome, what was done, tests run,
     deviations.
     `write_file`'s `content` is the report's text itself; it cannot read a file from your
-    machine - to put a local file into the project, run `shoka-cli file add` where you have a shell.
+    machine - to put a local file into the project, run `shoka-cli file add` where you have a shell;
+    it refuses a name that already exists unless you pass `--overwrite`.
 
 ## Forbidden behaviours
 
