@@ -182,10 +182,17 @@ HTTP, behind the listener's own authentication), and the CLI streams the file to
 body. So a file is not held to the MCP request size limit (4 MiB), and nothing in Shoka
 limits it; the bounds are the server's memory and any reverse proxy in front of the listener
 (for nginx, `client_max_body_size`). The memory is the one to plan for: the file is written in
-one piece and indexed for search, and indexing measured about 75 times the file's size at
-8 MiB (a server that held 39 MB idle held 674 MB after four files up to 8 MiB). A file of
-hundreds of megabytes got a test server killed by the kernel (out of memory); the Web
-UI's drag-and-drop does the same write. The CLI
+one piece and indexed for search, so the server holds several copies of it at once (the
+request body, the bytes written to the working tree and to the write-ahead log, the log
+entry read back for the commit, and the text the index is built from), and the index adds to
+that in proportion to the number of **distinct** terms the text has, not its length. Ordinary
+prose indexes in a small multiple of its size; a text that is nearly all distinct terms
+(random characters, a long table of identifiers) costs far more, and so does a single
+unbroken stretch of Japanese, Chinese or Thai with no space, punctuation or line break in it,
+which the word analyser reads as one piece. A file of hundreds of megabytes got a test server
+killed by the kernel (out of memory) while the index build still allocated for every position
+of the text; it no longer does, and what remains is the copies above and the distinct terms.
+The Web UI's drag-and-drop does the same write. The CLI
 finds the route from the endpoint `shoka-cli auth` stored. (Contract:
 [`mcp-v1.md` § 2](contracts/mcp-v1.md).)
 
