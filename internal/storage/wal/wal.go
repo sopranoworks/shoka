@@ -17,11 +17,14 @@
 package wal
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -239,16 +242,12 @@ func (l *Log) Append(e Entry) (uint64, error) {
 		e.Aux[i].Version = sha256Hex(e.Aux[i].Content)
 	}
 
-	data, err := json.Marshal(toWire(e))
-	if err != nil {
-		return 0, fmt.Errorf("wal: marshal entry: %w", err)
-	}
-
 	name := seqName(seq)
 	tmp := filepath.Join(l.tmpDir, name)
 	final := filepath.Join(l.dir, name)
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return 0, fmt.Errorf("wal: write temp: %w", err)
+	if err := writeEntryFile(tmp, e); err != nil {
+		_ = os.Remove(tmp)
+		return 0, err
 	}
 	if err := os.Rename(tmp, final); err != nil {
 		_ = os.Remove(tmp)
@@ -259,6 +258,102 @@ func (l *Log) Append(e Entry) (uint64, error) {
 	l.pendingBytes += e.Size
 	l.nextSeq++
 	return seq, nil
+}
+
+// contentField is the JSON text that opens the primary content's value in an entry's file.
+// wireEntry has no omitempty on it, so it is always there, and the first one is the
+// primary content's: encoding/json escapes a quote inside a string, so no path, subject or
+// name can contain this sequence, and content_b64 is declared before the aux list.
+const contentField = `"content_b64":"`
+
+// writeEntryFile writes the entry's file at path: exactly the bytes json.Marshal(toWire(e))
+// gives (TestWriteEntryFileIsTheMarshalledEntry compares them), without holding them.
+//
+// json.Marshal of the wire form builds the content's base64 as a string, copies it into the
+// encoder's buffer, which grows by doubling, and returns the buffer: for a file of n bytes
+// that is about four copies of it alive together, on top of the content itself. Here the
+// entry is marshalled with the content left out, which is a few hundred bytes, and the
+// content's base64 is encoded straight into the file between the two halves.
+//
+// An entry with auxiliary files keeps the old form. Its payloads are what a move carries
+// along, not a file the caller wrote.
+func writeEntryFile(path string, e Entry) error {
+	if len(e.Aux) > 0 {
+		data, err := json.Marshal(toWire(e))
+		if err != nil {
+			return fmt.Errorf("wal: marshal entry: %w", err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return fmt.Errorf("wal: write temp: %w", err)
+		}
+		return nil
+	}
+	body := e
+	body.Content = nil
+	head, err := json.Marshal(toWire(body))
+	if err != nil {
+		return fmt.Errorf("wal: marshal entry: %w", err)
+	}
+	cut := bytes.Index(head, []byte(contentField))
+	if cut < 0 {
+		return fmt.Errorf("wal: marshal entry: no content field in %d bytes", len(head))
+	}
+	cut += len(contentField)
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("wal: write temp: %w", err)
+	}
+	bw := bufio.NewWriterSize(f, 64<<10)
+	enc := base64.NewEncoder(base64.StdEncoding, bw)
+	_, werr := bw.Write(head[:cut])
+	if werr == nil {
+		_, werr = enc.Write(e.Content)
+	}
+	if werr == nil {
+		werr = enc.Close()
+	}
+	if werr == nil {
+		_, werr = bw.Write(head[cut:])
+	}
+	if werr == nil {
+		werr = bw.Flush()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return fmt.Errorf("wal: write temp: %w", werr)
+	}
+	return nil
+}
+
+// splitContent finds the primary content's base64 in an entry's file and decodes it where it
+// lies. It returns the decoded content and a reader over the rest of the file with that
+// value emptied (`"content_b64":""`), which parses to the same entry with ContentB64 "".
+// ok is false when the file is not in the shape writeEntryFile writes (no such field, an
+// escape inside the value, a value that is not base64), and the caller then reads it whole.
+func splitContent(data []byte) (content []byte, rest io.Reader, ok bool) {
+	at := bytes.Index(data, []byte(contentField))
+	if at < 0 {
+		return nil, nil, false
+	}
+	from := at + len(contentField)
+	n := bytes.IndexByte(data[from:], '"')
+	if n < 0 {
+		return nil, nil, false
+	}
+	to := from + n
+	enc := data[from:to]
+	if bytes.IndexByte(enc, '\\') >= 0 {
+		return nil, nil, false
+	}
+	content = make([]byte, base64.StdEncoding.DecodedLen(len(enc)))
+	m, err := base64.StdEncoding.Decode(content, enc)
+	if err != nil {
+		return nil, nil, false
+	}
+	return content[:m], io.MultiReader(bytes.NewReader(data[:from]), bytes.NewReader(data[to:])), true
 }
 
 // PendingCount returns the number of entries currently on disk. Backs the
@@ -365,8 +460,27 @@ func readEntryFile(path string, wantSeq uint64) (Entry, error) {
 		return Entry{}, fmt.Errorf("wal: read %s: %w", filepath.Base(path), err)
 	}
 	var w wireEntry
-	if err := json.Unmarshal(data, &w); err != nil {
-		return Entry{}, fmt.Errorf("wal: parse %s: %w", filepath.Base(path), err)
+	// The content's base64 is decoded from the file's own bytes, and the entry is parsed
+	// with that value cut out. json.Unmarshal would build the base64 as a string first, a
+	// second copy of the file's text, only for DecodeString to read it and discard it.
+	var content []byte
+	if c, rest, ok := splitContent(data); ok {
+		dec := json.NewDecoder(rest)
+		err := dec.Decode(&w)
+		if err == nil {
+			// json.Unmarshal refuses anything after the value; a Decoder stops at its end.
+			if _, terr := dec.Token(); terr != io.EOF {
+				err = fmt.Errorf("data after the entry")
+			}
+		}
+		if err != nil {
+			return Entry{}, fmt.Errorf("wal: parse %s: %w", filepath.Base(path), err)
+		}
+		content = c
+	} else {
+		if err := json.Unmarshal(data, &w); err != nil {
+			return Entry{}, fmt.Errorf("wal: parse %s: %w", filepath.Base(path), err)
+		}
 	}
 	seq, err := strconv.ParseUint(strings.TrimSpace(w.Seq), 16, 64)
 	if err != nil {
@@ -375,9 +489,11 @@ func readEntryFile(path string, wantSeq uint64) (Entry, error) {
 	if seq != wantSeq {
 		return Entry{}, fmt.Errorf("wal: seq mismatch: filename=%d body=%d", wantSeq, seq)
 	}
-	content, err := base64.StdEncoding.DecodeString(w.ContentB64)
-	if err != nil {
-		return Entry{}, fmt.Errorf("wal: bad base64 content: %w", err)
+	if content == nil {
+		content, err = base64.StdEncoding.DecodeString(w.ContentB64)
+		if err != nil {
+			return Entry{}, fmt.Errorf("wal: bad base64 content: %w", err)
+		}
 	}
 	if int64(len(content)) != w.Size {
 		return Entry{}, fmt.Errorf("wal: size mismatch: field=%d actual=%d", w.Size, len(content))
