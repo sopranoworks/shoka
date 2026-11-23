@@ -48,6 +48,7 @@ func TestAnIndexWriteHeldPastTheBoundIsReportedOnceWithStacks(t *testing.T) {
 	Check(cfg, reported)
 	require.Empty(t, buf.String(), "reported before the bound")
 
+	// DERIVED: twice the test's own bound, the time after which a holder must be overdue.
 	time.Sleep(2 * bound)
 	Check(cfg, reported)
 	out := buf.String()
@@ -82,6 +83,7 @@ func TestARunStopsWithItsContext(t *testing.T) {
 	cancel()
 	select {
 	case <-stopped:
+	// DERIVED: a hang bound on an in-process handoff (a goroutine reaching a closed context).
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after its context was cancelled")
 	}
