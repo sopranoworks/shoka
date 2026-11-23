@@ -131,7 +131,8 @@ func TestFuigoPlansToBuildExactlyTheProducts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(fuigo, "--dry-run", "--yes", ".")
+	// Bounded by the test: t.Context() ends with the test, and go test's own -timeout ends the test.
+	cmd := exec.CommandContext(t.Context(), fuigo, "--dry-run", "--yes", ".")
 	cmd.Dir = stub
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
