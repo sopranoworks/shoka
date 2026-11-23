@@ -70,6 +70,8 @@ func (idx *Index) update(label string, fn func(tx *bolt.Tx) error) error {
 		select {
 		case g.turn <- struct{}{}:
 		default:
+			// CONFIGURED: the bound is the owner's (storage passes librarian.request_timeout,
+			// 90s by default, argued at config.defaultLibrarianRequestTimeout); zero waits.
 			t := time.NewTimer(bound)
 			select {
 			case g.turn <- struct{}{}:

@@ -55,6 +55,8 @@ func TestIndexSweep_ARebuildDoesNotHoldTheWriteLockForItsLength(t *testing.T) {
 		default:
 		}
 		require.True(t, time.Now().Before(deadline), "the rebuild never took the write transaction")
+		// DERIVED: the poll's resolution; the 30s deadline above is a hang bound on an
+		// in-process handoff, far above any rebuild of this size.
 		time.Sleep(time.Millisecond)
 	}
 	t1 := time.Now()

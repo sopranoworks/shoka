@@ -138,6 +138,8 @@ func Run(ctx context.Context, c Config) {
 		c.Now = time.Now
 	}
 	reported := map[string]struct{}{}
+	// CONFIGURED: the tick is the Bound itself, which the server takes from
+	// librarian.request_timeout (default argued at config.defaultLibrarianRequestTimeout).
 	t := time.NewTicker(c.Bound)
 	defer t.Stop()
 	for {
