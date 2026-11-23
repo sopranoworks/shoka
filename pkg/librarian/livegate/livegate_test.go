@@ -78,7 +78,7 @@ func TestADeclaredOptOutSkipsAndSaysWhatItDidNotCheck(t *testing.T) {
 // repository — `git grep` over every tracked and untracked .go/.sh/.yaml/.yml/.json file —
 // takes under a tenth of a second, and a scratch add-and-commit about a hundredth. Four
 // times that is far below the
-// thirty-second floor cmd/shoka-test's own deadlineFor puts under every derived deadline,
+// thirty-second floor tools/shoka-test's own deadlineFor puts under every derived deadline,
 // and that floor is what this takes: below it a loaded machine becomes a failure rather than
 // a delay. It bounds a git that has WEDGED — on a lock, on a credential prompt — and nothing
 // else.

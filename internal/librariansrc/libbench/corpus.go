@@ -502,7 +502,7 @@ func DatasetCacheDirs() []string {
 // downloaders — the same URLs at the same row counts writing the same cache files — so
 // there is no second definition of what the corpus is that could drift from the first.
 //
-// It is the SETUP STEP: cmd/bench-datasets runs it deliberately, and [EnsureDatasets] runs it
+// It is the SETUP STEP: tools/bench-datasets runs it deliberately, and [EnsureDatasets] runs it
 // for a test that finds the cache empty. The cache is in [DatasetRoot], which nothing
 // clears, so a machine fetches once.
 //

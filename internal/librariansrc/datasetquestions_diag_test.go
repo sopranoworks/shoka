@@ -397,7 +397,7 @@ func TestDiagGenerateDatasetQuestions(t *testing.T) {
 		t.Fatalf("NOT RUN: testdata/embedder.yaml names no chat model")
 	}
 	if cached, what := libbench.QuestionSetCached(); !cached {
-		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets, which writes libbench.DatasetRoot().", what)
+		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run tools/bench-datasets, which writes libbench.DatasetRoot().", what)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatalf("DIAG FAIL: %v", err)

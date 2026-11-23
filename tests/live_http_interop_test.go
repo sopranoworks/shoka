@@ -61,7 +61,7 @@ var builtServerBin string
 //
 // DERIVED. `go build -o … ./cmd/shoka` takes about 1.4 s with a warm build cache and about
 // 16 s against an empty GOCACHE. The cold figure is the one a bound has to survive, and
-// four times it is about 66 s — the same factor cmd/shoka-test's -deadline-factor argues,
+// four times it is about 66 s — the same factor tools/shoka-test's -deadline-factor argues,
 // that four times what a thing takes is not slow but stuck. The constant is the next whole
 // minute above that, because a bound written in seconds invites being nudged by one.
 const buildDeadline = 2 * time.Minute

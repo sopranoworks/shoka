@@ -103,7 +103,7 @@ func TestTheQuestionSetCaseRefusesWhenTheDatasetsAreNotCached(t *testing.T) {
 	t.Setenv(DatasetRootEnv, t.TempDir())
 	_, err := QuestionSetDocs()
 	require.ErrorIs(t, err, ErrNotCached)
-	require.Contains(t, err.Error(), "cmd/bench-datasets")
+	require.Contains(t, err.Error(), "tools/bench-datasets")
 	_, err = GivenQuestions()
 	require.ErrorIs(t, err, ErrNotCached)
 }

@@ -11,7 +11,7 @@ package libbench
 //
 //   - The corpus is built from downloaded datasets READ from the cache under DatasetRoot()
 //     (QuestionSetDocs); a cache that is not there is [ErrNotCached] and never a fetch -
-//     cmd/bench-datasets is the setup step. Nothing in this file touches the network.
+//     tools/bench-datasets is the setup step. Nothing in this file touches the network.
 //   - The questions are saved in testdata/dataset-questions.json, embedded in the package, so the
 //     bench reads them again without regenerating. The file records, for every document that
 //     answers a question, the SHA-256 of the document as rendered, and Build refuses a corpus that

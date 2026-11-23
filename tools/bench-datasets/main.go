@@ -18,7 +18,7 @@
 // libbench.DatasetRoot(): a datasets directory under the user's home, or SHOKA_DATASET_DIR. The tests find
 // it by calling the same function, so nothing about TMPDIR matters.
 //
-//	go run ./cmd/bench-datasets
+//	go run ./tools/bench-datasets
 package main
 
 import (
