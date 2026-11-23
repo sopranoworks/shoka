@@ -215,6 +215,12 @@ the exact patch from `go.mod` at build time). `go build ./...`, `go vet ./...`,
 and `go test ./...` are expected to pass inside it. (Source:
 `.devcontainer/Dockerfile`.)
 
+The development and measurement commands (`tools/shoka-test`, `tools/bench-datasets`) and the two test fixtures (`tests/e2e-oauth-proxy/client`,
+`web/tests/e2e/seed-oauth`) carry the build tag `devtool` on every file, so a plain
+`go build ./...`, `go vet ./...` or `go install ./...` does not see them and installs only
+`shoka` and `shoka-cli`. Compile and vet them with `go build -tags devtool ./...` and
+`go vet -tags devtool ./...`; run one with `go run -tags devtool ./tools/<name>`.
+
 ### Running as a service (systemd / launchd)
 
 Shoka runs in the **foreground** and has no `--daemon`/fork mode — by design. It

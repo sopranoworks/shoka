@@ -168,7 +168,7 @@ export async function ensureE2EServer(): Promise<E2EPorts> {
 
   // Seed one OAuth token series BEFORE the server starts (bbolt single-writer
   // lock), so the management view has a real connection to list/revoke.
-  execFileSync('go', ['run', './web/tests/e2e/seed-oauth', join(dataDir, 'data', 'oauth.db')], {
+  execFileSync('go', ['run', '-tags', 'devtool', './web/tests/e2e/seed-oauth', join(dataDir, 'data', 'oauth.db')], {
     cwd: repoRoot,
     stdio: 'inherit',
   })

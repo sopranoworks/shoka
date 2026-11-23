@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // A UNIT is one package's test run. The unit is a package and not a module or a suite for
@@ -68,15 +70,24 @@ func (u Unit) Iterations() int {
 // A unit whose wall clock is a cache lookup has not run, and an orchestrator that reports it
 // as a pass beside packages that did run is measuring the wrong thing. So the cache is off.
 //
-// This is NOT a repetition run: that is -count=N for N above one, run to see
-// whether something is stable. -count=1 runs each test exactly once. It costs the cache
-// and buys the figure meaning what it says.
+// This is NOT the repetition that `-count=N` for N above one gives, run to see whether
+// something is stable. -count=1 runs each test exactly
+// once. It costs the cache and buys the figure meaning what it says.
+// devtoolTag is the build tag on every file of a development or measurement command in the root
+// module. The tag keeps those commands out of every default build and install (see
+// internal/archlint/products_test.go), so this program, which runs them and tests them, passes
+// it wherever it lists, compiles or tests the root module. The pkg module has no tagged file.
+const devtoolTag = "devtool"
+
 func goTestUnit(e *Env, module, importPath string, extra []string, skip string) Unit {
 	dir := e.Root
 	if module == "pkg" {
 		dir = filepath.Join(e.Root, "pkg")
 	}
 	argv := []string{"go", "test", "-json", "-count=1"}
+	if module != "pkg" {
+		argv = append(argv, "-tags", devtoolTag)
+	}
 	if e.Race {
 		argv = append(argv, "-race")
 	}

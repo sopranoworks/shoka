@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // REPETITION: the two kinds, how a caller asks for each, and how they combine in one run.

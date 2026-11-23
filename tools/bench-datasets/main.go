@@ -1,3 +1,5 @@
+//go:build devtool
+
 // bench-datasets fills the benchmark dataset cache that the librarian gates read, and
 // prints what it put there.
 //
@@ -18,7 +20,7 @@
 // libbench.DatasetRoot(): a datasets directory under the user's home, or SHOKA_DATASET_DIR. The tests find
 // it by calling the same function, so nothing about TMPDIR matters.
 //
-//	go run ./tools/bench-datasets
+//	go run -tags devtool ./tools/bench-datasets
 package main
 
 import (

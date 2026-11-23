@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // WHICH TESTS MAY BE REPEATED IN PLACE, AND WHO SAID SO.

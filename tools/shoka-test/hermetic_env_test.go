@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 import (

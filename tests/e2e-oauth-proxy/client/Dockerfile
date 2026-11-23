@@ -7,7 +7,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -o /out/client ./tests/e2e-oauth-proxy/client
+RUN CGO_ENABLED=0 go build -tags devtool -o /out/client ./tests/e2e-oauth-proxy/client
 
 FROM debian:bookworm-slim
 COPY tests/e2e-oauth-proxy/certs/ca.crt /etc/tls/ca.crt

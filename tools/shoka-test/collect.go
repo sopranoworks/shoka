@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // Collection. What is collected, per unit, is the name, the outcome, the time inside the
