@@ -1,3 +1,5 @@
+//go:build devtool
+
 // Command client is the strict OAuth 2.1 + PKCE-S256 + MCP test client for the
 // B-61 / B-63 Docker multi-host e2e harness. It drives the COMPLETE proxied connect
 // flow against the public TLS proxy URL exactly the way claude.ai does — and one

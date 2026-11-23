@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // The three figures, and the attribution of the difference between two of them.

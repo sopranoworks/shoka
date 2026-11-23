@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // WHERE THE WAITS IN THIS FILE COME FROM.
@@ -118,7 +120,7 @@ func orchestrator(t *testing.T) string {
 		// and the constant is the next whole minute above it.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "go", "build", "-o", binPath, ".").CombinedOutput()
+		out, err := exec.CommandContext(ctx, "go", "build", "-tags", devtoolTag, "-o", binPath, ".").CombinedOutput()
 		if err != nil {
 			binErr = fmt.Errorf("%v\n%s", err, out)
 		}
@@ -742,7 +744,10 @@ func TestTheGatesScopeIsAlwaysRunSectionOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildGates: %v", err)
 	}
-	want := []string{"go build ./...", "go build -C pkg ./...", "go vet ./...", "go vet -C pkg ./..."}
+	// The last two are the development commands' compile: they are behind devtoolTag, so only a
+	// build and a vet that pass it keep them from stopping to compile unseen.
+	want := []string{"go build ./...", "go build -C pkg ./...", "go vet ./...", "go vet -C pkg ./...",
+		"go build -tags " + devtoolTag + " ./...", "go vet -tags " + devtoolTag + " ./..."}
 	got := map[string]bool{}
 	for _, u := range units {
 		got[strings.Join(u.Argv, " ")] = true

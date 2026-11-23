@@ -91,8 +91,11 @@ cannot, which is what `fuigo` is for). In order of preference for a server:
   With no package named, `fuigo .` builds every command under `cmd/`, and `cmd/`
   holds only what Shoka ships (`shoka`, `shoka-cli`). The development and
   measurement commands (`shoka-test`, `agent-trial`, `bench-datasets`) live under
-  `tools/`, where `fuigo` does not look; `internal/archlint/products_test.go`
-  fails if a command that is not a product is added to `cmd/`.
+  `tools/`, where `fuigo` does not look, and every file of each carries the build
+  tag `devtool`, so `go install ./...` and `go build ./...` produce `shoka` and
+  `shoka-cli` only. Run one with `go run -tags devtool ./tools/<name>`.
+  `internal/archlint/products_test.go` fails if a `main` package that is not a
+  product is visible to an untagged build, wherever it lives.
 
 - **`go install` — for `shoka-cli` only.** The CLI has no embedded frontend, so
   it installs directly:

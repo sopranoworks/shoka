@@ -28,6 +28,16 @@ import (
 //     check that cannot drift from fuigo, because fuigo answers it; the other two are the
 //     derivations that need no fuigo and so run everywhere.
 //
+// A development or measurement command is not installable at all, and that is a second line of
+// defence beside "it does not live in cmd/": `go install ./...` and
+// `go install github.com/sopranoworks/shoka/...` install every main package of the module that
+// a default build sees, wherever it lives. So every file of such a command carries the build tag
+// devtoolTag, which no default build, install, vet or test sets; it is run with
+// `go run -tags devtool ./tools/<name>`. The tag is named for what is behind it, and it is
+// compiled by the always-run build and vet (manifest/always-run.md §1), which pass it, so the
+// commands cannot stop compiling unseen. TestTheDefaultBuildSeesOnlyTheProductsAsMainPackages
+// holds the first half: the main packages a default build sees are the products, nothing else.
+//
 // The list of products is not written in this file. It is read from nfpm.yaml.
 
 func productsFromNfpm(t *testing.T, root string) []string {
@@ -144,4 +154,84 @@ func TestFuigoPlansToBuildExactlyTheProducts(t *testing.T) {
 		planned = append(planned, m[1])
 	}
 	sameSet(t, "fuigo's plan (its dry run)", planned, productsFromNfpm(t, root))
+}
+
+const devtoolTag = "devtool"
+
+// mainPackages lists, as module-relative directories, the main packages that `go list ./...`
+// sees in dir with the given build tags: the packages `go install ./...` would install.
+func mainPackages(t *testing.T, root, dir string, tags string) []string {
+	t.Helper()
+	args := []string{"list", "-f", `{{if eq .Name "main"}}{{.Dir}}{{end}}`}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	args = append(args, "./...")
+	// Bounded by the test: t.Context() ends with the test, and go test's own -timeout ends the test.
+	cmd := exec.CommandContext(t.Context(), "go", args...)
+	cmd.Dir = filepath.Join(root, dir)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	b, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go %v in %s: %v\n%s", args, cmd.Dir, err, stderr.String())
+	}
+	var out []string
+	for _, l := range strings.Fields(string(b)) {
+		rel, err := filepath.Rel(root, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// With no tags, the main packages in either module are exactly cmd/<product> for each product:
+// `go install ./...` installs the products and nothing else. A main package outside cmd/ that
+// lacks the tag (a development command, a fixture, a generator someone forgot to tag) is a
+// failure here.
+func TestTheDefaultBuildSeesOnlyTheProductsAsMainPackages(t *testing.T) {
+	root := moduleRoot(t)
+	var want []string
+	for _, p := range productsFromNfpm(t, root) {
+		want = append(want, "cmd/"+p)
+	}
+	sort.Strings(want)
+	var got []string
+	for _, dir := range []string{".", "pkg"} {
+		got = append(got, mainPackages(t, root, dir, "")...)
+	}
+	sort.Strings(got)
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("a default build sees the main packages %v; the products (nfpm.yaml's dist/ entries) are %v. "+
+			"A development or measurement command carries `//go:build %s` on every file and is run with `go run -tags %s`",
+			got, want, devtoolTag, devtoolTag)
+	}
+}
+
+// The tag is real: with it, the commands that are not products appear, and none of them is in
+// cmd/. A tag that no file carries (a typo in one of them, a rename of the tag) would make the
+// first test pass over a tree in which nothing is compiled by the always-run's tagged build.
+func TestTheDevtoolTagBringsInTheDevelopmentCommands(t *testing.T) {
+	root := moduleRoot(t)
+	def := map[string]bool{}
+	for _, p := range mainPackages(t, root, ".", "") {
+		def[p] = true
+	}
+	var extra []string
+	for _, p := range mainPackages(t, root, ".", devtoolTag) {
+		if !def[p] {
+			extra = append(extra, p)
+		}
+	}
+	if len(extra) == 0 {
+		t.Fatalf("`-tags %s` adds no main package: no development command carries the tag", devtoolTag)
+	}
+	for _, p := range extra {
+		if strings.HasPrefix(p, "cmd/") {
+			t.Errorf("%s is a main package in cmd/ that only the %s build sees: cmd/ holds the products", p, devtoolTag)
+		}
+	}
 }

@@ -1,3 +1,5 @@
+//go:build devtool
+
 // Command shoka-test runs the tests, bounds what it launches, and collects what the tests
 // assert rather than how long a process lived.
 //

@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // The run: state the plan, prepare, then one unit at a time under a deadline the
@@ -598,6 +600,9 @@ func prepare(units []Unit, spanDir string, w io.Writer, o options, b Bound) time
 	start := time.Now()
 	for _, d := range dirs {
 		args := []string{"test", "-count=1", "-exec=/bin/true"}
+		if filepath.Base(d) != "pkg" {
+			args = append(args, "-tags", devtoolTag) // the compile timed is the compile the unit uses
+		}
 		if o.race {
 			// The compile that is timed has to be the compile the units will use, or the
 			// figure below belongs to a different binary than the one that runs.
