@@ -466,7 +466,7 @@ func (idx *Index) LexSetOrder(p, order string) error {
 	if len(order) != idx.orderLen {
 		return fmt.Errorf("%w: %q has %d, want %d", ErrOrderKey, np, len(order), idx.orderLen)
 	}
-	return idx.db.Update(func(tx *bolt.Tx) error {
+	return idx.update("index.lex_set_order", func(tx *bolt.Tx) error {
 		docs := tx.Bucket([]byte(lexDocsBucket))
 		if docs == nil {
 			return nil
