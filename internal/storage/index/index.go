@@ -282,6 +282,10 @@ type Index struct {
 	// because a second declaration of the width is a second thing the written key and
 	// the read key can disagree about.
 	orderLen int
+
+	// gate is the single writer's turn at this index, in front of bbolt's own write lock.
+	// See gate.go.
+	gate gate
 }
 
 // Open opens the index at path. Returns ErrNotFound if the file does not exist,
@@ -306,7 +310,7 @@ func Open(path string, orderLen int) (*Index, error) {
 		}
 		return nil, fmt.Errorf("index: open %s: %w", path, err)
 	}
-	idx := &Index{db: db, path: path, orderLen: orderLen}
+	idx := newIndex(db, path, orderLen)
 	sv, err := idx.Meta(MetaSchemaVersion)
 	if err != nil {
 		_ = db.Close()
@@ -336,7 +340,7 @@ func Create(path, namespace, projectName string, orderLen int) (*Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("index: create %s: %w", path, err)
 	}
-	idx := &Index{db: db, path: path, orderLen: orderLen}
+	idx := newIndex(db, path, orderLen)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	err = db.Update(func(tx *bolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists([]byte(filesBucket)); err != nil {
@@ -396,7 +400,7 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 	if err != nil {
 		return fmt.Errorf("index: encode record: %w", err)
 	}
-	return idx.db.Update(func(tx *bolt.Tx) error {
+	return idx.update("index.put_record", func(tx *bolt.Tx) error {
 		b, err := tx.CreateBucketIfNotExists([]byte(filesBucket))
 		if err != nil {
 			return err
@@ -415,7 +419,7 @@ func (idx *Index) DeleteRecord(p string) error {
 	if np == "" {
 		return nil
 	}
-	return idx.db.Update(func(tx *bolt.Tx) error {
+	return idx.update("index.delete_record", func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if derr := b.Delete([]byte(np)); derr != nil {
 				return derr
@@ -461,7 +465,7 @@ func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 // decision 4): the files bucket is dropped and recreated so stale paths cannot
 // survive, then every record is written and the marker advanced — all-or-nothing.
 func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, commit string) error {
-	return idx.db.Update(func(tx *bolt.Tx) error {
+	return idx.update("index.replace_all", func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if err := tx.DeleteBucket([]byte(filesBucket)); err != nil {
 				return err
@@ -592,7 +596,7 @@ func (idx *Index) Meta(key string) (string, error) {
 
 // SetMeta sets a meta-bucket value.
 func (idx *Index) SetMeta(key, value string) error {
-	return idx.db.Update(func(tx *bolt.Tx) error {
+	return idx.update("index.set_meta", func(tx *bolt.Tx) error {
 		b, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
 		if err != nil {
 			return err

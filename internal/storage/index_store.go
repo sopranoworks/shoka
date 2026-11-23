@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/sopranoworks/shoka/internal/storage/filelock"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/pkg/recency"
 )
@@ -30,6 +32,53 @@ func (s *FSGitStorage) indexPath(namespace, projectName string) string {
 	return filepath.Join(s.baseDir, namespace, "@"+projectName+".index.db")
 }
 
+// SetIndexBusyBound sets how long a write to a project's index waits for its turn at the
+// index's write transaction before it gives up and leaves the index for the repair sweep.
+// Zero or negative waits as long as it takes. The server passes the request timeout it
+// applies to a call (librarian.request_timeout), which is the longest the server already
+// lets any one call take; the index is derived data, so a write that would outlast it
+// answers, with the index stale, rather than not answering.
+func (s *FSGitStorage) SetIndexBusyBound(d time.Duration) {
+	s.idxBusyBound.Store(int64(d))
+	s.idxMu.Lock()
+	for _, ix := range s.indexes {
+		if ix != nil {
+			ix.SetBusyBound(d)
+		}
+	}
+	s.idxMu.Unlock()
+}
+
+func (s *FSGitStorage) adoptIndex(ix *index.Index) {
+	ix.SetBusyBound(time.Duration(s.idxBusyBound.Load()))
+}
+
+// IndexWriteHold is one open index write transaction: whose, doing what, since when.
+type IndexWriteHold struct {
+	Project string
+	Label   string
+	Since   time.Time
+}
+
+// IndexWriteHolds lists the index write transactions open right now.
+func (s *FSGitStorage) IndexWriteHolds() []IndexWriteHold {
+	s.idxMu.Lock()
+	defer s.idxMu.Unlock()
+	var out []IndexWriteHold
+	for k, ix := range s.indexes {
+		if ix == nil {
+			continue
+		}
+		if h, ok := ix.WriteHeld(); ok {
+			out = append(out, IndexWriteHold{Project: k, Label: h.Label, Since: h.Since})
+		}
+	}
+	return out
+}
+
+// FileLeases lists the file locks held right now.
+func (s *FSGitStorage) FileLeases() []filelock.LeaseInfo { return s.locks.ActiveLeases() }
+
 // registerIndex records an already-open index handle, closing any prior handle
 // for the key. Used by the repair sweep after a rebuild.
 func (s *FSGitStorage) registerIndex(namespace, projectName string, ix *index.Index) {
@@ -38,6 +87,7 @@ func (s *FSGitStorage) registerIndex(namespace, projectName string, ix *index.In
 	if old, ok := s.indexes[key]; ok && old != nil && old != ix {
 		_ = old.Close()
 	}
+	s.adoptIndex(ix)
 	s.indexes[key] = ix
 	s.idxMu.Unlock()
 }
@@ -62,6 +112,7 @@ func (s *FSGitStorage) indexFor(namespace, projectName string) (*index.Index, er
 	if err != nil {
 		return nil, err
 	}
+	s.adoptIndex(ix)
 	s.indexes[key] = ix
 	return ix, nil
 }
@@ -80,6 +131,7 @@ func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index 
 	if err != nil {
 		return nil
 	}
+	s.adoptIndex(ix)
 	s.indexes[key] = ix
 	return ix
 }
