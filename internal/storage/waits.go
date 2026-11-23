@@ -23,7 +23,7 @@ const walDrainMeasured = 9581 * time.Millisecond
 
 // WALDrainCeiling is what a TEST gives WaitForWAL.
 //
-// DERIVED: four times walDrainMeasured is 38.3 s — the factor cmd/shoka-test's
+// DERIVED: four times walDrainMeasured is 38.3 s — the factor tools/shoka-test's
 // -deadline-factor argues, that four times what a thing took is not slow but stuck — and the
 // constant is the next whole minute above it. It is exported because tests in other packages
 // (internal/adminapi, internal/librariansrc/libbench) wait on the same queue for the same

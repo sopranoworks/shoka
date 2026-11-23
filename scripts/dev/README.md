@@ -56,7 +56,7 @@ the tree ever sets that variable for itself.
 Re-running is safe: a dataset already cached in full is not re-fetched, and the run says
 which of the eight it downloaded and which were already there.
 
-The command underneath is `go run ./cmd/bench-datasets`, which calls `libbench`'s own
+The command underneath is `go run ./tools/bench-datasets`, which calls `libbench`'s own
 downloaders — the same URLs, the same row counts, the same cache files the gates read.
 There is no second definition of the corpus.
 

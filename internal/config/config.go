@@ -1206,7 +1206,7 @@ const callerFirstByteTimeout = 60 * time.Second
 // trips across TestLiveHTTPInterop_*, TestLiveHTTPSessionCalls, TestEnablementMatrix_*
 // and TestLiveMCP_TwoTransports_*) recorded a slowest round trip of 35.363 ms — a
 // standalone-SSE `GET /mcp` — and a slowest tool dispatch (`POST /mcp`) of 15.999 ms.
-// Four times the slowest measurement is 142 ms: the same factor cmd/shoka-test's
+// Four times the slowest measurement is 142 ms: the same factor tools/shoka-test's
 // -deadline-factor argues, that four times what a thing took is not slow but stuck. The
 // constant is one second, the next whole second above it, because a bound written in tens
 // of milliseconds is one a loaded machine turns into a false cut — and a second is still

@@ -507,7 +507,7 @@ func DatasetCacheDirs() []string {
 // downloaders — the same URLs at the same row counts writing the same cache files — so
 // there is no second definition of what the corpus is that could drift from the first.
 //
-// It is the SETUP STEP: cmd/bench-datasets runs it deliberately, and [EnsureDatasets] runs it
+// It is the SETUP STEP: tools/bench-datasets runs it deliberately, and [EnsureDatasets] runs it
 // for a test that finds the cache empty. Until 2026-11-04 a test never did, because the cache
 // was under TMPDIR and was reaped, so a fetch inside a sweep made the corpus a function of
 // the network at that moment; the cache is now in [DatasetRoot], which nothing clears, and a

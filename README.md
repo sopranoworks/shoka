@@ -88,6 +88,12 @@ cannot, which is what `fuigo` is for). In order of preference for a server:
   build (frontend + `go build`) without installing, or `--list` to inspect the
   steps. This is the supported from-source install for the server.
 
+  With no package named, `fuigo .` builds every command under `cmd/`, and `cmd/`
+  holds only what Shoka ships (`shoka`, `shoka-cli`). The development and
+  measurement commands (`shoka-test`, `agent-trial`, `bench-datasets`) live under
+  `tools/`, where `fuigo` does not look; `internal/archlint/products_test.go`
+  fails if a command that is not a product is added to `cmd/`.
+
 - **`go install` — for `shoka-cli` only.** The CLI has no embedded frontend, so
   it installs directly:
 

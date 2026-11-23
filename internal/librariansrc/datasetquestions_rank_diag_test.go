@@ -72,7 +72,7 @@ func TestDiagRankersOnDatasetQuestions(t *testing.T) {
 		t.Fatalf("DIAG FAIL: testdata/decision.yaml names %d decision models, want the one", len(dcfg.Models))
 	}
 	if cached, what := libbench.QuestionSetCached(); !cached {
-		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets, which writes libbench.DatasetRoot().", what)
+		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run tools/bench-datasets, which writes libbench.DatasetRoot().", what)
 	}
 	for _, d := range []string{work, out} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

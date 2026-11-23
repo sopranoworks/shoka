@@ -64,7 +64,7 @@ var builtServerBin string
 //
 // DERIVED. `go build -o … ./cmd/shoka` was measured on this machine on 2026-09-11 at 1.37 s
 // with a warm build cache and 16.38 s against an empty GOCACHE. The cold figure is the one a
-// bound has to survive, and four times it is 65.5 s — the same factor cmd/shoka-test's
+// bound has to survive, and four times it is 65.5 s — the same factor tools/shoka-test's
 // -deadline-factor argues, that four times what a thing took is not slow but stuck. The
 // constant is the next whole minute above that, because a bound written in seconds invites
 // being nudged by one.

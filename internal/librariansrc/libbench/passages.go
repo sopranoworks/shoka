@@ -77,7 +77,7 @@ const (
 )
 
 // ErrNotCached is what the question-set corpus returns when a dataset is not on this machine. It
-// never fetches: cmd/bench-datasets is the setup step, as for the other downloaded cases.
+// never fetches: tools/bench-datasets is the setup step, as for the other downloaded cases.
 var ErrNotCached = errors.New("dataset not cached")
 
 type wikiRow struct {
@@ -175,7 +175,7 @@ func downloadSquad(client *http.Client) ([]squadRow, error) {
 func QuestionSetCacheDirs() []string { return []string{wikiCacheDir(), squadCacheDir()} }
 
 // FetchQuestionSetDatasets populates the cache of the two ADDED datasets, through this file's own
-// downloaders. It is the setup step (cmd/bench-datasets) and nothing a test does on the way past.
+// downloaders. It is the setup step (tools/bench-datasets) and nothing a test does on the way past.
 func FetchQuestionSetDatasets() ([]DatasetFetch, error) {
 	client := newHTTPClient()
 	var out []DatasetFetch
@@ -319,7 +319,7 @@ func mmluHaystackDocs() ([]PassageDoc, error) {
 // in path order. Where a dataset is not cached it returns ErrNotCached naming what is missing.
 func QuestionSetDocs() ([]PassageDoc, error) {
 	if ok, what := QuestionSetCached(); !ok {
-		return nil, fmt.Errorf("%w: %s - cmd/bench-datasets is the setup step", ErrNotCached, what)
+		return nil, fmt.Errorf("%w: %s - tools/bench-datasets is the setup step", ErrNotCached, what)
 	}
 	var docs []PassageDoc
 	wrows, _ := loadCache[wikiRow](wikiCacheDir(), wikiCacheKey(), wikiPages*wikiPageRows)
@@ -359,7 +359,7 @@ type GivenQuestion struct {
 // Read from the cache.
 func GivenQuestions() ([]GivenQuestion, error) {
 	if ok, what := QuestionSetCached(); !ok {
-		return nil, fmt.Errorf("%w: %s - cmd/bench-datasets is the setup step", ErrNotCached, what)
+		return nil, fmt.Errorf("%w: %s - tools/bench-datasets is the setup step", ErrNotCached, what)
 	}
 	var out []GivenQuestion
 	srows, _ := loadCache[squadRow](squadCacheDir(), squadCacheKey(), squadPages*squadPageRows)

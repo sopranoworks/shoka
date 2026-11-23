@@ -290,7 +290,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 			"the benchmark dataset cache — %s. The %d case(s) that need it did not run: %s. "+
 				"The gate fetches a missing cache itself (libbench.EnsureDatasets) and the fetch "+
 				"above did not complete; the cache is at %s, and scripts/dev/fetch-bench-datasets.sh "+
-				"(go run ./cmd/bench-datasets) fills it by hand",
+				"(go run ./tools/bench-datasets) fills it by hand",
 			what, len(wantedCache), strings.Join(wantedCache, ", "),
 			strings.Join(libbench.DatasetCacheDirs(), ", ")),
 			"the FUSED-route reach of every answering document of the downloaded-tier cases over the "+
