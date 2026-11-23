@@ -59,7 +59,7 @@ list
 
 echo "=== fetching"
 rc=0
-go run ./tools/bench-datasets || rc=$?
+go run -tags devtool ./tools/bench-datasets || rc=$?
 
 echo "=== cache directories, AFTER"
 list long

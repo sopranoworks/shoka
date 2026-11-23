@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // The scopes. Running the whole suite to check one change is what has been happening, and
@@ -394,12 +396,20 @@ func buildLibbench(e *Env, o options) ([]Unit, error) {
 // gofmt itself is taken from `go env GOROOT`, not from PATH: this repository is built with a
 // toolchain that is not /usr/bin's, and /usr/bin/gofmt disagrees with it about files that are
 // already in the tree.
+//
+// The build and the vet run twice over the root module: once with no tags, which is what
+// `go install ./...` and every default build sees, and once with devtoolTag, which is the only
+// way the development and measurement commands are compiled. They are behind the tag so that
+// no default build or install produces them; the second pair is what stops them from rotting
+// unseen. The pkg module has no tagged file, so it has no second pair.
 func buildGates(e *Env, o options) ([]Unit, error) {
 	units := []Unit{
 		cmdUnit("gates:go build ./...", e.Root, []string{"go", "build", "./..."}),
 		cmdUnit("gates:go build -C pkg ./...", e.Root, []string{"go", "build", "-C", "pkg", "./..."}),
 		cmdUnit("gates:go vet ./...", e.Root, []string{"go", "vet", "./..."}),
 		cmdUnit("gates:go vet -C pkg ./...", e.Root, []string{"go", "vet", "-C", "pkg", "./..."}),
+		cmdUnit("gates:go build -tags "+devtoolTag+" ./...", e.Root, []string{"go", "build", "-tags", devtoolTag, "./..."}),
+		cmdUnit("gates:go vet -tags "+devtoolTag+" ./...", e.Root, []string{"go", "vet", "-tags", devtoolTag, "./..."}),
 	}
 
 	gofmt, err := gofmtPath()
@@ -488,7 +498,7 @@ func buildAgent(e *Env, o options) ([]Unit, error) {
 			"A trial whose size nobody stated is not run", strings.Join(missing, ", "),
 			map[bool]string{true: "is", false: "are"}[len(missing) == 1])
 	}
-	argv := []string{"go", "run", "./tools/agent-trial",
+	argv := []string{"go", "run", "-tags", devtoolTag, "./tools/agent-trial",
 		"-i-understand-this-runs-the-agent-trial",
 		"-configs", o.agentConfigs,
 		"-client-model", o.agentModel,
@@ -892,7 +902,7 @@ func closeOverImporters(e *Env, seeds map[string]bool) ([]string, error) {
 	load := func(dir string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), listDeadline)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "go", "list", "-e",
+		cmd := exec.CommandContext(ctx, "go", "list", "-e", "-tags", devtoolTag,
 			"-f", `{{.ImportPath}}{{"\t"}}{{join .Deps " "}}{{"\t"}}{{join .TestImports " "}}{{"\t"}}{{join .XTestImports " "}}`,
 			"./...")
 		cmd.Dir = dir
@@ -980,7 +990,10 @@ func newEnv(root string) (*Env, error) {
 	list := func(dir string) ([]string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), listDeadline)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "go", "list", "./...")
+		// The root module's list carries devtoolTag, so this program's own tests and the other
+		// development commands' are in it; the pkg module has no tagged file, and the tag
+		// changes nothing there.
+		cmd := exec.CommandContext(ctx, "go", "list", "-tags", devtoolTag, "./...")
 		cmd.Dir = dir
 		b, err := cmd.Output()
 		if err != nil {

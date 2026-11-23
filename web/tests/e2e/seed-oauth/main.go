@@ -1,3 +1,5 @@
+//go:build devtool
+
 // Command seed-oauth is an E2E-ONLY fixture tool for the OAuth connection
 // management view (the 2026-06-03 MCP OAuth (c) directive). It opens an oauth.db
 // and inserts one token series so the management view has a real connection to

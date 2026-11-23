@@ -1,3 +1,5 @@
+//go:build devtool
+
 // Command agent-trial measures whether ask_the_librarian, as semantic search, returns what a client
 // agent needs (directive 2026-10-23-what-the-agent-wants).
 //

@@ -1,3 +1,5 @@
+//go:build devtool
+
 package main
 
 // `shoka-test census` — every place the tree waits on time, and every place it launches a
