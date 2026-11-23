@@ -37,6 +37,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/internal/ui"
 	"github.com/sopranoworks/shoka/internal/version"
+	"github.com/sopranoworks/shoka/internal/watchdog"
 	"github.com/sopranoworks/shoka/internal/webhooks"
 	"github.com/sopranoworks/shoka/pkg/applog"
 	"github.com/sopranoworks/shoka/pkg/auth"
@@ -872,6 +873,40 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	// with a dormant-but-tested else-branch that enforces a future pre-issued scoped
 	// token automatically. It no-ops for non-tools/call methods.
 	mcpServer.AddReceivingMiddleware(tools.AuthzMiddleware())
+
+	// The watchdog (2026-11-23, a write that never answers): one bound, the request timeout
+	// the server already applies to a call (librarian.request_timeout, resolved by
+	// applyDefaults whether or not any model feature is on). A tool call in flight, an index
+	// write transaction or a file lock held longer than that is logged once at WARN with the
+	// holder, every call in flight, and the stacks of every goroutine; nothing is cancelled.
+	// The same bound is how long a write waits for its turn at an index's write transaction
+	// before it answers and leaves the index to the repair sweep. Installed last, so it
+	// wraps every other middleware and a call is in flight from the moment it is dispatched.
+	holdBound := cfg.Librarian.RequestTimeout.Std()
+	s.SetIndexBusyBound(holdBound)
+	inflight := watchdog.NewRegistry()
+	mcpServer.AddReceivingMiddleware(watchdog.Middleware(inflight))
+	go watchdog.Run(ctx, watchdog.Config{
+		Bound:  holdBound,
+		Logger: logger,
+		Calls:  inflight,
+		Sources: []watchdog.Source{
+			func() []watchdog.Holder {
+				var hs []watchdog.Holder
+				for _, h := range s.IndexWriteHolds() {
+					hs = append(hs, watchdog.Holder{Kind: "index_write", Project: h.Project, Detail: h.Label, Since: h.Since})
+				}
+				return hs
+			},
+			func() []watchdog.Holder {
+				var hs []watchdog.Holder
+				for _, l := range s.FileLeases() {
+					hs = append(hs, watchdog.Holder{Kind: "file_lock", Detail: l.Path, Session: l.SessionID, Since: l.AcquiredAt})
+				}
+				return hs
+			},
+		},
+	})
 
 	// Scoped MCP change notifications (B-45b): the subscribe/unsubscribe tools let
 	// an MCP client (e.g. an automation watcher) receive notifications/message for

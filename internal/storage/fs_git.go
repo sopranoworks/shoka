@@ -123,7 +123,9 @@ type FSGitStorage struct {
 	// A plain atomic incremented once per reconcile pass, read on scrape via
 	// IndexSweepRuns(). Distinct from rebuilds: a pass that rebuilds nothing still
 	// counts (the metric shows the worker is alive and how often it reconciles).
-	idxSweepRuns atomic.Int64
+	idxSweepRuns     atomic.Int64
+	idxDocsRewritten atomic.Int64 // documents the repair sweep re-derived (IndexDocsRewritten)
+	idxBusyBound     atomic.Int64 // SetIndexBusyBound, in nanoseconds
 
 	// I2 content-search fast-path outcome (the 2026-06-05 M2 directive). One add
 	// per content-searching query at the engage/fallback decision in SearchFiles —

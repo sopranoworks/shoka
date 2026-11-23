@@ -162,23 +162,113 @@ const (
 	rebuildRecreated                           // nil handle (missing or corrupt), store recreated
 )
 
-// rebuildIndexInto rebuilds the forward map wholesale from working-tree bytes and
-// advances the marker to head, atomically (one bbolt transaction via ReplaceAll).
-// workingTreeIndexRecords walks the same managed-file corpus as the catalog/drift
-// (the shared derivativeWalkSkip* predicates) and SearchFiles, so the rebuilt index
-// reflects exactly the set the fast path's fallback would scan.
+// rebuildIndexInto brings the index to what the working tree holds and advances the marker
+// to head. It is the repair, and it holds the index's write lock one document at a time.
+//
+// WHAT IT REPLACED. It used to read the whole tree into two maps and write them in ONE
+// bbolt transaction (Index.ReplaceAll), which every writer to the project waited behind for
+// as long as the project took to tokenise and write. On 2026-11-23 that was minutes, with a
+// write that had already committed unanswered behind it. It also ran for EVERY project whose
+// HEAD had moved since the last sweep, which is every project anyone writes to: the marker
+// is advanced only here, so a project written once between two sweeps was torn down and
+// rebuilt in full to learn that one file differed.
+//
+// WHAT IT DOES. It reads what the index holds for every document (one read transaction, no
+// bigram or term list decoded), walks the working tree, and for each document, under that
+// document's own file lock, compares the content etag and the ordering key and the presence
+// of its statistics with what is stored. A document that matches is not touched. One that
+// differs is put by the same call the write path makes (PutRecord: record and postings in
+// one transaction), and a path the index holds that the tree no longer does is deleted by
+// the same call a delete makes. Then one short transaction recounts the corpus counters,
+// drops the dead bucket, and records the marker (Index.Settle).
+//
+// WHAT A READER SEES MEANWHILE. Each document is wholly its old self or wholly its new self:
+// a put replaces its record and its postings together. A reader mid-repair sees a mix of
+// repaired and not-yet-repaired documents, which is exactly what it sees of an index a write
+// has just put to: the index is already allowed to lead or lag the tree by a document, and
+// the marker, which says the index reflects HEAD, is not advanced until the last document is
+// done, so IndexHealthy stays false and the fallback walk answers as it did during the old
+// rebuild.
+//
+// WHAT IT DOES NOT DO. It does not clear a posting that belongs to no document at all (a
+// posting with no lex_docs entry). Nothing in this package writes one; ReplaceAll's
+// drop-everything would have cleared it, and a store that has one is damaged in a way the
+// open path (ErrCorrupt) is what is for. A document whose etag and key match but whose
+// stored terms were derived by older tokenising code is not re-derived either: a change to
+// the tokeniser is a schema bump, and a bump recreates the store (reconcileIndex).
 func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, head string, ix *index.Index, reason indexRebuildReason) {
-	records, lex, werr := workingTreeIndexRecords(projectPath, func(rel string) recency.Order {
-		return s.orderOf(namespace, projectName, rel)
-	})
-	if werr != nil {
-		s.log().Error("index reconcile: walk working tree failed",
-			"project", projectKey(namespace, projectName), "error", werr)
+	key := projectKey(namespace, projectName)
+	start := time.Now()
+	s.log().Info("index reconcile: start", "project", key, "reason", reason.String(), "head", head)
+	inv, ierr := ix.Inventory()
+	if ierr != nil {
+		s.log().Error("index reconcile: read inventory failed", "project", key, "error", ierr)
 		return
 	}
-	if rerr := ix.ReplaceAll(records, lex, head); rerr != nil {
-		s.log().Error("index reconcile: rebuild failed",
-			"project", projectKey(namespace, projectName), "error", rerr)
+	var docs, put, deleted, failed int
+	seen := make(map[string]struct{}, len(inv))
+	werr := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != projectPath && derivativeWalkSkipDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if derivativeWalkSkipFile(d.Name()) {
+			return nil
+		}
+		rel, relErr := filepath.Rel(projectPath, p)
+		if relErr != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		seen[relSlash] = struct{}{}
+		docs++
+		switch s.reconcileDocument(namespace, projectName, relSlash, p, ix, inv[relSlash]) {
+		case reconciledPut:
+			put++
+			s.idxDocsRewritten.Add(1)
+		case reconciledFailed:
+			failed++
+		}
+		return nil
+	})
+	if werr != nil {
+		s.log().Error("index reconcile: walk working tree failed", "project", key, "error", werr)
+		return
+	}
+	for p := range inv {
+		if _, ok := seen[p]; ok {
+			continue
+		}
+		full := filepath.Join(projectPath, filepath.FromSlash(p))
+		_ = s.locks.WithLock(context.Background(), "", full, func() error {
+			// Re-checked under the lock: a write that created the path after the walk
+			// passed it has already put its record, and that record is not stale.
+			if _, serr := os.Stat(full); serr == nil {
+				return nil
+			}
+			if derr := ix.DeleteRecord(p); derr != nil {
+				failed++
+				return nil
+			}
+			deleted++
+			return nil
+		})
+	}
+	if failed > 0 {
+		// The marker stays where it was, so the next pass looks again. Advancing it over a
+		// document that was not repaired would be the one way this could make the index
+		// wrong and say it was right.
+		s.log().Error("index reconcile: documents not repaired, marker left",
+			"project", key, "failed", failed, "documents", docs, "duration", time.Since(start))
+		return
+	}
+	if serr := ix.Settle(head); serr != nil {
+		s.log().Error("index reconcile: settle failed", "project", key, "error", serr)
 		return
 	}
 	switch reason {
@@ -187,8 +277,67 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 	default:
 		s.idxRebuildsStale.Add(1)
 	}
+	s.log().Info("index reconcile: done", "project", key, "reason", reason.String(),
+		"documents", docs, "rewritten", put, "removed", deleted, "duration", time.Since(start))
 }
 
+// IndexDocsRewritten is the cumulative number of documents the repair sweep has had to
+// re-derive because the index differed from the tree. A pass over a project whose only
+// change is one file adds one.
+func (s *FSGitStorage) IndexDocsRewritten() int64 { return s.idxDocsRewritten.Load() }
+
+type reconcileOutcome int
+
+const (
+	reconciledSame reconcileOutcome = iota
+	reconciledPut
+	reconciledFailed
+)
+
+func (r indexRebuildReason) String() string {
+	if r == rebuildRecreated {
+		return "recreated"
+	}
+	return "stale"
+}
+
+// reconcileDocument compares one document with what the index holds for it and rewrites it
+// if they differ, under the document's file lock — the lock a write holds across its own
+// index update, so the bytes read here are not older than a put that lands after it.
+func (s *FSGitStorage) reconcileDocument(namespace, projectName, rel, full string, ix *index.Index, have index.Stored) reconcileOutcome {
+	out := reconciledSame
+	_ = s.locks.WithLock(context.Background(), "", full, func() error {
+		data, rerr := os.ReadFile(full)
+		if rerr != nil {
+			return nil // gone since the walk: the deletion pass or the next sweep sees it
+		}
+		etag := sha256Hex(data)
+		ord := s.orderOf(namespace, projectName, rel)
+		if have.Etag == etag && have.HasLex && have.Order == ord.Key() {
+			return nil
+		}
+		// The statistics come off the same read, by the same derivation the write path
+		// uses, and the ordering key comes from the same record through the same module.
+		perr := ix.PutRecord(rel, index.IndexRecord{
+			Etag:          etag,
+			Bigrams:       index.Bigrams(string(data)),
+			OutboundLinks: derivedOutboundLinks(rel, data),
+		}, lexicalDoc(rel, data, ord))
+		if perr != nil {
+			s.log().Warn("index reconcile: document not repaired",
+				"project", projectKey(namespace, projectName), "path", rel, "error", perr)
+			out = reconciledFailed
+			return nil
+		}
+		out = reconciledPut
+		return nil
+	})
+	return out
+}
+
+// REFERENCE, not the repair: rebuildIndexInto no longer builds from this. It is what ReplaceAll was
+// fed, kept as the oracle the byte-identity pin compares the per-document repair against.
+//
 // workingTreeIndexRecords walks a project's working tree and derives the full
 // index record for every managed file: the content etag (sha256) and the
 // full-text bigram set (I2). It reads one file at a time (memory is bounded by the

@@ -452,7 +452,7 @@ authentication here. (Source: `internal/config/config.go:193-210`.)
 | `storage.drift_scan.on_startup` | bool | no | `true` | Run a working-tree-vs-git drift scan once at startup (marks projects healthy/corrupted/dangerous). |
 | `storage.drift_scan.interval` | duration | no | `0` | Periodic re-scan cadence; `0` disables periodic re-scan. |
 | `storage.lost_found.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Lost+found worker: per healthy project, deletes untracked `shoka.disposable` files and moves the rest to a per-project lost+found area, restoring the tracked-only invariant. |
-| `storage.index.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Derivative-index repair worker: reconciles each project's `index.db` with HEAD, rebuilding from working-tree bytes when stale/missing/corrupt. |
+| `storage.index.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Derivative-index repair worker: reconciles each project's `index.db` with HEAD, one document at a time (a document whose content, ordering key and statistics already match is not touched), recreating the store when it is missing/corrupt. Also drains the post-move `fix_links` queue, so disabling it disables that too. |
 | `storage.backup.enabled` | bool | no | `false` | Periodic snapshot backups (B-70). **Off by default**; archives are written to disk so it runs only when explicitly enabled. |
 | `storage.backup.interval` | duration | no | `24h` | Snapshot cadence; `0` disables the scheduler even when enabled. Snapshots run on the tick (not at boot). |
 | `storage.backup.output_dir` | string | when enabled | — | Destination root. Archives land at `<output_dir>/<namespace>/<project>/<ts>.tar.gz` (each a lock-free archive of the project's immutable HEAD tree). **Required when `enabled`.** |
@@ -1348,6 +1348,35 @@ they flush, so the client's stream is unaffected) — there is no body omission.
 
 Confirm it is working by the `startup http dump enabled=true` line and by an
 `http request dump` / `http response dump` pair appearing for your connect.
+
+### A call, a write transaction or a file lock held too long (`held longer than the request timeout`)
+
+Shoka watches three things that should never be held for long: a tool call in flight, a write
+transaction on a project's search index, and a file lock. When one has been held longer than the
+request timeout the server applies to a call (`librarian.request_timeout`, which has a default
+whether or not any model feature is on), it logs **one** line at `WARN`, once for that holder:
+
+- `kind` — `tool_call`, `index_write` or `file_lock`; `project`, `holder` (the tool, the
+  operation, or the path), `request_id`, `session_id`, `started`, `held_for` and `bound`;
+- `in_flight` — every tool call in flight at that moment, with its tool, project, request id,
+  session id and age;
+- `goroutines` — the stacks of every goroutine, the same text `kill -QUIT` prints.
+
+Nothing is cancelled or released: the process keeps running and the line is evidence, not a
+remedy. A tool call that outlasts the ceiling legitimately (a slow `ask_the_librarian`) is
+reported the same way; read `holder` and the stacks before concluding it is stuck.
+
+**What to send:** that log line, and, if the server is still stuck, the output of
+`kill -QUIT <pid>` (the stacks go to the process's console, i.e. the journal under systemd; the
+process exits after printing them, which is what `SIGQUIT` does in a Go program, so use it last).
+
+**What a long hold on an index means for a write.** The index is derived data the repair sweep
+re-derives. A write that does not get its turn at an index's write transaction within that same
+request timeout answers anyway and logs `index update failed for write` (counted in
+`shoka_index_update_failed_total{operation="write"}`); the file is written and committed, and the
+sweep brings the index to it. The sweep itself writes a project's index one document at a time
+and logs `index reconcile: start` and `index reconcile: done` (documents, how many were
+re-derived, duration) for every project whose marker lags HEAD.
 
 ## TLS
 

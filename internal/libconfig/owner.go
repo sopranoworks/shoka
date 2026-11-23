@@ -633,7 +633,7 @@ func (o *Owner) report(st State) {
 		slog.Bool("judge_configured", st.JudgeConfigured),
 		slog.String("judge_provider", st.JudgeProvider),
 		slog.String("judge_kind", judgeKind(st)),
-		slog.Bool("classifier_enabled", st.ClassifierEnabled),
+		slog.Bool("embedding_enabled", st.ClassifierEnabled),
 		slog.Int("chat_in_flight", st.ChatInFlight),
 		slog.Int("embed_in_flight", st.EmbedInFlight),
 		slog.Int("rerank_in_flight", st.RerankInFlight),
