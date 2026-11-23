@@ -312,7 +312,7 @@ func gitInitCommit(t *testing.T, dir, msg string) {
 // repository — `git grep` over every tracked and untracked .go/.sh/.yaml/.yml/.json file —
 // measured 0.07 s three times running on this machine on 2026-09-11, and a scratch
 // add-and-commit measured under 0.01 s. Four times 0.07 s is 0.28 s, which is far below the
-// thirty-second floor cmd/shoka-test's own deadlineFor puts under every derived deadline,
+// thirty-second floor tools/shoka-test's own deadlineFor puts under every derived deadline,
 // and that floor is what this takes: below it a loaded machine becomes a failure rather than
 // a delay. It bounds a git that has WEDGED — on a lock, on a credential prompt — and nothing
 // else.

@@ -122,7 +122,7 @@ func TestDiagFusedScoresOfTheSet(t *testing.T) {
 		t.Fatalf("DIAG FAIL: SHOKA_FS_WORK, SHOKA_FS_EMBEDDERS and SHOKA_FS_OUT are all required")
 	}
 	if cached, what := libbench.QuestionSetCached(); !cached {
-		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run cmd/bench-datasets, which writes libbench.DatasetRoot().", what)
+		t.Fatalf("NOT RUN: the datasets are not cached - %s. This diagnostic never fetches; run tools/bench-datasets, which writes libbench.DatasetRoot().", what)
 	}
 	for _, d := range []string{work, out} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

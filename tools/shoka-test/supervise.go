@@ -138,7 +138,7 @@ func supervise(o superviseOpts) int {
 	}
 
 	// DERIVED, by the caller, and the derivation is written where the number is chosen:
-	// cmd/shoka-test's deadlineFor, whose per-unit and per-iteration figures come from the
+	// tools/shoka-test's deadlineFor, whose per-unit and per-iteration figures come from the
 	// unit's own measured wall clock times -deadline-factor. Nothing is decided here — the
 	// supervisor is handed a deadline and enforces it.
 	timer := time.NewTimer(o.deadline)

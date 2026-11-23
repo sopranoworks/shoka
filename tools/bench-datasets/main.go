@@ -23,7 +23,7 @@
 // libbench.DatasetRoot(): ~/shoka-measurements/datasets, or SHOKA_DATASET_DIR. The tests find
 // it by calling the same function, so nothing about TMPDIR matters.
 //
-//	go run ./cmd/bench-datasets
+//	go run ./tools/bench-datasets
 //
 // scripts/dev/fetch-bench-datasets.sh wraps this with the before/after listing; prefer it.
 package main

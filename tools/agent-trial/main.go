@@ -8,7 +8,7 @@
 // passages; nothing is composed. The trace is recorded and nothing is graded by reading prose.
 //
 // It calls the client model's API and the local backend the configuration names, for as long as the tasks
-// take, so it refuses to start without its acknowledgement. Run it through cmd/shoka-test -scope agent.
+// take, so it refuses to start without its acknowledgement. Run it through tools/shoka-test -scope agent.
 package main
 
 import (

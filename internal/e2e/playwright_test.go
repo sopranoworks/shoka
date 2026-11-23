@@ -82,7 +82,7 @@ func TestPlaywrightE2E(t *testing.T) {
 	// THE CONTAINER'S OWN BOUND. --cpus and --memory are here because nothing else bounds
 	// what this container may hold: a container is a child of the DOCKER DAEMON and not of
 	// this test, so it is in neither this process's process group nor the cgroup scope
-	// cmd/shoka-test puts a unit in. The orchestrator's guarantees stop at the docker client.
+	// tools/shoka-test puts a unit in. The orchestrator's guarantees stop at the docker client.
 	//
 	// DERIVED from the machine at run time rather than declared, so the numbers mean the same
 	// thing on a host that is not this one: half of MemTotal, and one core fewer than the
@@ -102,7 +102,7 @@ func TestPlaywrightE2E(t *testing.T) {
 		"--cpus", containerCPUs(),
 		"--memory", containerMemory(t),
 		// --memory-swap equal to --memory is what makes --memory a bound. Measured while
-		// building cmd/shoka-test: a cgroup MemoryMax alone does not bound anything where
+		// building tools/shoka-test: a cgroup MemoryMax alone does not bound anything where
 		// swap exists — a child asked for 500 MiB under a 64 MiB limit got all 500, because
 		// the kernel reclaims to swap instead of killing. Docker's default here is twice
 		// --memory, so without this line the bound above is a throttle.
@@ -137,7 +137,7 @@ func TestPlaywrightE2E(t *testing.T) {
 	defer cancel()
 	defer removeContainerByID(t, cidPath)
 
-	// PROVED NECESSARY, not theoretical: cmd/shoka-test's own supervisor (the orchestrator
+	// PROVED NECESSARY, not theoretical: tools/shoka-test's own supervisor (the orchestrator
 	// that bounds this suite in CI) kills an overrunning unit by SIGINT to the whole
 	// process GROUP, SIGKILL after a grace period. A signal this process does not catch
 	// terminates it at once — Go runs no deferred function on that path — so the
@@ -258,7 +258,7 @@ func containerMemory(t *testing.T) string {
 // It exists because --rm is not a bound: a docker client killed at its deadline leaves the
 // container running, and `docker run --rm` only removes it when the client is there to ask.
 // The id in the cidfile is the container's own identity. Nothing here lists containers,
-// matches an image, matches a name or reads `docker ps` — the same rule cmd/shoka-test holds
+// matches an image, matches a name or reads `docker ps` — the same rule tools/shoka-test holds
 // to, for the same reason: a process that goes looking for things that resemble what it
 // started will eventually find one that is not.
 func removeContainerByPath(cidPath string) (id string, out []byte, err error) {

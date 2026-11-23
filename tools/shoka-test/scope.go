@@ -155,7 +155,7 @@ var scopes = []Scope{
 	},
 	{
 		Name: "agent",
-		Doc:  "cmd/agent-trial: a client agent, with and without ask_the_librarian, over a real server",
+		Doc:  "tools/agent-trial: a client agent, with and without ask_the_librarian, over a real server",
 		Long: "REACHES THE CLIENT MODEL'S API AND THE LOCAL BACKEND the configuration arm names, for as\n" +
 			"long as the tasks take. It starts a real shoka server over a throwaway data directory\n" +
 			"and drives a real agent loop against it, every task in two arms. It is never part of a\n" +
@@ -472,7 +472,7 @@ func buildCIScript(e *Env, o options) ([]Unit, error) {
 	return []Unit{cmdUnit("ci-script:"+rel, e.Root, []string{"./" + rel})}, nil
 }
 
-// --- agent: cmd/agent-trial as one unit ---------------------------------------
+// --- agent: tools/agent-trial as one unit ---------------------------------------
 
 func buildAgent(e *Env, o options) ([]Unit, error) {
 	var missing []string
@@ -488,7 +488,7 @@ func buildAgent(e *Env, o options) ([]Unit, error) {
 			"A trial whose size nobody stated is not run", strings.Join(missing, ", "),
 			map[bool]string{true: "is", false: "are"}[len(missing) == 1])
 	}
-	argv := []string{"go", "run", "./cmd/agent-trial",
+	argv := []string{"go", "run", "./tools/agent-trial",
 		"-i-understand-this-runs-the-agent-trial",
 		"-configs", o.agentConfigs,
 		"-client-model", o.agentModel,
@@ -509,7 +509,7 @@ func buildAgent(e *Env, o options) ([]Unit, error) {
 	if o.agentReuse {
 		argv = append(argv, "-reuse-work")
 	}
-	return []Unit{cmdUnit("agent:cmd/agent-trial", e.Root, argv)}, nil
+	return []Unit{cmdUnit("agent:tools/agent-trial", e.Root, argv)}, nil
 }
 
 // --- haystack: manifest/always-run.md §4b -------------------------------------

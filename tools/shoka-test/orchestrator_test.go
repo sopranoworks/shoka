@@ -1487,7 +1487,7 @@ func TestTheAgentScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet(t *testing.T
 		t.Fatalf("want one non-hermetic command unit, got %+v", units)
 	}
 	argv := strings.Join(units[0].Argv, " ")
-	for _, want := range []string{"./cmd/agent-trial", "-i-understand-this-runs-the-agent-trial", "-configs arm.yaml", "-client-model m", "-shoka-bin /x/shoka", "-work /w", "-out /o", "-sets operator", "-tasks R01", "-trials 2"} {
+	for _, want := range []string{"./tools/agent-trial", "-i-understand-this-runs-the-agent-trial", "-configs arm.yaml", "-client-model m", "-shoka-bin /x/shoka", "-work /w", "-out /o", "-sets operator", "-tasks R01", "-trials 2"} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("the agent unit's argv %q lacks %q", argv, want)
 		}
@@ -1499,7 +1499,7 @@ func TestTheAgentScopeIsNamedAcknowledgedAndNeverInAnotherScopesSet(t *testing.T
 			continue
 		}
 		for _, u := range us {
-			if strings.HasPrefix(u.Name, "agent:") || strings.Contains(strings.Join(u.Argv, " "), "./cmd/agent-trial") {
+			if strings.HasPrefix(u.Name, "agent:") || strings.Contains(strings.Join(u.Argv, " "), "./tools/agent-trial") {
 				t.Errorf("scope %q holds the agent unit %q", name, u.Name)
 			}
 		}

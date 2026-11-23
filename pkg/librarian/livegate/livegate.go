@@ -52,7 +52,7 @@ import (
 const AllowSkipEnv = "SHOKA_GATE_ALLOW_SKIP"
 
 // ScopeEnv names the scope a test run belongs to, and HermeticScope is the value that says it
-// reaches no backend. The orchestrator (cmd/shoka-test) sets it for every unit of the
+// reaches no backend. The orchestrator (tools/shoka-test) sets it for every unit of the
 // `hermetic` and `changed` scopes; nothing in the tree sets it otherwise.
 //
 // It exists because the hermetic scope's guarantee used to rest on a FILENAME. From 2026-09-12

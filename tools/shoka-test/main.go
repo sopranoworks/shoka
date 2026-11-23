@@ -139,7 +139,7 @@ type options struct {
 	ackDocker  bool
 	ackFetch   bool
 
-	// The agent scope's arguments to cmd/agent-trial, and that scope's only.
+	// The agent scope's arguments to tools/agent-trial, and that scope's only.
 	ackAgent        bool
 	agentConfigs    string
 	agentConfigName string
