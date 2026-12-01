@@ -8,7 +8,7 @@ import (
 // NoAccessScope is a scope that grants nothing (LevelNone everywhere). It is the
 // substitute the cascade-cleanup helpers return when pruning a deleted namespace/project
 // would otherwise leave an EMPTY scope — and an empty scope ("") is the migration-free
-// zero value that ParseScope reads as SUPER-USER (the documented footgun). A principal
+// zero value that Parse reads as SUPER-USER (the documented footgun). A principal
 // whose only grants referenced a deleted name must drop to no access, never silently
 // escalate to all-access, so an emptied scope becomes this instead.
 const NoAccessScope = "none"
@@ -20,7 +20,11 @@ const NoAccessScope = "none"
 // grant (matches() returns true when namespace==""), so a mere namespace:<ns>:admin
 // would wrongly satisfy it. The migration-free zero value ("" or "*") is super-user.
 func IsSuperUser(scope string) bool {
-	for _, g := range ParseScope(scope) {
+	grants, err := Parse(scope)
+	if err != nil {
+		return false // a scope outside the grammar is nobody's super-user
+	}
+	for _, g := range grants {
 		if g.Zone == "" && g.Wildcard && g.Level >= LevelAdmin {
 			return true
 		}
@@ -39,7 +43,11 @@ func AdminNamespaces(scope string) (namespaces []string, superUser bool) {
 		return nil, true
 	}
 	seen := make(map[string]bool)
-	for _, g := range ParseScope(scope) {
+	grants, err := Parse(scope)
+	if err != nil {
+		return nil, false
+	}
+	for _, g := range grants {
 		if g.Zone == "" && !g.Wildcard && g.Namespace != "" && g.Project == "" && g.Level >= LevelAdmin {
 			if !seen[g.Namespace] {
 				seen[g.Namespace] = true
@@ -58,7 +66,7 @@ func AdminNamespaces(scope string) (namespaces []string, superUser bool) {
 // VERBATIM. Used by the cascade cleanup when a namespace is deleted.
 func PruneNamespaceGrants(scope, ns string) (newScope string, removed int) {
 	return pruneScope(scope, func(g Grant) bool {
-		return !g.Wildcard && g.Namespace == ns
+		return !g.None && !g.Wildcard && g.Namespace == ns
 	})
 }
 
@@ -68,7 +76,7 @@ func PruneNamespaceGrants(scope, ns string) (newScope string, removed int) {
 // the count removed. Used by the cascade cleanup when a single project is deleted.
 func PruneProjectGrants(scope, ns, proj string) (newScope string, removed int) {
 	return pruneScope(scope, func(g Grant) bool {
-		return !g.Wildcard && g.Namespace == ns && g.Project == proj
+		return !g.None && !g.Wildcard && g.Namespace == ns && g.Project == proj
 	})
 }
 
@@ -87,12 +95,9 @@ func RewriteProjectGrants(scope, oldNs, oldProj, newNs, newProj string) (newScop
 		if tok == "" {
 			continue
 		}
-		if g := parseGrant(tok); !g.Wildcard && g.Namespace == oldNs && g.Project == oldProj {
-			prefix := ""
-			if g.Zone != "" {
-				prefix = g.Zone + "/"
-			}
-			out = append(out, prefix+"namespace:"+newNs+"/"+newProj+projectGrantSuffix(tok))
+		if g, why := parseGrant(tok); why == "" && !g.None && !g.Wildcard && g.Namespace == oldNs && g.Project == oldProj {
+			g.Namespace, g.Project = newNs, newProj
+			out = append(out, g.String())
 			rewritten++
 			continue
 		}
@@ -119,16 +124,9 @@ func RewriteNamespaceGrants(scope, old, new string) (newScope string, rewritten 
 		if tok == "" {
 			continue
 		}
-		if g := parseGrant(tok); !g.Wildcard && g.Namespace == old {
-			prefix := ""
-			if g.Zone != "" {
-				prefix = g.Zone + "/"
-			}
-			rebuilt := prefix + "namespace:" + new
-			if g.Project != "" {
-				rebuilt += "/" + g.Project
-			}
-			out = append(out, rebuilt+projectGrantSuffix(tok))
+		if g, why := parseGrant(tok); why == "" && !g.None && !g.Wildcard && g.Namespace == old {
+			g.Namespace = new
+			out = append(out, g.String())
 			rewritten++
 			continue
 		}
@@ -138,18 +136,6 @@ func RewriteNamespaceGrants(scope, old, new string) (newScope string, rewritten 
 		return scope, 0
 	}
 	return strings.Join(out, ","), rewritten
-}
-
-// projectGrantSuffix returns the trailing permission suffix of a grant token (":admin" /
-// ":rw" / ":r") or "" for a legacy level-less grant — so a rewrite preserves the exact
-// perm form (including the legacy no-suffix form).
-func projectGrantSuffix(tok string) string {
-	for _, s := range []string{":admin", ":rw", ":r"} {
-		if strings.HasSuffix(tok, s) {
-			return s
-		}
-	}
-	return ""
 }
 
 // pruneScope removes every comma-separated grant token for which drop(parsed) is true,
@@ -166,7 +152,7 @@ func pruneScope(scope string, drop func(Grant) bool) (string, int) {
 		if tok == "" {
 			continue
 		}
-		if drop(parseGrant(tok)) {
+		if g, why := parseGrant(tok); why == "" && drop(g) {
 			removed++
 			continue
 		}

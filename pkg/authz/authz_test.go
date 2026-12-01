@@ -1,14 +1,16 @@
 package authz
 
 import (
+	"errors"
 	"github.com/sopranoworks/shoka/pkg/testspan"
+	"strings"
 	"testing"
 )
 
 func TestParseScope_SuperUserZeroValue(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestParseScope_SuperUserZeroValue")()
 	for _, s := range []string{"", "  ", "*"} {
-		g := ParseScope(s)
+		g := mustParse(t, s)
 		if len(g) != 1 || !g[0].Wildcard || g[0].Level != LevelAdmin {
 			t.Fatalf("scope %q must parse to super-user (wildcard admin), got %+v", s, g)
 		}
@@ -30,9 +32,12 @@ func TestParseScope_Forms(t *testing.T) {
 		{"*:admin", Grant{Wildcard: true, Level: LevelAdmin}},
 	}
 	for _, c := range cases {
-		g := ParseScope(c.in)
+		g := mustParse(t, c.in)
+		if len(g) == 1 {
+			g[0].Written = false // how the level was written is not what these cases pin
+		}
 		if len(g) != 1 || g[0] != c.want {
-			t.Fatalf("ParseScope(%q) = %+v, want %+v", c.in, g, c.want)
+			t.Fatalf("mustParse(t, %q) = %+v, want %+v", c.in, g, c.want)
 		}
 	}
 }
@@ -40,7 +45,7 @@ func TestParseScope_Forms(t *testing.T) {
 func TestParseScope_DuplicateMostPermissive(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestParseScope_DuplicateMostPermissive")()
 	// Two grants for the same target: the effective level is the strongest (max).
-	g := ParseScope("namespace:foo:r, namespace:foo:admin")
+	g := mustParse(t, "namespace:foo:r, namespace:foo:admin")
 	if EffectiveLevel(g, "foo", "p") != LevelAdmin {
 		t.Fatalf("duplicate same-target must resolve most-permissive (admin), got %v",
 			EffectiveLevel(g, "foo", "p"))
@@ -134,16 +139,19 @@ func TestParseScope_ZonePrefix(t *testing.T) {
 		{"git/test:prtest:rw", Grant{Zone: "git", Namespace: "test", Project: "prtest", Level: LevelWrite}},
 	}
 	for _, c := range cases {
-		g := ParseScope(c.in)
+		g := mustParse(t, c.in)
+		if len(g) == 1 {
+			g[0].Written = false // how the level was written is not what these cases pin
+		}
 		if len(g) != 1 || g[0] != c.want {
-			t.Fatalf("ParseScope(%q) = %+v, want %+v", c.in, g, c.want)
+			t.Fatalf("mustParse(t, %q) = %+v, want %+v", c.in, g, c.want)
 		}
 	}
 }
 
 func TestParseScope_MixedZones(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestParseScope_MixedZones")()
-	g := ParseScope("namespace:foo:rw,git/namespace:foo:rw,custom/namespace:bar:r")
+	g := mustParse(t, "namespace:foo:rw,git/namespace:foo:rw,custom/namespace:bar:r")
 	if len(g) != 3 {
 		t.Fatalf("expected 3 grants, got %d: %+v", len(g), g)
 	}
@@ -177,11 +185,62 @@ func TestAuthorize_ZonedScopesIgnored(t *testing.T) {
 func TestParseScope_ExistingProjectSlashUnchanged(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestParseScope_ExistingProjectSlashUnchanged")()
 	// The "/" in namespace:foo/proj:rw must NOT be treated as a zone separator.
-	g := ParseScope("namespace:foo/proj:rw")
+	g := mustParse(t, "namespace:foo/proj:rw")
 	if len(g) != 1 {
 		t.Fatalf("expected 1 grant, got %d", len(g))
 	}
 	if g[0].Zone != "" || g[0].Namespace != "foo" || g[0].Project != "proj" || g[0].Level != LevelWrite {
 		t.Fatalf("existing project-scoped grant broken: %+v", g[0])
+	}
+}
+
+func mustParse(t *testing.T, scope string) []Grant {
+	t.Helper()
+	g, err := Parse(scope)
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", scope, err)
+	}
+	return g
+}
+
+// The scope the operator entered on 2026-12-01 (directives/2026-12-01-shoka-cli-global-https.md):
+// "*:rw" is all projects, read-write, not admin; ":rw" is not in the grammar and is refused with
+// the grant named, never reinterpreted as a grant of nothing.
+func TestParse_TheOperatorsScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_TheOperatorsScope")()
+	g := mustParse(t, "*:rw")
+	if len(g) != 1 || !g[0].Wildcard || g[0].Level != LevelWrite {
+		t.Fatalf("*:rw = %+v, want wildcard read-write", g)
+	}
+	if err := Authorize("*:rw", "", "", LevelRead); err != nil {
+		t.Fatalf("*:rw must list projects: %v", err)
+	}
+	if err := Authorize("*:rw", "ns", "p", LevelWrite); err != nil {
+		t.Fatalf("*:rw must write: %v", err)
+	}
+	if err := Authorize("*:rw", "ns", "p", LevelAdmin); err == nil {
+		t.Fatal("*:rw must not be admin")
+	}
+	_, err := Parse(":rw")
+	var se *ScopeError
+	if !errors.As(err, &se) || se.Grant != ":rw" {
+		t.Fatalf("Parse(\":rw\") = %v, want a ScopeError naming the grant", err)
+	}
+	if err := Authorize(":rw", "", "", LevelRead); err == nil || !strings.Contains(err.Error(), `":rw"`) || !strings.Contains(err.Error(), "read") {
+		t.Fatalf("a refused call must name the scope and what it needed: %v", err)
+	}
+}
+
+func TestParse_RefusesWhatIsNotInTheGrammar(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParse_RefusesWhatIsNotInTheGrammar")()
+	for _, bad := range []string{":rw", ":r", ":admin", "ns:proj", "namespace:", "namespace:/p:rw", "namespace:ns/:rw", "ns/proj", "*:x", "namespace:a:b:rw", ",", "/x:rw", "a b:rw"} {
+		if _, err := Parse(bad); err == nil {
+			t.Errorf("Parse(%q) accepted", bad)
+		}
+	}
+	for _, good := range []string{"", "*", "*:admin", "*:rw", "*:r", "git/*:rw", "none", "namespace:ns", "namespace:ns:rw", "namespace:ns/p:r", "ns:p:rw", "ns:rw", "git/ns:p:r", "a:rw,b:p:r"} {
+		if _, err := Parse(good); err != nil {
+			t.Errorf("Parse(%q): %v", good, err)
+		}
 	}
 }
