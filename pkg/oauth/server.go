@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
+	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
 	"github.com/sopranoworks/shoka/pkg/serverurl"
@@ -633,8 +634,8 @@ func (s *AuthServer) grantAuthorizationCode(w http.ResponseWriter, r *http.Reque
 	// credential, is invalid_client (401). The token then carries the entry's pre-issued SCOPE
 	// (which the tools/call namespace gate enforces). The public/PKCE-only path is unchanged.
 	scope := "*"
-	if domEntry, ok := s.store.DomainEntryForClient(rec.ClientID); ok && domEntry.Scope != "" {
-		scope = domEntry.Scope
+	if domEntry, ok := s.store.DomainEntryForClient(rec.ClientID); ok {
+		scope = authz.WithDefault(domEntry.Scope)
 	}
 	if isConfidential {
 		if confEntry.CredentialExpired(s.now()) {

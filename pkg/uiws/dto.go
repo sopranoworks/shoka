@@ -28,6 +28,10 @@ type OAuthConnectionInfo struct {
 	// future pre-issued scoped token. It is non-secret routing metadata, shown in
 	// the admin connections table so the operator can see what each token may reach.
 	Scope string `json:"scope"`
+	// ScopeError is why the stored scope is not in the grammar (authz.Parse's error), set only
+	// when it is not: such a scope is refused at use and listed with the reason, never
+	// reinterpreted.
+	ScopeError string `json:"scope_error,omitempty"`
 	// Domain is the trusted-"domain" entry this connection groups under (B-71 Stage 2d) —
 	// the matched entry's identifier (CIMD + DCR connections sit under their domain); "" for
 	// the operator self-issued / confidential / untrusted-leftover section. Non-secret.
