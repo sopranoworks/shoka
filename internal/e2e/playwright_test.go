@@ -19,6 +19,19 @@ import (
 	"time"
 )
 
+// frontendBuildThenPlaywright is what runs in the container. The frontend is built the way the
+// README's build builds it: fuigo.yaml's one step, `go run .` in build/frontend (esbuild and
+// npmgo, resolving every package from package-lock.json), and not Vite from whatever
+// node_modules/ the copy of the working tree carries. It was Vite from node_modules until
+// 2026-12-01, which is why every browser run served the coder's refreshed web-core while the
+// operator's build served a stale one (directives/2026-12-01-scope-fix-not-in-the-build.md).
+// The id of the tree is computed before the build and handed to the suite, which fails if the
+// page the server serves carries another (web/tests/e2e/served-bundle.spec.ts).
+const frontendBuildThenPlaywright = `set -e
+export SHOKA_FRONTEND_BUILD_ID="$(cd ../build/frontend && go run . -id)"
+(cd ../build/frontend && go run .)
+npx playwright test`
+
 func TestPlaywrightE2E(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestPlaywrightE2E")()
 	if testing.Short() {
@@ -79,6 +92,14 @@ func TestPlaywrightE2E(t *testing.T) {
 
 	port := envOr("SHOKA_E2E_PORT", "8099")
 
+	// npmgo's package cache is keyed by the lock's integrity hashes, so sharing it with the
+	// working tree cannot make a build serve another version of anything; it only saves the
+	// download.
+	npmgoCache := filepath.Join(home(), ".cache", "npmgo")
+	if err := os.MkdirAll(npmgoCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	// THE CONTAINER'S OWN BOUND. --cpus and --memory are here because nothing else bounds
 	// what this container may hold: a container is a child of the DOCKER DAEMON and not of
 	// this test, so it is in neither this process's process group nor the cgroup scope
@@ -113,6 +134,7 @@ func TestPlaywrightE2E(t *testing.T) {
 		"-v", goPkgDir + ":" + goPkgDir + ":ro",
 		"-v", gopath + ":/root/go",
 		"-v", goBuildCache + ":/root/.cache/go-build",
+		"-v", npmgoCache + ":/root/.cache/npmgo",
 		"-v", resultDir + ":/results",
 		"-w", filepath.Join(tmpRoot, "web"),
 		"-e", "PATH=" + goroot + "/bin:/usr/local/bin:/usr/bin:/bin",
@@ -123,7 +145,7 @@ func TestPlaywrightE2E(t *testing.T) {
 		"-e", "SHOKA_E2E_PORT=" + port,
 		"-e", "PLAYWRIGHT_JSON_OUTPUT_FILE=/results/report.json",
 		image,
-		"sh", "-c", "npm run build:nocheck && npx playwright test",
+		"sh", "-c", frontendBuildThenPlaywright,
 	}
 
 	// BOUNDED. DECLARED and not derived, and the difference is said rather than hidden: no
