@@ -38,6 +38,8 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
 // AdminScope is the authorization grant the first registrant receives: wildcard
@@ -106,12 +108,7 @@ func (u *UserRecord) HasTOTP() bool { return len(u.TOTPSecretEnc) > 0 }
 // IsAdmin reports whether the user's scope carries a wildcard admin grant. A thin
 // helper for the admin seam.
 func (u *UserRecord) IsAdmin() bool {
-	for _, raw := range strings.Split(u.Scope, ",") {
-		if strings.TrimSpace(raw) == AdminScope {
-			return true
-		}
-	}
-	return false
+	return authz.IsSuperUser(u.Scope)
 }
 
 // SessionRecord is one logged-in browser session: an opaque server-side handle

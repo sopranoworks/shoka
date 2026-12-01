@@ -234,7 +234,7 @@ func TestNewTokenValidatorExpired(t *testing.T) {
 		"client-1",
 		oauthstore.Principal{Name: "op", Email: "op@example.com"},
 		"https://public.example/mcp",
-		"read",
+		"namespace:ns:r",
 		"tok",
 		time.Now().Add(-2*time.Hour),
 		time.Hour, // expired an hour ago
@@ -305,7 +305,7 @@ func TestNewSetup(t *testing.T) {
 		"client-1",
 		oauthstore.Principal{Name: "op", Email: "op@example.com"},
 		"https://public.example/mcp",
-		"read",
+		"namespace:ns:r",
 		"tok",
 		time.Now(),
 		time.Hour,

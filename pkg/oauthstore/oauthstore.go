@@ -58,6 +58,8 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
 // Errors returned by the package.
@@ -320,6 +322,10 @@ func (s *Store) TakeCode(code string, now time.Time) (CodeRecord, error) {
 // generated handles). Each call is an independent series — multiple concurrent
 // connections produce multiple independent series.
 func (s *Store) NewSeries(clientID string, p Principal, resource, scope, name string, now time.Time, accessTTL, refreshTTL time.Duration, extraPermissions ...map[string]any) (SeriesRecord, error) {
+	// A scope is stored as written, and only if it is one (authz.Parse is the one reading).
+	if err := authz.Validate(scope); err != nil {
+		return SeriesRecord{}, err
+	}
 	seriesID, err := NewHandle()
 	if err != nil {
 		return SeriesRecord{}, err
