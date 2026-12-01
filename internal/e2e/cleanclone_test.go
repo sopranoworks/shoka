@@ -107,8 +107,11 @@ func TestCleanCopyOfTheTreeServesTheTreesFrontend(t *testing.T) {
 	}
 	root := repoRoot(t)
 	const image = "golang:1.26"
-	if out, err := exec.Command("docker", "image", "inspect", image).CombinedOutput(); err != nil {
-		t.Skipf("NOT RUN: the image %s is not on this machine (the run pulls nothing): %s", image, bytes.TrimSpace(out))
+	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), dockerHelperDeadline)
+	inspected, ierr := exec.CommandContext(inspectCtx, "docker", "image", "inspect", image).CombinedOutput()
+	inspectCancel()
+	if ierr != nil {
+		t.Skipf("NOT RUN: the image %s is not on this machine (the run pulls nothing): %s", image, bytes.TrimSpace(inspected))
 	}
 
 	idb := make([]byte, 6)
