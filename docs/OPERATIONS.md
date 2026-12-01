@@ -1495,16 +1495,35 @@ PKCE, and its token carries the chosen scope (enforced by the tools/call gate).
 Revoking the client in the UI cuts the tokens it issued.
 
 **Generating a CLI token (self-issued), in the UI.** The operator's "Generate CLI
-token" control (Settings → OAuth) mints an all-access token for the CLI, choosing a
-**per-issuance finite expiry** (B-71 Stage 4) — shown once, copied into the CLI
-config. No path offers an indefinite token.
+token" control (Settings → OAuth) mints a token for the CLI with the **scope** typed in
+the form (empty means all access) and a **per-issuance finite expiry** (B-71 Stage 4) —
+shown once, copied into the CLI config. No path offers an indefinite token.
+
+**Scope strings: one grammar, read in one place.** A scope is `<grant>[,<grant>...]`; a
+grant is a target and a level, `<target>:<level>`, where the level is `admin`, `rw` or `r`
+and the target is `*` (every namespace and project) or `namespace:<ns>[/<project>]`
+(shorthand `<ns>:<level>` and `<ns>:<project>:<level>`), optionally prefixed by a zone
+(`git/`). `*:rw` is all projects, read-write, not admin; `*:r` is read-only;
+`namespace:docs:rw` is the one namespace; a bare `*` and an empty scope are wildcard admin;
+`none` grants nothing. A level-less `namespace:<ns>` is read-write. **`:rw` is not a scope**
+— it has a level and no target. Exactly one function reads a scope string, `authz.Parse`
+(`pkg/authz`); the middleware that enforces a token, the `/ws/ui` gate, the upload route,
+every form and API that stores a scope, and the Web UI (which asks the server, with
+`SCOPE_ANALYZE` and `SCOPE_COMPLETE`, instead of keeping a grammar of its own) all go through
+it, and `internal/archlint/scope_grammar_test.go` fails if a second reading appears. A scope
+outside the grammar is refused when it is **stored** (the token form, a confidential client, a
+trusted domain, a user, an invite) with the error `scope ":rw" is not valid: ...`, naming the
+grant that is wrong, and nothing is issued. One that is already stored, from before, is refused
+**when used** with the same error and is listed with it (`scope_error`); it is never reread as
+something else. A call refused on scope says which: `the token's scope "*:r" does not permit
+write access to docs (the call needs write)`.
 
 **Authorization model (live).** Every issued token carries a **scope** that says
 what it may access. All MCP `tools/call`s flow through a **single authorization
 choke point** (a server middleware) so authorization lives in one place rather than
-scattered across handlers. Tokens minted by the OAuth flow (CIMD/DCR) and the
-operator's self-issued CLI token are **all-access** (`scope: "*"`), so they reach
-every namespace/project. A **confidential pre-issued client** (above) can instead
+scattered across handlers. Tokens minted by the OAuth flow (CIMD/DCR) are **all-access**
+(`scope: "*"`), so they reach every namespace/project, and the operator's self-issued CLI
+token carries the scope typed into its form (all-access when empty). A **confidential pre-issued client** (above) can instead
 carry a **namespace scope** (e.g. `namespace:docs:rw`), and the choke point
 **enforces it** — that token is allowed in its granted namespace and **denied**
 elsewhere. This gate is live (not dormant): a scoped confidential token is the
