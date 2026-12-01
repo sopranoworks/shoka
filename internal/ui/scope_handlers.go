@@ -39,11 +39,15 @@ type ScopeAnalysis struct {
 
 // ScopeCompleteRequest is the SCOPE_COMPLETE payload.
 type ScopeCompleteRequest struct {
-	Text string `json:"text"`
+	Text   string `json:"text"`   // the whole scope field
+	Cursor int    `json:"cursor"` // where the caret is in it
 }
 
-// ScopeCompletions is the SCOPE_COMPLETE response.
+// ScopeCompletions is the SCOPE_COMPLETE response: the span of the text a chosen suggestion
+// replaces, and the suggestions.
 type ScopeCompletions struct {
+	Start       int                `json:"start"`
+	End         int                `json:"end"`
 	Suggestions []authz.Suggestion `json:"suggestions"`
 }
 
@@ -120,9 +124,9 @@ func (m *Manager) handleScopeComplete(client *uiws.Client, payload json.RawMessa
 		client.SendError(err.Error())
 		return
 	}
-	s := authz.Complete(p.Text, refs)
+	start, end, s := authz.CompleteAt(p.Text, p.Cursor, refs)
 	if s == nil {
 		s = []authz.Suggestion{}
 	}
-	client.SendResponse(ScopeComplete, ScopeCompletions{Suggestions: s})
+	client.SendResponse(ScopeComplete, ScopeCompletions{Start: start, End: end, Suggestions: s})
 }

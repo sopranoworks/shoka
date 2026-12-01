@@ -27,8 +27,22 @@ type NamedTarget struct {
 	Project   string `json:"project,omitempty"`
 }
 
+// LevelChoice is a level a page may offer: the word as it is written in a scope, and its label.
+type LevelChoice struct {
+	Value     string `json:"value"`
+	Label     string `json:"label"`
+	Default   bool   `json:"default,omitempty"`   // what a newly added grant starts at
+	Strongest bool   `json:"strongest,omitempty"` // what a wildcard grant starts at
+}
+
+// Levels are the levels of the grammar, weakest first, for a page's choice of level.
+func Levels() []LevelChoice {
+	return []LevelChoice{{Value: "r", Label: "read-only"}, {Value: "rw", Label: "read-write", Default: true}, {Value: "admin", Label: "admin", Strongest: true}}
+}
+
 // Analysis is everything a page asks of a scope string.
 type Analysis struct {
+	Levels      []LevelChoice `json:"levels"`
 	Valid       bool          `json:"valid"`
 	Error       string        `json:"error,omitempty"`       // Parse's error, when not valid
 	Canonical   string        `json:"canonical,omitempty"`   // the scope in canonical written form
@@ -41,9 +55,9 @@ type Analysis struct {
 func Analyze(scope string) Analysis {
 	grants, err := Parse(scope)
 	if err != nil {
-		return Analysis{Error: err.Error()}
+		return Analysis{Levels: Levels(), Error: err.Error()}
 	}
-	a := Analysis{Valid: true, Canonical: Format(grants), Description: describe(grants)}
+	a := Analysis{Levels: Levels(), Valid: true, Canonical: Format(grants), Description: describe(grants)}
 	for _, g := range grants {
 		v := GrantView{Zone: g.Zone, None: g.None, Level: levelWord(g.Level)}
 		switch {
@@ -146,6 +160,24 @@ type Suggestion struct {
 	Label       string `json:"label"`
 	Replacement string `json:"replacement"`
 	Detail      string `json:"detail,omitempty"`
+}
+
+// CompleteAt cuts the grant the cursor is in out of the whole text (grants are comma-separated)
+// and completes it: the span [start, end) of text that a chosen suggestion replaces, and the
+// suggestions. The page holds no separator of its own.
+func CompleteAt(text string, cursor int, projects []ProjectRef) (start, end int, suggestions []Suggestion) {
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor > len(text) {
+		cursor = len(text)
+	}
+	start = strings.LastIndex(text[:cursor], ",") + 1
+	end = len(text)
+	if i := strings.Index(text[cursor:], ","); i >= 0 {
+		end = cursor + i
+	}
+	return start, end, Complete(text[start:end], projects)
 }
 
 // Complete offers what can follow the text typed so far in ONE grant (the page cuts the scope at
