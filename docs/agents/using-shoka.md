@@ -65,6 +65,9 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
    where the shell runs (`shoka-cli auth`, or `shoka-cli init`). Its endpoint is a full
    URL, `http://host:port/mcp` or `https://host/mcp`, never `host:port`
    ([`docs/OPERATIONS.md`](../OPERATIONS.md), *Pointing shoka-cli at a listener*).
+   It prints one line per file, e.g. `added acme/handbook/notes/a.md (1,204 bytes)`
+   (`replaced …` under `--overwrite`); `shoka-cli projects` prints `namespace/project`
+   one per line. All output is plain text; `shoka-cli help file add` has the full usage.
 
 ## ask_the_librarian — semantic search
 

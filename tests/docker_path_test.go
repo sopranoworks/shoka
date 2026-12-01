@@ -323,7 +323,7 @@ func TestTheOperatorsPathInDocker(t *testing.T) {
 				t.Fatalf("auth: exit %d\n%s", code, out)
 			}
 			out, code := exec1("", "shoka-cli", "projects", "--env", env)
-			if code != 0 || !strings.Contains(out, "docs/notes") || !strings.Contains(out, "other/vault") {
+			if code != 0 || !strings.Contains(out, "docs/notes\n") || !strings.Contains(out, "other/vault\n") || strings.Contains(out, "{") {
 				t.Fatalf("projects with *:rw: exit %d\n%s", code, out)
 			}
 			if out, code := exec1("", "sh", "-c", "printf '# hello\\n' > /tmp/hello-"+e.name+".md"); code != 0 {
@@ -331,7 +331,7 @@ func TestTheOperatorsPathInDocker(t *testing.T) {
 			}
 			for _, dest := range []string{"/docs/notes/inbox/" + e.name + ".md", "/other/vault/" + e.name + ".md"} {
 				out, code = exec1("", "shoka-cli", "file", "add", "--env", env, "/tmp/hello-"+e.name+".md", dest)
-				if code != 0 || !strings.Contains(out, "added ->") {
+				if code != 0 || !strings.HasPrefix(out, "added "+strings.TrimPrefix(dest, "/")) {
 					t.Fatalf("file add %s with *:rw: exit %d\n%s", dest, code, out)
 				}
 			}

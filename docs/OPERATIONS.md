@@ -150,6 +150,9 @@ shoka-cli skill update     # sync the skill set (default source: the project rep
 shoka-cli skill install     # install the WHOLE set -> .claude/skills/<name>/ (or --runtime gemini, --global)
 ```
 
+Output is one line per change: `added <name>` / `updated <name>` / `removed <name>` from `update`,
+`installed <name> -> .claude/skills/<name>` from `install`.
+
 (`shoka-cli init` does the same skill step as part of first-time setup.) No skill
 names are needed — `skill install` with no name installs every skill in the synced
 set; `skill install <name>` and `skill list` exist for targeted/visibility use.
@@ -196,6 +199,22 @@ shoka-cli file add ./docs /ns/proj/imported            # a directory: its tree, 
 shoka-cli file add a.md b.yaml /ns/proj/inbox          # several files, each under its own name in the destination directory
 shoka-cli file add --overwrite notes.md docs/notes.md  # replace a file that is already there
 ```
+
+Each file that went in prints one line, `added` (or `replaced` under `--overwrite`), where it
+landed and its size; a refusal goes to stderr as `not added: <local> -> <ns>/<proj>/<path>: <why>`:
+
+```
+$ shoka-cli file add notes.md /acme/handbook/inbox/notes.md
+added acme/handbook/inbox/notes.md (1,204 bytes)
+$ shoka-cli file add --overwrite notes.md /acme/handbook/inbox/notes.md
+replaced acme/handbook/inbox/notes.md (1,204 bytes)
+```
+
+Every command prints plain text, never JSON (a list is one item per line, a record is
+`label value` lines, nothing is printed for an empty result): `shoka-cli projects` prints
+`acme/handbook` one per line. `shoka-cli help` gives the rules for choosing the target
+namespace/project; `shoka-cli help <command>` or `<command> -h` gives each command's usage
+with examples, and `cmd/shoka-cli/usage_examples_test.go` runs every one of those examples.
 
 A destination is a path in the project (using `--namespace`/`--project`, or the defaults
 `shoka-cli auth` stored) or a full `/namespace/project/path`. It accepts `.md`,

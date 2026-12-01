@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"strings"
 
@@ -12,14 +11,17 @@ import (
 )
 
 // cmdProjects connects with the stored token and calls the read-only list_projects
-// tool, printing whatever the server returns. It is the credential smoke test: it
+// tool and prints one namespace/project per line (nothing when there are none). It is the credential smoke test: it
 // proves the end-to-end path (token-to-self mint -> shoka-cli auth stored it ->
 // connect with Bearer -> a real MCP tool call succeeds). It is a thin wrapper —
 // build args (none), call the tool, render the result; no Shoka logic client-side.
 func cmdProjects(args []string) error {
-	fs := flag.NewFlagSet("projects", flag.ContinueOnError)
+	fs := flagSetFor("projects")
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 
@@ -45,11 +47,11 @@ func cmdProjects(args []string) error {
 	if res.IsError {
 		return fmt.Errorf("list_projects returned an error: %s", renderContent(res))
 	}
-	out := renderContent(res)
-	if out == "" {
-		out = "(no output)"
+	items, err := projectLines(res)
+	if err != nil {
+		return err
 	}
-	fmt.Println(out)
+	lines(stdout, items)
 	return nil
 }
 

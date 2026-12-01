@@ -87,7 +87,7 @@ func ValidateEndpoint(endpoint string) error {
 		return errors.New("the endpoint is empty; write it as http://host:port/mcp (or https://...)")
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme == "" {
+	if err != nil || u.Scheme == "" || !strings.Contains(endpoint, "://") {
 		// "host:port" parses as scheme "host", or fails outright: either way the scheme is missing.
 		return fmt.Errorf("the endpoint %q has no http:// or https:// in front of it; write it as http://host:port/mcp (or https://...)", endpoint)
 	}

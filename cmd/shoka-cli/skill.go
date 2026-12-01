@@ -1,8 +1,9 @@
 package main
 
 import (
-	"flag"
 	"fmt"
+
+	"github.com/sopranoworks/skilldist"
 )
 
 // cmdSkill dispatches the `skill` subcommand group — the apt-model skill
@@ -50,10 +51,13 @@ func cmdSkill(args []string) error {
 // skills/ subtree of the source repo into the local cache. The source defaults to
 // the project's own public repo (DefaultSkillsRepo); --repo overrides it.
 func cmdSkillUpdate(args []string) error {
-	fs := flag.NewFlagSet("skill update", flag.ContinueOnError)
+	fs := flagSetFor("skill update")
 	repo := fs.String("repo", "", "skills repository (URL or local path) to sync from (default: the project repo "+DefaultSkillsRepo+")")
 	ref := fs.String("ref", "", "branch or tag to sync (default: the remote's default branch)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	// update needs no convention dir; build a source-only config.
@@ -61,29 +65,31 @@ func cmdSkillUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDir, err := cfg.CacheDir()
-	if err != nil {
-		return err
-	}
-	fmt.Printf("syncing skills from %s\n", cfg.Source)
 	res, err := cfg.Sync(*ref)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("synced skills cache at %s\n", cacheDir)
-	reportSync("added", res.Added)
-	reportSync("updated", res.Updated)
-	reportSync("removed", res.Removed)
-	if len(res.Added) == 0 && len(res.Updated) == 0 && len(res.Removed) == 0 {
-		fmt.Printf("  up to date (%d skill(s) cached)\n", len(res.Unchanged))
-	}
+	reportSync(res)
 	return nil
 }
 
-func reportSync(label string, names []string) {
-	for _, n := range names {
-		fmt.Printf("  %s: %s\n", label, n)
+// reportSync prints what a sync changed, one `added|updated|removed NAME` line each, and
+// when nothing changed one line saying so.
+func reportSync(res skilldist.SyncResult) {
+	var out []string
+	for _, n := range res.Added {
+		out = append(out, "added "+n)
 	}
+	for _, n := range res.Updated {
+		out = append(out, "updated "+n)
+	}
+	for _, n := range res.Removed {
+		out = append(out, "removed "+n)
+	}
+	if len(out) == 0 {
+		out = append(out, fmt.Sprintf("skills up to date (%d cached)", len(res.Unchanged)))
+	}
+	lines(stdout, out)
 }
 
 // cmdSkillInstall installs the Shoka skill SET. With NO name it installs EVERY
@@ -93,11 +99,14 @@ func reportSync(label string, names []string) {
 // workspace JSON. Data-driven: a skill added to the source is installed
 // automatically.
 func cmdSkillInstall(args []string) error {
-	fs := flag.NewFlagSet("skill install", flag.ContinueOnError)
+	fs := flagSetFor("skill install")
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "install at the user level instead of the current working directory")
 	repo := fs.String("repo", "", "which source's cached set to install (default: the project repo)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := skilldistConfig(*runtime, *global, *repo)
@@ -115,18 +124,21 @@ func cmdSkillInstall(args []string) error {
 		return err
 	}
 	for _, n := range installed {
-		fmt.Printf("installed %s -> %s/%s\n", n, cfg.ConventionPath, n)
+		fmt.Fprintf(stdout, "installed %s -> %s/%s\n", n, cfg.ConventionPath, n)
 	}
 	return nil
 }
 
 // cmdSkillList shows the cached set and whether each skill is installed.
 func cmdSkillList(args []string) error {
-	fs := flag.NewFlagSet("skill list", flag.ContinueOnError)
+	fs := flagSetFor("skill list")
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "inspect the user-level install location instead of the current working directory")
 	repo := fs.String("repo", "", "which source's cached set to list (default: the project repo)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := skilldistConfig(*runtime, *global, *repo)
@@ -142,7 +154,8 @@ func cmdSkillList(args []string) error {
 		return err
 	}
 	if len(cached) == 0 {
-		fmt.Printf("no skills in the cache (%s); run `shoka-cli skill update` first\n", cacheDir)
+		// Not an error and nothing to list: stdout stays empty, the hint is a notice.
+		fmt.Fprintf(stderr, "no skills in the cache (%s); run `shoka-cli skill update` first\n", cacheDir)
 		return nil
 	}
 	installed, err := cfg.ListInstalled()
@@ -153,26 +166,29 @@ func cmdSkillList(args []string) error {
 	for _, n := range installed {
 		installedSet[n] = true
 	}
-	fmt.Printf("skills in the cache (%s):\n", cacheDir)
+	var out []string
 	for _, name := range cached {
 		status := "not installed"
 		if installedSet[name] {
 			status = "installed"
 		}
-		fmt.Printf("  %-32s %s\n", name, status)
+		out = append(out, name+" "+status)
 	}
-	fmt.Println("install the whole set with `shoka-cli skill install` (no name)")
+	lines(stdout, out)
 	return nil
 }
 
 // cmdSkillOutdated shows installed skills whose installed content differs from the
 // cache (the drift front). It changes nothing.
 func cmdSkillOutdated(args []string) error {
-	fs := flag.NewFlagSet("skill outdated", flag.ContinueOnError)
+	fs := flagSetFor("skill outdated")
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "inspect the user-level install location instead of the current working directory")
 	repo := fs.String("repo", "", "which source's cache to compare against (default: the project repo)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := skilldistConfig(*runtime, *global, *repo)
@@ -183,26 +199,21 @@ func cmdSkillOutdated(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(drift) == 0 {
-		fmt.Println("all installed skills are up to date with the cache")
-		return nil
-	}
-	fmt.Println("outdated skills (installed content differs from the cache):")
-	for _, d := range drift {
-		fmt.Printf("  %s\n", d)
-	}
-	fmt.Println("run `shoka-cli skill upgrade` to update them")
+	lines(stdout, drift)
 	return nil
 }
 
 // cmdSkillUpgrade is `apt upgrade`: re-copy from the cache every installed skill
 // whose cached content differs. Offline.
 func cmdSkillUpgrade(args []string) error {
-	fs := flag.NewFlagSet("skill upgrade", flag.ContinueOnError)
+	fs := flagSetFor("skill upgrade")
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "upgrade the user-level install location instead of the current working directory")
 	repo := fs.String("repo", "", "which source's cache to upgrade from (default: the project repo)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := skilldistConfig(*runtime, *global, *repo)
@@ -213,12 +224,8 @@ func cmdSkillUpgrade(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(upgraded) == 0 {
-		fmt.Println("nothing to upgrade; all installed skills match the cache")
-		return nil
-	}
 	for _, n := range upgraded {
-		fmt.Printf("upgraded %s -> %s/%s\n", n, cfg.ConventionPath, n)
+		fmt.Fprintf(stdout, "upgraded %s -> %s/%s\n", n, cfg.ConventionPath, n)
 	}
 	return nil
 }
@@ -228,40 +235,48 @@ func cmdSkillUpgrade(args []string) error {
 // skills removed upstream — without the operator running update+upgrade+prune or
 // thinking about the cache.
 func cmdSkillMakeCurrent(args []string) error {
-	fs := flag.NewFlagSet("skill make-current", flag.ContinueOnError)
+	fs := flagSetFor("skill make-current")
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "operate on the user-level install location instead of the current working directory")
 	repo := fs.String("repo", "", "skills repository to refresh from (default: the project repo)")
 	ref := fs.String("ref", "", "branch or tag to refresh (default: the remote's default branch)")
 	force := fs.Bool("force", false, "refresh even if the cached commit already matches the remote")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := skilldistConfig(*runtime, *global, *repo)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("making skills current from %s\n", cfg.Source)
 	rep, err := cfg.MakeCurrent(*ref, *force)
 	if err != nil {
 		return err
 	}
+	var out []string
 	if rep.Synced {
-		reportSync("added", rep.Sync.Added)
-		reportSync("updated", rep.Sync.Updated)
-		reportSync("removed", rep.Sync.Removed)
-	} else {
-		fmt.Println("  cache already current with the source")
+		for _, n := range rep.Sync.Added {
+			out = append(out, "added "+n)
+		}
+		for _, n := range rep.Sync.Updated {
+			out = append(out, "updated "+n)
+		}
+		for _, n := range rep.Sync.Removed {
+			out = append(out, "removed "+n)
+		}
 	}
 	for _, n := range rep.Upgraded {
-		fmt.Printf("  upgraded: %s\n", n)
+		out = append(out, "upgraded "+n)
 	}
 	for _, n := range rep.Pruned {
-		fmt.Printf("  pruned: %s\n", n)
+		out = append(out, "pruned "+n)
 	}
-	if len(rep.Upgraded) == 0 && len(rep.Pruned) == 0 {
-		fmt.Println("  installed skills already current")
+	if len(out) == 0 {
+		out = append(out, "skills already current")
 	}
+	lines(stdout, out)
 	return nil
 }
 
@@ -269,11 +284,14 @@ func cmdSkillMakeCurrent(args []string) error {
 // are provably Shoka-distributed (our signature). It never touches a skill we do
 // not own. Run `skill update` first so the cache reflects the current source.
 func cmdSkillPrune(args []string) error {
-	fs := flag.NewFlagSet("skill prune", flag.ContinueOnError)
+	fs := flagSetFor("skill prune")
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "operate on the user-level install location instead of the current working directory")
 	repo := fs.String("repo", "", "which source's set defines what is current (default: the project repo)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := skilldistConfig(*runtime, *global, *repo)
@@ -284,12 +302,8 @@ func cmdSkillPrune(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pruned) == 0 {
-		fmt.Println("nothing to prune; no managed skills were removed upstream")
-		return nil
-	}
 	for _, n := range pruned {
-		fmt.Printf("pruned %s\n", n)
+		fmt.Fprintf(stdout, "pruned %s\n", n)
 	}
 	return nil
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -34,6 +33,7 @@ func cmdFile(args []string) error {
 type upload struct {
 	local string
 	path  string
+	size  int64
 }
 
 // uploadResult is the server's JSON reply to one PUT /upload/…, whatever the status.
@@ -60,17 +60,20 @@ type uploadResult struct {
 // An existing name is refused unless --overwrite is given, as the Web UI asks before
 // replacing; with it the file is resent with the current etag as If-Match.
 func cmdFileAdd(args []string) error {
-	fs := flag.NewFlagSet("file add", flag.ContinueOnError)
+	fs := flagSetFor("file add")
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
 	ns := fs.String("namespace", "", "namespace for a relative destination (overrides the config default)")
 	proj := fs.String("project", "", "project for a relative destination (overrides the config default)")
 	overwrite := fs.Bool("overwrite", false, "replace a file that already exists at the destination (default: refuse, as the Web UI does until confirmed)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	rest := fs.Args()
 	if len(rest) < 2 {
-		return fmt.Errorf("usage: shoka-cli file add [--env NAME] [--namespace NS] [--project PROJ] [--overwrite] <local-path>... <dest>")
+		return fmt.Errorf("file add needs at least a local path and a destination; see `shoka-cli help file add`")
 	}
 
 	cfg, err := clientconfig.Load(*env)
@@ -99,7 +102,11 @@ func cmdFileAdd(args []string) error {
 		if err != nil {
 			return err
 		}
-		ups = []upload{{local: locals[0], path: rPath}}
+		st, serr := os.Stat(locals[0])
+		if serr != nil {
+			return fmt.Errorf("read local file: %w", serr)
+		}
+		ups = []upload{{local: locals[0], path: rPath, size: st.Size()}}
 	} else {
 		rNS, rProj, rPath, err = resolveDestDir(dest, *ns, *proj, cfg.DefaultNamespace, cfg.DefaultProject)
 		if err != nil {
@@ -120,19 +127,19 @@ func cmdFileAdd(args []string) error {
 
 	failed := 0
 	for _, u := range ups {
-		etag, err := putFile(client, base, cfg.Token, rNS, rProj, u, *overwrite)
+		replaced, err := putFile(client, base, cfg.Token, rNS, rProj, u, *overwrite)
 		if err != nil {
 			failed++
-			fmt.Fprintf(os.Stderr, "not added: %s -> namespace=%s project=%s path=%s: %v\n", u.local, rNS, rProj, u.path, err)
+			fmt.Fprintf(stderr, "not added: %s -> %s/%s/%s: %v\n", u.local, rNS, rProj, u.path, err)
 			continue
 		}
-		// Print the resolved destination back so the operator sees exactly where the file
-		// landed (B-47: the location must be unambiguous).
-		if etag != "" {
-			fmt.Printf("added -> namespace=%s project=%s path=%s (etag %s)\n", rNS, rProj, u.path, etag)
-		} else {
-			fmt.Printf("added -> namespace=%s project=%s path=%s\n", rNS, rProj, u.path)
+		// One line per file, naming where it landed (B-47: the location must be unambiguous):
+		// `added ns/proj/path (1,204 bytes)`, or `replaced …` when --overwrite replaced one.
+		verb := "added"
+		if replaced {
+			verb = "replaced"
 		}
+		fmt.Fprintf(stdout, "%s %s/%s/%s (%s)\n", verb, rNS, rProj, u.path, byteCount(u.size))
 	}
 	if failed > 0 {
 		if len(ups) == 1 {
@@ -155,7 +162,7 @@ func collectUploads(locals []string, destDir string) ([]upload, error) {
 			return nil, fmt.Errorf("read local file: %w", err)
 		}
 		if !st.IsDir() {
-			ups = append(ups, upload{local: l, path: joinDest(destDir, filepath.Base(l))})
+			ups = append(ups, upload{local: l, path: joinDest(destDir, filepath.Base(l)), size: st.Size()})
 			continue
 		}
 		err = filepath.WalkDir(l, func(p string, d fs.DirEntry, err error) error {
@@ -165,14 +172,15 @@ func collectUploads(locals []string, destDir string) ([]upload, error) {
 			if d.IsDir() {
 				return nil
 			}
-			if fst, err := os.Stat(p); err != nil || !fst.Mode().IsRegular() {
+			fst, err := os.Stat(p)
+			if err != nil || !fst.Mode().IsRegular() {
 				return nil
 			}
 			rel, err := filepath.Rel(l, p)
 			if err != nil {
 				return err
 			}
-			ups = append(ups, upload{local: p, path: joinDest(destDir, filepath.ToSlash(rel))})
+			ups = append(ups, upload{local: p, path: joinDest(destDir, filepath.ToSlash(rel)), size: fst.Size()})
 			return nil
 		})
 		if err != nil {
@@ -216,25 +224,27 @@ func uploadURL(base, ns, proj, p string) string {
 	return base + "/upload/" + url.PathEscape(ns) + "/" + url.PathEscape(proj) + "/" + strings.Join(segs, "/")
 }
 
-// putFile sends one file and returns the new etag. A name that exists comes back 409 with
-// the file's current etag; with overwrite the file is sent again with that etag as If-Match.
-func putFile(client *http.Client, base, token, ns, proj string, u upload, overwrite bool) (string, error) {
+// putFile sends one file and reports whether it replaced one. A name that exists comes back
+// 409 with the file's current etag; with overwrite the file is sent again with that etag as
+// If-Match.
+func putFile(client *http.Client, base, token, ns, proj string, u upload, overwrite bool) (replaced bool, err error) {
 	res, err := putOnce(client, uploadURL(base, ns, proj, u.path), token, u.local, "")
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	if res.status == http.StatusConflict && res.CurrentETag != "" {
 		if !overwrite {
-			return "", fmt.Errorf("a file already exists at that path; pass --overwrite to replace it")
+			return false, fmt.Errorf("a file already exists at that path; pass --overwrite to replace it")
 		}
+		replaced = true
 		if res, err = putOnce(client, uploadURL(base, ns, proj, u.path), token, u.local, res.CurrentETag); err != nil {
-			return "", err
+			return false, err
 		}
 	}
 	if res.status != http.StatusOK {
-		return "", fmt.Errorf("the server refused it (%d): %s", res.status, res.Message)
+		return false, fmt.Errorf("the server refused it (%d): %s", res.status, res.Message)
 	}
-	return res.ETag, nil
+	return replaced, nil
 }
 
 type putResult struct {

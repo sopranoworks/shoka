@@ -2,10 +2,10 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // workspaceFileName is the per-working-dir workspace JSON the agent reads to learn
@@ -49,7 +49,7 @@ func cmdWorkspace(args []string) error {
 // (operator-confirmed): refuse to overwrite unless --force; with --force, overwrite
 // and print old→new so the change is never silent.
 func cmdWorkspaceSet(args []string) error {
-	fs := flag.NewFlagSet("workspace set", flag.ContinueOnError)
+	fs := flagSetFor("workspace set")
 	namespace := fs.String("namespace", "", "the namespace this working directory is responsible for (required)")
 	project := fs.String("project", "", "the project this working directory is responsible for (required)")
 	environment := fs.String("environment", "", "optional connection environment (clientconfig env) this assignment uses")
@@ -57,6 +57,9 @@ func cmdWorkspaceSet(args []string) error {
 	global := fs.Bool("global", false, "write at the user level instead of the current working directory")
 	force := fs.Bool("force", false, "overwrite an existing workspace JSON (prints the old→new change)")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 	if *namespace == "" || *project == "" {
@@ -83,13 +86,15 @@ func cmdWorkspaceSet(args []string) error {
 		return err
 	}
 
+	// A record: `label value` lines. An overwrite also says what it replaced.
+	verb := "wrote"
 	if existed {
-		fmt.Printf("updated workspace assignment at %s\n", path)
-		fmt.Printf("  old: %s\n", formatWorkspace(old))
-		fmt.Printf("  new: %s\n", formatWorkspace(next))
-	} else {
-		fmt.Printf("wrote workspace assignment at %s\n", path)
-		fmt.Printf("  %s\n", formatWorkspace(next))
+		verb = "updated"
+	}
+	fmt.Fprintf(stdout, "%s %s\n", verb, path)
+	fmt.Fprintln(stdout, workspaceRecord("", next))
+	if existed {
+		fmt.Fprintln(stdout, workspaceRecord("was ", old))
 	}
 	return nil
 }
@@ -145,11 +150,12 @@ func writeWorkspace(path string, cfg workspaceConfig) error {
 	return nil
 }
 
-// formatWorkspace renders an assignment compactly for the old→new report.
-func formatWorkspace(cfg workspaceConfig) string {
-	s := cfg.Namespace + "/" + cfg.Project
+// workspaceRecord renders an assignment as `label value` lines (the environment only when
+// one is set), each label prefixed with prefix.
+func workspaceRecord(prefix string, cfg workspaceConfig) string {
+	out := []string{prefix + "namespace " + cfg.Namespace, prefix + "project " + cfg.Project}
 	if cfg.Environment != "" {
-		s += " (environment: " + cfg.Environment + ")"
+		out = append(out, prefix+"environment "+cfg.Environment)
 	}
-	return s
+	return strings.Join(out, "\n")
 }
