@@ -50,6 +50,10 @@ func TestGateTables_MatchPreExtraction(t *testing.T) {
 		MsgLibrarianStatus:        {Level: authz.LevelAdmin, Global: true},
 		MsgRefreshLibrarianStatus: {Level: authz.LevelAdmin, Global: true},
 
+		// --- scope forms (2026-12-01): the page asks the server what a scope string says ---
+		ScopeAnalyze:  {Level: authz.LevelAdmin, Global: true},
+		ScopeComplete: {Level: authz.LevelAdmin, Global: true},
+
 		// --- server info (read, global — any authenticated user) ---
 		MsgServerNetworkInfo: {Level: authz.LevelRead, Global: true},
 
