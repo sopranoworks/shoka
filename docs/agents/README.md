@@ -34,7 +34,7 @@ and write documents; Shoka tracks history. You do not manage Git directly.
    of the file's content, not a Git commit hash.) `copy_file` always asserts
    destination-absent (no overwrite).
 3. `ask_the_librarian` is semantic search: it returns the ranked passages for a
-   question, with nothing composed over them. When the classifier is enabled it runs
+   question, with nothing composed over them. When the embedding role is enabled it runs
    **vector similarity search** alongside fulltext — results may include semantically
    related documents even when the query uses different terminology.
 4. Webhook deliveries are asynchronous — a successful write returns immediately and

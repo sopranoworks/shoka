@@ -40,7 +40,7 @@ Shoka is a single Go binary running two HTTP listeners (Source:
   similarity search. Documents are vectorized asynchronously on write (never
   blocking the write path); a background sweep reconciles missing entries. A
   model or dimension change discards the index and triggers a full rebuild.
-  Only active when the classifier is configured. (Source:
+  Only active when the embedding role (`librarian.embedding`) is configured. (Source:
   `internal/storage/vector_store.go`, `internal/storage/vector_worker.go`,
   `internal/storage/vectorindex/vectorindex.go`.)
 - **Lost+found worker** — `internal/storage`. A periodic sweep over each namespace:
