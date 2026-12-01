@@ -114,7 +114,8 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 			"constructed: %v", source, bcfg.Provider, bcfg.EmbedModel, err)
 	}
 	if _, embedErr := embedder.Embed(ctx, "test"); embedErr != nil {
-		t.Fatalf("LIVE GATE FAIL: the embedder %q at %s was reachable and resident and then did "+
+		t.Fatalf("LIVE GATE FAIL: the embedder %q at %s cleared every rung this ladder could "+
+			"evaluate (a listener answered the dial; residency is not read) and then did "+
 			"not answer a one-word embedding: %v — the classifier cannot work without it",
 			bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), embedErr)
 	}
