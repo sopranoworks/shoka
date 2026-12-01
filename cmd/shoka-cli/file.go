@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/clientconfig"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 )
 
 // cmdFile dispatches the `file` subcommand group. Today it has one member, `add`.
@@ -194,8 +195,11 @@ func joinDest(dir, name string) string {
 // uploadBase turns the configured MCP endpoint into the base the upload route hangs off:
 // the endpoint's scheme, host and any path in front of its final "/mcp".
 func uploadBase(endpoint string) (string, error) {
+	if err := mcpclient.ValidateEndpoint(endpoint); err != nil {
+		return "", fmt.Errorf("%w; run `shoka-cli auth --endpoint URL` again", err)
+	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil {
 		return "", fmt.Errorf("the configured endpoint %q is not a URL; run `shoka-cli auth` again", endpoint)
 	}
 	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/mcp")

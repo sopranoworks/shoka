@@ -101,6 +101,9 @@ Usage:
                             [--runtime claude|gemini] [--global]
   shoka-cli version         Print the shoka-cli version and exit.
 
+The endpoint is a complete URL: http://host:port/mcp (a listener reached directly) or
+https://host/mcp (one behind a TLS proxy). "host:port" alone is refused.
+
 The access token is read from --token-file or stdin (never from the command line,
 which would leak it into shell history) and stored at
   <user-config-dir>/shoka/<env>/config.yaml  (file 0600, dir 0700).

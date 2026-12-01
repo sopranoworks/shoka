@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/clientconfig"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 )
 
 // cmdAuth stores the display-once access token (minted by the server's admin-gated
@@ -61,6 +62,11 @@ func cmdAuth(args []string) error {
 
 	if cfg.Endpoint == "" {
 		return fmt.Errorf("no endpoint configured for environment %q; pass --endpoint URL", *env)
+	}
+	// Refused here, where the operator typed it, and not at the first connect where it
+	// surfaces as a handshake failure.
+	if err := mcpclient.ValidateEndpoint(cfg.Endpoint); err != nil {
+		return err
 	}
 
 	if err := clientconfig.Save(*env, cfg); err != nil {
