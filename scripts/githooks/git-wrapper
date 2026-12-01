@@ -1,0 +1,97 @@
+#!/bin/sh
+# git wrapper: the commands that skip the commit-msg hook are refused.
+#
+# Put first on the coder's PATH (scripts/githooks/install.sh puts it at ~/.local/bin/git, which
+# precedes /usr/bin in the PATH of the coder's shell). It refuses
+#     git commit --no-verify | -n        (and --no-verify on merge, am, cherry-pick, revert, rebase)
+#     git -c core.hooksPath=...          git --config-env=core.hooksPath=...
+# and runs the real git for everything else, unchanged. sh only.
+#
+# GIT_REAL names the git to run (the tests set it); otherwise the first git on PATH that is not this file.
+
+refuse() {
+	printf 'git: refused: %s\n' "$1" >&2
+	printf '  The commit-msg hook is the repository'"'"'s refusal of agent attribution and is not skipped.\n' >&2
+	exit 1
+}
+
+self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+real=${GIT_REAL:-}
+if [ -z "$real" ]; then
+	old=$IFS
+	IFS=:
+	for d in $PATH; do
+		c="$d/git"
+		[ -x "$c" ] && [ "$(readlink -f "$c" 2>/dev/null)" != "$self" ] && { real=$c; break; }
+	done
+	IFS=$old
+fi
+[ -n "$real" ] || { echo "git wrapper: no real git on PATH" >&2; exit 127; }
+
+lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+
+# First pass: git's global options, up to the subcommand.
+sub=""
+mode=""
+for a in "$@"; do
+	case "$mode" in
+	c)
+		mode=""
+		case "$(lower "$a")" in core.hookspath*) refuse "-c $a overrides core.hooksPath" ;; esac
+		continue
+		;;
+	skip)
+		mode=""
+		continue
+		;;
+	esac
+	case "$a" in
+	-c) mode=c ;;
+	-C | --git-dir | --work-tree | --namespace | --exec-path | --super-prefix) mode=skip ;;
+	--config-env=*) case "$(lower "${a#--config-env=}")" in core.hookspath*) refuse "$a overrides core.hooksPath" ;; esac ;;
+	-c?*) case "$(lower "${a#-c}")" in core.hookspath*) refuse "$a overrides core.hooksPath" ;; esac ;;
+	-*) ;;
+	*)
+		sub=$a
+		break
+		;;
+	esac
+done
+
+# Second pass: the subcommand's own flags, skipping the values of the options that take one.
+seen=0
+mode=""
+for a in "$@"; do
+	if [ "$seen" -eq 0 ]; then
+		[ "$a" = "$sub" ] && seen=1
+		continue
+	fi
+	if [ -n "$mode" ]; then
+		mode=""
+		continue
+	fi
+	[ "$a" = "--" ] && break
+	case "$a" in
+	*[[:space:]]*) continue ;; # text, not an option
+	esac
+	case "$sub" in
+	commit | merge | am | cherry-pick | revert | rebase)
+		[ "$a" = "--no-verify" ] && refuse "git $sub --no-verify"
+		;;
+	esac
+	if [ "$sub" = "commit" ]; then
+		case "$a" in
+		--message | --file | --reuse-message | --reedit-message | --template | --author | --date | --cleanup | --gpg-sign) mode=value ;;
+		--*) ;;
+		-?*)
+			case "${a#-}" in
+			*n*) refuse "git commit $a (-n is --no-verify)" ;;
+			esac
+			# a cluster that ends in an option taking a value (-m, -F, -C, -c, -t) takes the next word
+			case "$a" in *[mFCct]) mode=value ;; esac
+			;;
+		esac
+	fi
+done
+
+exec "$real" "$@"

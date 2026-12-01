@@ -253,6 +253,29 @@ The development and measurement commands (`tools/shoka-test`, `tools/agent-trial
 `shoka` and `shoka-cli`. Compile and vet them with `go build -tags devtool ./...` and
 `go vet -tags devtool ./...`; run one with `go run -tags devtool ./tools/<name>`.
 
+### Commit hygiene (no agent attribution)
+
+A commit message carries no agent attribution (`Co-Authored-By:`, `Claude-Session:`, `Generated
+with/by`, `claude.ai/code` links, `noreply@anthropic.com`, an agent named as author or in a
+trailer or signature, any emoji); naming a provider in prose about provider code is fine.
+`scripts/githooks/commit-msg` is the one judge and is stopped at three places:
+
+- **git**: the hook runs on every commit; `git config core.hooksPath scripts/githooks` activates it
+  (`scripts/githooks/install.sh` does that, and puts the same file in `~/.config/git/hooks/` for the
+  repositories that use the global hooks directory).
+- **a `git` wrapper** (`scripts/githooks/git-wrapper`, installed first on the coder's PATH as
+  `~/.local/bin/git`) refuses `commit --no-verify`, `commit -n`, `--no-verify` on merge, am,
+  cherry-pick, revert and rebase, and `-c core.hooksPath=` / `--config-env=core.hooksPath`.
+- **the Claude Code harness**: a `PreToolUse` hook on `Bash` (`scripts/githooks/claude-no-attribution.sh`,
+  installed as `~/.claude/hooks/no-attribution.sh`, named in the user-level `settings.json`) extracts the
+  message of a `git commit`, `commit-tree`, `merge`, `tag`, `notes` or `rebase --exec` command and hands
+  it to the repository's own `commit-msg` (it has no patterns), blocks with exit code 2 and the reason on
+  stderr, and also blocks the bypasses above and `GIT_CONFIG*` / `GIT_EXEC_PATH` in the environment. The
+  harness is also told to append nothing: `"includeCoAuthoredBy": false` and
+  `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
+
+`tests/githooks_test.go` pins each refusal and what is accepted.
+
 ### Running as a service (systemd / launchd)
 
 Shoka runs in the **foreground** and has no `--daemon`/fork mode — by design. It
