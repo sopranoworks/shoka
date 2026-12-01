@@ -27,8 +27,13 @@ package mcpclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -73,21 +78,103 @@ type Session struct {
 	cs *mcp.ClientSession
 }
 
+// ValidateEndpoint says what is wrong with an endpoint before anything is dialled. An
+// endpoint is an absolute http:// or https:// URL with a host: `192.0.2.10:8082` is not
+// one, and handed to the SDK as it is, it surfaces as `connection closed: calling
+// "initialize": client is closing: ...`, which names none of the above.
+func ValidateEndpoint(endpoint string) error {
+	if strings.TrimSpace(endpoint) == "" {
+		return errors.New("the endpoint is empty; write it as http://host:port/mcp (or https://...)")
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme == "" {
+		// "host:port" parses as scheme "host", or fails outright: either way the scheme is missing.
+		return fmt.Errorf("the endpoint %q has no http:// or https:// in front of it; write it as http://host:port/mcp (or https://...)", endpoint)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("the endpoint %q uses %q; only http:// and https:// are spoken here", endpoint, u.Scheme)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("the endpoint %q names no host; write it as http://host:port/mcp (or https://...)", endpoint)
+	}
+	return nil
+}
+
+// recorder remembers the last HTTP exchange's status line, so a failed connect can say what
+// the server answered; the SDK reports a refused handshake only as the status text.
+type recorder struct {
+	base http.RoundTripper
+
+	mu     sync.Mutex
+	status int
+	www    string
+	body   string
+}
+
+func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+	var body string
+	if resp.StatusCode >= 300 && resp.Body != nil {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		body = strings.TrimSpace(string(b))
+		resp.Body = io.NopCloser(io.MultiReader(strings.NewReader(string(b)), resp.Body))
+	}
+	r.mu.Lock()
+	r.status, r.www, r.body = resp.StatusCode, resp.Header.Get("Www-Authenticate"), body
+	r.mu.Unlock()
+	return resp, nil
+}
+
+// explain turns a failed connect into what is wrong, in terms of what the server did and what
+// the operator can change. The SDK's own error is kept at the end of the message and wrapped.
+func (r *recorder) explain(endpoint string, err error) error {
+	r.mu.Lock()
+	status, www, body := r.status, r.www, r.body
+	r.mu.Unlock()
+	var why string
+	switch {
+	case status == http.StatusUnauthorized:
+		why = "the server answered HTTP 401: it rejected the token. A plain listener accepts only a token listed in its server.auth.tokens; " +
+			"an OAuth listener accepts only an access token that has not expired and has not been revoked (mint a new one in the web UI and run `shoka-cli auth`)"
+		if www != "" {
+			why += "; it also said: WWW-Authenticate: " + www
+		}
+	case status == http.StatusForbidden:
+		why = "the server answered HTTP 403: the token was understood and is not allowed to do this"
+	case status == http.StatusNotFound:
+		why = "the server answered HTTP 404: nothing answers MCP at that path (the endpoint is normally http://host:port/mcp)"
+	case status >= 300:
+		why = fmt.Sprintf("the server answered HTTP %d", status)
+		if body != "" {
+			why += ": " + body
+		}
+	case status < 300 && strings.Contains(err.Error(), "EOF"):
+		why = "the connection was closed before the handshake finished. Check the scheme and port of the endpoint: an HTTPS listener or a TLS-terminating proxy does not answer plain http://, and a plain listener does not answer https://"
+	default:
+		return fmt.Errorf("mcpclient: connect %s: %w", endpoint, err)
+	}
+	return fmt.Errorf("mcpclient: connect %s: %s (%w)", endpoint, why, err)
+}
+
 // Connect dials the MCP endpoint with the given Bearer token and completes the
-// MCP initialize handshake. A nil/expired/rejected token surfaces as a connect
-// error (the server answers the handshake POST with 401).
+// MCP initialize handshake. A rejected token, a wrong path, a wrong scheme and an endpoint
+// that is not a URL each come back as a message that names them.
 func Connect(ctx context.Context, endpoint, token string) (*Session, error) {
-	if endpoint == "" {
-		return nil, fmt.Errorf("mcpclient: empty endpoint")
+	if err := ValidateEndpoint(endpoint); err != nil {
+		return nil, fmt.Errorf("mcpclient: %w", err)
 	}
 	c := mcp.NewClient(&mcp.Implementation{Name: "shoka-cli", Version: "0.0.0"}, nil)
+	rec := &recorder{base: &bearerTransport{token: token}}
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:   endpoint,
-		HTTPClient: &http.Client{Transport: &bearerTransport{token: token}},
+		HTTPClient: &http.Client{Transport: rec},
 	}
 	cs, err := c.Connect(ctx, transport, nil)
 	if err != nil {
-		return nil, fmt.Errorf("mcpclient: connect %s: %w", endpoint, err)
+		return nil, rec.explain(endpoint, err)
 	}
 	return &Session{cs: cs}, nil
 }
