@@ -202,6 +202,18 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	embedder.Provider, embedder.BaseURL = bcfg.EmbedderProvider(), bcfg.EmbedderBaseURL()
 	testBackendCredential(t, embedder, source, unchecked)
 
+	// The reachability rung: something is listening at the embedder's address. It stood in the
+	// chat ladder (testConfiguredBackend) that these three rows walked until c2b5b7ea moved them
+	// onto this head on 2026-10-24, and it was not carried over: an endpoint that refused the
+	// connection then read as the SUBJECT failing ("LIVE GATE FAIL: ... did not answer a one-word
+	// embedding: connection refused"), which an operator's declared opt-out does not cover. A
+	// host with no backend is the case that declaration exists for - it is what .github/workflows/ci.yml
+	// declares for a runner - so the missing rung is an unmet precondition, and goes to
+	// livegate.Unmet like every other: a failure unless the operator declared SHOKA_GATE_ALLOW_SKIP=1
+	// in the invocation, a skip that says what it did not check if they did. (2026-12-01: the
+	// first GitHub run of the ci workflow whose frontend step built failed on exactly these rows.)
+	livegate.Reachable(t, livecfg.Backend{Source: source, Provider: embedder.Provider, BaseURL: embedder.BaseURL}, unchecked)
+
 	// The residency rung that stood here is REMOVED — 2026-09-03, open.md item AO.
 	//
 	// It read `GET {origin}/api/ps` and refused the run when the endpoint stated

@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
@@ -134,6 +135,10 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"(reports/2026-08-27-the-address-was-in-a-report.md)",
 			source, source), unchecked)
 	}
+	// The cross-encoder's own address, which is not the embedder's by construction (it is its own
+	// key): the rung above dialled the embedder's. Same rung, same outcome, for the same reason
+	// (testconfig_test.go, testEmbedderBackend).
+	livegate.Reachable(t, livecfg.Backend{Source: source, BaseURL: xenc.URL}, unchecked)
 	ce := crossEncoderService(t, xenc.URL, xenc.Model)
 	require.NotNil(t, ce, "a non-empty cross_encoder rerank_url constructs the cross-encoder")
 
