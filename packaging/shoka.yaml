@@ -1,18 +1,294 @@
-# Shoka configuration — shipped by the .deb as /etc/shoka/shoka.yaml.
+# Shoka configuration - shipped by the .deb as /etc/shoka/shoka.yaml.
 #
-# This is a conffile (dpkg type config|noreplace): your edits survive package
-# upgrades. It carries the minimal REQUIRED fields with FHS-absolute paths; see
-# the fully-commented reference at shoka.example.yaml (and docs/OPERATIONS.md) for
-# every optional knob (auth, OAuth, translation, drift/lost+found/index, WAL, …).
+# A conffile (dpkg type config|noreplace): your edits survive package upgrades. It is
+# shoka.example.yaml, the reference, with FHS-absolute paths and the librarian OFF so
+# that the server starts on a machine with no embedding or ranking backend. Every key
+# the loader reads is written here with its default; the comments say what each does.
+# A test (internal/config/documents_test.go) holds this file to the loader and to the
+# example: the only values that differ from the example are the ones it declares.
+#
+#     shoka --config-check --config /etc/shoka/shoka.yaml     # load + validate, bind nothing
+#
+# REQUIRED: server.http.listen, storage.base_dir, and at least one MCP transport
+# (server.mcp.plain.listen and/or server.mcp.oauth.listen).
+#
+# TO TURN THE LIBRARIAN ON: set librarian.enabled and librarian.embedding.enabled to
+# true, point embedding_base_url at your embedding server, and set rerank_provider and
+# rerank_url for a ranking server (see the comments in that section). With a declared
+# capability's backend down, Shoka refuses to start.
 
 server:
+  # How long a listener waits, after the stop signal, for the requests ALREADY RUNNING
+  # to finish before ending them. Not a wait for clients to disconnect. Absent, 0 or
+  # negative => 1s. A ranking call in flight when you stop the server is cut by this.
+  shutdown_grace: 1s
+
+  # The human-facing web UI + WebSocket endpoints (/, /ws/ui, /drafts/...).
+  # REQUIRED. Relative to a TLS proxy: the web listener is the only one with TLS keys.
   http:
-    listen: ":8080"        # web UI + WebSocket endpoints
+    listen: ":8080"
+    external_url: "http://localhost:8080"   # reported by get_server_info
+    tls:
+      enabled: false        # true => this listener serves TLS from the two files below
+      cert_file: ""         # PEM certificate (required when enabled)
+      key_file: ""          # PEM private key (required when enabled)
+
+  # The MCP endpoint (Streamable HTTP, served at /mcp). Up to two transports, each
+  # opened iff its `listen` is set; at least one MUST be. Shoka terminates NO TLS on
+  # either: put both behind a TLS-terminating reverse proxy (docs/OPERATIONS.md, "TLS").
   mcp:
+    # An MCP session with no client request for this long is closed (an idle timer
+    # every request resets, so an active session is never cut). Absent, 0 or negative
+    # => 72h. Shared by both transports. Clients do not ping, so keep it generous.
+    session_timeout: 72h
+
+    # The plain (normal/internal) transport. Register with:
+    #   claude mcp add --transport http shoka http://localhost:8081/mcp
     plain:
-      listen: ":8081"      # MCP (Streamable HTTP) endpoint for agents, at /mcp
+      listen: ":8081"                          # "" => this transport is not opened
+      external_url: "http://localhost:8081"
+      # false => unauthenticated (loopback / internal use ONLY). true => requires
+      # `Authorization: Bearer <token>` from server.auth.tokens; put it behind TLS.
+      bearer_auth: false
+
+    # The OAuth (external) transport: purely OAuth 2.1, no static bearer. "" for
+    # listen => not opened. OAuth needs HTTPS, so this port sits behind the TLS proxy.
+    # Trusted domains, per-domain consent and per-domain lifetimes are NOT configured
+    # here: they are managed in the web UI (Settings -> OAuth).
+    oauth:
+      listen: ""                               # e.g. ":8082" to open it
+      external_url: ""                         # the public origin behind the proxy
+      # Default token lifetimes. 0, absent or negative is NEVER "forever": it resolves
+      # to these finite defaults. A refresh token rotates on every use, so an active
+      # connection never expires; the value is the idle limit.
+      access_token_ttl: 1h
+      refresh_token_ttl: 2160h                 # 90 days
+      authorization_code_ttl: 1m
+      # Which registration posture the AS metadata advertises: "cimd" (default) or
+      # "dcr" (Dynamic Client Registration). They cannot both be advertised.
+      registration_mode: "cimd"
+
+  # Structured logging. `output` selects the destination: stderr (default; journald
+  # or a shell redirect captures it) or a bounded file.
   log:
-    output: "stderr"       # stderr -> journald (journalctl -u shoka); set "file" to self-rotate
+    level: "info"       # error | warn | info | debug
+    format: "text"      # text | json
+    output: "stderr"    # stderr | file
+    # Used only when output is "file". The file is BOUNDED: it rotates on size and, by
+    # default, at least daily. A 0 below means "use the default", never "unlimited".
+    file:
+      path: "/var/log/shoka/shoka.log"   # REQUIRED when output is "file" (parent directories are created)
+      max_size_mb: 100    # rotate once the active file exceeds this
+      max_backups: 7      # rotated backups to keep
+      max_age_days: 30    # days to keep rotated backups
+      compress: false     # gzip rotated backups
+      rotate_daily: true  # also rotate once a day with no size pressure; false = size only
+
+  # Static Bearer tokens + the WebSocket origin policy for the Web UI / non-MCP
+  # endpoints (/ws/ui, /drafts/...), and the API-Token set that
+  # server.mcp.plain.bearer_auth checks. Off => those endpoints need no token and
+  # accept every WebSocket origin (single-operator local mode).
+  auth:
+    enabled: false
+    tokens: []            # accepted bearer tokens, e.g. ["a-long-random-token"]
+    allowed_origins: []   # permitted WebSocket Origin values when enabled, e.g. ["http://localhost:8080"]
+
+    # Web UI multi-user login. The user database is <base_dir>/users.db.
+    users:
+      # With no users yet the Web UI shows a setup wizard and the first person to
+      # finish it becomes the wildcard admin (*:admin). Set false on a public
+      # deployment to close that window.
+      allow_first_run_admin: true
+      # Pins the key TOTP secrets are encrypted with (any string, hashed to 32 bytes).
+      # "" => a random key is generated once and kept at <base_dir>/userstore.key.
+      totp_encryption_key: ""
+      session_ttl: 720h   # login session lifetime (30 days)
+
+    # Passkeys. They need a secure context and a registrable-domain RP ID (not a bare
+    # IP). An empty rp_id disables passkeys; password + TOTP still works.
+    webauthn:
+      rp_id: ""                # e.g. "docs.example.com", or "localhost" for development
+      rp_display_name: "Shoka"
+      rp_origins: []           # permitted origins, e.g. ["https://docs.example.com"]
+
+  # Operator-only diagnostics, off by default.
+  debug:
+    # true => EVERY request and response on all three surfaces is logged in full, RAW
+    # and UNREDACTED (tokens, codes, the Authorization header). A local switch you own:
+    # enable it, read the log, turn it off, never ship the log.
+    dump_http: false
+
+# Commit-author identity (single-user mode; no authentication). Agents are the git
+# Author, `user` is the git Committer; both and the worker id are also recorded as
+# Shoka-User / Shoka-Agent / Shoka-Worker trailers. Read at startup.
+identity:
+  user:
+    name: "Shoka Operator"
+    email: "operator@shoka.local"
+  agent_default:
+    name: "shoka-agent"      # used when an MCP client declares no name
+    worker: ""               # default worker id (usually empty)
 
 storage:
-  base_dir: "/var/lib/shoka"   # project repositories live at <base_dir>/<namespace>/<projectName>
+  # Projects live at <base_dir>/<namespace>/<projectName>. REQUIRED. A relative path
+  # resolves against the working directory; it is created on startup.
+  base_dir: "/var/lib/shoka"
+
+  # Working-tree-vs-git drift detection (marks projects healthy / corrupted / dangerous).
+  drift_scan:
+    on_startup: true   # scan once at startup
+    interval: 0        # periodic re-scan cadence, e.g. 5m; 0 = never
+
+  # Lost+found worker: restores the "tracked-only working tree" invariant. Untracked
+  # files matching a shoka.disposable pattern are deleted, the rest are moved to
+  # <base_dir>/<namespace>/.shoka-lostfound/<project>/. Tracked files are never touched.
+  lost_found:
+    enabled: true
+    interval: 5m
+
+  # Derivative index repair worker: reconciles each project's index store with git
+  # HEAD and rebuilds it when stale, missing or corrupt. It also drains the post-move
+  # fix_links queue, so disabling it disables that too.
+  index:
+    enabled: true
+    interval: 5m
+
+  # Deleted-file log (the admin "deleted files" view, list_deleted, revive_file).
+  # No background sweep: it repairs lazily from a bounded recent-commit walk.
+  deleted_log:
+    enabled: true
+    repair_depth: 50    # commits walked to rebuild it
+    max_entries: 1000   # FIFO cap on remembered deletions; 0 = unbounded
+
+  # Periodic snapshot backups. OFF by default because it writes archives to disk:
+  # <output_dir>/<namespace>/<project>/<timestamp>.tar.gz, lock-free from git HEAD.
+  # `shoka snapshot [--scope ...]` triggers a cycle on the running server.
+  backup:
+    enabled: false
+    interval: 24h         # 0 disables the scheduler even when enabled
+    output_dir: ""        # REQUIRED when enabled
+    scope: "all"          # all | namespace:<ns> | project:<ns>/<proj>
+    retention_count: 7    # newest snapshots kept per project; 0 = no count-based pruning
+    retention_days: 0     # also prune snapshots older than this; 0 = off
+
+  # OAuth dead-series cleaner: deletes a token series once its refresh token has
+  # expired (no grace). Runs only when server.mcp.oauth is configured.
+  oauth_cleaner:
+    enabled: true
+    interval: 1h
+
+# Per-file write lock manager (reads take no lock).
+filelock:
+  max_lease_duration: 5m   # stale-lease reap threshold
+  reaper_interval: 1s      # how often stale leases are scanned for
+
+# Write-ahead log. A write is appended here before the background worker commits it
+# to git; past max_entries writes are refused until it drains.
+wal:
+  max_entries: 1000
+
+# Background git-commit worker pool draining the WAL (per-project order preserved).
+wal_worker:
+  min_workers: 1
+  max_workers: 8
+  idle_timeout: 30s
+  scan_interval: 100ms
+  backoff_initial: 100ms   # first retry delay after a failed commit
+  backoff_max: 30s         # cap of the exponential backoff
+
+# In-process notification center: a bounded ring buffer of recent storage events.
+notify:
+  max_entries: 1000
+
+# Prometheus /metrics endpoint. Off when empty; a non-empty address is forced to a
+# loopback host.
+metrics:
+  addr: ""     # e.g. "localhost:9090"
+
+# Per-project catalog cache. No tunable fields; the section exists so options can be
+# added without changing the schema.
+catalog: {}
+
+# Outbound webhooks, none by default. After each successful write, delete or project
+# creation Shoka POSTs {event, namespace, project, path?, commit_hash?, timestamp} to
+# every subscribed URL (best effort, async, one retry). With `secret` set the request
+# carries X-Shoka-Signature (hex HMAC-SHA256 of the body). One element looks like:
+webhooks:
+  # >>> webhook-element
+  # - name: "dispatcher"
+  #   url: "https://example.com/shoka-hook"
+  #   events: [file_written, file_deleted, project_created]
+  #   secret: "shared-secret"
+  # <<< webhook-element
+
+# ask_the_librarian, and the search ranking it shares with search_files.
+#
+# ask_the_librarian is SEMANTIC SEARCH: it returns the ranked passages that bear on a
+# question, each with its [[ref:N]] marker and path, as the search found them. No
+# chat model reads the documents or writes an answer, so the tool needs no provider,
+# no model and no prompt. What this section configures is the tool being on, the
+# search's two model-backed stages (the embedding role and the ranking judge), and the
+# ceiling on a request to either. Read access to the namespace/project is still
+# required of the caller.
+#
+# API keys are ENVIRONMENT variables, never config keys (an `api_key` line is a load
+# error): OPENAI_API_KEY / GEMINI_API_KEY (or GOOGLE_API_KEY) for the embedding
+# provider, SHOKA_RERANK_API_KEY for a ranking server that wants one.
+librarian:
+  # DECLARES the tool: true registers ask_the_librarian, false does not (the embedding
+  # role and the ranking judge are independent of it and still serve search_files).
+  # Declared capabilities are verified BEFORE any port opens: an unusable embedding
+  # backend aborts the start, an unreachable one is retried for startup_probe_timeout.
+  enabled: false
+  startup_probe_timeout: 90s   # how long an UNREACHABLE declared backend is retried
+
+  # The ceiling on ONE request to a model behind this section: the ranking server's,
+  # and the embedder's. A caller's own shorter deadline wins; this can only cut a call
+  # short. Absent, 0 or negative => 90s. 90s is Claude Code's 60s first-byte timer plus
+  # a margin; raise it if you raise that timer (MCP_TOOL_TIMEOUT or a per-server timeout).
+  request_timeout: 90s
+
+  # --- The ranking judge ----------------------------------------------------------
+  # The last word on a search's order. It ADDS to retrieval's order (a candidate it
+  # raises gains a bonus, one it lowers loses nothing) and never replaces it. A judge
+  # that does not answer degrades to the unreranked order and the server logs it. It
+  # applies to EVERY search: search_files in hybrid mode and ask_the_librarian.
+  # rerank_provider names the WIRE the request is made in, never a vendor: the ranking
+  # wires systemone (default), crossencoder, voyage, cohere, google; the chat wires
+  # anthropic, openai, gemini (see the commented chat block below). Neither this nor
+  # rerank_url set => no judge, the fusion's own order.
+  rerank_provider: ""                                 # "" with rerank_url "" => no judge (absent means systemone once a judge is configured); e.g. "systemone"
+  rerank_url: ""                                     # REQUIRED for a ranking wire, e.g. "http://localhost:11434/v1/systemone"
+  rerank_model: ""            # "" => the field is left out and the server decides; required for voyage and cohere
+  rerank_project: ""          # the google wire's Cloud project; refused for every other wire
+  rerank_input_tokens: 0      # largest passage sent, in tokens; 0 = whole passages
+  rerank_in_flight: 0         # rankings at the judge at once; 0 = the provider's default (1 for systemone)
+
+  # --- The embedding role ---------------------------------------------------------
+  # Documents are embedded on write; a query is matched by meaning as well as by
+  # words. The vectors are per-project siblings, <base_dir>/<namespace>/<project>.vector.db
+  # (disposable: rebuilt on a model change). Written `classifier:` in an older config
+  # (still read, silently).
+  embedding:
+    enabled: false
+    provider: "openai"                              # openai | gemini (anthropic has no embeddings)
+    embedding_model: "nomic-embed-text"             # REQUIRED when enabled
+    embedding_base_url: "http://localhost:11434/v1" # "" => the provider's own endpoint
+    in_flight: 2                                    # embedding requests at the endpoint at once; 0 = 2
+    # The three keys below are ordinarily left as they are. Each is a BUILD CONDITION:
+    # changing one discards and rebuilds every project's vector index.
+    embedding_input_tokens: 0   # override of the request width in tokens; 0 = Shoka asks the endpoint
+    endpoint_kind: ""           # official | local | unknown; "" = Shoka classifies the endpoint
+    model_identity: ""          # replaces the derived identity string the index records
+
+  # --- The chat role: shown, not live ----------------------------------------------
+  # These five are read ONLY for a chat-wire ranking judge (rerank_provider anthropic,
+  # openai or gemini): they name the endpoint of the model that writes its hypothetical
+  # answer. Nothing else reads them and none is needed to enable the tool.
+  # >>> chat-role
+  # provider: "openai"    # anthropic | openai | gemini
+  # base_url: ""          # "" => the SDK's own endpoint
+  # model: ""             # the writer's model; rerank_model falls back to it on the same wire
+  # temperature: 0        # sampling temperature; 0 pins greedy decoding
+  # in_flight: 2          # chat requests at the endpoint at once; 0 = 2
+  # <<< chat-role
