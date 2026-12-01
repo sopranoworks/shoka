@@ -90,10 +90,13 @@ You choose two things and pass them to that command:
    Code); add `--global` to write at the user level instead of this working
    directory.
 
+   It prints `wrote .claude/shoka-workspace.json` followed by `namespace …`,
+   `project …` (and `environment …` if set).
+
    `workspace set` is the **single write point** for the workspace JSON — it owns
    the file's shape and convention-dir location, so you do **not** hand-write the
    file or compose its JSON yourself. If a workspace JSON already exists and the
-   user wants to change it, re-run with `--force` (it prints the old→new change);
+   user wants to change it, re-run with `--force` (it prints the new assignment, then the old one as `was …` lines);
    otherwise `workspace set` refuses to overwrite.
 
    The workspace JSON is **not** Shoka data: `workspace set` writes an ordinary

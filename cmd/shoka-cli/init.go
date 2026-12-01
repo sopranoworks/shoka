@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,7 +32,7 @@ func (s *stringSliceFlag) Set(v string) error {
 // skill lifecycle (update/upgrade) is NOT absorbed: init invokes install once; the
 // lifecycle stays in the `skill` family.
 func cmdInit(args []string) error {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs := flagSetFor("init")
 	noConfig := fs.Bool("no-setup-config", false, "skip the config-setup (connection) phase")
 	noSkill := fs.Bool("no-install-skill", false, "skip the skill update+install phase")
 	reconfigure := fs.Bool("reconfigure", false, "force re-running already-established phases (re-auth, overwrite the workspace JSON)")
@@ -56,13 +55,14 @@ func cmdInit(args []string) error {
 	runtime := fs.String("runtime", "claude", "target agent runtime: claude | gemini")
 	global := fs.Bool("global", false, "operate at the user level instead of the current working directory")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 
 	// Phase 1 — config-setup (the connection). Skip if already configured.
-	if *noConfig {
-		fmt.Println("[config] skipped (--no-setup-config)")
-	} else {
+	if !*noConfig {
 		configured := false
 		if cfg, err := clientconfig.Load(*env); err == nil && cfg.Endpoint != "" && cfg.Token != "" {
 			configured = true
@@ -70,7 +70,7 @@ func cmdInit(args []string) error {
 			return fmt.Errorf("[config] %w", err)
 		}
 		if configured && !*reconfigure {
-			fmt.Printf("[config] connection already configured for environment %q; skipping (pass --reconfigure to re-auth)\n", *env)
+			fmt.Fprintf(stdout, "connection already configured for environment %q; kept (--reconfigure to redo)\n", *env)
 		} else {
 			authArgs := []string{"--env", *env}
 			if *endpoint != "" {
@@ -79,7 +79,6 @@ func cmdInit(args []string) error {
 			if *tokenFile != "" {
 				authArgs = append(authArgs, "--token-file", *tokenFile)
 			}
-			fmt.Println("[config] configuring connection (shoka-cli auth)")
 			if err := cmdAuth(authArgs); err != nil {
 				return fmt.Errorf("[config] %w", err)
 			}
@@ -91,14 +90,11 @@ func cmdInit(args []string) error {
 	// a-la-carte catalogue); --skill narrows to specific skills for the rare
 	// targeted case. It does NOT absorb the apt lifecycle (update/upgrade stay in
 	// the `skill` family).
-	if *noSkill {
-		fmt.Println("[skill] skipped (--no-install-skill)")
-	} else {
+	if !*noSkill {
 		updateArgs := []string{"--repo", *repo}
 		if *ref != "" {
 			updateArgs = append(updateArgs, "--ref", *ref)
 		}
-		fmt.Println("[skill] syncing skills cache (shoka-cli skill update)")
 		if err := cmdSkillUpdate(updateArgs); err != nil {
 			return fmt.Errorf("[skill] %w", err)
 		}
@@ -128,7 +124,7 @@ func cmdInit(args []string) error {
 	wsPath := filepath.Join(base, workspaceFileName)
 	_, wsExists := statExists(wsPath)
 	if wsExists && !*reconfigure {
-		fmt.Printf("[workspace] assignment already established at %s; skipping (pass --reconfigure to overwrite)\n", wsPath)
+		fmt.Fprintf(stdout, "workspace assignment already at %s; kept (--reconfigure to overwrite)\n", wsPath)
 	} else {
 		if *namespace == "" || *project == "" {
 			return fmt.Errorf("[workspace] --namespace and --project are required to establish the assignment")
@@ -148,7 +144,6 @@ func cmdInit(args []string) error {
 		}
 	}
 
-	fmt.Println("init complete.")
 	return nil
 }
 
