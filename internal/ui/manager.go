@@ -374,7 +374,11 @@ func userIdentity(c *uiws.Client) identity.User {
 // write; project recovery and the ns/proj admin ops need admin. A message absent from
 // the merged table fails CLOSED at admin (global) in the gate.
 var wsLevels = map[MessageType]uiws.Op{
-	GetProjects:    {Level: authz.LevelRead, Global: true}, // global: lists every namespace
+	GetProjects: {Level: authz.LevelRead, Global: true}, // global: lists every namespace
+	// The scope forms are admin forms; the answer is about a string the caller is about to
+	// store, and what exists is what the caller may read.
+	ScopeAnalyze:   {Level: authz.LevelAdmin, Global: true},
+	ScopeComplete:  {Level: authz.LevelAdmin, Global: true},
 	GetTree:        {Level: authz.LevelRead, Global: false},
 	ReadFile:       {Level: authz.LevelRead, Global: false},
 	MsgSearchFiles: {Level: authz.LevelRead, Global: false},
@@ -530,6 +534,10 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch wsMsg.Type {
+		case ScopeAnalyze:
+			m.handleScopeAnalyze(client, wsMsg.Payload)
+		case ScopeComplete:
+			m.handleScopeComplete(client, wsMsg.Payload)
 		case GetProjects:
 			m.handleGetProjects(client, wsMsg.Payload)
 		case GetTree:
