@@ -97,6 +97,19 @@ cannot, which is what `fuigo` is for). In order of preference for a server:
   `internal/archlint/products_test.go` fails if a `main` package that is not a
   product is visible to an untagged build, wherever it lives.
 
+  The frontend step (`build/frontend`) resolves every npm package from
+  `package-lock.json` and from nothing else: the registry packages it caches
+  (`~/.cache/npmgo`, keyed by the lock's integrity hashes) and the one local
+  tarball the lock names, `web/vendor/shoka-web-core-*.tgz` (the shared web UI
+  core, **built from the web-core repository's own commit with `npm pack` and
+  never edited here**). It does not read `node_modules/`: a build whose bundle
+  took a package from there fails, naming it, so no `npm install` is needed
+  before building and a stale one cannot change what is served. The built page
+  carries the id of the tree it was built from
+  (`<meta name="shoka-frontend-build">`; `go run ./build/frontend -id` prints the
+  tree's own), and `internal/e2e/cleanclone_test.go` builds from a clean copy in
+  a container and compares the two.
+
 - **`go install` — for `shoka-cli` only.** The CLI has no embedded frontend, so
   it installs directly:
 
