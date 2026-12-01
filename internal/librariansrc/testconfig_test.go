@@ -194,6 +194,13 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	embedder.Provider, embedder.BaseURL = bcfg.EmbedderProvider(), bcfg.EmbedderBaseURL()
 	testBackendCredential(t, embedder, source, unchecked)
 
+	// The reachability rung: something is listening at the embedder's address. A
+	// host with no backend is the case that declaration exists for - it is what .github/workflows/ci.yml
+	// declares for a runner - so the missing rung is an unmet precondition, and goes to
+	// livegate.Unmet like every other: a failure unless the operator declared SHOKA_GATE_ALLOW_SKIP=1
+	// in the invocation, a skip that says what it did not check if they did.
+	livegate.Reachable(t, livecfg.Backend{Source: source, Provider: embedder.Provider, BaseURL: embedder.BaseURL}, unchecked)
+
 	// There is no residency rung here.
 	//
 	// Reading `GET {origin}/api/ps` and refusing the run when the endpoint states
