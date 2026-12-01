@@ -52,7 +52,7 @@ func TestUpdateUserScope(t *testing.T) {
 	if u.Scope != "namespace:foo:rw,namespace:bar:r" {
 		t.Fatalf("scope not updated: %q", u.Scope)
 	}
-	if err := s.UpdateUserScope("missing@x.com", "x"); err != ErrNotFound {
+	if err := s.UpdateUserScope("missing@x.com", "namespace:x:r"); err != ErrNotFound {
 		t.Fatalf("update missing: want ErrNotFound, got %v", err)
 	}
 }

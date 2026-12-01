@@ -8,6 +8,8 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
 // B-71 Stage 1 (the spine): registration_mode is a FIRST-CLASS, PER-ENTRY MANAGEMENT axis
@@ -208,6 +210,9 @@ func (s *Store) IssueConfidentialClient(scope, name string, validity time.Durati
 	if validity <= 0 {
 		return RegistrationEntry{}, "", fmt.Errorf("oauthstore: confidential client validity must be positive (no indefinite)")
 	}
+	if err := authz.Validate(scope); err != nil {
+		return RegistrationEntry{}, "", err
+	}
 	id, err := NewHandle()
 	if err != nil {
 		return RegistrationEntry{}, "", err
@@ -316,6 +321,9 @@ func (s *Store) UpdateRegistration(entry RegistrationEntry) error {
 	}
 	if strings.TrimSpace(entry.Identifier) == "" {
 		return fmt.Errorf("oauthstore: registration identifier required")
+	}
+	if err := authz.Validate(entry.Scope); err != nil {
+		return err
 	}
 	val, err := json.Marshal(entry)
 	if err != nil {

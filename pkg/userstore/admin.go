@@ -11,6 +11,8 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
 // newHandleBytes returns 32 random bytes for an opaque WebAuthn user handle.
@@ -33,7 +35,9 @@ type UserInfo struct {
 	Email       string `json:"email"`
 	DisplayName string `json:"display_name"`
 	Scope       string `json:"scope"`
-	Disabled    bool   `json:"disabled"`
+	// ScopeError is authz.Parse's error for a stored scope outside the grammar; "" otherwise.
+	ScopeError string `json:"scope_error,omitempty"`
+	Disabled   bool   `json:"disabled"`
 }
 
 // ListUsers returns every user as a no-secret UserInfo (never the password hash,
@@ -46,7 +50,11 @@ func (s *Store) ListUsers() ([]UserInfo, error) {
 			if err := json.Unmarshal(v, &rec); err != nil {
 				return fmt.Errorf("userstore: decode user: %w", err)
 			}
-			out = append(out, UserInfo{Email: rec.Email, DisplayName: rec.DisplayName, Scope: rec.Scope, Disabled: rec.Disabled})
+			info := UserInfo{Email: rec.Email, DisplayName: rec.DisplayName, Scope: rec.Scope, Disabled: rec.Disabled}
+			if err := authz.Validate(rec.Scope); err != nil {
+				info.ScopeError = err.Error()
+			}
+			out = append(out, info)
 			return nil
 		})
 	})
@@ -60,6 +68,9 @@ func (s *Store) ListUsers() ([]UserInfo, error) {
 // UpdateUserScope sets a user's authorization scope (the admin-only permission
 // edit). Returns ErrNotFound if the user does not exist.
 func (s *Store) UpdateUserScope(email, scope string) error {
+	if err := authz.Validate(scope); err != nil {
+		return err
+	}
 	key := normalizeEmail(email)
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(usersBucket))
@@ -335,6 +346,9 @@ func hashCode(code string) string {
 // the plaintext code (shown ONCE to the admin to convey out-of-band) and the stored
 // record. Only the code's hash is persisted.
 func (s *Store) CreateInvite(email, scope, createdBy string, now time.Time, ttl time.Duration) (code string, rec InviteRecord, err error) {
+	if err := authz.Validate(scope); err != nil {
+		return "", InviteRecord{}, err
+	}
 	code, err = NewHandle()
 	if err != nil {
 		return "", InviteRecord{}, err

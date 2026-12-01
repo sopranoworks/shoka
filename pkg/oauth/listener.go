@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
 	"github.com/sopranoworks/shoka/pkg/serverurl"
@@ -73,10 +74,7 @@ func NewTokenValidator(store *oauthstore.Store) func(token string) (auth.Princip
 		if rec.Principal.Name == "" {
 			return auth.Principal{}, auth.ReasonPrincipalUnresolved, false
 		}
-		scope := rec.Scope
-		if scope == "" {
-			scope = "*"
-		}
+		scope := authz.WithDefault(rec.Scope)
 		return auth.Principal{Name: rec.Principal.Name, Email: rec.Principal.Email, ClientID: rec.ClientID, Scope: scope, ExtraPermissions: rec.ExtraPermissions}, "", true
 	}
 }

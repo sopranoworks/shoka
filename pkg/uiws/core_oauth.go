@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
@@ -112,6 +113,7 @@ type DomainInfo struct {
 	RefreshTTLSeconds int64  `json:"refresh_ttl_seconds"`
 	Consent           string `json:"consent"`
 	Scope             string `json:"scope"`
+	ScopeError        string `json:"scope_error,omitempty"` // authz.Parse's error for a stored scope outside the grammar
 	RevokedTokens     int    `json:"revoked_tokens,omitempty"`
 }
 
@@ -160,11 +162,8 @@ type DomainDeletePayload struct {
 }
 
 func domainInfoOf(e oauthstore.RegistrationEntry) DomainInfo {
-	scope := e.Scope
-	if scope == "" {
-		scope = "*"
-	}
-	di := DomainInfo{ID: e.ID, Domain: e.Identifier, Consent: e.ConsentValue(), Scope: scope}
+	scope := authz.WithDefault(e.Scope)
+	di := DomainInfo{ID: e.ID, Domain: e.Identifier, Consent: e.ConsentValue(), Scope: scope, ScopeError: scopeProblem(scope)}
 	if e.TTL != nil {
 		di.AccessTTLSeconds = e.TTL.AccessSeconds
 		di.RefreshTTLSeconds = e.TTL.RefreshSeconds
@@ -208,6 +207,10 @@ func (h *CoreHandlers) handleDomainCreate(client *Client, payload json.RawMessag
 		client.SendError("DOMAIN_CREATE TTL must not be negative")
 		return
 	}
+	if err := authz.Validate(strings.TrimSpace(p.Scope)); err != nil {
+		client.SendError(err.Error())
+		return
+	}
 	entry, err := h.oauth.CreateRegistration(oauthstore.RegistrationModeDomain, p.Domain, time.Now())
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to create domain: %v", err))
@@ -219,7 +222,7 @@ func (h *CoreHandlers) handleDomainCreate(client *Client, payload json.RawMessag
 		needUpdate = true
 	}
 	scope := strings.TrimSpace(p.Scope)
-	if scope != "" && scope != "*" {
+	if !authz.AllAccess(scope) {
 		entry.Scope = scope
 		needUpdate = true
 	}
@@ -264,20 +267,17 @@ func (h *CoreHandlers) handleDomainUpdate(client *Client, payload json.RawMessag
 	} else {
 		entry.TTL = nil // both 0 ⇒ unset → the finite global default
 	}
-	// Scope change detection: normalize both sides (empty/"*" ⇒ "*") before comparing.
-	oldScope := entry.Scope
-	if oldScope == "" {
-		oldScope = "*"
-	}
+	// Scope change detection: both sides as the principal would act under them (authz.WithDefault).
 	newScope := strings.TrimSpace(p.Scope)
-	if newScope == "" {
-		newScope = "*"
+	if err := authz.Validate(newScope); err != nil {
+		client.SendError(err.Error())
+		return
 	}
-	scopeChanged := oldScope != newScope
+	scopeChanged := authz.WithDefault(entry.Scope) != authz.WithDefault(newScope)
 	var revoked int
 	if scopeChanged {
 		revoked, _ = h.oauth.RevokeByDomain(entry.Identifier)
-		if newScope == "*" {
+		if authz.AllAccess(newScope) {
 			entry.Scope = ""
 		} else {
 			entry.Scope = newScope
@@ -353,12 +353,14 @@ func (h *CoreHandlers) handleDomainDelete(client *Client, payload json.RawMessag
 // client_id, pre-issued scope, finite credential expiry, and creation time. The secret/hash is
 // NEVER returned (only the issue response carries the raw secret, once).
 type ConfidentialClientInfo struct {
-	ID        string `json:"id"`
-	ClientID  string `json:"client_id"`
-	Name      string `json:"name,omitempty"`
-	Scope     string `json:"scope"`
-	ExpiresAt string `json:"expires_at"` // RFC3339
-	CreatedAt string `json:"created_at"` // RFC3339
+	ID       string `json:"id"`
+	ClientID string `json:"client_id"`
+	Name     string `json:"name,omitempty"`
+	Scope    string `json:"scope"`
+	// ScopeError is authz.Parse's error for a stored scope outside the grammar; "" otherwise.
+	ScopeError string `json:"scope_error,omitempty"`
+	ExpiresAt  string `json:"expires_at"` // RFC3339
+	CreatedAt  string `json:"created_at"` // RFC3339
 }
 
 // ConfidentialListPayload is the CLIENT_LIST response (newest first).
@@ -394,12 +396,13 @@ type ConfidentialRevokePayload struct {
 
 func confidentialInfoOf(e oauthstore.RegistrationEntry) ConfidentialClientInfo {
 	return ConfidentialClientInfo{
-		ID:        e.ID,
-		ClientID:  e.Identifier,
-		Name:      e.Name,
-		Scope:     e.Scope,
-		ExpiresAt: e.ExpiresAt.UTC().Format(time.RFC3339),
-		CreatedAt: e.CreatedAt.UTC().Format(time.RFC3339),
+		ID:         e.ID,
+		ClientID:   e.Identifier,
+		Name:       e.Name,
+		Scope:      e.Scope,
+		ScopeError: scopeProblem(e.Scope),
+		ExpiresAt:  e.ExpiresAt.UTC().Format(time.RFC3339),
+		CreatedAt:  e.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -438,6 +441,10 @@ func (h *CoreHandlers) handleConfidentialIssue(client *Client, payload json.RawM
 	}
 	if p.ValiditySeconds <= 0 {
 		client.SendError("CLIENT_ISSUE requires a finite positive validity (no indefinite)")
+		return
+	}
+	if err := authz.Validate(p.Scope); err != nil {
+		client.SendError(err.Error())
 		return
 	}
 	entry, secret, err := h.oauth.IssueConfidentialClient(p.Scope, strings.TrimSpace(p.Name), time.Duration(p.ValiditySeconds)*time.Second, time.Now())
@@ -519,9 +526,11 @@ func (h *CoreHandlers) handleOAuthIssueSelf(client *Client, payload json.RawMess
 		return
 	}
 	name := strings.TrimSpace(p.Name)
-	scope := strings.TrimSpace(p.Scope)
-	if scope == "" {
-		scope = "*"
+	scope := authz.WithDefault(strings.TrimSpace(p.Scope))
+	if err := authz.Validate(scope); err != nil {
+		// Refused with the grammar's own words, and nothing is issued.
+		client.SendResponse(MsgOAuthDenied, OAuthDeniedPayload{Reason: "invalid_scope", Message: err.Error()})
+		return
 	}
 	token, expiry, err := h.selfIssuer.IssueSelf(client.req, name, scope, time.Duration(p.ValiditySeconds)*time.Second, p.ExtraPermissions)
 	if err != nil {
@@ -557,5 +566,15 @@ func toOAuthConnectionInfo(s oauthstore.SeriesInfo) OAuthConnectionInfo {
 		IssuedAt:       s.IssuedAt,
 		AccessExpiry:   s.AccessExpiry,
 		Scope:          s.Scope,
+		ScopeError:     scopeProblem(s.Scope),
 	}
+}
+
+// scopeProblem is why a stored scope is not in the grammar, "" when it is: the one reading
+// (authz.Parse) says so, and a listing shows it beside the scope.
+func scopeProblem(scope string) string {
+	if err := authz.Validate(scope); err != nil {
+		return err.Error()
+	}
+	return ""
 }
