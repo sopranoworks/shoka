@@ -2,13 +2,12 @@ package e2e
 
 // THE DOCUMENTED BUILD, FROM A CLEAN COPY OF THE TREE, SERVES THE TREE'S FRONTEND.
 //
-// A build that resolves @shoka/web-core from the
-// working tree's node_modules serves what the last
-// `npm install` left there, while every build and e2e run in a tree with a refreshed
-// node_modules is green. This test builds the way the README says (fuigo, which runs
-// build/frontend and then installs the commands) from a copy that has NO node_modules, NO
-// packages/, NO build output, NO cache shared with the working tree, serves the binary it
-// produced and compares what is served with the tree.
+// A build that resolves @shoka/web-core from the working tree's
+// node_modules serves what the last `npm install` left there, while every build and e2e
+// run in a tree with a refreshed node_modules is green. This test builds the way
+// the README says (fuigo, which runs build/frontend and then installs the commands) from a copy
+// that has NO node_modules, NO packages/, NO build output, NO cache shared with the working tree,
+// serves the binary it produced and compares what is served with the tree.
 //
 // What it copies is the tree's tracked files as they are now in the working directory (so an
 // uncommitted edit of a tracked file is under test; a file that is not tracked is not).
@@ -55,7 +54,7 @@ const (
 	cleanCloneLabelKey      = "shoka-test-run"
 	// the fuigo the README documents, pinned: `@latest` would make this test's result depend on
 	// what was released since.
-	cleanCloneFuigo = "v0.2.2"
+	cleanCloneFuigo = "v0.5.0"
 )
 
 const cleanCloneBuildScript = `set -eu
