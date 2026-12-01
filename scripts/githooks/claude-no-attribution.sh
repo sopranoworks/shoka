@@ -7,15 +7,16 @@
 # (tool_name, tool_input.command, cwd); exit 2 blocks the call and stderr is what the agent sees;
 # exit 0 lets it through. This hook blocks with exit 2.
 #
-# IT HAS NO PATTERNS OF ITS OWN. It does three things:
+# IT HAS NO MESSAGE PATTERNS OF ITS OWN (the operator's global commit-msg hook is the judge). It does three things:
 #   1. refuses the ways round the git hook: --no-verify and -n on a commit, -c core.hooksPath=,
 #      --config-env=core.hooksPath, a write to core.hooksPath, GIT_CONFIG* / GIT_EXEC_PATH in the
 #      environment;
 #   2. extracts the message a git command would record (-m, -F <file>, a heredoc, -C <commit>),
 #      for commit, commit-tree, merge, tag, notes, and a rebase --exec command;
-#   3. hands that message to the repository's commit-msg script (the file git itself runs: the
-#      hooks directory `git rev-parse --git-path hooks` names) and blocks on its refusal. A
-#      repository with no commit-msg script is blocked and told so.
+#   3. hands that message to the commit-msg hook git itself will run (the hooks directory
+#      `git rev-parse --git-path hooks` names: the global one, ~/.config/git/hooks, activated by
+#      core.hooksPath in ~/.gitconfig) and blocks on its refusal. A repository whose hooks directory
+#      has no commit-msg is blocked and told so.
 # jq, awk, sh and grep only. The command is parsed by ~/.claude/hooks/lib/cmdparse.awk, which
 # tells a word that names a program from a word that carries text.
 #
@@ -128,6 +129,18 @@ check_command() {
 				esac
 			done
 			if [ "$hp_at" -ge 0 ] && [ "$read_only" -eq 0 ] && { [ "$hp_at" -lt $((n - 1)) ] || [ "$unset" -eq 1 ]; }; then
+				# The one write that cannot stop the hook from running: removing a repository's OWN
+				# setting (--unset, not --global/--system/--file) while the global one names a hooks
+				# directory that holds a commit-msg, because git then falls back to it.
+				gh=$(git config --global --get core.hooksPath 2>/dev/null)
+				case "${w[*]}" in
+				*--unset*)
+					case "${w[*]}" in
+					*--global* | *--system* | *--file* | *" -f "*) ;;
+					*) [ -n "$gh" ] && [ -f "${gh/#\~/$HOME}/commit-msg" ] && continue ;;
+					esac
+					;;
+				esac
 				block "git config writes core.hooksPath; the hooks directory is not changed from a session"
 			fi
 			continue ;;

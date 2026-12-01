@@ -255,26 +255,29 @@ The development and measurement commands (`tools/shoka-test`, `tools/agent-trial
 
 ### Commit hygiene (no agent attribution)
 
-A commit message carries no agent attribution (`Co-Authored-By:`, `Claude-Session:`, `Generated
-with/by`, `claude.ai/code` links, `noreply@anthropic.com`, an agent named as author or in a
-trailer or signature, any emoji); naming a provider in prose about provider code is fine.
-`scripts/githooks/commit-msg` is the one judge and is stopped at three places:
+A commit message carries no agent attribution (`Co-Authored-By:`, `Claude-Session:`, a
+`Generated with` line, links to the coding session, an agent's no-reply address, the robot emoji).
+There is **one judge**: the operator's global `commit-msg` hook, `~/.config/git/hooks/commit-msg`,
+which git runs for every repository because `~/.gitconfig` sets `core.hooksPath` to that directory
+(no repository sets its own). It is a shell script of `grep` patterns that prints the offending
+line and refuses the commit; a message that merely names a provider in prose is accepted. Nothing
+in this repository carries a second judge or a copy of its patterns. Two pieces stop it being
+skipped (`scripts/githooks/install.sh` installs them):
 
-- **git**: the hook runs on every commit; `git config core.hooksPath scripts/githooks` activates it
-  (`scripts/githooks/install.sh` does that, and puts the same file in `~/.config/git/hooks/` for the
-  repositories that use the global hooks directory).
 - **a `git` wrapper** (`scripts/githooks/git-wrapper`, installed first on the coder's PATH as
   `~/.local/bin/git`) refuses `commit --no-verify`, `commit -n`, `--no-verify` on merge, am,
   cherry-pick, revert and rebase, and `-c core.hooksPath=` / `--config-env=core.hooksPath`.
-- **the Claude Code harness**: a `PreToolUse` hook on `Bash` (`scripts/githooks/claude-no-attribution.sh`,
-  installed as `~/.claude/hooks/no-attribution.sh`, named in the user-level `settings.json`) extracts the
-  message of a `git commit`, `commit-tree`, `merge`, `tag`, `notes` or `rebase --exec` command and hands
-  it to the repository's own `commit-msg` (it has no patterns), blocks with exit code 2 and the reason on
-  stderr, and also blocks the bypasses above and `GIT_CONFIG*` / `GIT_EXEC_PATH` in the environment. The
-  harness is also told to append nothing: `"includeCoAuthoredBy": false` and
-  `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
+- **a harness hook**: a `PreToolUse` hook on `Bash` (`scripts/githooks/claude-no-attribution.sh`,
+  installed as `~/.claude/hooks/no-attribution.sh`, named in the user-level `settings.json`)
+  extracts the message of a `git commit`, `commit-tree`, `merge`, `tag`, `notes` or
+  `rebase --exec` command and runs the hook git would run on it, blocking with exit code 2 and the
+  reason on stderr; it also blocks the bypasses above, a write to `core.hooksPath`, and
+  `GIT_CONFIG*` / `GIT_EXEC_PATH` in the environment. The harness is also told to append
+  nothing: `"includeCoAuthoredBy": false` and `"attribution": {"commit": "", "pr": "",
+  "sessionUrl": false}`.
 
-`tests/githooks_test.go` pins each refusal and what is accepted.
+`tests/githooks_test.go` runs the global hook through `git commit`, the wrapper, and the harness
+hook; where a machine has no global hook the hook tests report NOT RUN.
 
 ### Running as a service (systemd / launchd)
 
