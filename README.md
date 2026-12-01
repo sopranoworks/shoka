@@ -100,7 +100,7 @@ cannot, which is what `fuigo` is for). In order of preference for a server:
   The frontend step (`build/frontend`) resolves every npm package from
   `package-lock.json` and from nothing else: the registry packages it caches
   (`~/.cache/npmgo`, keyed by the lock's integrity hashes) and the one local
-  tarball the lock names, `web/vendor/shoka-web-core-*.tgz` (the shared web UI
+  tarball the lock names, `web/vendor/shoka-web-core-*.tgz` (npmgo indexes it from the lock, after its integrity matches; the shared web UI
   core, **built from the web-core repository's own commit with `npm pack` and
   never edited here**). It does not read `node_modules/`: a build whose bundle
   took a package from there fails, naming it, so no `npm install` is needed
