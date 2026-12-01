@@ -5,7 +5,7 @@ package e2e
 //
 // On 2026-12-01 an operator rebuilt from main and the Web UI still showed a dialog the commit
 // had deleted. build/frontend resolved @shoka/web-core, a vendored `file:` tarball, from the
-// working tree's node_modules (npmgo skips `file:` lock entries), which held what the last
+// working tree's node_modules (npmgo v0.4.1 skipped `file:` lock entries; v0.5.0 indexes them, integrity-checked), which held what the last
 // `npm install` had left. Every build and every e2e of the coder's own had a refreshed
 // node_modules, so each was green. This test builds the way the README says (fuigo, which runs
 // build/frontend and then installs the commands) from a copy that has NO node_modules, NO
@@ -57,7 +57,7 @@ const (
 	cleanCloneLabelKey      = "shoka-test-run"
 	// the fuigo the README documents, pinned: `@latest` would make this test's result depend on
 	// what was released since.
-	cleanCloneFuigo = "v0.2.2"
+	cleanCloneFuigo = "v0.5.0"
 )
 
 const cleanCloneBuildScript = `set -eu

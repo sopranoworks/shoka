@@ -2,8 +2,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -44,18 +42,6 @@ func main() {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "npmgo: %v\n", err)
-		os.Exit(1)
-	}
-
-	// npmgo caches what the lock says to download and SKIPS the entries that are local files
-	// (`file:web/vendor/...`): the vendored @shoka/web-core is one. Left alone, the bundler finds
-	// it nowhere in the index and falls back to whatever node_modules/ the working tree happens to
-	// hold, which is whatever the last `npm install` left there. That made a build from a fresh
-	// clone fail, and a build from a tree whose lock had moved on serve the OLD web-core
-	// (2026-12-01: the operator's rebuilt server still showed the dialog 1.3.0 removed). The
-	// local tarballs the lock names go into the index here, checked against the lock's integrity.
-	if err := addLocalTarballs(index, "package-lock.json"); err != nil {
-		fmt.Fprintf(os.Stderr, "local packages: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -182,50 +168,6 @@ func noPackageFromDisk(metaJSON string) error {
 		bad = append(bad[:5], "...")
 	}
 	return fmt.Errorf("the bundle took packages from a node_modules directory on disk, not from package-lock.json: %s", strings.Join(bad, ", "))
-}
-
-// addLocalTarballs puts the local tarballs the lock names (resolved "file:<path>") into the index
-// under their import name, after checking each against the lock's integrity.
-func addLocalTarballs(idx *npmgo.PackageIndex, lockPath string) error {
-	raw, err := os.ReadFile(lockPath)
-	if err != nil {
-		return err
-	}
-	var lock struct {
-		Packages map[string]struct {
-			Version   string `json:"version"`
-			Resolved  string `json:"resolved"`
-			Integrity string `json:"integrity"`
-		} `json:"packages"`
-	}
-	if err := json.Unmarshal(raw, &lock); err != nil {
-		return fmt.Errorf("parse %s: %w", lockPath, err)
-	}
-	for key, p := range lock.Packages {
-		if !strings.HasPrefix(p.Resolved, "file:") || !strings.HasSuffix(p.Resolved, ".tgz") {
-			continue
-		}
-		name := key[strings.LastIndex(key, "node_modules/")+len("node_modules/"):]
-		tgz, err := filepath.Abs(strings.TrimPrefix(p.Resolved, "file:"))
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(tgz)
-		if err != nil {
-			return fmt.Errorf("%s: the lock names %s: %w", name, p.Resolved, err)
-		}
-		algo, want, ok := strings.Cut(p.Integrity, "-")
-		if !ok || algo != "sha512" {
-			return fmt.Errorf("%s: the lock gives no sha512 integrity for %s", name, p.Resolved)
-		}
-		sum := sha512.Sum512(data)
-		if got := base64.StdEncoding.EncodeToString(sum[:]); got != want {
-			return fmt.Errorf("%s: %s is not the tarball the lock names (integrity %s, lock %s)", name, p.Resolved, "sha512-"+got, p.Integrity)
-		}
-		idx.Packages[name] = npmgo.CachedPackage{Name: name, Version: p.Version, TarballPath: tgz, Integrity: p.Integrity}
-		fmt.Printf("  ✓ %s@%s (local %s)\n", name, p.Version, p.Resolved)
-	}
-	return nil
 }
 
 // buildID names the inputs of a frontend build: the lock, web/package.json, every file under
