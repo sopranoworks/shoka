@@ -451,27 +451,36 @@ convenient. The connector's fresh registration replaces it.
 ## Configuration reference
 
 Configuration is a YAML file (Source: `internal/config/config.go`). A fully
-annotated example is `shoka.example.yaml` — the canonical reference for every key
-and its default. The schema has **eleven top-level sections**: `server`,
-`identity`, `storage`, `services`, `filelock`, `wal`, `wal_worker`, `notify`,
-`metrics`, `catalog`, and `webhooks`. The required keys are `server.http.listen`,
-`storage.base_dir`, and **at least one MCP transport** (`server.mcp.plain.listen`
-and/or `server.mcp.oauth.listen` — neither set is a startup error); every other
-section is optional and falls back to a built-in default.
+annotated example is `shoka.example.yaml`: **every key the loader reads is written in it,
+live, with its default**, and it loads as written. The schema has **eleven top-level
+sections**: `server`, `identity`, `storage`, `filelock`, `wal`, `wal_worker`, `notify`,
+`metrics`, `catalog`, `webhooks`, and `librarian`. The required keys are
+`server.http.listen`, `storage.base_dir`, and **at least one MCP transport**
+(`server.mcp.plain.listen` and/or `server.mcp.oauth.listen` — neither set is a startup
+error); every other section is optional and falls back to a built-in default.
 
-**The tables below are prose for the keys that need explaining, not a second
-enumeration of the schema (open.md item AL).** A key absent from a table here and
-present in `shoka.example.yaml` is not undocumented — it is a key whose name and
-default spoke for themselves. The two exceptions are named where they occur:
-`consent_credential` and `trusted_client_metadata_domains`, deprecated keys kept
-here and deliberately dropped from the example.
+**These documents are held to the loader by a test** (`internal/config/documents_test.go`):
+the keys it reads are learned from the type's `yaml` tags (no list is kept beside it),
+`shoka.example.yaml` and the packaged `packaging/shoka.yaml` must load as written and name
+every one of them — a key added to the loader without being written there fails, and so
+does a key kept there after it was removed — and every key below must be named in a table
+in this section or in *Logging*. The two exceptions are the deprecated
+`consent_credential` and `trusted_client_metadata_domains`, kept here and deliberately
+dropped from the example. What no test can say is whether a sentence about a key is still
+true; the tables are prose and the code is the authority (`internal/config/config.go`,
+`validateRerank` and `applyDefaults` above all).
+
+Upgrading an rc3 configuration? See *Upgrading an rc3 configuration* under *Removed keys*.
 
 ### `server` — listeners, auth, logging
 
 | Key | Type | Required | Default | Meaning |
 |-----|------|----------|---------|---------|
+| `server.shutdown_grace` | duration | no | `1s` | How long a listener waits, after the stop signal, for the requests **already running** to finish before ending them. A connection that has not begun a request is closed at once; this is not a wait for clients to go away. Absent, `0` or negative resolves to `1s`. A ranking call in flight when you stop the server is cut by this grace; raise it if you would rather wait. |
 | `server.http.listen` | string | **yes** | — | Address for the web UI + WebSocket endpoints (`/`, `/ws/ui`, `/drafts/...`). |
+| `server.http.external_url` | string | no | "" | Public URL of the web listener, reported by `get_server_info`. |
 | `server.http.tls.enabled` / `.cert_file` / `.key_file` | bool / string / string | no | `false` / "" / "" | The web UI listener serves TLS from `cert_file` and `key_file` when `enabled`; off, it is plain HTTP. The only listener with TLS fields — see *TLS*. |
+| `server.mcp.session_timeout` | duration | no | `72h` | Idle-session reap: an MCP session with no client request for this long is closed and its handler-map entry freed. Every request resets it, so an active session is never cut; it only bounds abandoned connections. Absent, `0` or negative resolves to `72h`. Shared by both transports. Clients do not ping, so keep it generous. |
 | `server.mcp.plain.listen` | string | one MCP transport required† | — | Address for the **plain** (internal) MCP transport; clients connect at the `/mcp` path. |
 | `server.mcp.plain.bearer_auth` | bool | no | `false` | Off → the plain transport is **unauthenticated** (loopback/internal use only): it judges no credential, so a client that presents a token (`shoka-cli` always does) is served on `/mcp` and on the upload route alike, with no principal. On → it requires `Authorization: Bearer <token>` validated against `server.auth.tokens` (an API-Token; **must** be behind TLS — see *TLS*). |
 | `server.mcp.oauth.listen` | string | one MCP transport required† | — | Address for the **OAuth** (external) MCP transport. Its presence enables OAuth — there is no separate flag. Purely OAuth; static bearer is not accepted here. See *Enabling OAuth*. |
@@ -479,7 +488,8 @@ here and deliberately dropped from the example.
 | `server.auth.enabled` | bool | no | `false` | Enable static Bearer-token auth for the **Web UI / non-MCP** endpoints (and the API-Token set the plain transport validates against). No longer a global MCP gate — MCP auth is decided per transport above. When false, those endpoints need no token and all WS origins are accepted. |
 | `server.auth.tokens` | list of strings | no | [] | Accepted bearer tokens (constant-time compared); also the API-Token set for `server.mcp.plain.bearer_auth`. |
 | `server.auth.allowed_origins` | list of strings | no | [] | When auth is on, permitted WebSocket `Origin` values for `/ws/ui` and `/drafts` (empty Origin rejected). |
-| `server.mcp.oauth.{access_token_ttl, refresh_token_ttl, authorization_code_ttl}` | block | no | off | Built-in OAuth 2.1 authorization server, active when `server.mcp.oauth.listen` is set. These are the global default token lifetimes; per-domain trust/consent/TTL are managed in the web UI (Settings → OAuth). See *Enabling OAuth* below. |
+| `server.mcp.oauth.registration_mode` | string | no | `cimd` | Which client-registration posture the AS metadata advertises: `cimd` (Client ID Metadata Documents; no `registration_endpoint`) or `dcr` (RFC 7591 Dynamic Client Registration; withholds the CIMD signal, because Claude skips DCR while the signal is present). Any other value fails the load. |
+| `server.mcp.oauth.{access_token_ttl, refresh_token_ttl, authorization_code_ttl}` | block | no | `1h` / `2160h` / `1m` | Built-in OAuth 2.1 authorization server, active when `server.mcp.oauth.listen` is set. These are the global default token lifetimes; per-domain trust/consent/TTL are managed in the web UI (Settings → OAuth). See *Enabling OAuth* below. |
 | `server.mcp.oauth.{consent_credential, trusted_client_metadata_domains}` | — | **DEPRECATED** | — | Retired as config (B-71 Stage 2e): trusted domains and per-domain consent are managed in the web UI and held in the dynamic domain store. Still parse, but are consumed only ONCE to migrate a not-yet-seeded deployment, then ignored (a startup warning flags them). Remove them after the domains appear in the UI. See *Enabling OAuth*. |
 | `server.auth.users.allow_first_run_admin` | bool | no | `true` | With no users yet, the Web UI shows a zero-config setup wizard; the first person to complete it becomes the wildcard admin (`*:admin`). Set `false` on a public deployment to close the open-registration window. |
 | `server.auth.users.totp_encryption_key` | string | no | "" | Pin the key used to encrypt TOTP secrets at rest (any string, hashed to 32 bytes). Default: a random key is generated once and persisted at `<base_dir>/userstore.key`. |
@@ -488,12 +498,13 @@ here and deliberately dropped from the example.
 | `server.auth.webauthn.rp_display_name` | string | no | `"Shoka"` | Display name shown in the authenticator prompt. |
 | `server.auth.webauthn.rp_origins` | list of strings | no | [] | Permitted fully-qualified origins for WebAuthn ceremonies (e.g. `https://docs.example.com`). |
 
-† **At least one** of `server.mcp.plain.listen` / `server.mcp.oauth.listen` must be
-set (both is valid; neither is a startup error). There are **no `tls` fields** on
-either MCP transport — Shoka terminates no TLS (see *TLS*).
 | `server.log.level` / `server.log.format` | string | no | `info` / `text` | Structured logging — see *Logging* below. |
 | `server.log.output` (+ `server.log.file.*`) | string | no | `stderr` | Where log output goes: `stderr` (default) or a bounded `file`. See *Logging* below. |
 | `server.debug.dump_http` | bool | no | `false` | Operator-only verbatim HTTP request/response dump for connect/debug sessions. See *Verbatim HTTP dump* below. |
+
+† **At least one** of `server.mcp.plain.listen` / `server.mcp.oauth.listen` must be
+set (both is valid; neither is a startup error). There are **no `tls` fields** on
+either MCP transport — Shoka terminates no TLS (see *TLS*).
 
 ### `identity` — commit author (single-user, provisional)
 
@@ -514,6 +525,7 @@ authentication here. (Source: `internal/config/config.go:193-210`.)
 | `storage.drift_scan.interval` | duration | no | `0` | Periodic re-scan cadence; `0` disables periodic re-scan. |
 | `storage.lost_found.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Lost+found worker: per healthy project, deletes untracked `shoka.disposable` files and moves the rest to a per-project lost+found area, restoring the tracked-only invariant. |
 | `storage.index.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Derivative-index repair worker: reconciles each project's `index.db` with HEAD, one document at a time (a document whose content, ordering key and statistics already match is not touched), recreating the store when it is missing/corrupt. Also drains the post-move `fix_links` queue, so disabling it disables that too. |
+| `storage.deleted_log.enabled` / `.repair_depth` / `.max_entries` | bool / int / int | no | `true` / `50` / `1000` | The per-project deleted-file log (the admin "deleted files" view, `list_deleted`, `revive_file`). There is no background sweep: it repairs lazily, from a walk of at most `repair_depth` recent commits, when it is absent or a revival finds its recorded commit gone. `max_entries` is the FIFO cap (`0` = unbounded). |
 | `storage.backup.enabled` | bool | no | `false` | Periodic snapshot backups (B-70). **Off by default**; archives are written to disk so it runs only when explicitly enabled. |
 | `storage.backup.interval` | duration | no | `24h` | Snapshot cadence; `0` disables the scheduler even when enabled. Snapshots run on the tick (not at boot). |
 | `storage.backup.output_dir` | string | when enabled | — | Destination root. Archives land at `<output_dir>/<namespace>/<project>/<ts>.tar.gz` (each a lock-free archive of the project's immutable HEAD tree). **Required when `enabled`.** |
@@ -942,7 +954,7 @@ require it.
 
 Whether the embedding endpoint answers, and whether the ranking judge does, is shown in
 the Web UI under **Settings → Librarian** (super-user): the tool's On/Off state, the
-classifier's and the ranking judge's last observed health, and a **Refresh** button that
+embedding role's and the ranking judge's last observed health, and a **Refresh** button that
 re-probes them on demand (e.g. after fixing a key or when an endpoint was down). The page
 holds no setting to edit — there is no chat model, step budget or base URL to change there.
 A health result reveals only validity (provider/model/kind), never the key.
@@ -950,7 +962,7 @@ A health result reveals only validity (provider/model/kind), never the key.
 **Changing the embedding or ranking configuration without a restart.** Edit the config file
 on the server, then go to **Settings → Librarian** and click **Reload from config file**
 (super-user). Shoka **re-reads the file**, re-validates all of it, and applies the
-classifier and the judge it names; a file that fails to load changes nothing and the typed
+embedding role and the judge it names; a file that fails to load changes nothing and the typed
 reason is shown. Shoka **never writes the config file** — persistence is your own edit. The
 reload is manual (there is no file-watching), and it can only swap an **already-enabled**
 librarian — enabling the tool on a server that started without it still needs a restart
@@ -1092,6 +1104,25 @@ It runs the same strict decode + validation the server does at startup and then 
 
 Run it before every restart so a misplaced or typo'd key is caught up front instead of
 after a failed connect.
+
+### Upgrading an rc3 configuration — what to rename, delete and add
+
+An rc3 `librarian` block looked like `provider`, `model`, `base_url`, `max_steps` and a
+`classifier` sub-block. Run `shoka --config-check --config shoka.yaml` after each step.
+
+| | What to do | Why |
+|---|---|---|
+| **Delete** | `librarian.max_steps` | Removed with the composed answer. A file that still has it **fails to load**, naming the line. (`context_tokens` and `return_passages` existed only on development builds and fail the same way.) |
+| **Rename** (optional) | `librarian.classifier:` → `librarian.embedding:` | The old spelling is still read, silently, at every key under it. |
+| **Add** | `librarian.enabled: true` (or `false`) | Declares the tool. Without it a block that names a `provider` and a `model` still registers `ask_the_librarian` by inference but **logs a deprecation warning**; a block that names neither does not register it at all. |
+| **Decide** | `librarian.provider`, `.model`, `.base_url` | No longer needed to enable the tool: `ask_the_librarian` returns the ranked passages and no chat model writes anything. They are read only for a chat-wire ranking judge (`rerank_provider` of `anthropic`, `openai` or `gemini`) and, for `provider` and `base_url`, as the embedding block's fallback. Keep `provider` if your `embedding` block does not name its own; otherwise they may go. |
+| **New, all optional** | `librarian.rerank_provider`, `.rerank_url`, `.rerank_model`, `.rerank_project`, `.rerank_input_tokens`, `.rerank_in_flight` | The ranking judge. Neither `rerank_provider` nor `rerank_url` set means no judge (the fusion's own order). |
+| | `librarian.request_timeout`, `.in_flight`, `.temperature`, `.startup_probe_timeout` | Ceiling and pool size for requests behind the block; the chat writer's sampling temperature; the startup wait for an unreachable declared backend. |
+| | `librarian.embedding.in_flight`, `.embedding_input_tokens`, `.endpoint_kind`, `.model_identity` | The embedding role's pool and the three index build conditions. Ordinarily unset. |
+| | `server.shutdown_grace`, `server.mcp.session_timeout` | Graceful shutdown and idle-session reap. Defaults suit. |
+
+What changes for a **client**: `ask_the_librarian` returns the ranked passages, each with
+a `[[ref:N]]` marker and its path, and nothing composed over them (contract § 4.33).
 
 ### Removed keys — what an upgrading config file must change
 

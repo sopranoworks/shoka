@@ -73,7 +73,7 @@ bear on it — each with a `[[ref:N]]` marker, its path, a `status` (`read`: the
 document's own; `listed`: only the snippet the row matched with) and the text. **Nothing is
 composed**: no model writes an answer over them, so read the passages and draw your own
 conclusion; `read_file` a `listed` row when its snippet is not enough. When the optional
-classifier is enabled (operator configuration) the search runs fulltext **and** vector
+embedding role is enabled (operator configuration) the search runs fulltext **and** vector
 similarity in parallel, so it may return documents related to your query even when they use
 completely different terminology; without it, only fulltext search is used. If nothing
 matched, `searched_and_not_found` is true.

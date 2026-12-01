@@ -26,7 +26,7 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
   `exact` (the default — case-insensitive substring) or `hybrid`, which also
   ranks by term overlap and **by meaning**, so a query reaches related documents
   whose wording differs. Documents are vectorized on write; hybrid needs the
-  classifier configured, and works whether or not `ask_the_librarian` is on. Both modes
+  embedding role configured, and works whether or not `ask_the_librarian` is on. Both modes
   accept a `from`/`to` date range and set `truncated` when more documents matched
   than the answer holds; a hybrid answer also reports how alike its own rows are
   (`resembles` on a row, `spread` for the answer). (Contract § 4.12;
@@ -185,25 +185,36 @@ server-to-server request — allowlist Anthropic's egress range. See
 bot-defense*).
 
 Authentication is **off** by default (single-operator local mode). See
-`shoka.example.yaml` for the full annotated configuration (auth, translation,
-webhooks).
+`shoka.example.yaml` for the full annotated configuration: **every key the loader reads is
+written in it, live, with its default**, and a test (`internal/config/documents_test.go`)
+fails when the example, the packaged `/etc/shoka/shoka.yaml` or the configuration
+reference in [`docs/OPERATIONS.md`](docs/OPERATIONS.md) drifts from the code. The
+example's `librarian` section points at a local embedding server and a local ranking
+server; without them Shoka refuses to start, so set `librarian.enabled` and
+`librarian.embedding.enabled` to `false` (as the packaged file does) to run without.
+
+**The librarian section.** `ask_the_librarian` is semantic search: it returns the ranked
+passages, and no chat model writes an answer, so enabling it names no provider and no
+model. Its settings are `librarian.enabled`; the embedding role (`librarian.embedding.*`);
+and the ranking judge (`librarian.rerank_provider` — the wire the judge speaks,
+`systemone` when absent — with `rerank_url`, `rerank_model` and the keys beside them;
+neither `rerank_provider` nor `rerank_url` means no judge). The chat endpoint's keys
+(`provider`, `base_url`, `model`, `temperature`, `in_flight`) are read only for a
+chat-wire ranking judge. The judge adds a bonus to retrieval's order and never replaces
+it. Details: [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (the `librarian` table, *Ranking
+wires*).
 
 **Check a config before restarting.** The config is decoded strictly — an unknown or
 misplaced key fails startup loudly, naming the key, instead of being silently ignored.
 Run `shoka --config-check --config shoka.yaml` to load + validate it without starting
 the server or binding a port: exit `0` and `config OK`, or non-zero with the exact
-error. **Upgrading?** Reranking is a stage of the search ranking itself, configured by `librarian.rerank_provider` (the wire the judge
-speaks; `systemone` when absent) or `librarian.rerank_url` (an address alone is the
-`systemone` wire — a `/v1/rerank` server now names `rerank_provider: crossencoder`), with
-optional `librarian.rerank_model`; neither key means no reranker rather than a broken
-one. The judge adds a bonus to retrieval's order and never replaces it. (A
-`librarian.rerank` key existed in development builds between rc3 and 2026-08-22; no release
-carried it, and a file that still has it fails startup.) See
-[`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the `librarian` table for
-`rerank_provider` and `rerank_url`). `librarian.max_steps`, `librarian.context_tokens`
-and `librarian.return_passages` were removed with the composed answer
-(`ask_the_librarian` returns the ranked passages and nothing else); a config file still
-carrying one fails startup the same way.
+error.
+
+**Upgrading from rc3?** Delete `librarian.max_steps` (removed with the composed answer; a
+file that still has it fails startup), add `librarian.enabled: true`, and see
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Upgrading an rc3 configuration* and
+*Removed keys*) for the rest: `librarian.classifier` is now `librarian.embedding` (the old
+spelling is still read), and the ranking judge and several tunables are new.
 
 **Debugging a connect?** Set `server.debug.dump_http: true` (default off) and
 restart — every HTTP request and response on all three surfaces is then logged
@@ -254,15 +265,16 @@ Google Cloud Translation v3 (optional). See `docs/ARCHITECTURE.md` for why.
 
 Since rc2:
 
-- **Classifier (semantic vector search)** — `ask_the_librarian` now runs vector
+- **Embedding (semantic vector search)** — `ask_the_librarian` now runs vector
   cosine-similarity search alongside fulltext when the optional
-  `librarian.classifier` sub-block is enabled. Documents are vectorized
+  `librarian.embedding` sub-block is enabled (`librarian.classifier` in rc3;
+  the old spelling is still read). Documents are vectorized
   asynchronously on write; queries find semantically related documents even when
   the terminology differs. Per-project vector indices are stored as disposable
   `.vector.db` siblings. Live-reload follows the librarian's config reload.
-  ([`docs/OPERATIONS.md`](docs/OPERATIONS.md), *Classifier*.)
-- **Classifier status in Settings → Librarian** — the web UI shows whether the
-  classifier is enabled, the embedding model in use, and per-project index status.
+  ([`docs/OPERATIONS.md`](docs/OPERATIONS.md), *Embedding*.)
+- **Embedding status in Settings → Librarian** — the web UI shows whether the
+  embedding role is enabled, the embedding model in use, and per-project index status.
 - **`copy_file` MCP tool** — copy a file from one namespace/project to another
   (or within the same project). Does not overwrite — fails if the destination
   exists. Closes a TOCTOU race in the destination existence check via
