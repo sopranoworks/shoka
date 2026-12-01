@@ -57,6 +57,8 @@ shoka-cli skill update     # sync the skill set from the project repo (one netwo
 shoka-cli skill install     # install the WHOLE set — no skill names to know
 ```
 
+They print one line per change (`added <name>`, then `installed <name> -> .claude/skills/<name>`).
+
 You do **not** need to know individual skill names. The set is data-driven over
 what the source ships (today: `shoka-directive-onboarding` — fetch/execute the
 latest directive; `shoka-workspace-setup` — the interactive first-run that records

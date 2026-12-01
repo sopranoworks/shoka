@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -306,8 +307,9 @@ func TestCLIConnectsToEveryListenerKind(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("projects: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 			}
-			if !strings.Contains(out, cliNS+"/"+cliProj) || !strings.Contains(out, otherNS+"/"+otherPrj) {
-				t.Fatalf("projects does not list every project: %q", out)
+			// Plain text, one namespace/project per line, nothing around them (no JSON).
+			if got, want := sortedLines(out), []string{cliNS + "/" + cliProj, otherNS + "/" + otherPrj}; !equalLines(got, want) {
+				t.Fatalf("projects printed %q; it must print exactly %v, one per line", out, want)
 			}
 
 			local := filepath.Join(cli.home, "hello.md")
@@ -316,21 +318,21 @@ func TestCLIConnectsToEveryListenerKind(t *testing.T) {
 			}
 			dest := "/" + cliNS + "/" + cliProj + "/inbox/hello.md"
 			out, errOut, code = cli.do("file", "add", "--env", "t", local, dest)
-			if code != 0 || !strings.Contains(out, "added ->") {
-				t.Fatalf("file add: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
+			if want := "added " + cliNS + "/" + cliProj + "/inbox/hello.md (8 bytes)\n"; code != 0 || out != want {
+				t.Fatalf("file add: exit %d\nstdout: %q, want %q\nstderr: %s", code, out, want, errOut)
 			}
 			_, errOut, code = cli.do("file", "add", "--env", "t", local, dest)
 			if code == 0 || !strings.Contains(errOut, "--overwrite") {
 				t.Fatalf("a second file add without --overwrite: exit %d, stderr %q; it must refuse and say how to replace", code, errOut)
 			}
 			out, errOut, code = cli.do("file", "add", "--env", "t", "--overwrite", local, dest)
-			if code != 0 || !strings.Contains(out, "added ->") {
-				t.Fatalf("file add --overwrite: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
+			if want := "replaced " + cliNS + "/" + cliProj + "/inbox/hello.md (8 bytes)\n"; code != 0 || out != want {
+				t.Fatalf("file add --overwrite: exit %d\nstdout: %q, want %q\nstderr: %s", code, out, want, errOut)
 			}
 			// The same project elsewhere in the server, reached by the same token.
 			out, errOut, code = cli.do("file", "add", "--env", "t", local, "/"+otherNS+"/"+otherPrj+"/hello.md")
-			if code != 0 || !strings.Contains(out, "added ->") {
-				t.Fatalf("file add into another namespace with *:rw: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
+			if want := "added " + otherNS + "/" + otherPrj + "/hello.md (8 bytes)\n"; code != 0 || out != want {
+				t.Fatalf("file add into another namespace with *:rw: exit %d\nstdout: %q, want %q\nstderr: %s", code, out, want, errOut)
 			}
 		})
 	}
@@ -382,7 +384,7 @@ func TestCLIHonoursTheScopeOfItsToken(t *testing.T) {
 				t.Fatalf("a namespace scope lists its own projects only: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 			}
 			out, errOut, code = ns.do("file", "add", "--env", "t", local, inside)
-			if code != 0 || !strings.Contains(out, "added ->") {
+			if !strings.HasPrefix(out, "added "+cliNS+"/"+cliProj+"/") || code != 0 {
 				t.Fatalf("a namespace scope writes inside it: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 			}
 			_, errOut, code = ns.do("file", "add", "--env", "t", local, outside)
@@ -478,4 +480,30 @@ func TestCLISaysWhatIsWrongWithTheConnection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sortedLines is the non-empty lines of out, sorted: what a one-item-per-line list says, whatever order
+// the server listed it in.
+func sortedLines(out string) []string {
+	var ls []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) != "" {
+			ls = append(ls, l)
+		}
+	}
+	sort.Strings(ls)
+	return ls
+}
+
+func equalLines(a, b []string) bool {
+	sort.Strings(b)
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

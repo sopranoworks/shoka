@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -19,13 +18,16 @@ import (
 // matching flag overrides them, so `shoka-cli auth --env prod` can refresh just the
 // token while keeping the endpoint and defaults.
 func cmdAuth(args []string) error {
-	fs := flag.NewFlagSet("auth", flag.ContinueOnError)
+	fs := flagSetFor("auth")
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
 	endpoint := fs.String("endpoint", "", "MCP endpoint URL (kept from existing config if omitted)")
 	tokenFile := fs.String("token-file", "", "read the token from this file instead of stdin")
 	defNS := fs.String("default-namespace", "", "optional default namespace for ergonomics")
 	defProj := fs.String("default-project", "", "optional default project for ergonomics")
 	if err := fs.Parse(args); err != nil {
+		if isHelp(err) {
+			return nil
+		}
 		return err
 	}
 
@@ -74,7 +76,7 @@ func cmdAuth(args []string) error {
 	}
 	path, _ := clientconfig.Path(*env)
 	// Confirm WITHOUT echoing the token.
-	fmt.Printf("Stored token for environment %q at %s\n", *env, path)
+	fmt.Fprintf(stdout, "stored token for environment %q at %s\n", *env, path)
 	return nil
 }
 
@@ -93,7 +95,7 @@ func readToken(path string) (string, error) {
 		}
 	} else {
 		if isInteractiveStdin() {
-			fmt.Fprintln(os.Stderr, "Paste the token, then press Enter and Ctrl-D:")
+			fmt.Fprintln(stderr, "Paste the token, then press Enter and Ctrl-D:")
 		}
 		data, err = io.ReadAll(os.Stdin)
 		if err != nil {
