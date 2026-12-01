@@ -158,6 +158,34 @@ set; `skill install <name>` and `skill list` exist for targeted/visibility use.
 not the whole repository. See [`docs/agents/README.md`](agents/README.md) for the
 agent-facing detail.
 
+### Pointing `shoka-cli` at a listener (`shoka-cli auth`)
+
+`shoka-cli auth --endpoint URL` stores, per environment, the URL of one MCP listener and the
+token that listener accepts (read from `--token-file` or stdin, never the command line). The
+endpoint is a complete URL: **`http://` or `https://`, then host and port, then `/mcp`**
+(`http://192.168.1.35:8081/mcp`, `https://shoka.example.org/mcp`). `192.168.1.35:8081` with no
+scheme is refused by `auth`, and by every command that reads a config that already holds one;
+before 2026-12-01 it was handed to the MCP client as it was and surfaced as
+`connection closed: calling "initialize": client is closing: EOF` (or `: parse ...`). The
+scheme is the one the listener is reached with: Shoka terminates no TLS, so a listener behind a
+TLS-terminating proxy is reached at the proxy's `https://` address, and one reached directly is
+`http://`.
+
+| Listener | Endpoint | Token |
+|---|---|---|
+| plain, `bearer_auth: true` | `http://<host>:<plain port>/mcp` | a token listed in `server.auth.tokens` |
+| plain, `bearer_auth: false` | the same | any value (the listener ignores it; `auth` still wants one) |
+| OAuth, reached directly | `http://<host>:<oauth port>/mcp` | an access token minted in the Web UI (token-to-self), unexpired and unrevoked |
+| OAuth, behind a TLS proxy | the proxy's `https://<public host>/mcp` | the same kind of token |
+
+An OAuth access token is a finite credential: the CLI stores the one access token it was given
+and does not refresh it, so when it expires `shoka-cli` says the server answered HTTP 401 and
+rejected the token, and a new one is minted and stored with `shoka-cli auth`. A rejected token,
+a wrong path and a wrong scheme each come back as a message that says which, with the server's
+HTTP status and `WWW-Authenticate` challenge when it sent one. `tests/cli_connect_test.go` runs
+the built CLI against a built server on a plain-bearer listener, an OAuth listener reached
+directly, and an OAuth listener behind a forwarding proxy.
+
 ### Uploading files (`shoka-cli file add`)
 
 `shoka-cli file add` puts local files into a project, byte for byte:

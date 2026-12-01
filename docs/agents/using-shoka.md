@@ -62,7 +62,9 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
    destination directory (`file add a.md b.md <dest-dir>`). Only `.md`, `.markdown`,
    `.json`, `.yaml` and `.yml` are accepted, and an existing file is refused
    unless you pass `--overwrite`. It needs `shoka-cli` installed and authenticated
-   where the shell runs (`shoka-cli auth`, or `shoka-cli init`).
+   where the shell runs (`shoka-cli auth`, or `shoka-cli init`). Its endpoint is a full
+   URL, `http://host:port/mcp` or `https://host/mcp`, never `host:port`
+   ([`docs/OPERATIONS.md`](../OPERATIONS.md), *Pointing shoka-cli at a listener*).
 
 ## ask_the_librarian — semantic search
 
