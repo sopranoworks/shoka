@@ -123,6 +123,10 @@ type Pool struct {
 	commitsTotal     atomic.Int64
 	commitsFailed    atomic.Int64
 	quarantinedTotal atomic.Int64
+
+	// quarantineGap is a test-only seam, nil when serving: runQuarantine calls it between the two
+	// statements whose order matters (the count and the WAL removal), whichever order they stand in.
+	quarantineGap    atomic.Pointer[func()]
 	quarantineFailed atomic.Int64
 }
 
@@ -441,6 +445,9 @@ func (p *Pool) runQuarantine(head wal.EntryHead, entry wal.Entry) bool {
 	// the WAL and the number that explains why not yet caught up. Contention is what widens
 	// the gap between the two lines.
 	p.quarantinedTotal.Add(1)
+	if gap := p.quarantineGap.Load(); gap != nil {
+		(*gap)()
+	}
 	_ = p.log.Remove(uint64(head.Seq))
 	return true
 }
