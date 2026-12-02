@@ -41,6 +41,23 @@ func drainWAL(t *testing.T, s *FSGitStorage) {
 	}
 }
 
+func deletedSetNoWait(t *testing.T, s *FSGitStorage) map[string]string {
+	t.Helper()
+	st := s.deletedLogForRead("ns", "proj")
+	if st == nil {
+		t.Fatal("no deleted-log")
+	}
+	recs, err := st.List()
+	if err != nil {
+		t.Fatalf("list the log: %v", err)
+	}
+	out := make(map[string]string, len(recs))
+	for _, r := range recs {
+		out[r.Path] = r.DeletionCommit
+	}
+	return out
+}
+
 func deletedSet(t *testing.T, s *FSGitStorage) map[string]string {
 	t.Helper()
 	recs, err := s.ListDeleted("ns", "proj")
@@ -168,7 +185,10 @@ func TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime(t *testing.T) {
 	if s.WALPending() == 0 {
 		t.Fatalf("expected the revive-write to be pending with the worker stopped; WALPending=0")
 	}
-	if _, ok := deletedSet(t, s)["a.md"]; ok {
+	// Read the log itself: with the worker stopped ListDeleted cannot wait for the pending
+	// revive-write and says so (TestListDeleted_ReturnsAnErrorWhenTheWorkerIsStopped); this test
+	// is about what the synchronous drop left in the log.
+	if _, ok := deletedSetNoWait(t, s)["a.md"]; ok {
 		t.Fatalf("revived a.md must be dropped from the deleted set synchronously at ack-time, " +
 			"before any commit lands — it is still present")
 	}

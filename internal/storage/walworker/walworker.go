@@ -185,6 +185,9 @@ func (p *Pool) Shutdown(timeout time.Duration) error {
 	}
 }
 
+// Stopped reports whether Shutdown has begun: no further entry will be committed.
+func (p *Pool) Stopped() bool { return p.stopCtx.Err() != nil }
+
 // Stats reports current pool state.
 func (p *Pool) Stats() Stats {
 	return Stats{

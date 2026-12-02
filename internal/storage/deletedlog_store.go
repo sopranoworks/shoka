@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -226,6 +227,14 @@ func (s *FSGitStorage) ListDeleted(namespace, projectName string) ([]DeletedFile
 	if _, err := s.getProjectPath(namespace, projectName); err != nil {
 		return nil, err
 	}
+	// The log is written when a delete's commit LANDS, which is after the delete was
+	// acknowledged (the WAL commits asynchronously). A list asked right after an acknowledged
+	// delete must include it, so the commits acknowledged BEFORE THIS CALL are let to land
+	// first: a barrier at the WAL's position now, not "until the WAL is empty" (which under a
+	// steady stream of writes never comes, and would wait for writes that arrived later).
+	if err := s.waitForAcknowledged(); err != nil {
+		return nil, err
+	}
 	if !s.deletedLogExists(namespace, projectName) {
 		// Trigger (a): log absent → bounded recent-commit rebuild.
 		if rerr := s.rebuildDeletedLog(namespace, projectName); rerr != nil {
@@ -258,3 +267,43 @@ func (s *FSGitStorage) ListDeleted(namespace, projectName string) ([]DeletedFile
 // DeletedLogUpdateFailures returns the best-effort hook failure count (for tests +
 // observability), the deleted-log analogue of IndexCounters' update failures.
 func (s *FSGitStorage) DeletedLogUpdateFailures() int64 { return s.dlUpdateFailed.Load() }
+
+// ErrStoreClosing is returned by a wait for acknowledged commits when the store is being closed.
+// ErrCommitsCannotLand is returned when the commit pool has been shut down while a commit
+// acknowledged before the call is still pending: it will not land, so there is nothing to wait for.
+var ErrCommitsCannotLand = errors.New("the commit worker is stopped: commits acknowledged before this call will not land")
+
+// ErrStoreClosing is returned by a wait for acknowledged commits when the store is being closed.
+var ErrStoreClosing = errors.New("storage is closing: commits acknowledged before this call may not have landed")
+
+// waitForAcknowledged returns once every WAL entry acknowledged before the call has been
+// committed (or quarantined). It is a barrier: the WAL's position when it is called, nothing
+// later - entries appended afterwards, by anyone, are not waited for, so a steady stream of
+// writes to the project does not delay it. It gives up with an error when the store starts
+// closing (the pool that would commit is being shut down) or when the bound passes with an
+// acknowledged commit still pending; it never answers as if they had landed.
+func (s *FSGitStorage) waitForAcknowledged() error {
+	s.barrierWaiting.Add(1)
+	defer s.barrierWaiting.Add(-1)
+	barrier := s.wal.NextSeq()
+	bound := s.commitBarrierBound
+	if bound <= 0 {
+		bound = commitBarrierDefaultBound
+	}
+	deadline := time.Now().Add(bound)
+	for {
+		if s.wal.PendingBelow(barrier) == 0 {
+			return nil
+		}
+		if s.closed.Load() {
+			return ErrStoreClosing
+		}
+		if s.pool != nil && s.pool.Stopped() {
+			return ErrCommitsCannotLand
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%d commit(s) acknowledged before this call have not landed after %s", s.wal.PendingBelow(barrier), bound)
+		}
+		time.Sleep(walPollInterval)
+	}
+}

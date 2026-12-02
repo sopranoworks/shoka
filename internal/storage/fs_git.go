@@ -39,6 +39,18 @@ import (
 // return immediately; the git commit happens later in a background worker pool.
 // The old global s.mu is gone.
 type FSGitStorage struct {
+	// holdCommit is a TEST SEAM (set only by tests in this package; nil when serving): called at
+	// the start of every WAL commit, so a test can hold exactly the window between an
+	// acknowledged write or delete and its commit landing.
+	holdCommit atomic.Pointer[func(wal.Entry)]
+	// commitBarrierBound overrides commitBarrierDefaultBound (tests only; zero = the default).
+	commitBarrierBound time.Duration
+	// closed is set when Close begins: a barrier wait gives up instead of waiting for a pool
+	// that is being shut down.
+	closed atomic.Bool
+	// barrierWaiting counts callers inside waitForAcknowledged (an observable for tests).
+	barrierWaiting atomic.Int64
+
 	baseDir string
 
 	locks         *filelock.Manager
@@ -684,6 +696,7 @@ func withIdentityFallback(d identity.Defaults) identity.Defaults {
 
 // Close stops the worker pool and lock reaper. WAL files on disk are preserved.
 func (s *FSGitStorage) Close() error {
+	s.closed.Store(true)
 	// Await the non-blocking leftover-relocation goroutine (B-42) before tearing
 	// anything down: an object's Close should not return while a goroutine it
 	// spawned is still depositing into lost+found. This is the shutdown side of

@@ -69,3 +69,12 @@ const walDrainCeilingSweep = 2 * time.Minute
 // is the resolution of every figure in walDrainMeasured. Five milliseconds keeps that error
 // under a thousandth of the measured mean (91.629 ms) while polling 200 times a second.
 const walPollInterval = 5 * time.Millisecond
+
+// commitBarrierDefaultBound bounds waitForAcknowledged in service.
+//
+// DERIVED: the slowest drain of a WHOLE queue ever measured is walDrainMeasured (9.581 s, under
+// -race); a barrier covers only the entries ahead of one call, so it is never longer than a
+// drain. Ten seconds is that figure rounded up. Reaching it means a commit acknowledged before
+// the call is stuck (retrying behind a failing commit), and the caller is told so instead of
+// being handed a list that omits the file.
+const commitBarrierDefaultBound = 10 * time.Second
