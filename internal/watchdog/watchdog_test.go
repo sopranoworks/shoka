@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,8 +29,14 @@ func TestAnIndexWriteHeldPastTheBoundIsReportedOnceWithStacks(t *testing.T) {
 	end := calls.Begin(Holder{Detail: "write_file", Project: "ns/proj", Request: "req-1", Session: "sess-1"})
 	defer end() // a second call is harmless
 
+	// The clock is the test's. The age of a holder is `Now - Since`, and the previous form read
+	// the real clock on both sides of a 20ms bound: a test goroutine that ran more than 20ms
+	// after the holder took the transaction found it already overdue ("reported before the
+	// bound"), and one that slept 40ms was only as late as the machine let it be. Since is the
+	// holder's own, real, instant; the clock is made to say when, relative to it.
 	bound := 20 * time.Millisecond
-	cfg := Config{Bound: bound, Logger: log, Calls: calls, Sources: []Source{func() []Holder {
+	var now time.Time
+	cfg := Config{Bound: bound, Logger: log, Calls: calls, Now: func() time.Time { return now }, Sources: []Source{func() []Holder {
 		if h, ok := ix.WriteHeld(); ok {
 			return []Holder{{Kind: "index_write", Project: "ns/proj", Detail: h.Label, Since: h.Since}}
 		}
@@ -44,12 +51,20 @@ func TestAnIndexWriteHeldPastTheBoundIsReportedOnceWithStacks(t *testing.T) {
 		done <- ix.UpdateForTest("index.replace_all", func() error { close(held); <-release; return nil })
 	}()
 	<-held
+	// A failed assertion below must not leave the transaction held: the deferred ix.Close
+	// waits for it, and the failure would be reported as the package's timeout instead.
+	var releaseOnce sync.Once
+	releaseIt := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseIt()
+	h, ok := ix.WriteHeld()
+	require.True(t, ok)
 
+	now = h.Since // the holder has held it for no time at all
 	Check(cfg, reported)
 	require.Empty(t, buf.String(), "reported before the bound")
 
-	// DERIVED: twice the test's own bound, the time after which a holder must be overdue.
-	time.Sleep(2 * bound)
+	// Twice the test's own bound, by the test's clock: the time after which a holder must be overdue.
+	now = h.Since.Add(2 * bound)
 	Check(cfg, reported)
 	out := buf.String()
 	require.Contains(t, out, "held longer than the request timeout")
@@ -66,7 +81,7 @@ func TestAnIndexWriteHeldPastTheBoundIsReportedOnceWithStacks(t *testing.T) {
 	Check(cfg, reported)
 	require.Equal(t, n, strings.Count(buf.String(), "held longer than the request timeout"), "reported once, not every pass")
 
-	close(release)
+	releaseIt()
 	require.NoError(t, <-done)
 	end()
 	Check(cfg, reported)
