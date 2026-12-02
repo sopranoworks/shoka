@@ -81,7 +81,32 @@ type searchSession struct {
 	s    *storage.FSGitStorage
 }
 
+// newSearchSession starts the vector worker with the session, so a document written afterwards is
+// vectorised from the queue. A test that asserts how many documents the index holds must NOT use it:
+// the worker's first pass over a project that has no documents yet concludes at once and the
+// project's index is then "known", short by none, whatever is written after it
+// (WaitVectorReady answers the first concluded pass) - see newSessionIndexedAfterTheCorpus.
 func newSearchSession(t *testing.T, embedder llm.Embedder) *searchSession {
+	t.Helper()
+	return buildSearchSession(t, embedder, true)
+}
+
+// newSessionIndexedAfterTheCorpus is a session whose vector worker is NOT started: the test writes
+// its corpus, settles the WAL, and calls index, so the worker's first pass sees every document and
+// the count it concludes with (documents the index does not hold) is a function of the corpus and
+// not of how the worker's start and the test's writes happened to interleave.
+func newSessionIndexedAfterTheCorpus(t *testing.T, embedder llm.Embedder) *searchSession {
+	t.Helper()
+	return buildSearchSession(t, embedder, false)
+}
+
+// index starts the vector worker of a session made by newSessionIndexedAfterTheCorpus.
+func (x *searchSession) index(t *testing.T) {
+	t.Helper()
+	storagetest.StartVectorWorker(t, x.s, 0)
+}
+
+func buildSearchSession(t *testing.T, embedder llm.Embedder, start bool) *searchSession {
 	t.Helper()
 	ctx := context.Background()
 
@@ -91,7 +116,9 @@ func newSearchSession(t *testing.T, embedder llm.Embedder) *searchSession {
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	if embedder != nil {
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: "hash-8", Dimensions: 8})
-		storagetest.StartVectorWorker(t, s, 0)
+		if start {
+			storagetest.StartVectorWorker(t, s, 0)
+		}
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
@@ -456,11 +483,12 @@ func (x *searchSession) waitIndexed(t *testing.T) int {
 // field that is not `degraded` — because both halves of the derivation ran.
 func TestMCP_SearchFiles_UnindexedOnTheWire(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_UnindexedOnTheWire")()
-	x := newSearchSession(t, quarantineEmbedder{})
+	x := newSessionIndexedAfterTheCorpus(t, quarantineEmbedder{})
 	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
 	x.write(t, "2026-02-03-other.md", "an unrelated document about "+fruit+" trees\n")
 	x.write(t, "2026-02-04-held.md", "quarantine: this document names "+fruit+" and cannot be embedded\n")
 	x.settle(t)
+	x.index(t)
 	require.Equal(t, 1, x.waitIndexed(t), "the fixture did not leave the index one document short")
 
 	out := x.call(t, map[string]any{
@@ -482,10 +510,11 @@ func TestMCP_SearchFiles_UnindexedOnTheWire(t *testing.T) {
 // so present-and-1 is a statement rather than a field that is always there.
 func TestMCP_SearchFiles_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_UnindexedAbsentWhenTheIndexIsWhole")()
-	x := newSearchSession(t, &hashEmbedder{})
+	x := newSessionIndexedAfterTheCorpus(t, &hashEmbedder{})
 	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
 	x.write(t, "2026-02-03-other.md", "an unrelated document about "+fruit+" trees\n")
 	x.settle(t)
+	x.index(t)
 	require.Zero(t, x.waitIndexed(t), "the fixture did not index the whole corpus")
 
 	out := x.call(t, map[string]any{
