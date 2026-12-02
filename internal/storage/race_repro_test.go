@@ -60,6 +60,11 @@ import (
 // opt-in: set SHOKA_RACE_REPRO=1 to run it. The fix directive runs it with that
 // env var set and requires zero manifestations; this investigation ran it the same
 // way to measure the rate recorded in the progress note.
+// STATUS 2026-12-02: the cause (go-git's O_TRUNC-then-write of the live ref) was removed by the
+// atomic ref-write funnel (f79cc2a6, refwrite.go) and is pinned DETERMINISTICALLY, in the default
+// run, by TestWriteRefAtomic_TheLiveRefIsNeverEmptyBetweenOldAndNew (refwrite_window_test.go). This
+// test stays opt-in as an end-to-end soak over the public APIs: it can only ever report a
+// regression by repetition, which is why it is not in the default run.
 func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRefRewriteRace_GetHistoryAndListFilesSince")()
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
