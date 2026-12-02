@@ -148,7 +148,9 @@ func TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay(t *testing.T) {
 	s2, err := NewFSGitStorageWithOptions(dir, Options{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s2.Close() })
+	// The WAL is empty at boot, and a quarantine is made of a WAL entry, so there is nothing the
+	// worker could quarantine: both facts are read now, not after a pause (a 50 ms sleep used to
+	// give a worker time to do what it has no input for).
 	assert.Equal(t, 0, s2.WALPending(), "no entry replays on the next boot")
-	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, int64(0), s2.WorkerStats().QuarantinedTotal, "nothing to re-quarantine on the next boot")
 }
