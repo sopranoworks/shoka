@@ -11,10 +11,12 @@ package llm
 // cannot be reached by a pool that is merely slow, only by one that has stopped, and it has
 // never been reached in any recorded run.
 //
-// DERIVED — the twenty-millisecond `time.Sleep` used to let a goroutine that was just
-// started reach the point the next assertion depends on. There is no signal to wait on
-// (the thing being observed is an absence, or an ordering), so the test sleeps, and twenty
-// milliseconds is 247 times the same worst-measured 81µs.
+// NO SLEEP ESTABLISHES AN ORDER. A caller started on a goroutine is waited for at the owner
+// (awaitReceived: the owner counts the submissions it has taken, and the test asks it),
+// not slept for; the twenty-millisecond sleeps that did this were a guess that the
+// goroutine had run, and a goroutine delayed past them reordered the callers or left the
+// queue empty when the level was meant to rise (pool_test.go's atTheBound failed 3 runs in
+// 40 at a load of 39).
 //
 // NOT A CEILING AT ALL — the sub-second deadlines (`context.WithTimeout(…, 50ms)`, the
 // 200ms `time.After` after a negative check). Those are the SUBJECT: the test is about a
@@ -165,6 +167,26 @@ func call(e Embedder, text string) chan error {
 	return out
 }
 
+// awaitReceived returns once the pool's owner has taken n submissions off its submit
+// channel, which is the fact a test needs before it starts the next caller so that arrival
+// order is the order the test says: a request that has been RECEIVED is in the queue (the
+// owner always receives, and admission is a separate act), and one that has not is not.
+//
+// The count is read by asking the owner, so the read cannot get ahead of the owner's own
+// loop; what is polled is the monotone count itself, because the owner announces nothing
+// when it takes a submission. The ten-second bound is a hang bound on a goroutine reaching
+// a channel (testspan.InProcessLatency, 81µs) — a loaded machine cannot reach it.
+func awaitReceived(t *testing.T, p *pool, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for p.inspect().received < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("the pool received %d submissions, wanted %d", p.inspect().received, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func waitErr(t *testing.T, out chan error) error {
 	t.Helper()
 	select {
@@ -308,7 +330,7 @@ func TestTheProbeIsACallersOwnRequestAndRecoveryReleasesTheRestInOrder(t *testin
 	defer testspan.Open(t, testspan.Assert, "TestTheProbeIsACallersOwnRequestAndRecoveryReleasesTheRestInOrder")()
 	g := newGate()
 	// What is being pinned here is WHICH request is sent and to whom its answer goes.
-	_, d := holdingPool(t, 1)
+	p, d := holdingPool(t, 1)
 	e := queued(g, d)
 
 	failing := call(e, "A")
@@ -317,12 +339,13 @@ func TestTheProbeIsACallersOwnRequestAndRecoveryReleasesTheRestInOrder(t *testin
 	}
 	// B, C and D queue behind A while it is still in flight, in an order the test
 	// establishes the way TestPool_ArrivalOrderHolds establishes it.
+	awaitReceived(t, p, 1) // A
 	outB := call(e, "B")
-	time.Sleep(20 * time.Millisecond)
+	awaitReceived(t, p, 2)
 	outC := call(e, "C")
-	time.Sleep(20 * time.Millisecond)
+	awaitReceived(t, p, 3)
 	outD := call(e, "D")
-	time.Sleep(20 * time.Millisecond)
+	awaitReceived(t, p, 4)
 
 	g.refuse(t)
 	if got := g.took(t); got != "A" {

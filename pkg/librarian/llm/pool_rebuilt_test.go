@@ -320,7 +320,7 @@ func TestTheBoundHoldsAcrossTheStatedWait(t *testing.T) {
 	// unbuffered hand-off would hold the gap on its own and the pin would assert
 	// nothing.
 	g := newGate()
-	_, d := holdingPool(t, 2)
+	p, d := holdingPool(t, 2)
 	e := queued(g, d)
 
 	// A 429 with a Retry-After the endpoint stated. serviceOf reads it as not served,
@@ -335,7 +335,7 @@ func TestTheBoundHoldsAcrossTheStatedWait(t *testing.T) {
 	}
 	// B queues behind A while A is in flight.
 	behind := call(e, "B")
-	time.Sleep(20 * time.Millisecond)
+	awaitReceived(t, p, 2) // B is in the queue before A's refusal is sent
 
 	g.reply(t, rateLimited)
 	// A's slot is held across the stated wait. Nothing else may be dispatched into

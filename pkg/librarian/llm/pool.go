@@ -270,6 +270,11 @@ type state struct {
 	failing bool
 	level   int
 	bound   int
+	// received is how many submissions the owner has taken off its submit channel since
+	// the pool began. The owner holds it like everything else it holds; it is read only
+	// by a test that must know a caller's request has ARRIVED before it starts the next
+	// caller, which a sleep could only guess at.
+	received int
 }
 
 // Failing is what the dispatcher has measured about a role's endpoint: it has stopped
@@ -474,6 +479,7 @@ func (p *pool) own(consumers int) {
 	var queue []*job
 	admitted := 0 // the queue's admitted prefix: submitters returned, handles held
 	shrink := 0   // workers still to be told to exit after a resize downward
+	received := 0 // submissions taken off p.submit, answered to inspect()
 
 	// The endpoint's state, owned here and nowhere else. failing is the condition of
 	// progress/2026-09-07-the-dispatcher-retries.md §2.3, and it is a BELIEF the owner
@@ -539,6 +545,7 @@ func (p *pool) own(consumers int) {
 		}
 		select {
 		case j := <-p.submit:
+			received++
 			queue = append(queue, j)
 			admit()
 		case ready <- item:
@@ -627,7 +634,7 @@ func (p *pool) own(consumers int) {
 				level = 1
 			}
 		case reply := <-p.ask:
-			st := state{level: level, bound: consumers}
+			st := state{level: level, bound: consumers, received: received}
 			if failing {
 				st.failing = true
 				st.Failing = Failing{Since: since, Cause: cause}
