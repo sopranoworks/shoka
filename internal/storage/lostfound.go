@@ -63,7 +63,9 @@ func (s *FSGitStorage) StartLostFoundSweep(ctx context.Context, interval time.Du
 	if interval <= 0 {
 		return
 	}
+	s.lfSweepWG.Add(1)
 	go func() {
+		defer s.lfSweepWG.Done()
 		s.sweepAllProjects()
 		// CONFIGURED: `storage.lost_found.interval`. What the sweep looks for — a file
 		// written into the tree by something that is not Shoka — arrives on no schedule
