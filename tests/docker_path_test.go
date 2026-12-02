@@ -15,8 +15,10 @@ package tests
 // `docker ps -a`, `network ls` and `volume ls` for its label. The live server is never used.
 //
 // IMAGES. The binaries are built from the tree on the host (static, linux) and copied into images
-// built FROM images already on the machine (alpine, nginx:alpine), with --pull=never: the run
-// needs no registry. If those images are absent the test is skipped and says so.
+// built FROM the images in dockerBaseImages already on the machine, with --pull=false: the run pulls
+// nothing. If docker or an image is absent the test is skipped on a developer's machine and says so;
+// under CI (CI=true) it FAILS naming what is missing, and ci.yml's go job pulls those images, by the
+// digests pinned in dockerBaseImages, before the tests.
 //
 // WHERE THE WAITS COME FROM.
 //
@@ -49,6 +51,21 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
+
+// dockerBaseImages are the images the three Dockerfiles below are built FROM, and the ONLY place their
+// names are written: the Dockerfiles are made from this table, the precondition checks it, and CI's go
+// job reads it (the line shape `{"name", "sha256:..."},` below is what ci.yml's pull step matches) to
+// pull exactly these, by the digest of the index the registry served for the tag when it was pinned
+// (read from the registry's API, not from any machine). TestCIPullsTheDockerPathBaseImages holds that.
+var dockerBaseImages = []struct{ Name, Digest string }{
+	{"alpine:3", "sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"},
+	{"nginx:alpine", "sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae"},
+}
+
+// dockerBasesOverrideEnv replaces, for the PRECONDITION check only, the names looked for. It exists so
+// the failure path of the test can be shown on a machine that has the real images, with a name that does
+// not exist; nothing sets it.
+const dockerBasesOverrideEnv = "SHOKA_DOCKERPATH_CHECK_BASES"
 
 const (
 	dockerLabelKey      = "shoka-test-run"
@@ -197,22 +214,60 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
+// dockerReporter is the part of *testing.T the precondition uses, so the rule can be tested.
+type dockerReporter interface {
+	Helper()
+	Fatalf(format string, args ...any)
+	Skipf(format string, args ...any)
+}
+
+// dockerPreconditions reports whether the run can start: docker is present and every base image is on
+// the machine. Where one is not, under CI (the CI variable is "true", which GitHub Actions sets) that is
+// a FAILURE naming what is missing - a runner that cannot run the operator's path has not checked it,
+// and a skip would read as a pass. On a developer's machine it is a skip that says NOT RUN and why, and
+// the session pulls nothing.
+func dockerPreconditions(t dockerReporter, inCI bool, haveDocker func() error, haveImage func(name string) error, names []string) bool {
+	t.Helper()
+	missing := func(format string, args ...any) bool {
+		if inCI {
+			t.Fatalf("CI=true and "+format+": the operator's path in Docker was not checked. ci.yml's go job pulls the base images before the tests; a missing one is a failure here, not a skip", args...)
+		} else {
+			t.Skipf("NOT RUN: "+format, args...)
+		}
+		return false
+	}
+	if err := haveDocker(); err != nil {
+		return missing("docker is not available (%v)", err)
+	}
+	for _, name := range names {
+		if err := haveImage(name); err != nil {
+			return missing("the base image %s is not on this machine (the run pulls nothing)", name)
+		}
+	}
+	return true
+}
+
 func TestTheOperatorsPathInDocker(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheOperatorsPathInDocker")()
 	if testing.Short() {
 		t.Skip("NOT RUN: -short")
 	}
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("NOT RUN: docker is not installed")
-	}
 	idb := make([]byte, 6)
 	_, _ = rand.Read(idb)
 	d := &dockerRun{t: t, id: hex.EncodeToString(idb)}
 	d.label = dockerLabelKey + "=" + d.id
-	for _, base := range []string{"alpine:3", "nginx:alpine"} {
-		if _, err := d.docker("", "image", "inspect", base); err != nil {
-			t.Skipf("NOT RUN: the image %s is not on this machine (the run pulls nothing)", base)
-		}
+	names := make([]string, 0, len(dockerBaseImages))
+	for _, b := range dockerBaseImages {
+		names = append(names, b.Name)
+	}
+	if o := os.Getenv(dockerBasesOverrideEnv); o != "" {
+		names = strings.Split(o, ",")
+	}
+	if !dockerPreconditions(t, os.Getenv("CI") == "true",
+		func() error { _, err := exec.LookPath("docker"); return err },
+		func(name string) error { _, err := d.docker("", "image", "inspect", name); return err },
+		names) {
+		return
 	}
 
 	name := func(s string) string { return "shoka-dp-" + d.id + "-" + s }
@@ -249,9 +304,9 @@ func TestTheOperatorsPathInDocker(t *testing.T) {
 	writeFiles(t, ctxDir, map[string]string{
 		"shoka.yaml": dockerShokaYAML, "nginx.conf": dockerNginx,
 		"ca.crt": string(ca), "server.crt": string(crt), "server.key": string(key),
-		"Dockerfile.server": "FROM alpine:3\nCOPY shoka /usr/local/bin/shoka\nCOPY shoka.yaml /etc/shoka/shoka.yaml\nENTRYPOINT [\"/usr/local/bin/shoka\", \"--config\", \"/etc/shoka/shoka.yaml\"]\n",
-		"Dockerfile.proxy":  "FROM nginx:alpine\nCOPY nginx.conf /etc/nginx/nginx.conf\nCOPY server.crt server.key /etc/nginx/tls/\n",
-		"Dockerfile.tools":  "FROM alpine:3\nCOPY shoka-cli driver /usr/local/bin/\nCOPY ca.crt /etc/test-ca.crt\nENV SSL_CERT_FILE=/etc/test-ca.crt\n",
+		"Dockerfile.server": "FROM " + dockerBaseImages[0].Name + "\nCOPY shoka /usr/local/bin/shoka\nCOPY shoka.yaml /etc/shoka/shoka.yaml\nENTRYPOINT [\"/usr/local/bin/shoka\", \"--config\", \"/etc/shoka/shoka.yaml\"]\n",
+		"Dockerfile.proxy":  "FROM " + dockerBaseImages[1].Name + "\nCOPY nginx.conf /etc/nginx/nginx.conf\nCOPY server.crt server.key /etc/nginx/tls/\n",
+		"Dockerfile.tools":  "FROM " + dockerBaseImages[0].Name + "\nCOPY shoka-cli driver /usr/local/bin/\nCOPY ca.crt /etc/test-ca.crt\nENV SSL_CERT_FILE=/etc/test-ca.crt\n",
 	})
 	for i, df := range []string{"Dockerfile.server", "Dockerfile.proxy", "Dockerfile.tools"} {
 		d.must("build", "--pull=false", "--label", d.label, "-t", images[i], "-f", filepath.Join(ctxDir, df), ctxDir)
