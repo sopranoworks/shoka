@@ -201,6 +201,9 @@ func TestWAL_OldestEntryAge(t *testing.T) {
 
 	_, err = l.Append(Entry{Namespace: "ns", Project: "p", Path: "old.md", Op: "write", Content: []byte("c")})
 	require.NoError(t, err)
+	// A window the test measures, not a wait for an event: the age is the wall-clock time since
+	// Append, so the test needs that much time to have passed. Sleep returns after AT LEAST its
+	// duration, so the 30 ms lower bound below cannot be reached early, whatever the machine.
 	time.Sleep(40 * time.Millisecond)
 	age := l.OldestEntryAge()
 	assert.GreaterOrEqual(t, age, 30*time.Millisecond)
