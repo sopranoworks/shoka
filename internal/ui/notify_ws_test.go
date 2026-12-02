@@ -92,7 +92,7 @@ func TestNotifyWS_EndToEndStorageWrite(t *testing.T) {
 	defer srv.Close()
 	conn := dialWS(t, srv.URL)
 	defer conn.Close()
-	time.Sleep(50 * time.Millisecond)
+	awaitSubscribed(t, conn)
 
 	// A real write through the storage layer (as the MCP write_file tool does).
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "backlog.md", "hello", nil); err != nil {
@@ -133,8 +133,8 @@ func TestNotifyWS_DeliversEventToClient(t *testing.T) {
 	conn := dialWS(t, srv.URL)
 	defer conn.Close()
 
-	// Give the server a moment to register the subscription before publishing.
-	time.Sleep(50 * time.Millisecond)
+	// Publish only once the subscription is registered.
+	awaitSubscribed(t, conn)
 	center.Notify("file.write", "ns/proj", "backlog.md")
 
 	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -164,7 +164,7 @@ func TestNotifyWS_MultipleClientsEachReceive(t *testing.T) {
 	defer c1.Close()
 	c2 := dialWS(t, srv.URL)
 	defer c2.Close()
-	time.Sleep(50 * time.Millisecond)
+	awaitSubscribed(t, c1, c2)
 
 	center.Notify("file.delete", "ns/proj", "x.md")
 
@@ -192,7 +192,7 @@ func TestNotifyWS_CloseUnsubscribesNoGoroutineLeak(t *testing.T) {
 
 	for i := 0; i < 10; i++ {
 		conn := dialWS(t, srv.URL)
-		time.Sleep(10 * time.Millisecond)
+		awaitSubscribed(t, conn)
 		center.Notify("file.write", "ns/proj", "a.md")
 		_ = conn.Close()
 	}
@@ -206,6 +206,7 @@ func TestNotifyWS_CloseUnsubscribesNoGoroutineLeak(t *testing.T) {
 		if after <= base+3 {
 			break
 		}
+		// A bounded poll of a count that falls when goroutines exit: no event announces it.
 		time.Sleep(50 * time.Millisecond)
 	}
 	if after > base+3 {
@@ -221,7 +222,7 @@ func TestNotifyWS_SlowClientDoesNotStallPublisher(t *testing.T) {
 
 	conn := dialWS(t, srv.URL)
 	defer conn.Close()
-	time.Sleep(50 * time.Millisecond)
+	awaitSubscribed(t, conn)
 	// Never read from conn: the server's drain goroutine will block writing once
 	// the OS/socket buffer fills, the 64-event channel fills, and further events
 	// are dropped — but the publisher (Notify) must stay fast.

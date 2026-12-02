@@ -33,7 +33,8 @@ test('copy-path button copies filename to clipboard', async ({ page, context }) 
   const clipboardText = await page.evaluate(() => navigator.clipboard.readText())
   expect(clipboardText).toBe('_e2e/searchable-view.md')
 
-  await page.waitForTimeout(1600)
+  // The button puts its title back by itself after ~1.5 s; the assertion waits for that
+  // (5 s default) - the UI's own timer is the thing being observed, not a delay to sit out.
   await expect(copyBtn).toHaveAttribute('title', 'Copy file path')
 })
 
@@ -154,7 +155,8 @@ test('sidebar search shows results inline and navigates to file', async ({
   await expect(page).toHaveURL(/\/blob\//)
   // Wait for content + highlight pass to complete
   await expect(page.getByRole('heading', { name: 'View Search Test' })).toBeVisible()
-  await page.waitForTimeout(200)
+  // The highlight pass has run when the view's search bar shows its match count.
+  await expect(page.getByTestId('search-match-count')).toBeVisible()
 
   await page.screenshot({
     path: `${SCREENSHOT_DIR}/file-search-select-to-view.png`,

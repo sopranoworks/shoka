@@ -33,6 +33,8 @@ const repoRoot = join(here, '..', '..', '..') // tests/e2e -> repo root
 let server: ChildProcess | null = null
 let dataDir = ''
 
+// Kept: polls for a child process coming up (HTTP) and for the ports file it writes; neither
+// announces itself to this process. The 20 s / 30 s deadlines bound one process start.
 async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {

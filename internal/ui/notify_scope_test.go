@@ -65,8 +65,8 @@ func TestNotifyWS_ScopedByCanRead(t *testing.T) {
 	readA := dialScopedUI(t, srv.URL, "namespace:nsA:r") // reads nsA only
 	readB := dialScopedUI(t, srv.URL, "namespace:nsB:r") // reads nsB only
 
-	// Let all three subscriptions register before publishing.
-	time.Sleep(50 * time.Millisecond)
+	// Publish only once all three subscriptions are registered.
+	awaitSubscribed(t, super, readA, readB)
 	center.Notify("file.write", "nsA/proj", "secret.md")
 
 	expectNotify(t, super, "file.write", "secret.md", 2*time.Second)
@@ -87,7 +87,7 @@ func TestNotifyWS_GlobalOAuthEventNotScoped(t *testing.T) {
 
 	readB := dialScopedUI(t, srv.URL, "namespace:nsB:r") // cannot read "oauth" as a namespace
 
-	time.Sleep(50 * time.Millisecond)
+	awaitSubscribed(t, readB)
 	center.Notify("oauth.change", "oauth", "")
 
 	expectNotify(t, readB, "oauth.change", "", 2*time.Second)

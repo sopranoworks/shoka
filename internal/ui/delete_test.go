@@ -52,7 +52,7 @@ func TestWSUI_DeleteFileEndToEnd(t *testing.T) {
 	defer connA.Close()
 	connB := dialWS(t, srv.URL)
 	defer connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	awaitSubscribed(t, connA, connB)
 
 	sendWS(t, connA, MsgDeleteFile, DeleteFilePayload{
 		Namespace:   "ns",
@@ -214,7 +214,7 @@ func TestWSUI_DeleteAttachesOperatorIdentity(t *testing.T) {
 
 	conn := dialWS(t, srv.URL)
 	defer conn.Close()
-	time.Sleep(50 * time.Millisecond)
+	awaitSubscribed(t, conn)
 
 	sendWS(t, conn, MsgDeleteFile, DeleteFilePayload{
 		Namespace: "ns", ProjectName: "proj", Path: "gone.md",
