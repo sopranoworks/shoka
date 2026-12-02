@@ -41,6 +41,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
@@ -149,7 +150,7 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	}
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: bcfg.EmbedModel})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	// Write again to trigger vectorization (the first writes happened before config).
 	writeAll()

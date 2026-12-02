@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
@@ -104,7 +105,7 @@ func shortfallProject(t *testing.T, refuse string) (*storage.FSGitStorage, strin
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: shortfallEmbedder{refuse: refuse}, Model: "ak-shortfall-64", Dimensions: 64,
 	})
-	s.StartVectorWorker(context.Background(), 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	short, err := s.WaitVectorReady(t.Context(), ns, proj)
 	require.NoError(t, err, "the offline vector index never concluded a pass")
 	return s, ns, proj, short

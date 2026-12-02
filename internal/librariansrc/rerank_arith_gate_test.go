@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -167,7 +168,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 		t.Fatal("WAL drain")
 	}
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
-	s.StartVectorWorker(context.Background(), 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	const question = "Are GitCote repositories stored bare, and where is that decided?"
 	deadline := time.Now().Add(60 * time.Second)
 	var before storage.HybridSearchResult

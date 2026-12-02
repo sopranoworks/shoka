@@ -25,6 +25,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
@@ -90,7 +91,7 @@ func newSearchSession(t *testing.T, embedder llm.Embedder) *searchSession {
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	if embedder != nil {
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: "hash-8", Dimensions: 8})
-		s.StartVectorWorker(ctx, 0)
+		storagetest.StartVectorWorker(t, s, 0)
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
@@ -520,7 +521,7 @@ func newMarkerSession(t *testing.T) *searchSession {
 	t.Cleanup(func() { _ = s.Close() })
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: markerEmbedder{}, Model: "marker-3", Dimensions: 3})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "search_files", Description: "search"}, tools.SearchFilesHandler(s))

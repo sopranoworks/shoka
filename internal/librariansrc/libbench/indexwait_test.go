@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
@@ -49,21 +50,15 @@ func indexWaitStoreWith(t *testing.T, ctx context.Context, e *CountingEmbedder, 
 	}
 	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: HashEmbedderModel})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	return s, ns, proj
 }
 
-// settle is the join this package can make, and it is here because it is needed rather
-// than tidy. The vector worker writes into the project repository, and t.TempDir()'s
-// RemoveAll runs after this test's cleanups — so a worker still mid-write leaves
-// "directory not empty", which is what -race -count=30 caught twice in thirty on
-// 2026-08-30. The store's own join, vecWorkerWG, is unexported and Close deliberately does
-// NOT await the worker (see its field doc: "the test owns the cancel+join"), so a test in
-// THIS package cannot join the goroutine at all.
-//
-// Waiting for each project's readiness is equivalent for the purpose: the flag is set at
-// the END of that project's reconcile, after its last write and after the prune, so
-// nothing further is written into the directory that is about to be removed.
+// settle waits for each project's readiness: the flag is set at the END of that project's
+// reconcile, after its last write and after the prune. The goroutine's own stop is joined by
+// storagetest.StartVectorWorker's cleanup, which runs before t.TempDir()'s RemoveAll
+// ("directory not empty" is what a worker still mid-write leaves; -race -count=30 caught it
+// twice in thirty on 2026-08-30). This wait is for the assertions that follow it.
 func settle(t *testing.T, ctx context.Context, s *storage.FSGitStorage, ns string, projects ...string) {
 	t.Helper()
 	for _, p := range projects {
@@ -170,7 +165,7 @@ func TestTheWaitReadsItsOwnProjectsFlagAndNotTheSweepCount(t *testing.T) {
 	}
 	require.Equal(t, []string{first, second}, projects, "the sweep walks the directory in this order")
 
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	done := make(chan error, 1)
 	go func() { _, werr := s.WaitVectorReady(ctx, ns, first); done <- werr }()

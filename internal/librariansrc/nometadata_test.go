@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
@@ -95,7 +96,7 @@ func TestTheWrapperKeepsTheStoreFromTheEndpointsMetadata(t *testing.T) {
 	ctx := context.Background()
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: dmNoMetadataEmbedder{inner: built}, Model: "m", Provider: "openai", BaseURL: srv.URL + "/v1",
 		ModelIdentity: "diagnostic:m"})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	if _, err := s.WaitVectorReady(ctx, "ns", "p"); err != nil {
 		t.Fatal(err)
 	}

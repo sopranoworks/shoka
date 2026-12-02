@@ -82,6 +82,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -564,7 +565,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 
 	counting.reset()
 	buildStart := time.Now()
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	wctx, wcancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer wcancel()
 	unindexed, wvErr := s.WaitVectorReady(wctx, ns, proj)

@@ -36,6 +36,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -130,7 +131,7 @@ func newBandSession(t *testing.T) *bandSession {
 
 	emb := bandEmbedder()
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: "marked-8", Dimensions: 8})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	short, werr := s.WaitVectorReady(t.Context(), "ns", "proj")
 	require.NoError(t, werr)
 	require.Zero(t, short, "FIXTURE: every document must be indexed")

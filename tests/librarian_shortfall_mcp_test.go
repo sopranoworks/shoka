@@ -26,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
@@ -92,7 +93,7 @@ func newShortfallSession(t *testing.T, refuse string) (*mcp.ClientSession, int) 
 		Model:      libbench.HashEmbedderModel,
 		Dimensions: libbench.HashEmbedderDims,
 	})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	short, err := s.WaitVectorReady(t.Context(), shortfallNS, shortfallProject)
 	require.NoError(t, err, "the offline vector index never concluded a pass")
 

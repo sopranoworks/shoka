@@ -46,6 +46,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
@@ -178,7 +179,7 @@ func TestDiagRealCorpora(t *testing.T) {
 		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(),
 			ModelIdentity: "diagnostic:" + E})
-		s.StartVectorWorker(ctx, 0)
+		storagetest.StartVectorWorker(t, s, 0)
 		for _, pr := range [][2]string{{"rohrpost", "rohrpost-dev"}, {"shoka", "maintenance"}} {
 			t0 := time.Now()
 			unindexed, werr := s.WaitVectorReady(ctx, pr[0], pr[1])
@@ -432,7 +433,7 @@ func TestDiagRankersOnDatasets(t *testing.T) {
 		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.EmbedderProvider(), BaseURL: cfg.EmbedderBaseURL(),
 			ModelIdentity: "diagnostic:" + E})
-		s.StartVectorWorker(ctx, 0)
+		storagetest.StartVectorWorker(t, s, 0)
 		for proj := range corpora {
 			t0 := time.Now()
 			unindexed, werr := s.WaitVectorReady(ctx, ns, proj)

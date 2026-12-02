@@ -58,6 +58,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -164,7 +165,7 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Minute)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: model})
 	start := time.Now()
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	// One wait, asking the store (WaitVectorReady, 9b0fbc1d): the per-project flag the
 	// sweep sets when this project's index is built, woken by its broadcast — no search,

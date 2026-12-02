@@ -659,6 +659,7 @@ func TestTheWritePathMeetsAHeldEndpointTheSameWayTheSweepDoes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	waitForSweep(t, s, 1)
 
 	for p, body := range files {
