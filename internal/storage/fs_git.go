@@ -50,6 +50,8 @@ type FSGitStorage struct {
 	closed atomic.Bool
 	// barrierWaiting counts callers inside waitForAcknowledged (an observable for tests).
 	barrierWaiting atomic.Int64
+	// lfSweepWG tracks the lost+found sweep goroutine, so a test can join it after cancelling.
+	lfSweepWG sync.WaitGroup
 
 	baseDir string
 
