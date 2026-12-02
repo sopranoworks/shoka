@@ -364,6 +364,29 @@ func (l *Log) PendingCount() int {
 	return len(l.pending)
 }
 
+// NextSeq is the sequence the next appended entry will get: every entry acknowledged so far has
+// a smaller one. A caller that needs "everything acknowledged before now" takes it as a barrier.
+func (l *Log) NextSeq() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.nextSeq
+}
+
+// PendingBelow is the number of pending entries with a sequence below seq: the entries of a
+// barrier taken with NextSeq that have not been committed (or quarantined) yet. Entries
+// appended after the barrier do not count.
+func (l *Log) PendingBelow(seq uint64) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for q := range l.pending {
+		if q < seq {
+			n++
+		}
+	}
+	return n
+}
+
 // PendingBytes returns the summed Size of pending entries. Backs the
 // shoka_wal_pending_bytes metric. (Not in the directive's §5.2 surface list but
 // required by the §11 metric; cached, refreshed on add/remove.)
