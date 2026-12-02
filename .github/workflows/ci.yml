@@ -77,6 +77,20 @@ jobs:
           go vet ./...
           go vet -C pkg ./...
 
+      # The operator's-path test in tests/ builds its images FROM two base images and pulls
+      # nothing; under CI it fails when one is absent. They are pulled here by the digests pinned
+      # in the test's own table (dockerBaseImages), read from that file so no image name or digest
+      # is written twice, and tagged with the names the test looks for.
+      - name: Pull the Docker path test's base images
+        run: |
+          grep -oE '\{"[^"]+", "sha256:[0-9a-f]{64}"\}' tests/docker_path_test.go | tr -d '{}"' | tr ',' ' ' |
+            while read -r name digest; do
+              repo="${name%%:*}"
+              docker pull "$repo@$digest"
+              docker tag "$repo@$digest" "$name"
+            done
+          docker image ls
+
       # The same script a human runs here, without the ladder rows; see its comments. It
       # builds the list with `go list` and holds internal/librariansrc to a -run pattern
       # derived from the tree. -v puts every test's name and result in the log, which is what
