@@ -61,6 +61,12 @@ func advanceHead(projectPath string, r *git.Repository, commitHash plumbing.Hash
 //
 // This is the single primitive every ref write funnels through. It performs the
 // write with os, not go-git, by design (see file header).
+// refWriteBeforeRename is a TEST SEAM (nil when serving): called after the new ref has been
+// written to its temp file and before the rename into place - the window in which go-git's own
+// write left the live ref file empty. Set only by tests in this package, which do not run in
+// parallel with each other on it.
+var refWriteBeforeRename func()
+
 func writeRefAtomic(projectPath string, refName plumbing.ReferenceName, commitHash plumbing.Hash) error {
 	refPath := filepath.Join(projectPath, gitDirName, filepath.FromSlash(refName.String()))
 	dir := filepath.Dir(refPath)
@@ -80,6 +86,9 @@ func writeRefAtomic(projectPath string, refName plumbing.ReferenceName, commitHa
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("close temp ref: %w", err)
+	}
+	if refWriteBeforeRename != nil {
+		refWriteBeforeRename()
 	}
 	if err := os.Rename(tmpName, refPath); err != nil {
 		os.Remove(tmpName)

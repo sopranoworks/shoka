@@ -51,11 +51,16 @@ import (
 //   - ListFilesSince  loud  : returns "reference not found"
 //   - ListFilesSince  silent: returns no changes though >=1 commit is durable
 //
-// VERIFICATION CONTRACT: this test asserts ZERO manifestations. It is RED on a
-// tree that has the race, which it demonstrates, and must be GREEN once the race is
-// fixed, with the same (or larger) load. Because an always-on red test would break
-// the `go test ./...` gate, the test is opt-in: set SHOKA_RACE_REPRO=1 to run it, and
-// require zero manifestations.
+// VERIFICATION CONTRACT: this test asserts ZERO
+// manifestations. Before the ref-write fix it was RED — it demonstrated the
+// race. With the fix it must be GREEN with the same (or larger) load. Because a
+// committed always-on red test would break the `go test ./...` gate, the test is
+// opt-in: set SHOKA_RACE_REPRO=1 to run it, and it requires zero manifestations.
+// STATUS: the cause (go-git's O_TRUNC-then-write of the live ref) was removed by the
+// atomic ref-write funnel (9eecbc5c, refwrite.go) and is pinned DETERMINISTICALLY, in the default
+// run, by TestWriteRefAtomic_TheLiveRefIsNeverEmptyBetweenOldAndNew (refwrite_window_test.go). This
+// test stays opt-in as an end-to-end soak over the public APIs: it can only ever report a
+// regression by repetition, which is why it is not in the default run.
 func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRefRewriteRace_GetHistoryAndListFilesSince")()
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
