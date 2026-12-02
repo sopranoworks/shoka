@@ -38,6 +38,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,65 +86,72 @@ librarian:
 	return path
 }
 
-// watchPorts polls the given ports until stop is closed, recording whether any of
-// them EVER accepted a connection and WHICH one did. This is the actual proof for
-// requirement 1: a single post-hoc check could miss a port that was briefly open.
+// watchPorts polls the server process's OWN listening sockets until stop is closed, recording
+// whether it EVER held one and which port. This is the actual proof for requirement 1: a
+// single post-hoc check could miss a socket that was briefly open.
 //
-// acceptedPort carries the offender so the caller can tell OUR half-started server from a
-// stranger — see foreignListener.
-func watchPorts(ports []int, stop <-chan struct{}, everAccepted *atomic.Bool, acceptedPort *atomic.Int64) {
+// It asks the kernel which sockets the process under test owns (listeningPorts) instead of
+// dialling ports the test chose. The server is configured to listen on ":0", so the test
+// picks no port at all and no stranger can hold one of its ports: until 2026-12-03 the pins
+// dialled two numbers freePort had learnt by binding and closing, a stranger that took one
+// in the gap made the pin skip ("the no-bind proof cannot be made on this run"), and a
+// skipped pin proves nothing. Ownership, not timing, decides whose socket it is.
+func watchPorts(pid int, stop <-chan struct{}, everBound *atomic.Bool, boundPort *atomic.Int64) {
 	for {
 		select {
 		case <-stop:
 			return
 		default:
 		}
-		for _, p := range ports {
-			c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), 100*time.Millisecond)
-			if err == nil {
-				c.Close()
-				acceptedPort.Store(int64(p))
-				everAccepted.Store(true)
-				return
-			}
+		if ports := listeningPorts(pid); len(ports) > 0 {
+			boundPort.Store(int64(ports[0]))
+			everBound.Store(true)
+			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
-// foreignListener reports whether something is STILL listening on port after the server
-// under test has exited — i.e. whether the accept watchPorts saw belonged to somebody else.
-//
-// It exists because freePort's reservation is only honoured inside THIS process. It binds
-// 127.0.0.1:0, reads the number and closes the listener, recording it in handedOutPorts so
-// no other test in this process is handed the same one. Nothing stops a different process —
-// another package's test server in the same `go test ./...` run — from binding that
-// ephemeral port in the gap before our server starts. When that happens watchPorts records
-// an accept our server never made, and the test fails claiming a half-started server that
-// never existed. Seen once in a full-gate run, where this same test passed 30 of 30 in
-// isolation immediately afterwards.
-//
-// The discriminator is ownership, not timing: our server has already exited when this runs,
-// so a port that is still accepting cannot be ours. It is probed several times because a
-// foreign listener may itself be shutting down.
-func foreignListener(port int) bool {
-	for i := 0; i < 5; i++ {
-		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond)
-		if err == nil {
-			c.Close()
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
+// listeningPorts returns the TCP ports (v4 and v6) that process pid holds in LISTEN state, read
+// from /proc: the socket inodes in /proc/<pid>/fd matched against /proc/net/tcp{,6}.
+func listeningPorts(pid int) []int {
+	inodes := map[string]bool{}
+	fds, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+	if err != nil {
+		return nil
 	}
-	return false
+	for _, fd := range fds {
+		link, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd.Name()))
+		if err == nil && strings.HasPrefix(link, "socket:[") {
+			inodes[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")] = true
+		}
+	}
+	var ports []int
+	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		data, err := os.ReadFile(table)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n")[1:] {
+			f := strings.Fields(line)
+			if len(f) < 10 || f[3] != "0A" || !inodes[f[9]] { // 0A is TCP_LISTEN
+				continue
+			}
+			if i := strings.LastIndex(f[1], ":"); i >= 0 {
+				if port, err := strconv.ParseInt(f[1][i+1:], 16, 32); err == nil {
+					ports = append(ports, int(port))
+				}
+			}
+		}
+	}
+	return ports
 }
 
 // TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero is the core proof, for the classifier.
 func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero")()
 	baseDir := t.TempDir()
-	httpPort, mcpPort := freePort(t), freePort(t)
-	cfgPath := writeFailFastConfig(t, baseDir, httpPort, mcpPort, true, "6s")
+	cfgPath := writeFailFastConfig(t, baseDir, 0, 0, true, "6s")
 
 	// BOUNDED. This test's whole subject is that the server EXITS, and until now it waited
 	// for that exit with a bare cmd.Wait(): a server that instead hung was caught half an
@@ -167,10 +175,10 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 	}
 
 	// Watch both service ports for the entire probe/retry window.
-	var everAccepted atomic.Bool
-	var acceptedPort atomic.Int64
+	var everBound atomic.Bool
+	var boundPort atomic.Int64
 	stop := make(chan struct{})
-	go watchPorts([]int{httpPort, mcpPort}, stop, &everAccepted, &acceptedPort)
+	go watchPorts(cmd.Process.Pid, stop, &everBound, &boundPort)
 
 	waitErr := cmd.Wait()
 	close(stop)
@@ -185,15 +193,10 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 		t.Fatalf("want a non-zero exit, got %v\noutput:\n%s", waitErr, out.String())
 	}
 
-	// (2) THE PROOF: no service port ever accepted a connection.
-	if everAccepted.Load() {
-		if p := int(acceptedPort.Load()); foreignListener(p) {
-			t.Skipf("port %d was taken by another process before this server started; it is "+
-				"still accepting after our server exited, so the no-bind proof cannot be made "+
-				"on this run (freePort's reservation is process-local)", p)
-		}
-		t.Fatalf("a service port accepted a connection during the probe window — "+
-			"a half-started server that later aborts is exactly what must not happen.\noutput:\n%s", out.String())
+	// (2) THE PROOF: the server never held a listening socket.
+	if everBound.Load() {
+		t.Fatalf("the server held a listening socket during the probe window — "+
+			"a half-started server that later aborts is exactly what must not happen (port %d).\noutput:\n%s", boundPort.Load(), out.String())
 	}
 
 	// (3) The bounded retry actually waited (it did not abort instantly).
@@ -229,10 +232,9 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestStartup_DeclaredAuthFailed_AbortsImmediately")()
 	baseDir := t.TempDir()
-	httpPort, mcpPort := freePort(t), freePort(t)
 	// A long budget: if the permanent kind were (wrongly) retried, this would take
 	// 60s instead of returning at once — so the elapsed check below is meaningful.
-	cfgPath := writeFailFastConfig(t, baseDir, httpPort, mcpPort, true, "60s")
+	cfgPath := writeFailFastConfig(t, baseDir, 0, 0, true, "60s")
 	// A missing key is auth_failed for HOSTED openai only: at an operator's base_url the key is
 	// optional (2026-10-22), so the same config with the address would be "unreachable" and would
 	// burn the budget this test shows a permanent kind does not. No address, no request is made.
@@ -266,10 +268,10 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	var everAccepted atomic.Bool
-	var acceptedPort atomic.Int64
+	var everBound atomic.Bool
+	var boundPort atomic.Int64
 	stop := make(chan struct{})
-	go watchPorts([]int{httpPort, mcpPort}, stop, &everAccepted, &acceptedPort)
+	go watchPorts(cmd.Process.Pid, stop, &everBound, &boundPort)
 	waitErr := cmd.Wait()
 	close(stop)
 	elapsed := time.Since(start)
@@ -277,12 +279,8 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 	if waitErr == nil {
 		t.Fatalf("auth_failed must abort startup.\noutput:\n%s", out.String())
 	}
-	if everAccepted.Load() {
-		if p := int(acceptedPort.Load()); foreignListener(p) {
-			t.Skipf("port %d was taken by another process before this server started; "+
-				"the no-bind proof cannot be made on this run", p)
-		}
-		t.Fatalf("no port may bind before the probe passes.\noutput:\n%s", out.String())
+	if everBound.Load() {
+		t.Fatalf("no port may bind before the probe passes (port %d).\noutput:\n%s", boundPort.Load(), out.String())
 	}
 	if elapsed > 20*time.Second {
 		t.Fatalf("a permanent kind must NOT be retried; took %s of a 60s budget", elapsed)
@@ -363,4 +361,35 @@ func firstMatchingLine(s, needle string) string {
 		}
 	}
 	return ""
+}
+
+// listeningPorts is what the no-bind pins stand on, so it is pinned: it sees the sockets the
+// process asked about holds, and only those. A stranger's listener on a port - here this
+// test process's, asked about from another pid - is not the child's, which is what makes a
+// foreign listener unable to fail or skip a no-bind pin.
+func TestListeningPorts_AreTheProcessesOwnAndNoOnesElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListeningPorts_AreTheProcessesOwnAndNoOnesElse")()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+
+	found := false
+	for _, p := range listeningPorts(os.Getpid()) {
+		found = found || p == port
+	}
+	if !found {
+		t.Fatalf("this process listens on %d and listeningPorts(own pid) = %v", port, listeningPorts(os.Getpid()))
+	}
+
+	child := exec.Command("sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	if got := listeningPorts(child.Process.Pid); len(got) != 0 {
+		t.Fatalf("a child that listens on nothing was reported to listen on %v (a stranger's %d)", got, port)
+	}
 }
