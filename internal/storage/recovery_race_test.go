@@ -31,6 +31,11 @@ import (
 // loop on the ref-resolving APIs, and ZERO manifestations are asserted. No
 // synthetic timing. Opt-in via SHOKA_RACE_REPRO=1 (same gate as the sibling test)
 // so a committed always-on red test cannot break the `go test ./...` gate.
+// STATUS 2026-12-02: the cause (go-git's O_TRUNC-then-write of the live ref) was removed by the
+// atomic ref-write funnel (f79cc2a6, refwrite.go) and is pinned DETERMINISTICALLY, in the default
+// run, by TestWriteRefAtomic_TheLiveRefIsNeverEmptyBetweenOldAndNew (refwrite_window_test.go). This
+// test stays opt-in as an end-to-end soak over the public APIs: it can only ever report a
+// regression by repetition, which is why it is not in the default run.
 func TestRecoveryUnderConcurrentReads(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRecoveryUnderConcurrentReads")()
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
