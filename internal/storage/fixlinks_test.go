@@ -182,7 +182,14 @@ func TestFixLinks_ConflictDoesNotClobberConcurrentEdit(t *testing.T) {
 			s.fixLinks(context.Background(), "ns", "proj", "old.md", "new.md")
 			close(done)
 		}()
-		time.Sleep(50 * time.Millisecond) // let fix_links' lock-free read happen
+		// fix_links has done its lock-free read once it is blocked on this lock for its write.
+		for deadline := time.Now().Add(10 * time.Second); s.locks.Waiting() < 1; {
+			if time.Now().After(deadline) {
+				t.Error("fix_links never blocked on the held lock")
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
 		return atomicWriteFile(refFull, []byte(concurrent))
 	})
 	require.NoError(t, lerr)

@@ -55,6 +55,12 @@ type Manager struct {
 	maxLeaseDuration time.Duration
 	reaperInterval   time.Duration
 
+	// waiting counts acquisitions currently BLOCKED on a held stripe (file or directory):
+	// the observable a test waits on instead of guessing how long a goroutine takes to reach
+	// the lock. It is incremented when an acquisition finds the stripe held and decremented
+	// when that wait ends, by acquisition or by cancellation.
+	waiting atomic.Int64
+
 	stripes [numStripes]sync.Mutex
 
 	// dirStripes is a SEPARATE stripe array for directory-scoped locks (B-48
@@ -95,6 +101,9 @@ func NewManager(cfg Config) *Manager {
 	return m
 }
 
+// Waiting is the number of acquisitions blocked on a held lock right now.
+func (m *Manager) Waiting() int64 { return m.waiting.Load() }
+
 // Stop terminates the reaper. After Stop, WithLock may continue to be called
 // safely (locks still serialise), but lease expiry is no longer enforced. In
 // practice Stop is only called at server shutdown.
@@ -121,7 +130,7 @@ func (m *Manager) Stop() {
 // The lease duration is intentionally generous so legitimate work is not flagged.
 func (m *Manager) WithLock(ctx context.Context, sessionID, path string, fn func() error) (err error) {
 	mu := m.lockFor(path)
-	if lerr := lockCtx(ctx, mu); lerr != nil {
+	if lerr := m.lockCtx(ctx, mu); lerr != nil {
 		return lerr
 	}
 	// Release order (defers run LIFO): recover panic -> drop lease record -> unlock.
@@ -181,7 +190,7 @@ func (m *Manager) WithLocks(ctx context.Context, sessionID string, paths []strin
 		}
 	}
 	for _, i := range idxs {
-		if lerr := lockCtx(ctx, &m.stripes[i]); lerr != nil {
+		if lerr := m.lockCtx(ctx, &m.stripes[i]); lerr != nil {
 			unlockAll()
 			return lerr
 		}
@@ -244,7 +253,7 @@ func (m *Manager) WithLocks(ctx context.Context, sessionID string, paths []strin
 // check-and-remove, far below the lease-expiry horizon.
 func (m *Manager) WithDirLock(ctx context.Context, sessionID, dirPath string, fn func() error) (err error) {
 	mu := &m.dirStripes[fnv32a(dirPath)%numStripes]
-	if lerr := lockCtx(ctx, mu); lerr != nil {
+	if lerr := m.lockCtx(ctx, mu); lerr != nil {
 		return lerr
 	}
 	defer mu.Unlock()
@@ -345,7 +354,7 @@ func (m *Manager) reapOnce(now time.Time) {
 // already done it returns without acquiring; if it is cancelled while blocked it
 // abandons the wait and arranges to release the lock once the background
 // acquisition completes, so no lock is leaked.
-func lockCtx(ctx context.Context, mu *sync.Mutex) error {
+func (m *Manager) lockCtx(ctx context.Context, mu *sync.Mutex) error {
 	if mu.TryLock() {
 		select {
 		case <-ctx.Done():
@@ -355,6 +364,8 @@ func lockCtx(ctx context.Context, mu *sync.Mutex) error {
 			return nil
 		}
 	}
+	m.waiting.Add(1)
+	defer m.waiting.Add(-1)
 	acquired := make(chan struct{})
 	go func() {
 		mu.Lock()

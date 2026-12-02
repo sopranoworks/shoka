@@ -164,7 +164,7 @@ func TestWithLock_ContextCancelledWhileWaiting(t *testing.T) {
 			})
 		}()
 
-		time.Sleep(30 * time.Millisecond) // let the waiter block on acquisition
+		awaitWaiting(t, m, 1) // the waiter is blocked on the held path
 		cancel()
 
 		select {
