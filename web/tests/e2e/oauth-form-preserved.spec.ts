@@ -6,8 +6,10 @@ import { test, expect } from '@playwright/test'
 // that the components stay mounted across the re-render.
 
 test('self-issued and confidential form inputs preserved during query refetch', async ({ page }) => {
-  // The frames as the PAGE's own socket receives them (not as the network layer sees them):
-  // a listener on every WebSocket the page creates, recording each frame's type.
+  // The frames as the PAGE's own socket receives them: a listener on every WebSocket the page
+  // creates, recording each frame's type. LAYERING: a recorder installed with addInitScript sits
+  // beneath a page.routeWebSocket installed AFTER it (it then sees frames at network arrival,
+  // not at delivery to the app); a test that holds frames installs its route first.
   await page.addInitScript(() => {
     const w = window as unknown as { __frames: string[] }
     w.__frames = []
@@ -56,14 +58,17 @@ test('self-issued and confidential form inputs preserved during query refetch', 
       message: 'the oauth.change NOTIFY frame reaches the page',
     })
     .toBeGreaterThanOrEqual(0)
+  // What the NOTIFY causes is a refetch of the OAuth list (the click's own mutation refetches
+  // only the domain list, and does so BEFORE the NOTIFY is handled), so its answer is what
+  // proves the refetch the test is about has come back.
   await expect
     .poll(
       async () => {
         const after = (await frames()).slice(framesBefore)
         const n = after.indexOf('NOTIFY')
-        return n >= 0 && after.slice(n + 1).some((f) => f !== 'NOTIFY')
+        return n >= 0 && after.slice(n + 1).includes('OAUTH_LIST')
       },
-      { message: "the refetch's answer reaches the page" },
+      { message: "the NOTIFY's refetch (OAUTH_LIST) answer reaches the page" },
     )
     .toBe(true)
   await page.evaluate(
