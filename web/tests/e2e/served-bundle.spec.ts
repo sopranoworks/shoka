@@ -6,12 +6,24 @@ import { test, expect } from '@playwright/test'
 // web-core the lock names (1.3.0 reads scope strings by asking the server) and not the one whose
 // form took `*:rw` for a namespace called `*`.
 //
-// Outside that container (a developer's own `npx playwright test` after a Vite build) there is no
-// id and the spec says so instead of passing.
+// Outside that container (a developer's own `npx playwright test` after a build) there is no id and
+// the spec says so instead of passing. Under CI (CI=true, which GitHub sets and e2e-docker.sh passes
+// into the container) a missing id is a FAILURE naming the variable: a check that the served
+// frontend is this tree's that skips on the runner reads as a pass of something nobody checked.
 const want = process.env.SHOKA_FRONTEND_BUILD_ID
+const inCI = process.env.CI === 'true'
 
 test.describe('the served frontend is this tree\'s', () => {
-  test.skip(!want, 'NOT RUN: SHOKA_FRONTEND_BUILD_ID is not set (the frontend was not built by build/frontend)')
+  test.skip(!want && !inCI, 'NOT RUN: SHOKA_FRONTEND_BUILD_ID is not set (the frontend was not built by build/frontend)')
+
+  test.beforeEach(() => {
+    if (inCI) {
+      expect(
+        want,
+        'CI=true and SHOKA_FRONTEND_BUILD_ID is not set: ci.yml\'s e2e job exports the id of the tree (go run ./build/frontend -id) before the Playwright step, and e2e-docker.sh passes it into the container',
+      ).toBeTruthy()
+    }
+  })
 
   test('index.html carries the id of the tree', async ({ request }) => {
     const res = await request.get('/')

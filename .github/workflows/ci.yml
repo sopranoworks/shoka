@@ -141,9 +141,20 @@ jobs:
       # --reporter=list so that every spec's NAME and result is in the log. The default
       # here is already list, but a green package line that names nothing is how the web
       # repairs came to be reported without ever being shown, so it is stated.
+      # The frontend the suite serves is the one the documented build makes (go run ./build/frontend:
+      # esbuild, every package resolved from package-lock.json), not a Vite build of whatever
+      # node_modules holds: it is the frontend the operator gets, and the only one whose served
+      # index.html carries <meta name="shoka-frontend-build">. The id of the tree is taken from the
+      # same tool and exported for the steps after this one; e2e-docker.sh passes it (and CI) into
+      # the container, where web/tests/e2e/served-bundle.spec.ts compares it with the page the
+      # server serves, and fails under CI=true when it is missing.
+      - name: Build the frontend the documented way and take the id of the tree
+        run: |
+          go run ./build/frontend
+          echo "SHOKA_FRONTEND_BUILD_ID=$(go run ./build/frontend -id)" >> "$GITHUB_ENV"
       - name: Playwright
         working-directory: web
-        run: npm run build:nocheck && ./scripts/e2e-docker.sh --reporter=list
+        run: ./scripts/e2e-docker.sh --reporter=list
       - name: Archive Playwright failure artefacts
         if: failure()
         uses: actions/upload-artifact@v4
