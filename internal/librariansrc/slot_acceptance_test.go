@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +68,9 @@ func slotAcceptanceCorpus(t *testing.T) (*storage.FSGitStorage, string, string) 
 	const ns, proj = "acc", "temporal"
 	s, err := storage.NewFSGitStorage(t.TempDir())
 	require.NoError(t, err)
+	var commitSec atomic.Int64
+	commitSec.Store(time.Now().Unix())
+	s.SetCommitClock(func() time.Time { return time.Unix(commitSec.Load(), 0) })
 	require.NoError(t, s.CreateProject(ns, proj))
 
 	write := func(path, body string) {
@@ -96,12 +100,17 @@ func slotAcceptanceCorpus(t *testing.T) (*storage.FSGitStorage, string, string) 
 
 	// The correction, committed LATER on the SAME filename date, with its reversal under
 	// a headline about something else — the property that keeps it out of the top slots.
-	// DERIVED from a RESOLUTION and not a measurement: git commit timestamps are
-	// second-resolution, so two writes inside one second share a commit second and the
-	// later-commit tie-break this Case is built on does not exist. 1.2s is that one second
-	// plus a fifth for the writes around it. It is not a ceiling — a sleep always costs its
-	// whole length — so this is 1.2s spent on every build of this corpus, deliberately.
-	time.Sleep(1200 * time.Millisecond)
+	//
+	// The ordering is made by the store's commit clock, not by sleeping past a second. Git
+	// commit times are second-resolution, so two writes inside one second share a commit
+	// second and the later-commit tie-break this Case is built on does not exist; the old
+	// form slept 1.2s between the writes, but a commit is stamped when it LANDS, after the
+	// write is acknowledged, so a commit that landed late put both in one second anyway
+	// (shown with the stale commit held for 1.3s: same second, four runs of four). Now the
+	// clock says one second for everything written so far, the WAL is drained so that
+	// "so far" has landed, and the clock moves two seconds before the correction is written.
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
+	commitSec.Add(2)
 	write(corrective, "# Unify minting ZMID\n\n"+
 		"Both minting paths now call one shared minter. The minting format gained a "+
 		"collision-avoiding suffix and the earlier independent-paths description no "+
