@@ -67,6 +67,30 @@ func sendWS(t *testing.T, conn *websocket.Conn, msgType MessageType, payload int
 	}
 }
 
+// awaitSubscribed returns once the server has registered each connection's notification
+// subscription. ServeHTTP subscribes BEFORE it starts its read loop, so a connection that
+// has answered a request has been subscribed: a publish after this cannot be missed. It is
+// what the sleeps after dialWS stood in for ("let both subscriptions register") - a guess at
+// how long the handler goroutine takes, wrong on a loaded machine and then a lost event.
+// The request is a type the manager does not know; any non-NOTIFY frame is the answer.
+func awaitSubscribed(t *testing.T, conns ...*websocket.Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		sendWS(t, conn, MessageType("SUBSCRIPTION_BARRIER"), struct{}{})
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			var msg uiws.WSMessage
+			if err := conn.ReadJSON(&msg); err != nil {
+				t.Fatalf("no answer to the subscription barrier: %v", err)
+			}
+			if msg.Type != MsgNotify {
+				break
+			}
+		}
+		conn.SetReadDeadline(time.Time{})
+	}
+}
+
 // expectNoNotify reads frames until the deadline and fails if a NOTIFY of the
 // given kind+path arrives. Non-NOTIFY frames (e.g. SAVE_ACK on the originating
 // connection) are tolerated. A read timeout is the success path.
@@ -130,7 +154,7 @@ func TestSenderExclusion_SaveFileNotEchoedToOriginator(t *testing.T) {
 	defer connA.Close()
 	connB := dialWS(t, srv.URL)
 	defer connB.Close()
-	time.Sleep(100 * time.Millisecond) // let both subscriptions register
+	awaitSubscribed(t, connA, connB)
 
 	sendWS(t, connA, SaveFile, SaveFilePayload{
 		Namespace:   "ns",
@@ -158,7 +182,7 @@ func TestSenderExclusion_CreateProjectNotEchoedToOriginator(t *testing.T) {
 	defer connA.Close()
 	connB := dialWS(t, srv.URL)
 	defer connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	awaitSubscribed(t, connA, connB)
 
 	sendWS(t, connA, MsgCreateProject, CreateProjectPayload{
 		Namespace:   "ns2",
@@ -186,7 +210,7 @@ func TestSenderExclusion_MCPWriteReachesAllConnections(t *testing.T) {
 	defer connA.Close()
 	connB := dialWS(t, srv.URL)
 	defer connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	awaitSubscribed(t, connA, connB)
 
 	// Simulate the MCP write_file path: a sender that cannot match any ws id.
 	ctx := notify.WithSender(context.Background(), "mcp:session-xyz")
@@ -214,7 +238,7 @@ func TestSenderExclusion_LegacyNoSenderReachesAll(t *testing.T) {
 	defer connA.Close()
 	connB := dialWS(t, srv.URL)
 	defer connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	awaitSubscribed(t, connA, connB)
 
 	// context.Background() carries no sender → dispatch to all.
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "legacy.md", "x", nil); err != nil {

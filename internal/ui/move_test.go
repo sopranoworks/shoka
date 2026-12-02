@@ -79,7 +79,7 @@ func TestWSUI_MoveFileEndToEnd(t *testing.T) {
 	defer connA.Close()
 	connB := dialWS(t, srv.URL)
 	defer connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	awaitSubscribed(t, connA, connB)
 
 	sendWS(t, connA, MsgMoveFile, MoveFilePayload{
 		Namespace:   "ns",
@@ -176,7 +176,7 @@ func TestWSUI_MoveAttachesOperatorIdentity(t *testing.T) {
 
 	conn := dialWS(t, srv.URL)
 	defer conn.Close()
-	time.Sleep(50 * time.Millisecond)
+	awaitSubscribed(t, conn)
 
 	sendWS(t, conn, MsgMoveFile, MoveFilePayload{
 		Namespace: "ns", ProjectName: "proj", SourcePath: "old.md", TargetPath: "new.md",

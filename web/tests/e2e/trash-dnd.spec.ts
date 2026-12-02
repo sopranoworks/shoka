@@ -110,6 +110,11 @@ test('REJECTION: a FOLDER cannot be dragged onto the trash → no enqueue, folde
   // disableDrag={!isFile}); react-arborist gates this in canDrag, so a real drag
   // of a folder never begins and the trash never receives a NODE — the refusal is
   // behavioural (no enqueue), not a DOM attribute (every row carries draggable=true).
+  // What the page sends: an enqueue of the folder would be a READ_FILE for it (readFileFresh),
+  // sent from the drop handler itself, so by the time dragTo returns it is on the wire or it
+  // never will be.
+  const sent: string[] = []
+  page.on('websocket', (ws) => ws.on('framesent', (f) => sent.push(String(f.payload))))
   await openProject(page, 'junk.md')
   const sidebar = page.locator('#sidebar')
   const folder = sidebar.getByText('dropdir', { exact: true }).first()
@@ -120,10 +125,11 @@ test('REJECTION: a FOLDER cannot be dragged onto the trash → no enqueue, folde
   await expect(page.getByText(/Deleting in \d+s/)).toHaveCount(0)
 
   // Attempt the offending drag: the folder onto the trash box.
+  const sentBefore = sent.length
   await folder.dragTo(trash)
-  // Settle: give any (wrongful) enqueue round-trip + toast time to surface, so the
-  // negative assertions below are not racing an async event that hasn't fired yet.
-  await page.waitForTimeout(1000)
+  // Nothing to wait for: a wrongful enqueue reads the folder first, and that request is
+  // sent synchronously from the drop, so it is in `sent` now or the drag was refused.
+  expect(sent.slice(sentBefore).filter((f) => f.includes('READ_FILE') && f.includes('dropdir'))).toEqual([])
 
   // Refused at the SOURCE: the folder is not draggable, so the drag never begins
   // and the trash never even ATTEMPTS an enqueue — no countdown, and crucially no
