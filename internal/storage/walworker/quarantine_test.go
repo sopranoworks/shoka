@@ -266,3 +266,42 @@ func TestPool_TransientWithinBackstopCommits(t *testing.T) {
 	assert.Equal(t, int64(0), st.QuarantinedTotal, "no false quarantine within the backstop")
 	assert.Empty(t, rec.deposited(), "nothing was deposited")
 }
+
+// TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted pins the order the
+// 2026-08-09 fix (f83e304) put in runQuarantine: the quarantine is counted BEFORE the entry
+// leaves the WAL. The old order (remove, then count) left a window in which the WAL was
+// drained and Stats() still read zero.
+//
+// By a hold: the test-only seam sits between the two statements, whichever order they stand
+// in, and the test reads both facts there. With the count first, the entry is still pending
+// and the count is 1; with the removal first, the entry is gone and the count is 0, which is
+// the state this asserts never exists. Every run, not some.
+func TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted")()
+	l := openWAL(t)
+	rec := &quarantineRecorder{}
+	commit := func(_ context.Context, _ wal.Entry) error { return permanentCommitErr() }
+	p := NewPool(l, commit, rec.fn, fastConfig())
+	t.Cleanup(func() { _ = p.Shutdown(5 * time.Second) })
+
+	type reading struct {
+		pending int
+		counted int64
+	}
+	read := make(chan reading, 1)
+	gap := func() { read <- reading{l.PendingCount(), p.Stats().QuarantinedTotal} }
+	p.quarantineGap.Store(&gap)
+
+	appendWrite(t, l, "ns", "p", "bad.md")
+	p.Notify()
+	select {
+	case r := <-read:
+		if r.pending == 0 && r.counted == 0 {
+			t.Fatalf("the entry had left the WAL and the quarantine count read 0")
+		}
+		require.Equal(t, int64(1), r.counted, "the quarantine must be counted before the entry is removed")
+	case <-time.After(10 * time.Second): // HANG bound: the quarantine path is reached by the first commit
+		t.Fatal("the quarantine path was never reached")
+	}
+	waitDrained(t, l)
+}
