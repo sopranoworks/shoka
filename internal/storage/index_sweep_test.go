@@ -151,10 +151,16 @@ func TestStartIndexSweep_CleanShutdown(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.StartIndexSweep(ctx, 10*time.Millisecond)
-	time.Sleep(40 * time.Millisecond) // let a few passes run
 	cancel()
-	time.Sleep(30 * time.Millisecond) // the goroutine must observe ctx.Done and return
-	// No assertion beyond "did not panic / deadlock"; -race covers data races.
+	// The goroutine must observe ctx.Done and return: joined, not slept for. (It used to sleep
+	// 30 ms and assert nothing, which a goroutine that ignored the cancel passed.)
+	joined := make(chan struct{})
+	go func() { s.idxSweepWG.Wait(); close(joined) }()
+	select {
+	case <-joined:
+	case <-time.After(10 * time.Second): // a hang bound: the sweep ignored its context
+		t.Fatal("the index sweep goroutine did not return after its context was cancelled")
+	}
 }
 
 func TestStartIndexSweep_ZeroIntervalDisabled(t *testing.T) {

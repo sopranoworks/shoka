@@ -174,9 +174,14 @@ func TestStartLostFoundSweep_CleanShutdown(t *testing.T) {
 	s, _ := newWorkerStorage(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.StartLostFoundSweep(ctx, 5*time.Millisecond)
-	time.Sleep(30 * time.Millisecond) // let a few ticks run
 	cancel()
-	time.Sleep(20 * time.Millisecond) // goroutine observes ctx.Done and returns
+	joined := make(chan struct{})
+	go func() { s.lfSweepWG.Wait(); close(joined) }() // the goroutine must observe ctx.Done and return
+	select {
+	case <-joined:
+	case <-time.After(10 * time.Second): // a hang bound: the sweep ignored its context
+		t.Fatal("the lost+found sweep goroutine did not return after its context was cancelled")
+	}
 }
 
 func TestStartLostFoundSweep_ZeroIntervalDisabled(t *testing.T) {
