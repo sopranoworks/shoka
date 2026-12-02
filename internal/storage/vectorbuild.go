@@ -397,7 +397,18 @@ func (s *FSGitStorage) probeConfigOnce(ctx context.Context, cfg *VectorIndexConf
 	s.vecMu.Unlock()
 
 	if d, dispatched := cfg.Embedder.(llm.Dispatcher); dispatched {
-		go s.dispatchProbePair(ctx, d)
+		// The probe is a request of the worker's own, and the join the worker owes
+		// (WaitVectorWorkerStopped: "the goroutine StartVectorWorker started has returned")
+		// covers it. Until it did, a stopped worker could still have a probe mid-send: a
+		// test's endpoint closed under it saw a half-sent body, and a caller that removed
+		// the worker's directory after the join was told the worker had stopped when one
+		// of its requests had not. This runs on the worker's goroutine, so the group is
+		// never empty when it is added to.
+		s.vecWorkerWG.Add(1)
+		go func() {
+			defer s.vecWorkerWG.Done()
+			s.dispatchProbePair(ctx, d)
+		}()
 		return
 	}
 	if b, canBatch := cfg.Embedder.(llm.BatchEmbedder); canBatch {
@@ -427,7 +438,11 @@ func (s *FSGitStorage) dispatchProbePair(ctx context.Context, d llm.Dispatcher) 
 	defer cancel()
 
 	base, appended := truncationProbeText(maxBytes), truncationProbeText(maxBytes)+truncationProbeMarker
-	vecs, err := d.Submit(ctx, []string{base, appended}).Resolve(ctx)
+	pending := d.Submit(ctx, []string{base, appended})
+	if hold := s.holdProbe.Load(); hold != nil {
+		(*hold)() // test-only seam: the probe is in flight and its answer has not been waited for
+	}
+	vecs, err := pending.Resolve(ctx)
 	if err != nil || len(vecs) != 2 {
 		return
 	}

@@ -158,7 +158,15 @@ func (e *askEndpoint) serveModels(w http.ResponseWriter) {
 
 func (e *askEndpoint) serveEmbeddings(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	t.Helper()
-	raw, _ := io.ReadAll(r.Body)
+	raw, rerr := io.ReadAll(r.Body)
+	if rerr != nil || r.Context().Err() != nil {
+		// The caller left before it had sent the whole request: the worker was stopped, or
+		// the test's server was closed, with a request of the store's own in flight (the
+		// truncation probe is a fire-and-forget request at the start of a configuration).
+		// A request nobody finished sending is not one this endpoint has anything to say
+		// about, and asserting on its body made a stopped worker a test failure.
+		return
+	}
 	var req struct {
 		Input any `json:"input"`
 	}

@@ -283,6 +283,10 @@ type FSGitStorage struct {
 	vecQueue         chan vectorWorkItem
 	vecWorkerStarted atomic.Bool
 
+	// holdProbe is a test-only seam: when set, dispatchProbePair calls it between handing the
+	// truncation probe in and waiting for its answer. Nil when serving.
+	holdProbe atomic.Pointer[func()]
+
 	// vecProbedConfig is the last *VectorIndexConfig probeConfigOnce ran the
 	// silent-truncation check (item AD) for, by pointer identity — guarded by vecMu.
 	// Read and set only from the vector worker's own goroutine (reconcileProjectVectors,
