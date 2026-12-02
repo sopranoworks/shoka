@@ -11,10 +11,12 @@ package llm
 // cannot be reached by a pool that is merely slow, only by one that has stopped, and it has
 // never been reached in any recorded run.
 //
-// DERIVED — the twenty-millisecond `time.Sleep` used to let a goroutine that was just
-// started reach the point the next assertion depends on. There is no signal to wait on
-// (the thing being observed is an absence, or an ordering), so the test sleeps, and twenty
-// milliseconds is 247 times the same worst-measured 81µs.
+// NO SLEEP ESTABLISHES AN ORDER. A caller started on a goroutine is waited for at the owner
+// (awaitReceived: the owner counts the submissions it has taken, and the test asks it),
+// not slept for; the twenty-millisecond sleeps that did this were a guess that the
+// goroutine had run, and a goroutine delayed past them reordered the callers or left the
+// queue empty when the level was meant to rise (pool_test.go's atTheBound failed 3 runs in
+// 40 at a load of 39).
 //
 // NOT A CEILING AT ALL — the sub-second deadlines (`context.WithTimeout(…, 50ms)`, the
 // 200ms `time.After` after a negative check). Those are the SUBJECT: the test is about a
@@ -122,12 +124,20 @@ func atTheBound(t *testing.T, p *pool, rec *recordingEmbedder, e Embedder, bound
 	}
 	n := bound * 2
 	errs := make(chan error, n)
+	before := p.inspect().received
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			_, err := e.Embed(context.Background(), fmt.Sprintf("warm-%02d", i))
 			errs <- err
 		}(i)
 	}
+	// The level rises only on a served request that finds the level the constraint AND work
+	// still queued (pool.go: `constrained`). Callers started on goroutines are not queued
+	// until the owner has received them, and a goroutine that runs late — a loaded
+	// machine — leaves the queue empty when the first request is served, so the level
+	// stays at one and the helper's own check below fails: 3 of 40 runs at a load of 39.
+	// Every warm-up request is therefore in the owner's hands before the first is released.
+	awaitReceived(t, p, before+n)
 	drive(t, p, rec, n, bound)
 	for i := 0; i < n; i++ {
 		if err := <-errs; err != nil {
@@ -595,7 +605,7 @@ func TestPool_ArrivalOrderHolds(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestPool_ArrivalOrderHolds")()
 	testspan.Repeatable(t, "TestPool_ArrivalOrderHolds", func() {
 		rec := newRecordingEmbedder()
-		_, d := testPool(t, 1)
+		p, d := testPool(t, 1)
 		e := queued(rec, d)
 
 		call := func(text string) chan error {
@@ -611,11 +621,13 @@ func TestPool_ArrivalOrderHolds(t *testing.T) {
 		if ev := next(t, rec); !ev.enter || ev.text != "A" {
 			t.Fatalf("got %+v", ev)
 		}
+		awaitReceived(t, p, 1) // A
 		call("B")
-		time.Sleep(20 * time.Millisecond) // B's submit message is received before C's is sent
+		awaitReceived(t, p, 2) // B's submit message is received before C's is sent
 		call("C")
-		time.Sleep(20 * time.Millisecond)
+		awaitReceived(t, p, 3)
 		call("D")
+		awaitReceived(t, p, 4)
 
 		var saw []string
 		for i := 0; i < 4; i++ {
@@ -645,28 +657,29 @@ func TestPool_AWithdrawnJobIsRemovedAndNeverDispatched(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestPool_AWithdrawnJobIsRemovedAndNeverDispatched")()
 	testspan.Repeatable(t, "TestPool_AWithdrawnJobIsRemovedAndNeverDispatched", func() {
 		rec := newRecordingEmbedder()
-		_, d := testPool(t, 1)
+		p, d := testPool(t, 1)
 		e := queued(rec, d)
 
 		go func() { _, _ = e.Embed(context.Background(), "A") }()
 		if ev := next(t, rec); !ev.enter || ev.text != "A" {
 			t.Fatalf("got %+v", ev)
 		}
+		awaitReceived(t, p, 1) // A
 		go func() { _, _ = e.Embed(context.Background(), "B") }()
-		time.Sleep(20 * time.Millisecond)
+		awaitReceived(t, p, 2)
 		ctxC, cancelC := context.WithCancel(context.Background())
 		cErr := make(chan error, 1)
 		go func() {
 			_, err := e.Embed(ctxC, "C")
 			cErr <- err
 		}()
-		time.Sleep(20 * time.Millisecond)
+		awaitReceived(t, p, 3)
 		dDone := make(chan error, 1)
 		go func() {
 			_, err := e.Embed(context.Background(), "D")
 			dDone <- err
 		}()
-		time.Sleep(20 * time.Millisecond)
+		awaitReceived(t, p, 4)
 
 		cancelC()
 		err := <-cErr
@@ -742,6 +755,7 @@ func TestPool_ARetiredClientsQueuedWorkFailsAndItsReplacementIsSent(t *testing.T
 		old := queued(rec, p.door(alwaysServed, 0))
 		replacement := queued(rec, p.door(alwaysServed, 0))
 		atTheBound(t, p, rec, old, DefaultEmbedInFlight)
+		warmed := p.inspect().received
 
 		type done struct {
 			text string
@@ -762,7 +776,10 @@ func TestPool_ARetiredClientsQueuedWorkFailsAndItsReplacementIsSent(t *testing.T
 		}
 		call(old, "old-queued-1")
 		call(old, "old-queued-2")
-		time.Sleep(20 * time.Millisecond)
+		// Both queued requests have reached the owner before the door is retired: the
+		// warm-up's calls all completed (so the count before is settled), then the bound's
+		// worth in flight and these two.
+		awaitReceived(t, p, warmed+DefaultEmbedInFlight+2)
 
 		_ = old.(io.Closer).Close()
 		call(replacement, "probe")
