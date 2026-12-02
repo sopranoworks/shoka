@@ -33,6 +33,9 @@ var emptyTreeHash = plumbing.NewHash("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
 // no interference. The git index is reset to the new HEAD afterward so external
 // `git status` stays meaningful; the working tree is never touched.
 func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
+	if hold := s.holdCommit.Load(); hold != nil {
+		(*hold)(e)
+	}
 	projectPath := filepath.Join(s.baseDir, e.Namespace, e.Project)
 	r, err := git.PlainOpen(projectPath)
 	if err != nil {
