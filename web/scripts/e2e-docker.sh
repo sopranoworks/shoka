@@ -26,6 +26,11 @@ if [ -z "$GOROOT" ]; then
 fi
 GO_PKG_DIR="$(dirname "$(dirname "$GOROOT")")"
 
+# SHOKA_FRONTEND_BUILD_ID (the id of the tree, `go run ./build/frontend -id`) and CI are passed through
+# from this script's environment when they are set there (`-e NAME` with no value), and not invented
+# when they are not: web/tests/e2e/served-bundle.spec.ts compares the served page with the id, and
+# fails instead of skipping when CI=true and the id is missing.
+#
 # --ipc=host is required: Chromium's compositor uses shared memory and would
 # otherwise exhaust the container's small default /dev/shm and crash renderers.
 # We do NOT use --network=host: the E2E flow is fully self-contained inside the
@@ -49,5 +54,7 @@ exec docker run --rm \
   -e "GOPATH=/root/go" \
   -e "GOFLAGS=-buildvcs=false" \
   -e "HOME=/root" \
+  -e SHOKA_FRONTEND_BUILD_ID \
+  -e CI \
   "$IMAGE" \
   npx playwright test "$@"
