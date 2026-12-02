@@ -6,6 +6,9 @@ import { test, expect } from '@playwright/test'
 // that the components stay mounted across the re-render.
 
 test('self-issued and confidential form inputs preserved during query refetch', async ({ page }) => {
+  // The frames the page receives: the NOTIFY, then the answers of the refetch it causes.
+  const received: string[] = []
+  page.on('websocket', (ws) => ws.on('framereceived', (f) => received.push(String(f.payload))))
   await page.goto('/settings?item=oauth')
   await expect(page.getByRole('heading', { name: 'Trusted domains' })).toBeVisible()
 
@@ -22,12 +25,29 @@ test('self-issued and confidential form inputs preserved during query refetch', 
   // Trigger a real oauth.change notification by clicking Regenerate consent
   // on the seeded domain. Use dispatchEvent to bypass Playwright's
   // actionability checks (the "stable" wait hangs on this platform).
+  const receivedBefore = received.length
   await page.locator('[data-testid^="domain-consent-generate-"]').first()
     .dispatchEvent('click')
 
-  // Wait for the NOTIFY round-trip: server mutation → notify center →
-  // NOTIFY frame → notifyRouter → invalidateQueries → refetch → re-render
-  await page.waitForTimeout(1500)
+  // Wait for the NOTIFY round-trip: server mutation → notify center → NOTIFY frame →
+  // notifyRouter → invalidateQueries → refetch → re-render. Each is observable: the NOTIFY
+  // frame arrives, then the refetch's answer (the first frame after it that is not a NOTIFY),
+  // then React commits it; two animation frames later the re-render is in the DOM.
+  await expect
+    .poll(() => received.slice(receivedBefore).findIndex((f) => f.includes('"NOTIFY"')), {
+      message: 'the oauth.change NOTIFY frame reaches the page',
+    })
+    .toBeGreaterThanOrEqual(0)
+  await expect
+    .poll(() => {
+      const after = received.slice(receivedBefore)
+      const n = after.findIndex((f) => f.includes('"NOTIFY"'))
+      return after.slice(n + 1).some((f) => !f.includes('"NOTIFY"'))
+    }, { message: "the refetch's answer reaches the page" })
+    .toBe(true)
+  await page.evaluate(
+    () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+  )
 
   // Verify all form values are preserved after the re-render
   await expect(page.getByTestId('self-issue-name')).toHaveValue('my-test-token')

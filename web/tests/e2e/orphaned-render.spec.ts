@@ -59,6 +59,8 @@ test.beforeAll(async () => {
   // (b) Wait for the op:"delete" commit-land hook to have produced @maintenance.deleted.db
   // (it lands after the async WAL commit, post DELETE_ACK).
   const deletedDb = join(base, 'shoka', '@maintenance.deleted.db')
+  // Kept: the file is made by the server's commit-land hook in another process after the
+  // ack, and nothing announces it to this process; 15 s bounds one WAL commit, not a guess.
   const deadline = Date.now() + 15000
   while (!existsSync(deletedDb)) {
     if (Date.now() > deadline) throw new Error('@maintenance.deleted.db was not created by the delete')
