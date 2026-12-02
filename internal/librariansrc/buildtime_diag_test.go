@@ -98,6 +98,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -567,6 +568,7 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	buildStart := time.Now()
 	buildOff := buildStart.Sub(rec.origin)
 	s.StartVectorWorker(wctx, 0)
+	storagetest.JoinAtCleanup(t, s, wcancel)
 	var completions []buildtimeCompletion
 	deadline := buildStart.Add(budget)
 	lastE, lastF := int64(-1), int64(-1)

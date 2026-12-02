@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
 )
@@ -121,6 +122,7 @@ func TestDiagHypotheticalJudgeVerdictOrderUnderRepetition(t *testing.T) {
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 	s.StartVectorWorker(workerCtx, 0)
+	storagetest.JoinAtCleanup(t, s, stopWorker)
 	// DERIVED: a hang bound for the live embedder to index the corpus (derived from ctx above, so never longer than it);
 	// WaitVectorReady returns the moment the index is ready.
 	rctx, rcancel := context.WithTimeout(ctx, 2*time.Minute)

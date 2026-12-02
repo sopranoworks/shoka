@@ -200,6 +200,7 @@ func TestVector_WriteEnqueuesAndWorkerProcesses(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0) // no periodic sweep
+	joinAtCleanup(t, s, cancel)
 
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello world", nil)
 	require.NoError(t, err)
@@ -221,6 +222,7 @@ func TestVector_DeleteRemovesEntry(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// Wait for the initial sweep to finish before writing, so its working-tree
 	// walk cannot re-enqueue a.md and re-embed it AFTER the delete below (a
@@ -249,6 +251,7 @@ func TestVector_MoveDeletesSourceEnqueuesDest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// Wait for initial sweep to complete (empty project, fast)
 	waitForSweep(t, s, 1)
@@ -304,6 +307,7 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// Wait for initial sweep (empty project)
 	waitForSweep(t, s, 1)
@@ -352,6 +356,7 @@ func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// Wait for initial sweep to finish (empty project, fast)
 	waitForSweep(t, s, 1)
@@ -411,6 +416,7 @@ func TestVector_SetVectorConfig_ModelChange_DiscardsHandles(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// Let the initial sweep finish first so it cannot re-embed a.md after the
 	// model swap below (double-process race under -race -count=30).
@@ -452,6 +458,7 @@ func TestVector_SetVectorConfig_Deactivate(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// Wait for initial sweep + write embed to settle
 	waitForSweep(t, s, 1)
@@ -492,6 +499,7 @@ func TestVector_SetVectorConfig_Activate_OnReload(t *testing.T) {
 		Dimensions: 4,
 	})
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	// The initial reconcile should vectorize the pre-existing "a.md"
 	waitForVectorEmbedded(t, s, 1)
@@ -522,6 +530,7 @@ func TestVector_InitialSweep_VectorizesPreExistingFiles(t *testing.T) {
 		Dimensions: 4,
 	})
 	s.StartVectorWorker(ctx, 0) // interval=0 means no periodic sweep; initial sweep still runs
+	joinAtCleanup(t, s, cancel)
 
 	// Both pre-existing files should be vectorized by the initial reconcile
 	waitForVectorEmbedded(t, s, 2)

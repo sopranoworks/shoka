@@ -50,6 +50,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
@@ -79,6 +80,12 @@ type embeddingsStandIn struct {
 	// status, when non-zero, is what every request is answered with instead (a body that says
 	// why), so a test can make the endpoint fail.
 	status int
+	// hold, when set, is what a request waits on before it is answered (or until the client gives
+	// up on it), so a test can have the vector worker certainly in the middle of a request. Only a
+	// request carrying holdIf is held: the store probes the endpoint synchronously when it is
+	// configured, and holding that would stall the configuration itself for the probe's ceiling.
+	hold   chan struct{}
+	holdIf string
 }
 
 func newEmbeddingsStandIn(t *testing.T, vec func(text string) []float64) *embeddingsStandIn {
@@ -90,8 +97,15 @@ func newEmbeddingsStandIn(t *testing.T, vec func(text string) []float64) *embedd
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		e.mu.Lock()
 		e.reqs = append(e.reqs, wireRequest{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization"), body: body})
-		status := e.status
+		status, hold := e.status, e.hold
 		e.mu.Unlock()
+		if hold != nil && strings.Contains(fmt.Sprint(body["input"]), e.holdIf) {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if status != 0 {
 			http.Error(w, `{"error":{"message":"stand-in: embeddings refused"}}`, status)
 			return
@@ -297,7 +311,7 @@ func TestStandInWire_EmbeddingsReachASearchSharingNoWord(t *testing.T) {
 	}
 	writeDocs(t, s, "proj", docs)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: wireEmbedModel})
-	s.StartVectorWorker(context.Background(), 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	// The first writes happened before the configuration; write again so each is vectorised.
 	writeDocs(t, s, "proj", docs)
 	awaitEmbedded(t, s, int64(len(docs)))
@@ -352,7 +366,7 @@ func TestStandInWire_RerankScoresBecomeTheOrder(t *testing.T) {
 	}
 	writeDocs(t, s, "rerankwire", docs)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
-	s.StartVectorWorker(context.Background(), 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	const question = "Are GitCote repositories stored bare, and where is that decided?"
 
 	deadline := time.Now().Add(60 * time.Second)
@@ -511,7 +525,7 @@ func TestStandInWire_ABrokenEndpointDegradesAndSaysWhy(t *testing.T) {
 		docs := map[string]string{"a.md": "alpha bravo charlie delta", "b.md": "echo foxtrot golf hotel"}
 		writeDocs(t, s, "broken", docs)
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: wireEmbedModel})
-		s.StartVectorWorker(context.Background(), 0)
+		storagetest.StartVectorWorker(t, s, 0)
 		writeDocs(t, s, "broken", docs)
 
 		deadline := time.Now().Add(60 * time.Second)
@@ -542,7 +556,7 @@ func TestStandInWire_ABrokenEndpointDegradesAndSaysWhy(t *testing.T) {
 			"a.md": "repository layout decided bare", "b.md": "repository storage layout", "c.md": "decided where bare",
 		})
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
-		s.StartVectorWorker(context.Background(), 0)
+		storagetest.StartVectorWorker(t, s, 0)
 		const q = "repository layout decided bare"
 		deadline := time.Now().Add(60 * time.Second)
 		var pre storage.HybridSearchResult
@@ -648,4 +662,55 @@ func TestFusedRowRungsStopAtTheFirstMissing(t *testing.T) {
 		require.Empty(t, rep.fatal)
 		require.Empty(t, rep.skip)
 	})
+}
+
+// ---------------------------------------------------------------------------------------------
+// The worker is stopped and joined before the temp dir goes.
+// ---------------------------------------------------------------------------------------------
+
+// CI's first run failed on one test with "TempDir RemoveAll cleanup: unlinkat .../ns: directory not
+// empty": the store's vector worker was still writing into the test's temp dir when it was removed.
+// This holds the cause without repetition. The stand-in keeps every embeddings answer back until the
+// test's own cleanup releases it, so the worker is certainly in the middle of a request when the
+// test returns, and is released at the moment cleanup starts, so it goes on to write into the
+// directory exactly as cleanup removes it. What is asserted is the property the fix gives: when the
+// test (here, the subtest) has finished, the worker's goroutine has returned.
+//
+// With the old teardown - the worker started on a context nothing cancels and nothing joined - the
+// subtest ends with the worker alive and RemoveAll racing its write, so this fails on the assertion
+// below (and, when the race lands, on the subtest's own "directory not empty").
+func TestTheWorkerIsJoinedBeforeTheTempDirGoes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWorkerIsJoinedBeforeTheTempDirGoes")()
+
+	hold := make(chan struct{})
+	emb := newEmbeddingsStandIn(t, func(string) []float64 { return []float64{1, 0, 0} })
+	emb.hold, emb.holdIf = hold, "alpha"
+	embedder := emb.embedder(t)
+
+	var s *storage.FSGitStorage
+	t.Run("the test whose cleanup removes the directory", func(t *testing.T) {
+		s = newWireStore(t, "join") // t.TempDir() is made here, so its removal is registered before everything below
+		docs := map[string]string{"a.md": "alpha bravo charlie", "b.md": "delta echo foxtrot"}
+		writeDocs(t, s, "join", docs) // before the configuration, as the other tests of this file do
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: wireEmbedModel})
+		storagetest.StartVectorWorker(t, s, 0)
+		writeDocs(t, s, "join", docs) // and again, so each is enqueued for the worker
+
+		// Wait until the worker is inside a request: the stand-in has been asked and is holding it.
+		deadline := time.Now().Add(60 * time.Second)
+		for len(emb.requests()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the worker never asked the stand-in for an embedding")
+			}
+			time.Sleep(10 * time.Millisecond) // DERIVED: the resolution of the deadline above
+		}
+		// Registered AFTER the worker's cleanup, so it runs BEFORE it: the held answer is released as
+		// cleanup starts, and the worker goes on to write while the teardown proceeds.
+		t.Cleanup(func() { close(hold) })
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // DERIVED: a hang bound on a goroutine that has already returned when the fix holds
+	defer cancel()
+	require.True(t, s.WaitVectorWorkerStopped(ctx),
+		"the subtest is over and its vector worker is still running: the directory it writes into was removed under it")
 }

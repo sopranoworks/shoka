@@ -366,6 +366,7 @@ func measureCorpus(t *testing.T, corpus string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	require.Eventually(t, func() bool { return s.vectorProjectReady("ns", "proj") },
 		1800*time.Second, 200*time.Millisecond, "vector index build")
 

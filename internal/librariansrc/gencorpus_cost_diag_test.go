@@ -44,6 +44,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
@@ -115,7 +116,7 @@ func TestGeneratedCorpusCost(t *testing.T) {
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: model})
 	embedStart := time.Now()
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	deadline := time.Now().Add(45 * time.Minute)
 	var embedded, failed int64
@@ -188,7 +189,7 @@ func TestGeneratedCorpusCost_StandIn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: libbench.HashEmbedderModel})
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
 	require.NoError(t, readyErr, "the stand-in instrument must reach ready with no endpoint")

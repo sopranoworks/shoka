@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -67,7 +68,7 @@ func TestCorpusRecordsTheDegradeCauseOfItsOwnSearch(t *testing.T) {
 	e := questionFailingEmbedder{refuse: query, err: cause, dims: 8}
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: "question-failing"})
 	ctx := context.Background()
-	s.StartVectorWorker(ctx, 0)
+	storagetest.StartVectorWorker(t, s, 0)
 
 	deadline := time.Now().Add(30 * time.Second)
 	for {

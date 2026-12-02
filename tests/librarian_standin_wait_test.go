@@ -39,6 +39,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
@@ -77,7 +78,7 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 		s.SetVectorConfig(&storage.VectorIndexConfig{
 			Embedder: ref, Model: libbench.HashEmbedderModel, Dimensions: libbench.HashEmbedderDims,
 		})
-		s.StartVectorWorker(ctx, 0)
+		storagetest.StartVectorWorker(t, s, 0)
 		short, werr := s.WaitVectorReady(t.Context(), standInNS, standInProject)
 		require.NoError(t, werr)
 		require.Zero(t, short)

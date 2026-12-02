@@ -107,6 +107,7 @@ func TestExcerpt_MarkdownCrossesThePartBoundary(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
 	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
