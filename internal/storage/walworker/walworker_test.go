@@ -48,7 +48,11 @@ type orderRecorder struct {
 func newOrderRecorder() *orderRecorder { return &orderRecorder{order: map[string][]string{}} }
 
 func (r *orderRecorder) commit(_ context.Context, e wal.Entry) error {
-	time.Sleep(5 * time.Millisecond) // make interleaving observable
+	// MODELLED WORK, not a wait: a commit that takes time, so that a pool which ran one
+	// project's entries out of order would interleave with the other project's. Nothing
+	// here depends on it being short or long; the assertion is on ORDER, which a slower
+	// run only makes more visible.
+	time.Sleep(5 * time.Millisecond)
 	r.mu.Lock()
 	r.order[e.Project] = append(r.order[e.Project], e.Path)
 	r.mu.Unlock()
@@ -101,26 +105,38 @@ func TestPool_DifferentProjectsCommitInParallel(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestPool_DifferentProjectsCommitInParallel")()
 	l := openWAL(t)
 	const projects = 4
-	const commitTime = 100 * time.Millisecond
 
+	// A rendezvous, not a stopwatch: each commit announces itself and then waits until
+	// every project's commit is in flight AT ONCE. A pool that committed the projects one
+	// after another could never get them all in flight, so it fails here by the hang bound,
+	// and a pool that commits them in parallel passes however slow the machine is. (The
+	// previous form timed the whole drain against projects*100ms-50ms, a figure a loaded
+	// machine can exceed with a perfectly parallel pool.)
+	var inFlight atomic.Int64
+	allIn := make(chan struct{})
+	var once sync.Once
+	var failed atomic.Bool
 	commit := func(_ context.Context, _ wal.Entry) error {
-		time.Sleep(commitTime)
+		if inFlight.Add(1) == projects {
+			once.Do(func() { close(allIn) })
+		}
+		select {
+		case <-allIn:
+		case <-time.After(5 * time.Second): // a HANG bound: it is reached only by a pool that cannot run them together
+			failed.Store(true)
+		}
 		return nil
 	}
 	p := NewPool(l, commit, nil, fastConfig())
-	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
+	t.Cleanup(func() { _ = p.Shutdown(10 * time.Second) })
 
 	for i := 0; i < projects; i++ {
 		appendWrite(t, l, "ns", fmt.Sprintf("proj%d", i), "f.md")
 	}
-	start := time.Now()
 	p.Notify()
 	waitDrained(t, l)
-	elapsed := time.Since(start)
-
-	// Serial would be ~projects*commitTime. Parallel should be far less.
-	assert.Less(t, elapsed, time.Duration(projects)*commitTime-50*time.Millisecond,
-		"projects should commit concurrently (elapsed=%s)", elapsed)
+	assert.False(t, failed.Load(), "projects should commit concurrently: %d of %d commits were in flight together when the wait for the rest ran out", inFlight.Load(), projects)
+	assert.Equal(t, int64(projects), inFlight.Load())
 }
 
 func TestPool_GrowsAndShrinks(t *testing.T) {
@@ -131,12 +147,23 @@ func TestPool_GrowsAndShrinks(t *testing.T) {
 	cfg.MaxWorkers = 4
 	cfg.IdleTimeout = 120 * time.Millisecond
 
+	// Commits are HELD until the test has seen the pool grow, so the growth is observed
+	// while the commits are in flight however late the test's poll runs; the previous 200ms
+	// sleep was a window the poll had to land inside. The hold is released by the test, or
+	// by the hang bound if the test failed before it got there.
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	open := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(open)
 	commit := func(_ context.Context, _ wal.Entry) error {
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-release:
+		case <-time.After(30 * time.Second): // hang bound
+		}
 		return nil
 	}
 	p := NewPool(l, commit, nil, cfg)
-	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
+	t.Cleanup(func() { open(); _ = p.Shutdown(5 * time.Second) })
 
 	for i := 0; i < 4; i++ {
 		appendWrite(t, l, "ns", fmt.Sprintf("proj%d", i), "f.md")
@@ -146,6 +173,7 @@ func TestPool_GrowsAndShrinks(t *testing.T) {
 	// Grows toward MaxWorkers while commits are slow.
 	require.Eventually(t, func() bool { return p.Stats().ActiveWorkers >= 3 }, 2*time.Second, 5*time.Millisecond,
 		"pool should grow under load")
+	open()
 
 	waitDrained(t, l)
 
@@ -204,9 +232,17 @@ func TestPool_ShutdownWaitsForInFlight(t *testing.T) {
 	l := openWAL(t)
 	started := make(chan struct{})
 	var startOnce sync.Once
+	// The commit ignores its context on purpose, and finishes only when the test lets it —
+	// after Shutdown has been called and is seen not to have returned. What is asserted is
+	// ORDER (the commit finished before Shutdown returned), not a duration: the previous
+	// form asserted Shutdown took at least 100ms against a 150ms sleep, which a test goroutine
+	// descheduled for 50ms between the commit starting and the clock being read would fail.
+	let := make(chan struct{})
+	var finished atomic.Bool
 	commit := func(_ context.Context, _ wal.Entry) error {
 		startOnce.Do(func() { close(started) })
-		time.Sleep(150 * time.Millisecond) // ignores ctx on purpose
+		<-let
+		finished.Store(true)
 		return nil
 	}
 	p := NewPool(l, commit, nil, fastConfig())
@@ -215,10 +251,17 @@ func TestPool_ShutdownWaitsForInFlight(t *testing.T) {
 	p.Notify()
 	<-started // a commit is in flight
 
-	start := time.Now()
-	require.NoError(t, p.Shutdown(2*time.Second))
-	elapsed := time.Since(start)
-	assert.GreaterOrEqual(t, elapsed, 100*time.Millisecond, "Shutdown must wait for the in-flight commit")
+	returned := make(chan error, 1)
+	go func() { returned <- p.Shutdown(30 * time.Second) }()
+	select {
+	case err := <-returned:
+		t.Fatalf("Shutdown returned (%v) while a commit was still in flight", err)
+	case <-time.After(200 * time.Millisecond):
+		// NOT A CEILING: how long the test is willing to say Shutdown did NOT return.
+	}
+	close(let)
+	require.NoError(t, <-returned)
+	assert.True(t, finished.Load(), "Shutdown must wait for the in-flight commit")
 }
 
 func TestPool_NotifyTriggersImmediateDispatch(t *testing.T) {
