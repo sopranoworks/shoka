@@ -141,20 +141,22 @@ func TestWithLocks_CtxCancelReleasesAcquired(t *testing.T) {
 		defer m.Stop()
 
 		hold := make(chan struct{})
+		held := make(chan struct{})
 		go func() {
 			_ = m.WithLock(context.Background(), "", "b", func() error {
+				close(held)
 				<-hold
 				return nil
 			})
 		}()
-		time.Sleep(50 * time.Millisecond)
+		<-held
 
 		ctx, cancel := context.WithCancel(context.Background())
 		errCh := make(chan error, 1)
 		go func() {
 			errCh <- m.WithLocks(ctx, "", []string{"a", "b"}, func() error { return nil })
 		}()
-		time.Sleep(50 * time.Millisecond)
+		awaitWaiting(t, m, 1) // it holds "a" and is blocked on "b"
 		cancel()
 		select {
 		case err := <-errCh:
