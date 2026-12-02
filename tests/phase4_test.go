@@ -2,15 +2,13 @@ package tests
 
 // WHERE THE WAITS IN THIS FILE COME FROM.
 //
-// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
-// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
-// test can wait on for "the broadcast has been delivered", and what is being observed is
-// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
-// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
-// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
-// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
-// anything — a settle always costs its whole length — so their total cost is fixed and
-// visible, and it is the price of a path that announces nothing.
+// DERIVED. A draft is persisted by the server's own goroutine after the client's write
+// returns, and nothing announces it, so the test reads the file until it holds what was
+// sent (awaitDraft). The ten seconds is a HANG bound on a goroutine in this process reaching
+// os.WriteFile (testspan.InProcessLatency, 81µs under the race detector): a loaded machine
+// cannot reach it, only a server that stopped persisting can. The 100ms sleeps this file had
+// asserted the file's content after a fixed settle, and a server goroutine that ran later
+// than that failed with a missing or stale file.
 
 import (
 	"net/http/httptest"
@@ -48,12 +46,12 @@ func TestDraftingIntegration(t *testing.T) {
 	err = conn.WriteMessage(websocket.TextMessage, []byte(draftContent))
 	assert.NoError(t, err)
 
-	// Wait a bit for persistence
-	time.Sleep(100 * time.Millisecond)
+	// Persistence is the server's goroutine's, after this write returns.
+	expectedPath := filepath.Join(tempDir, "ns1", "proj1", ".drafts", "test.md")
+	awaitDraft(t, expectedPath, draftContent)
 	conn.Close()
 
 	// Verify file exists on disk
-	expectedPath := filepath.Join(tempDir, "ns1", "proj1", ".drafts", "test.md")
 	content, err := os.ReadFile(expectedPath)
 	assert.NoError(t, err)
 	assert.Equal(t, draftContent, string(content))
@@ -72,10 +70,27 @@ func TestDraftingIntegration(t *testing.T) {
 	err = conn2.WriteMessage(websocket.TextMessage, []byte(updatedContent))
 	assert.NoError(t, err)
 
-	time.Sleep(100 * time.Millisecond)
+	awaitDraft(t, expectedPath, updatedContent)
 
 	// Verify update on disk
 	content, err = os.ReadFile(expectedPath)
 	assert.NoError(t, err)
 	assert.Equal(t, updatedContent, string(content))
+}
+
+// awaitDraft reads path until it holds want. A partial write (os.WriteFile truncates, then
+// writes) reads as something else and is simply read again.
+func awaitDraft(t *testing.T, path, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if b, err := os.ReadFile(path); err == nil && string(b) == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			b, err := os.ReadFile(path)
+			t.Fatalf("the draft at %s never held %q within 10s (now %q, %v)", path, want, b, err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
