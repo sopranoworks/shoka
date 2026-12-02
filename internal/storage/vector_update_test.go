@@ -467,16 +467,17 @@ func TestVector_SetVectorConfig_Deactivate(t *testing.T) {
 	waitForVectorEmbedded(t, s, 1)
 
 	// Record embed count, then deactivate
-	_, _, baseEmbedded, _, _, _ := s.VectorCounters()
+	baseEnqueued, _, baseEmbedded, _, _, _ := s.VectorCounters()
 	s.SetVectorConfig(nil)
 
-	// Write should not enqueue anything
+	// Write should not enqueue anything. Enqueueing is synchronous in Write (vectorEnqueue), so
+	// the counter is final when Write returns: nothing was queued, hence nothing for the worker
+	// to process, however long it is given. (This used to sleep 50 ms and count embeds.)
 	_, err = s.Write(context.Background(), "sess", "ns", "proj", "b.md", "world", nil)
 	require.NoError(t, err)
 
-	// Give the worker time to NOT process anything
-	time.Sleep(50 * time.Millisecond)
-	_, _, embedded, _, _, _ := s.VectorCounters()
+	enqueued, _, embedded, _, _, _ := s.VectorCounters()
+	assert.Equal(t, baseEnqueued, enqueued, "a write after deactivation enqueues nothing")
 	assert.Equal(t, baseEmbedded, embedded, "no new embeds after deactivation")
 }
 
