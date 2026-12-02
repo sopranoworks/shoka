@@ -81,8 +81,8 @@ package librariansrc_test
 // gate before the downloaded-tier cases are chosen (libbench.EnsureDatasets), once per machine.
 // Until 2026-11-04 it was under TMPDIR, was reaped, and the gate only read it and failed when
 // it was gone. A fetch that does not complete is a FAILURE naming the datasets it wanted, the
-// directory and the fetch's own words — not a note in a green log. The hermetic cases run
-// either way, and an operator who declares `SHOKA_GATE_ALLOW_SKIP=1` gets a skip that says
+// directory and the fetch's own words — not a note in a green log. It stops the row at once, before its first sweep request
+// (fusedRowRungs), and an operator who declares `SHOKA_GATE_ALLOW_SKIP=1` gets a skip that says
 // what went unchecked.
 
 import (
@@ -167,15 +167,25 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// wraps the raw embedder and the cache wraps IT, so only a miss — a request that is
 	// actually issued — is on the clock.
 	embedder := timedEmbedder{inner: built, per: livecfg.DefaultRequestTimeout}
-	if _, probeErr := embedder.Embed(ctx, "probe"); probeErr != nil {
+
+	// EVERY PRECONDITION IS CHECKED HERE, before the sweep's first real request, and the row
+	// stops at the first one missing (fusedRowRungs). Until 2026-12-02 the dataset cache was
+	// checked AFTER the hermetic cases had run, so a machine without it spent 47 minutes
+	// embedding before the row said what it had lacked from the start.
+	if !fusedRowRungs(t, func() error {
 		// CORRECTED 2026-09-03 (open.md item M): this said "was reachable and resident".
-		// Residency is a rung this row walks only where the endpoint states it — against
-		// one that does not, the precondition is inapplicable rather than met, and the
-		// message claimed a check that had not been made. What the ladder established is
-		// said, and no more.
-		t.Fatalf("LIVE GATE FAIL: the embedder %q at %s cleared every rung this ladder could "+
-			"evaluate and then did not answer a one-word embedding within %s: %v",
-			bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), livecfg.DefaultRequestTimeout, probeErr)
+		// Residency is a rung this row walks only where the endpoint states it - against one
+		// that does not, the precondition is inapplicable rather than met, and the message
+		// claimed a check that had not been made. What the ladder established is said, and no
+		// more.
+		if _, probeErr := embedder.Embed(ctx, "probe"); probeErr != nil {
+			return fmt.Errorf("LIVE GATE FAIL: the embedder %q at %s cleared every rung this ladder could "+
+				"evaluate and then did not answer a one-word embedding within %s: %w",
+				bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), livecfg.DefaultRequestTimeout, probeErr)
+		}
+		return nil
+	}, func() (bool, string) { return ensureDatasets(t) }, unchecked) {
+		return
 	}
 
 	// The cache is what keeps this to ONE pass over the corpora. Its identity is the cache
@@ -209,23 +219,11 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	start := time.Now()
 	sweep := &fusedReachSweep{ctx: ctx, cfg: cfg, in: in, st: st}
 
-	// wantedCache is the cases that needed the downloaded haystack and did not get it. It
-	// is a list and not a boolean because the verdict at the end has to NAME them: "four
-	// cases did not run" is a note, "mmlu-compound, mmlu-confusion, mmlu-multifact and
-	// mmlu-recall did not run, over these datasets, in this directory" is a precondition
-	// somebody can go and satisfy.
-	var wantedCache []string
-	cachedSet, what := ensureDatasets(t)
 	for _, name := range libbench.CaseNames() {
 		c := libbench.Cases[name]
-		downloaded := c.Tier() == libbench.TierMMLU
+		downloaded := c.Tier() == libbench.TierMMLU // the haystack is whole: fusedRowRungs held it
 		if r, ok := c.(libbench.Retired); ok && r.Retired() != "" {
 			sweep.heldOut = append(sweep.heldOut, name+" (retired: "+r.Retired()+")")
-			continue
-		}
-		if downloaded && !cachedSet {
-			wantedCache = append(wantedCache, name)
-			sweep.heldOut = append(sweep.heldOut, name+" (NOT RUN: "+what+")")
 			continue
 		}
 		questions := libbench.QuestionFamily(c)
@@ -260,43 +258,34 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	require.Equal(t, len(libbench.CaseNames())-len(sweep.heldOut), len(sweep.measured)+len(sweep.noSubject),
 		"every case not held out must be either measured or a known no-subject case; a case "+
 			"here fell through both without being named in NOT CHECKED HERE (open.md item AW)")
+}
 
-	// The dataset cache is a PRECONDITION, and one that did not hold is not a note.
-	//
-	// Since 2026-11-04 a cache that is not there is FETCHED (ensureDatasets above) into
-	// libbench.DatasetRoot(), which nothing clears, so this verdict is reached only when the
-	// fetch itself failed, and then it carries the fetch's own words. Before that the cache
-	// was under TMPDIR, was reaped, and the verdict was reached on every machine that had
-	// rebooted since the last fill.
-	//
-	// Until 2026-08-28 the four downloaded-tier cases went into NOT CHECKED HERE and the gate
-	// went GREEN — so a machine whose cache had been reaped reported success over the
-	// hermetic half while the twenty-seven mmlu crossings `67981ef` §5 ledgers stayed
-	// unmeasured, and the only trace was a line in a passing log. That is the shape this
-	// branch has spent three weeks removing: a skip the code arranged for itself, on a
-	// precondition nobody declared. `manifest/never.md`: a test that could not run is not a
-	// test that passed.
-	//
-	// It is deliberately the LAST thing the gate does, and not a rung of the ladder above.
-	// The hermetic cases must run in every session and nothing here may make them depend on
-	// a fetch — so they run first and their table is printed first, and only then does the
-	// half that could not run become a verdict.
-	//
-	// The opt-out is the operator's, in the invocation, exactly as it is on every other rung:
-	// under it this skips saying what it did not check, and this gate — like the rest of the
-	// tree — never writes that variable for itself.
-	if len(wantedCache) > 0 {
-		livegate.Unmet(t, fmt.Sprintf(
-			"the benchmark dataset cache — %s. The %d case(s) that need it did not run: %s. "+
-				"The gate fetches a missing cache itself (libbench.EnsureDatasets) and the fetch "+
-				"above did not complete; the cache is at %s, and scripts/dev/fetch-bench-datasets.sh "+
-				"(go run -tags devtool ./tools/bench-datasets) fills it by hand",
-			what, len(wantedCache), strings.Join(wantedCache, ", "),
-			strings.Join(libbench.DatasetCacheDirs(), ", ")),
-			"the FUSED-route reach of every answering document of the downloaded-tier cases over the "+
-				"MMLU haystack, and so which of the twenty-seven mmlu crossings 67981ef §5 ledgers "+
-				"survive a real embedder. The hermetic half above DID run, and its table stands")
+// fusedRowRungs walks the fused row's preconditions in order and STOPS at the first that does
+// not hold, before the sweep issues a real request: the endpoint answers one embedding (the
+// reachability rung is the ladder head's, above it), then the benchmark dataset cache is whole
+// or fetched. It reports whether every one held; the caller returns when it did not.
+//
+// A probe that fails is the subject failing and is a failure whatever the operator declared. A
+// dataset cache that is not whole after the fetch is an unmet precondition, which goes to
+// livegate.Unmet like every other: a failure naming the datasets, the directory and the fetch's
+// own words, unless the operator declared SHOKA_GATE_ALLOW_SKIP=1 in the invocation. The
+// unit test of the order is TestFusedRowRungsStopAtTheFirstMissing.
+func fusedRowRungs(t livegate.Reporter, probe func() error, datasets func() (cached bool, what string), unchecked string) bool {
+	t.Helper()
+	if err := probe(); err != nil {
+		t.Fatalf("%v", err)
+		return false
 	}
+	if cached, what := datasets(); !cached {
+		livegate.Unmet(t, fmt.Sprintf(
+			"the benchmark dataset cache - %s. The gate fetches a missing cache itself "+
+				"(libbench.EnsureDatasets) and the fetch did not complete; the cache is at %s, and "+
+				"scripts/dev/fetch-bench-datasets.sh (go run -tags devtool ./tools/bench-datasets) "+
+				"fills it by hand",
+			what, strings.Join(libbench.DatasetCacheDirs(), ", ")), unchecked)
+		return false
+	}
+	return true
 }
 
 // fusedReachSweep accumulates the sweep's tables so the summary can be printed once, after
