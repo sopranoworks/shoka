@@ -291,6 +291,11 @@ type Manager struct {
 	librarian           Librarian
 	networkInfoProvider func() []NetworkElement
 	originChecker       func(*http.Request) bool
+	// holdBeforeSubscribe is a TEST SEAM: when set (only by tests in this package; nil in every
+	// build that serves), ServeHTTP calls it after the upgrade and before it subscribes to the
+	// notification center, so a test can hold exactly the window in which a published event
+	// reaches nobody.
+	holdBeforeSubscribe func()
 	upgrader            websocket.Upgrader
 	notifyDrops         atomic.Int64
 	// connSeq assigns each connection a unique sender id ("ws-<seq>"). Atomic so
@@ -472,6 +477,9 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// sender-exclusion directive): a write made on this connection is not echoed
 	// back to it as if a second actor had made it.
 	events := make(chan notify.Event, notify.ChanBuffer)
+	if m.holdBeforeSubscribe != nil {
+		m.holdBeforeSubscribe()
+	}
 	unsubscribe := m.notify.SubscribeAs(client.ID, func(e notify.Event) {
 		// Delivery-time authorization filter: a connection must not receive a
 		// NOTIFY for a namespace its session scope cannot read — an unsolicited
