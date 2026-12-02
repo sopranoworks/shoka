@@ -97,6 +97,7 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	require.Eventually(t, func() bool { return s.vectorProjectReady("harbor", "development") },
 		600*time.Second, 100*time.Millisecond, "chunk index build must complete")
 

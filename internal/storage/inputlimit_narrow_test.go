@@ -176,6 +176,7 @@ func TestVectorIndex_TheBoundFollowsTheEndpointsStatedLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
 	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
@@ -251,6 +252,7 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
 	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
@@ -303,6 +305,7 @@ func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	waitForVectorProcessed(t, s, 1)
 
 	_, _, embedded, failed, _, _ := s.VectorCounters()

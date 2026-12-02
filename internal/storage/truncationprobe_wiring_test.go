@@ -58,6 +58,7 @@ func TestSetVectorConfig_WarnsOfSilentTruncationViaTheWorkersOwnGoroutine(t *tes
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	require.True(t, waitForLog(t, logs, "vector index: the embedder appears to silently truncate", 30*time.Second),
 		"the probe, routed through the worker's own goroutine, must still warn: %s", logs.String())
@@ -79,6 +80,7 @@ func TestSetVectorConfig_DoesNotWarnWhenTheEmbedderTakesTheWhole(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

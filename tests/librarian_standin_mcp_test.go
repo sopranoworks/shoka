@@ -39,6 +39,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -117,7 +118,7 @@ func buildStandInSession(t *testing.T, caseName string, at time.Time, embedder l
 			Embedder: embedder, Model: libbench.HashEmbedderModel,
 			Dimensions: libbench.HashEmbedderDims,
 		})
-		s.StartVectorWorker(ctx, 0)
+		storagetest.StartVectorWorker(t, s, 0)
 		// The bound is the test's own context, which ends when the test does
 		// (go test -timeout), so no duration is written into this file.
 		//

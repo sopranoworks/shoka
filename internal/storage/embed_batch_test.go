@@ -150,6 +150,7 @@ func buildIndexed(t *testing.T, e llm.Embedder, dims int, docs map[string]string
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	waitForSweep(t, s, 1)
 
 	for path, body := range docs {
@@ -255,6 +256,7 @@ func TestEmbedBatch_AFailedBatchIsRetriedOneAtATime(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	waitForSweep(t, s, 1)
 
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "x.md", sectionedDoc("eps", 3), nil)
@@ -348,6 +350,7 @@ func TestVector_OneOversizedInputInABatchStillEmbedsTheWholeFile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	waitForSweep(t, s, 1)
 
 	// One short section (well under maxOK) and one long one (over configuredWidth, so it
@@ -401,6 +404,7 @@ func TestEmbedBatch_AFailureOnBothSurfacesStoresNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
 	waitForSweep(t, s, 1)
 
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "x.md", sectionedDoc("eps", 3), nil)

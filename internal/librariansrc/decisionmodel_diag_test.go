@@ -1131,7 +1131,7 @@ type dmCaptured struct {
 // probe never reaches the judge. Here the judge is installed, so the candidate sets it is handed
 // are the ones the search makes. The other difference is that no fixed commit clock is set:
 // recency does not reach a judge, which sees candidates and not their dates.
-func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedder llm.Embedder, judges dmJudges, queries []dmQuery) ([]dmCaptured, libbench.TrialCorpus, error) {
+func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedder llm.Embedder, judges dmJudges, queries []dmQuery) (_ []dmCaptured, _ libbench.TrialCorpus, retErr error) {
 	const ns, proj = "bench", "corpus"
 	dir, err := os.MkdirTemp("", "decision-capture-*")
 	if err != nil {
@@ -1161,6 +1161,17 @@ func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedd
 	workerCtx, stop := context.WithCancel(context.Background())
 	defer stop()
 	s.StartVectorWorker(workerCtx, 0)
+	// Stop the worker and wait for it to return BEFORE the deferred removal of dir below (registered
+	// earlier, so it runs later): a worker still writing leaves os.RemoveAll "directory not empty". Same
+	// hang bound as storagetest.JoinAtCleanup, and an error here instead of a t.Errorf.
+	defer func() {
+		stop()
+		joinCtx, joinStop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer joinStop()
+		if !s.WaitVectorWorkerStopped(joinCtx) && retErr == nil {
+			retErr = fmt.Errorf("the vector worker was still running 30s after it was cancelled; the directory it writes into is about to be removed")
+		}
+	}()
 	// DERIVED: a hang bound for the index build (derived from the caller's ctx, so never longer);
 	// WaitVectorReady returns the moment the index is ready.
 	rctx, rc := context.WithTimeout(ctx, 10*cfg.RequestTimeout)

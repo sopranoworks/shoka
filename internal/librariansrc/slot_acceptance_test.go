@@ -29,6 +29,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/testspan"
@@ -129,7 +130,7 @@ func slotAcceptanceCorpus(t *testing.T) (*storage.FSGitStorage, string, string) 
 		"case precondition: the pair must share a filename date, or this is not a same-day case")
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: fixedEmbedder{}, Model: "fixed"})
-	s.StartVectorWorker(context.Background(), 0)
+	storagetest.StartVectorWorker(t, s, 0)
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		r, verr := s.VectorSearch(context.Background(), ns, proj, "ZQUERY minting", 50)
