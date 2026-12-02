@@ -312,22 +312,34 @@ func TestB71RealClient_ScopedAllowedVsDenied(t *testing.T) {
 // (d) finite expiry: a real client's short-lived token stops authorizing after it expires.
 // RED proof: if there were no finite floor / the token never expired, the post-expiry connect
 // would succeed → this fails.
+//
+// Two tokens, and no sleep: what is asserted is that a token is honoured while it lives and
+// refused once it has expired, and both are the server's comparison of the token's own
+// expiry with its clock. A token that lives for an hour is honoured; a token issued two
+// seconds ago for one second is already expired. The previous form issued ONE token for
+// 600ms, connected with it ("a fresh finite token must authorize"), slept 900ms and
+// connected again — and a real client's connect-and-call that took longer than 600ms on a
+// loaded machine found its fresh token expired.
 func TestB71RealClient_FiniteExpiry(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestB71RealClient_FiniteExpiry")()
 	env := newB71Env(t)
-	rec, err := env.store.NewSeries(oauthstore.SelfIssuedClientID,
-		oauthstore.Principal{Name: "Op Erator", Email: "op@example.test"},
-		"https://rs.example/mcp", "*", "", time.Now(), 600*time.Millisecond, 600*time.Millisecond)
+	principal := oauthstore.Principal{Name: "Op Erator", Email: "op@example.test"}
+	live, err := env.store.NewSeries(oauthstore.SelfIssuedClientID, principal,
+		"https://rs.example/mcp", "*", "", time.Now(), time.Hour, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Before expiry: authorizes.
-	if connErr, _ := connectAndCall(t, env.mcpURL, rec.AccessToken, "list_projects", nil); connErr != nil {
-		t.Fatalf("a fresh finite token must authorize: %v", connErr)
+	// While it lives: authorizes.
+	if connErr, _ := connectAndCall(t, env.mcpURL, live.AccessToken, "list_projects", nil); connErr != nil {
+		t.Fatalf("a token that has an hour to live must authorize: %v", connErr)
 	}
-	// After expiry: the same token no longer authorizes (connect is rejected).
-	time.Sleep(900 * time.Millisecond)
-	if connErr, _ := connectAndCall(t, env.mcpURL, rec.AccessToken, "list_projects", nil); connErr == nil {
+	// Once expired: the same kind of token no longer authorizes (connect is rejected).
+	expired, err := env.store.NewSeries(oauthstore.SelfIssuedClientID, principal,
+		"https://rs.example/mcp", "*", "", time.Now().Add(-2*time.Second), time.Second, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connErr, _ := connectAndCall(t, env.mcpURL, expired.AccessToken, "list_projects", nil); connErr == nil {
 		t.Fatal("an EXPIRED token must no longer authorize the real client")
 	}
 }
