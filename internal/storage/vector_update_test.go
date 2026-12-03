@@ -350,6 +350,43 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 	}
 }
 
+// TestVector_EmbedFailure_IsCountedOnceAndAWaiterTakingItsBaselineLateWaitsForever pins why
+// TestVector_EmbedFailure_DoesNotCrash takes its baseline BEFORE it writes (bf926c0).
+//
+// The old shape took the baseline after the write. A test goroutine that ran late took it after
+// the worker had already counted the failure, and then waited for a second failure that never
+// came. That is not a race to repeat but a fact about the counter, held here by making the test
+// goroutine as late as it can be: it does nothing until the worker has finished the file. Then
+// (1) the counter moved by exactly one for the one failed write, and (2) a baseline taken now
+// would already include that failure, so "failed > baseline" is false and stays false - the
+// state the old shape waited in. A counter that did not count the failure, or counted it twice,
+// fails (1).
+func TestVector_EmbedFailure_IsCountedOnceAndAWaiterTakingItsBaselineLateWaitsForever(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_EmbedFailure_IsCountedOnceAndAWaiterTakingItsBaselineLateWaitsForever")()
+	s, embedder := setupVectorStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
+	waitForSweep(t, s, 1)
+
+	_, _, _, before, _, _ := s.VectorCounters()
+	embedder.mu.Lock()
+	embedder.failAll = true
+	embedder.mu.Unlock()
+	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
+	require.NoError(t, err)
+
+	// The test goroutine is "late": it waits for the worker to be done with the file first.
+	waitVecProgress(t, s, func(_, _, _, failed, _, _ int64) bool { return failed > before }, "the failed embed was never counted")
+
+	_, _, _, after, _, _ := s.VectorCounters()
+	require.Equal(t, before+1, after, "one failed write must be counted exactly once")
+	lateBaseline := after // what the old shape read, after the worker had finished
+	_, _, _, now, _, _ := s.VectorCounters()
+	require.False(t, now > lateBaseline, "a baseline taken after the failure has no failure left to wait for")
+}
+
 func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVector_ModelChange_DiscardsStore")()
 	s, _ := setupVectorStore(t)
