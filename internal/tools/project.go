@@ -35,8 +35,8 @@ func filterProjectsByReadScope(ctx context.Context, projects []string) []string 
 }
 
 type CreateProjectInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project to create"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
 }
 
 type CreateProjectOutput struct {
@@ -79,7 +79,7 @@ func CreateProjectHandler(s storage.StorageService) func(context.Context, *mcp.C
 }
 
 type ListProjectsInput struct {
-	Namespace string `json:"namespace,omitempty" jsonschema:"optional, the namespace to scope to; when omitted, projects from all namespaces are returned"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"only this namespace; omit for all"`
 }
 
 type ListProjectsOutput struct {
@@ -128,10 +128,10 @@ func ListProjectsHandler(s storage.StorageService) func(context.Context, *mcp.Ca
 }
 
 type ListFilesInput struct {
-	Namespace        string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName      string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path             string `json:"path,omitempty" jsonschema:"optional, the path to list files from (defaults to root)"`
-	IncludeSummaries bool   `json:"include_summaries,omitempty" jsonschema:"optional, when true include each file's frontmatter, first heading, and etag in 'summaries' so an overview can be built without reading full files"`
+	Namespace        string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName      string `json:"project_name"`
+	Path             string `json:"path,omitempty" jsonschema:"a directory; defaults to the root"`
+	IncludeSummaries bool   `json:"include_summaries,omitempty" jsonschema:"also give each file's first heading and frontmatter"`
 }
 
 // FileSummary is the per-file frontmatter, first heading, and etag returned by

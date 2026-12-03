@@ -46,13 +46,13 @@ func classifyPartialEditErr(err error) (text string, ok bool) {
 }
 
 type AppendToFileInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string  `json:"path" jsonschema:"required, the path to the file to append to"`
-	Content     string  `json:"content" jsonschema:"required, the text to insert verbatim (the server adds no newline; you control newlines)"`
-	Position    string  `json:"position,omitempty" jsonschema:"optional, where to insert: 'end' (default) appends at end of file; 'before' or 'after' insert relative to anchor"`
-	Anchor      string  `json:"anchor,omitempty" jsonschema:"required when position is 'before' or 'after': a substring that must occur EXACTLY ONCE in the file; content is inserted immediately before/after it. Must be empty when position is 'end'. Zero or multiple matches are an error (the server never guesses)"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at (from read_file); if set and stale, the append is rejected with a conflict and no change is made"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	Path        string  `json:"path"`
+	Content     string  `json:"content" jsonschema:"text to insert verbatim; no newline is added"`
+	Position    string  `json:"position,omitempty" jsonschema:"'end' (default), 'before' or 'after' the anchor"`
+	Anchor      string  `json:"anchor,omitempty" jsonschema:"text occurring exactly once; content goes immediately before/after it. Required for 'before'/'after', empty for 'end'"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag from read_file; if the file has changed since, refused with a conflict and nothing changes"`
 }
 
 type AppendToFileOutput struct {
@@ -103,12 +103,12 @@ func AppendToFileHandler(s storage.StorageService) func(context.Context, *mcp.Ca
 }
 
 type PatchFileInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string  `json:"path" jsonschema:"required, the path to the file to patch"`
-	OldString   string  `json:"old_string" jsonschema:"required, the exact text to replace; it must occur EXACTLY ONCE in the file. Include enough surrounding context to make it unique. Zero or multiple matches are an error (the server never guesses)"`
-	NewString   string  `json:"new_string" jsonschema:"required, the replacement text (may be empty to delete the matched span)"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at (from read_file); if set and stale, the patch is rejected with a conflict and no change is made"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	Path        string  `json:"path"`
+	OldString   string  `json:"old_string" jsonschema:"exact text to replace; it must occur exactly once, so include enough context"`
+	NewString   string  `json:"new_string" jsonschema:"replacement text; may be empty to delete the span"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag from read_file; if the file has changed since, refused with a conflict and nothing changes"`
 }
 
 type PatchFileOutput struct {

@@ -61,8 +61,8 @@ func requireSuperUser(ctx context.Context) (*mcp.CallToolResult, bool) {
 }
 
 type DeleteProjectInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project to delete"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
 }
 
 type DeleteProjectOutput struct {
@@ -92,7 +92,7 @@ func DeleteProjectHandler(s projectDeleter) func(context.Context, *mcp.CallToolR
 }
 
 type CreateNamespaceInput struct {
-	Namespace string `json:"namespace" jsonschema:"required, the name of the namespace to create"`
+	Namespace string `json:"namespace"`
 }
 
 type CreateNamespaceOutput struct {
@@ -120,7 +120,7 @@ func CreateNamespaceHandler(s namespaceManager) func(context.Context, *mcp.CallT
 }
 
 type DeleteNamespaceInput struct {
-	Namespace string `json:"namespace" jsonschema:"required, the name of the EMPTY namespace to delete; refused if any project remains — delete each project first with delete_project (there is deliberately no cascade/force option)"`
+	Namespace string `json:"namespace"`
 }
 
 type DeleteNamespaceOutput struct {
@@ -149,9 +149,9 @@ func DeleteNamespaceHandler(s namespaceManager) func(context.Context, *mcp.CallT
 }
 
 type MoveProjectInput struct {
-	Namespace    string `json:"namespace,omitempty" jsonschema:"optional, the SOURCE namespace (defaults to 'default')"`
-	ProjectName  string `json:"project_name" jsonschema:"required, the project to move"`
-	NewNamespace string `json:"new_namespace" jsonschema:"required, the TARGET namespace (must already exist)"`
+	Namespace    string `json:"namespace,omitempty" jsonschema:"source namespace; defaults to 'default'"`
+	ProjectName  string `json:"project_name"`
+	NewNamespace string `json:"new_namespace" jsonschema:"target namespace; it must already exist"`
 }
 
 type MoveProjectOutput struct {
@@ -185,9 +185,9 @@ func MoveProjectHandler(s projectMover) func(context.Context, *mcp.CallToolReque
 }
 
 type RenameProjectInput struct {
-	Namespace      string `json:"namespace,omitempty" jsonschema:"optional, the namespace of the project (defaults to 'default')"`
-	ProjectName    string `json:"project_name" jsonschema:"required, the current name of the project to rename"`
-	NewProjectName string `json:"new_project_name" jsonschema:"required, the new project name (must be free in the namespace)"`
+	Namespace      string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName    string `json:"project_name"`
+	NewProjectName string `json:"new_project_name"`
 }
 
 type RenameProjectOutput struct {
@@ -217,8 +217,8 @@ func RenameProjectHandler(s projectRenamer) func(context.Context, *mcp.CallToolR
 }
 
 type RenameNamespaceInput struct {
-	Namespace    string `json:"namespace" jsonschema:"required, the current name of the namespace to rename"`
-	NewNamespace string `json:"new_namespace" jsonschema:"required, the new namespace name (must be free)"`
+	Namespace    string `json:"namespace"`
+	NewNamespace string `json:"new_namespace"`
 }
 
 type RenameNamespaceOutput struct {

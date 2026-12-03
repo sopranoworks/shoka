@@ -329,6 +329,17 @@ behind registration again. The former conditional `translate_file` tool was
 `subscribe` / `unsubscribe` register scoped file-change notifications delivered as
 `notifications/message` (the B-45b subscription tools; § 4.23–4.24).
 
+**What `tools/list` says (rules, written once).** Each tool's description is what the tool
+does and when to use it instead of another, what it needs (a role), what a refusal means
+where it is not the obvious one, and — in one sentence — the row order of its result
+(§ 4.00). A parameter has a description only when its meaning or form is not its name: the
+`required` list is the schema's, so no description says "optional" or "required"; a shared
+sentence ("defaults to 'default'", the `if_match` etag) is short and the same everywhere; a
+description carries no history ("since …") and no instruction that belongs in a skill. The
+hash rule (a full hash or a unique prefix of at least 12 characters) is said once in each
+tool that takes a hash, not on each argument. `TestToolsListRules` (`cmd/shoka`) holds the
+list to this and to a byte budget; `TestToolsListDump` writes the real list for measuring.
+
 ### 4.00 Result forms
 <a id="clause-result-forms"></a>
 

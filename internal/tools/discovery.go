@@ -10,9 +10,9 @@ import (
 )
 
 type ListFilesSinceInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Since       string `json:"since" jsonschema:"required, an RFC3339 timestamp or a commit hash (exclusive); only files changed after this point are returned"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Since       string `json:"since" jsonschema:"RFC3339 timestamp or commit hash (exclusive)"`
 }
 
 type ListFilesSinceOutput struct {
@@ -58,14 +58,14 @@ func ListFilesSinceHandler(s storage.StorageService) func(context.Context, *mcp.
 // is `ask_the_librarian`'s, whose passages carry no score or provenance. What this tool searches at
 // is unchanged — storage.SearchFilesHybrid says which band and why.
 type SearchFilesInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Query       string `json:"query" jsonschema:"required, the case-insensitive substring to search for"`
-	SearchIn    string `json:"search_in,omitempty" jsonschema:"optional, one of 'filename', 'content', or 'both' (default 'both')"`
-	Mode        string `json:"mode,omitempty" jsonschema:"optional, 'exact' (default; substring search only, no embedding call) or 'hybrid' (also returns semantically similar files, each result labeled match: exact/semantic/both with a cosine similarity score)"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"optional, max number of semantic-only additions in hybrid mode (default 10); exact substring matches are always returned in full"`
-	From        string `json:"from,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or after this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no lower bound. A document with neither is outside every range."`
-	To          string `json:"to,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or before this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no upper bound."`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Query       string `json:"query" jsonschema:"text to find; in exact mode a case-insensitive literal substring"`
+	SearchIn    string `json:"search_in,omitempty" jsonschema:"'filename', 'content' or 'both' (default)"`
+	Mode        string `json:"mode,omitempty" jsonschema:"'exact' (default; literal substring, no embedding call) or 'hybrid'"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"hybrid only: maximum semantic-only additions (default 10); exact matches are always all returned"`
+	From        string `json:"from,omitempty" jsonschema:"YYYY-MM-DD, inclusive lower bound on a document's day: the date in its file name, else the UTC day of its last commit; a document with neither is excluded"`
+	To          string `json:"to,omitempty" jsonschema:"YYYY-MM-DD, inclusive upper bound on a document's day: the date in its file name, else the UTC day of its last commit"`
 }
 
 // SearchFilesOutput carries the matches and, for hybrid mode, two optional

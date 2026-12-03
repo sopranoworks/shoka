@@ -12,9 +12,9 @@ import (
 )
 
 type ReadSummaryInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path" jsonschema:"required, the path to the Markdown file to summarize"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Path        string `json:"path"`
 }
 
 // ReadSummaryOutput is a context-efficient view of a file. It never contains the
