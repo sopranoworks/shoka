@@ -136,9 +136,8 @@ func (s *FSGitStorage) catalogPut(namespace, projectName, rel, etag string, size
 	}
 }
 
-// catalogDelete removes a path from the catalog before the working-tree
-// removal. Best-effort: a failure is logged and counted but never fails the
-// delete.
+// catalogDelete removes a path from the catalog once its file is gone. Best-effort: a failure is logged and
+// counted but never fails the delete.
 func (s *FSGitStorage) catalogDelete(namespace, projectName, rel string) {
 	c, err := s.catalogFor(namespace, projectName)
 	if err != nil {

@@ -74,7 +74,10 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 		}
 	}
 
+	// With no delete between its removal and its catalog update (removeAndRecord).
+	s.removing.Lock()
 	violations, verr := cat.VerifyInvariant(projectPath)
+	s.removing.Unlock()
 	if verr != nil {
 		s.setState(namespace, projectName, StateDangerous)
 		return DriftSummary{State: StateDangerous}, nil
