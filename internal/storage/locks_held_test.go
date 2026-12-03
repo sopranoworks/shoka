@@ -152,7 +152,7 @@ func answeredWhile(t *testing.T, f *passFixture, key string, calls []passCall, r
 			continue
 		}
 		r := answeredAt(t, a)
-		t.Errorf("%s: no answer while the search was held; it answered after %v, once released (err %v)", a.call.name, r.after, r.err)
+		t.Errorf("%s: no answer while it was held; it answered after %v, once released (err %v)", a.call.name, r.after, r.err)
 	}
 }
 
@@ -183,4 +183,31 @@ func TestBackgroundPasses_AWriteThatGrowsTheIndexDoesNotWaitForASearch(t *testin
 		fmt.Fprint(&large, bigDoc(900+i, 3000))
 	}
 	answeredWhile(t, f, "ns/big", []passCall{writing("write a document the index must grow for", "large.md", large.String())}, endSearch)
+}
+
+// A change to a whole namespace waits behind a change to one of its projects, and while it
+// waits no other project of the namespace is changed: the longest of that is the longest of
+// the change it waits behind, here a delete waiting for a commit that has not landed.
+func TestBackgroundPasses_AQueuedNamespaceChangeDoesNotHoldTheOtherProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBackgroundPasses_AQueuedNamespaceChangeDoesNotHoldTheOtherProjects")()
+	ctx := context.Background()
+	f := newPassFixture(t)
+	s := f.s
+	// The held delete does not give up its wait for the commit while the calls are judged.
+	s.commitBarrierBound = passAbandoned
+	gate := heldCommit(f)
+	deleted, renamed := make(chan error, 1), make(chan error, 1)
+	go func() { deleted <- s.DeleteProject(ctx, "ns", "big") }()
+	comes(t, func() bool { return s.barrierWaiting.Load() > 0 }, "the delete never came to wait for the commit")
+	go func() { renamed <- s.RenameNamespace(ctx, "ns", "nt") }()
+	comes(t, func() bool { return s.life.waiting.Load() > 0 }, "the rename never came to wait for the delete")
+	answeredWhile(t, f, "ns/beside", []passCall{
+		writing("write in another project", "z-write.md", "written\n"),
+		{name: "create a project in the namespace",
+			run: func(s *FSGitStorage, ns, _ string) error { return s.CreateProject(ns, "new") }},
+		{name: "delete another project of the namespace",
+			run: func(s *FSGitStorage, ns, proj string) error { return s.DeleteProject(ctx, ns, proj) }},
+	}, func() { close(gate) })
+	assert.NoError(t, finishes(t, deleted, "the delete did not finish after the commit landed"))
+	assert.NoError(t, finishes(t, renamed, "the rename did not finish after the delete"))
 }
