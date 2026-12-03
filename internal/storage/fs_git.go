@@ -1110,6 +1110,11 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 	}
 
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
+		// A delete of a path that is not there is a refusal, decided inside the per-file lock (so it
+		// cannot race a concurrent create) and before anything is disowned, logged or committed.
+		if _, serr := os.Lstat(fullPath); os.IsNotExist(serr) {
+			return ErrFileNotFound
+		}
 		current, _ := os.ReadFile(fullPath)
 		currentEtag := sha256Hex(current)
 		if ifMatch != nil && *ifMatch != currentEtag {
