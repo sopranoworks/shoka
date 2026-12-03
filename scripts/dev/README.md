@@ -115,3 +115,11 @@ scripts/dev/break-and-restore.sh <file> <break-script> <command...>
 
 It exits 0 when the command FAILED under the break — that is the demonstration. See the
 header of the script for the full contract.
+
+## file-add-trial/
+
+`file-add-trial/trial.py` drives real client agents (Claude Code, agy) at `shoka-cli file add`: each run is a
+throwaway container (no published port) with a seeded Shoka server, the tree's `shoka-cli`, the skills Shoka
+installs and a task phrased without naming the form; a run passes iff the server holds the right bytes at the
+right path and nothing else changed. `--agent none` (every task must fail) and `--agent oracle` (every task
+must pass) are the harness's own controls. See the `file-add-one-destination-form` report.
