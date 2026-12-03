@@ -25,6 +25,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/deletedlog"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
+	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -453,4 +455,109 @@ func commitAsTheyAre(t *testing.T, project string) {
 	by := object.Signature{Name: "t", Email: "t@example.com", When: time.Now()}
 	commit := &object.Commit{Author: by, Committer: by, Message: "seed", TreeHash: stored(tree), ParentHashes: []plumbing.Hash{ref.Hash()}}
 	require.NoError(t, advanceHead(project, r, stored(commit)))
+}
+
+// A ranker that never answers a search, while writes arrive at the project being searched,
+// one of them large enough that the index file must grow.
+func TestWorstCase_ARankerThatNeverAnswersWhileWritesArrive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorstCase_ARankerThatNeverAnswersWhileWritesArrive")()
+	f := newPassFixture(t)
+	f.s.SetIndexBusyBound(answerBound)
+	const dims = 10
+	f.s.SetVectorConfig(&VectorIndexConfig{Embedder: &scriptedEmbedder{dims: dims, vec: map[string][]float64{
+		pinRedundantQuery: pinConeVec(dims, 1, 1),
+	}}, Model: "test-model", Dimensions: dims})
+	st, err := f.s.vectorFor("ns", "big")
+	require.NoError(t, err)
+	for i := 0; i < 8; i++ {
+		p := fmt.Sprintf("passage%d.md", i)
+		f.write("ns/big", p, fmt.Sprintf("passage number %d, wholly its own", i))
+		require.NoError(t, st.PutFileChunks(p, []byte(p),
+			[]document.Chunk{mustStoredChunk(t, p, 0, document.Span{StartLine: 0, EndLine: 1},
+				pinConeVec(dims, 2+i, 0.95-0.05*float64(i)))}))
+	}
+	f.s.concludeVectorPass("ns", "big", 0, 0)
+	require.True(t, f.s.WaitForWAL(walDrainCeilingSweep))
+	asked, release := make(chan struct{}, 1), make(chan struct{})
+	f.s.SetRerankJudge(search.Sending(judgeFunc(func(ctx context.Context, _ string, passages []string) ([]float64, error) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return make([]float64, len(passages)), nil
+	})))
+	searched := make(chan error, 1)
+	go func() {
+		_, err := f.s.SearchFilesHybrid(context.Background(), "ns", "big", pinRedundantQuery, "content", 10, "", "")
+		searched <- err
+	}()
+	select {
+	case <-asked:
+	case err := <-searched:
+		t.Fatalf("the search ended without asking the ranker (err %v)", err)
+	}
+	var large strings.Builder
+	for i := 0; i < 20; i++ {
+		fmt.Fprint(&large, bigDoc(900+i, 3000))
+	}
+	calls := append(theCalls(), writing("write a document the index must grow for", "large.md", large.String()))
+	answeredWhile(t, f, "ns/big", calls, func() { close(release) })
+	assert.NoError(t, finishes(t, searched, "the search did not finish after the ranker answered"))
+}
+
+// A file of several megabytes, of many sections, being embedded by an embedder that has not
+// answered: it is read, and other files are written; once answered the project is complete.
+func TestWorstCase_ALargeFileBeingEmbedded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorstCase_ALargeFileBeingEmbedded")()
+	s, d, _ := dispatchStore(t, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	joinAtCleanup(t, s, cancel)
+	waitForSweep(t, s, 1)
+	large := sectionedDoc("large", 30000)
+	require.Greater(t, len(large), 3<<20)
+	_, err := s.Write(context.Background(), "", "ns", "proj", "large.md", large, nil)
+	require.NoError(t, err)
+	select {
+	case <-d.submitted:
+	case <-time.After(passAbandoned): // DERIVED: ends a run in which the file is never handed in.
+		t.Fatal("the large file was never handed to the embedder")
+	}
+	t.Logf("%d bytes, handed in as %d texts in the first request", len(large), len(d.snapshot()[0].texts))
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Write(context.Background(), "", "ns", "proj", "small.md", "small\n", nil)
+		if err == nil {
+			var got string
+			if got, err = s.ReadFile("ns", "proj", "large.md"); err == nil && got != large {
+				err = errors.New("the large file read back differently")
+			}
+		}
+		done <- err
+	}()
+	assert.True(t, answersWhileHeld(t, done), "a write and a read had no answer while the embedder held the large file")
+
+	released := map[*heldRequest]bool{}
+	comes(t, func() bool {
+		for len(d.submitted) > 0 { // the stand-in counts hand-ins into a bounded channel
+			<-d.submitted
+		}
+		for _, r := range d.snapshot() {
+			if !released[r] {
+				released[r] = true
+				close(r.release)
+			}
+		}
+		st := s.vectorForRead("ns", "proj")
+		if st == nil {
+			return false
+		}
+		paths, err := st.FilePaths()
+		return err == nil && len(paths) == 2
+	}, "the files were never indexed after the embedder answered")
 }
