@@ -361,13 +361,14 @@ type FSGitStorage struct {
 	// CreateNamespace / DeleteNamespace / Create-/DeleteProject all maintain it.
 	nsReg *nsregistry.Registry
 
-	// life serialises the creates, deletes and recovery actions on projects and namespaces
-	// (decided.go): what such a call reports is decided and acted on under it.
+	// life orders the creates, deletes, moves, renames and recovery actions on projects and
+	// namespaces by the names they act on (decided.go): what such a call reports is decided
+	// and acted on holding those names.
 	life lifecycle
 
-	// The special ops (move and the namespace and project renames, B-28) run under the
-	// lifecycle lock (life), with the creates, deletes and recovery actions, so that of two of
-	// them the second sees what the first did. A special op is the ONLY thing permitted to move
+	// The special ops (move and the namespace and project renames, B-28) hold the names they
+	// act on (life), as the creates, deletes and recovery actions do, so that of two of
+	// them on one name the second sees what the first did. A special op is the ONLY thing permitted to move
 	// the established <ns>/<project> layout, and only under its fence: the op journals its
 	// intent (auto-recovered on interruption) and the target keys are fenced in the sets below
 	// (moving holds project keys; movingNs holds whole namespaces for a namespace rename,
@@ -378,6 +379,10 @@ type FSGitStorage struct {
 	movingMu sync.Mutex
 	moving   map[string]bool
 	movingNs map[string]bool
+	// writing counts the file changes inside each project, and looks the looks at its files
+	// under way (presence.go). Both under movingMu.
+	writing map[string]int
+	looks   map[string]*sync.WaitGroup
 
 	// commitClock is what the commit funnel reads for the instant it stamps on a
 	// commit and records as the document's ordering key. Nil — the only value
@@ -534,11 +539,11 @@ var (
 	ErrProjectCorrupted = errors.New("project is in corrupted state: working tree has uncommitted drift")
 	// ErrWriteDisabled means the WAL has backed up past its threshold.
 	ErrWriteDisabled = errors.New("writes are disabled: write-ahead log is full")
-	// ErrProjectMoving means the project is being moved or renamed right now — or its
+	// ErrProjectMoving means the project is being moved, renamed or deleted right now — or its
 	// namespace is being renamed (B-28 move + ns/proj rename). It is transient and RETRIABLE:
-	// the op is a brief, serialized special op, after which the project is writable again at
-	// its new location/name.
-	ErrProjectMoving = errors.New("project is being moved or renamed; retry shortly")
+	// the op is a brief, serialized special op, after which a retry finds the project writable,
+	// or gone from this name.
+	ErrProjectMoving = errors.New("project is being moved, renamed or deleted; retry shortly")
 )
 
 // VersionConflictError is returned by writes/deletes when the caller's expected
@@ -685,6 +690,8 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		nsReg:            nsReg,
 		moving:           make(map[string]bool),
 		movingNs:         make(map[string]bool),
+		writing:          make(map[string]int),
+		looks:            make(map[string]*sync.WaitGroup),
 		identityDefaults: withIdentityFallback(opts.Identity),
 	}
 	s.deletedLogEnabled, s.deletedLogRepairDepth, s.deletedLogMaxEntries = deletedLogDefaults(opts.DeletedLog)
@@ -837,7 +844,7 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 		return false, err
 	}
 	// Notification center: a genuine new project was created. The ctx-borne sender excludes the
-	// creator from its own project.create. Published outside the lifecycle lock.
+	// creator from its own project.create. Published with no name held.
 	s.notify.NotifyFrom(notify.SenderFrom(ctx), "project.create", namespace+"/"+projectName, "")
 	s.emit(ChangeEvent{
 		Event:     "project_created",
@@ -848,9 +855,9 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 	return true, nil
 }
 
-// createProjectLocked decides under the lifecycle lock whether the project is there, and makes it if not.
+// createProjectLocked decides, holding the project's name, whether the project is there, and makes it if not.
 func (s *FSGitStorage) createProjectLocked(namespace, projectName string) (bool, error) {
-	defer s.lockLifecycle()()
+	defer s.lockNames(aProject(namespace, projectName))()
 	projectPath, err := s.getProjectPath(namespace, projectName) // validates names
 	if err != nil {
 		return false, err
@@ -978,11 +985,17 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	if unwritable != nil && (!keepIfSame || s.State(namespace, projectName) == StateDangerous) {
 		return WriteOutcome{}, unwritable
 	}
+	s.decided("checked", namespace+"/"+projectName+"/"+rel)
 	kept := false
 
 	var newEtag string
 	var out WriteOutcome
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
+		leave, err := s.enterWrite(namespace, projectName)
+		if err != nil {
+			return err
+		}
+		defer leave()
 		if err := wantsFile(fullPath); err != nil {
 			return err
 		}
@@ -1263,8 +1276,14 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 	if err := s.checkWritable(namespace, projectName); err != nil {
 		return "", err
 	}
+	s.decided("checked", namespace+"/"+projectName+"/"+rel)
 
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
+		leave, err := s.enterWrite(namespace, projectName)
+		if err != nil {
+			return err
+		}
+		defer leave()
 		// A delete takes a file. A path that is not there, one that runs through a file, and a
 		// directory are refusals, decided inside the per-file lock (so they cannot race a concurrent
 		// create) and before anything is removed or recorded: the WAL record of a delete

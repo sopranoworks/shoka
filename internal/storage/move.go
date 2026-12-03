@@ -47,6 +47,7 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 	if err := s.checkWritable(namespace, projectName); err != nil {
 		return "", 0, err
 	}
+	s.decided("checked", namespace+"/"+projectName+"/"+srcRel)
 
 	// Link auto-update on move is DECOUPLED and disabled (backlog B-33,
 	// directives/2026-06-03-shoka-move-file-disable-link-rewrite.md). A move is now
@@ -70,6 +71,11 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 	var movedContent []byte
 
 	lockErr := s.locks.WithLocks(ctx, sessionID, lockPaths, func() error {
+		leave, err := s.enterWrite(namespace, projectName)
+		if err != nil {
+			return err
+		}
+		defer leave()
 		if err := wantsFile(srcFull); err != nil {
 			return fmt.Errorf("%w: %w", ErrMoveSource, err)
 		}

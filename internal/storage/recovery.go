@@ -95,6 +95,12 @@ func (s *FSGitStorage) RepairTrackedChanges(ctx context.Context, namespace, proj
 	if err != nil {
 		return "", err
 	}
+	// Inside the project until the recovery is over: it is not deleted, moved or renamed under it.
+	leave, err := s.enterRecovery(namespace, projectName)
+	if err != nil {
+		return "", err
+	}
+	defer leave()
 
 	r, err := git.PlainOpen(projectPath)
 	if err != nil {
@@ -211,12 +217,18 @@ func (s *FSGitStorage) RepairTrackedChanges(ctx context.Context, namespace, proj
 // ctx is accepted for symmetry with RepairTrackedChanges and a future
 // sender/identity seam; no commit is produced here, so no identity is resolved.
 func (s *FSGitStorage) RestoreToLatest(ctx context.Context, namespace, projectName string) error {
-	if s.State(namespace, projectName) == StateDangerous {
-		return fmt.Errorf("restore-to-latest is not available for a dangerous project")
-	}
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return err
+	}
+	// Inside the project until the recovery is over: it is not deleted, moved or renamed under it.
+	leave, err := s.enterRecovery(namespace, projectName)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	if s.State(namespace, projectName) == StateDangerous {
+		return fmt.Errorf("restore-to-latest is not available for a dangerous project")
 	}
 	r, err := git.PlainOpen(projectPath)
 	if err != nil {

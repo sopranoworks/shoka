@@ -75,6 +75,6 @@ const walPollInterval = 5 * time.Millisecond
 // DERIVED: the slowest drain of a WHOLE queue ever measured is walDrainMeasured (9.581 s, under
 // -race); a barrier covers only the entries ahead of one call, so it is never longer than a
 // drain. Ten seconds is that figure rounded up. Reaching it means a commit acknowledged before
-// the call is stuck (retrying behind a failing commit), and the caller is told so instead of
-// being handed a list that omits the file.
+// the call is stuck (retrying behind a failing commit), and the caller is told so: a list is not
+// handed out without the file, and a project is not deleted or moved from under the commit.
 const commitBarrierDefaultBound = 10 * time.Second

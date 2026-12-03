@@ -283,16 +283,21 @@ var ErrStoreClosing = errors.New("storage is closing: commits acknowledged befor
 // closing (the pool that would commit is being shut down) or when the bound passes with an
 // acknowledged commit still pending; it never answers as if they had landed.
 func (s *FSGitStorage) waitForAcknowledged() error {
+	barrier := s.wal.NextSeq()
+	return s.waitCommitted(func() int { return s.wal.PendingBelow(barrier) })
+}
+
+// waitCommitted is waitForAcknowledged over whatever commits pending counts.
+func (s *FSGitStorage) waitCommitted(pending func() int) error {
 	s.barrierWaiting.Add(1)
 	defer s.barrierWaiting.Add(-1)
-	barrier := s.wal.NextSeq()
 	bound := s.commitBarrierBound
 	if bound <= 0 {
 		bound = commitBarrierDefaultBound
 	}
 	deadline := time.Now().Add(bound)
 	for {
-		if s.wal.PendingBelow(barrier) == 0 {
+		if pending() == 0 {
 			return nil
 		}
 		if s.closed.Load() {
@@ -302,7 +307,7 @@ func (s *FSGitStorage) waitForAcknowledged() error {
 			return ErrCommitsCannotLand
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%d commit(s) acknowledged before this call have not landed after %s", s.wal.PendingBelow(barrier), bound)
+			return fmt.Errorf("%d commit(s) acknowledged before this call have not landed after %s", pending(), bound)
 		}
 		time.Sleep(walPollInterval)
 	}
