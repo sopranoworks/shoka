@@ -937,10 +937,17 @@ func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectN
 	return out.ETag, err
 }
 
-// isDirectory reports whether there is a directory at path, where a file is wanted.
-func isDirectory(path string) bool {
+// wantsFile refuses a path that cannot be a file: a directory, or a path under a file. A path
+// where there is nothing yet passes.
+func wantsFile(path string) error {
 	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir()
+	switch {
+	case errors.Is(err, syscall.ENOTDIR):
+		return ErrThroughFile
+	case err == nil && fi.IsDir():
+		return ErrIsDirectory
+	}
+	return nil
 }
 
 // writeTransformed is the shared read-modify-write critical section behind write()
@@ -974,8 +981,8 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	var newEtag string
 	var out WriteOutcome
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
-		if isDirectory(fullPath) {
-			return ErrIsDirectory
+		if err := wantsFile(fullPath); err != nil {
+			return err
 		}
 		current, readErr := os.ReadFile(fullPath) // current is empty if absent
 		// keepIfSame (restore): a file that already holds what would be written is left alone,

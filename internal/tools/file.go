@@ -200,8 +200,8 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 						Reason:      reason,
 					}, nil
 			}
-			if errors.Is(err, storage.ErrIsDirectory) {
-				return toolError(fmt.Sprintf("failed to write file: %s/%s/%s is a directory (write_file takes a file)", input.Namespace, input.ProjectName, input.Path)), WriteFileOutput{}, nil
+			if text, ok := notAFile(err, "write", input.Namespace, input.ProjectName, input.Path, "write_file takes a file"); ok {
+				return toolError(text), WriteFileOutput{}, nil
 			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to write file: %v", err)}},
@@ -358,8 +358,12 @@ func MoveFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 						Reason:      reason,
 					}, nil
 			}
-			if errors.Is(err, storage.ErrIsDirectory) {
-				return toolError(fmt.Sprintf("failed to move file: %s/%s/%s is a directory (move_file takes a file path as its target)", input.Namespace, input.ProjectName, input.TargetPath)), MoveFileOutput{}, nil
+			at, takes := input.TargetPath, "move_file takes a file path as its target"
+			if errors.Is(err, storage.ErrMoveSource) {
+				at, takes = input.SourcePath, "move_file takes a file"
+			}
+			if text, ok := notAFile(err, "move", input.Namespace, input.ProjectName, at, takes); ok {
+				return toolError(text), MoveFileOutput{}, nil
 			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to move file: %v", err)}},

@@ -50,6 +50,11 @@ var (
 	// creation path that would otherwise bypass the allowlist (2026-06-22 fix).
 	ErrFileNotFound = errors.New("file not found")
 
+	// ErrThroughFile means a path names something under a file (a.md/b.md): no such file is
+	// there, and none can be.
+	ErrThroughFile = fmt.Errorf("%w: the path runs through a file", ErrFileNotFound)
+	// ErrMoveSource marks a move's refusal as being about its source rather than its target.
+	ErrMoveSource = errors.New("move: the source")
 	// ErrIsDirectory means a delete, or the target of a write, a patch, an append or a move, is
 	// a directory; each takes a file.
 	ErrIsDirectory = errors.New("path is a directory")
