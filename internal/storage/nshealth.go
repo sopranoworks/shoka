@@ -254,39 +254,51 @@ func (s *FSGitStorage) namespaceHasProject(ns string) bool {
 // DropMissingProject removes a managed project's registry record when its on-disk .git
 // project is confirmed absent (the MISSING case). It is NEVER called automatically by the
 // health check — a transient mount/disk failure must not delete the managed record of real
-// data; only an explicit operator request runs it. It refuses if the project is in fact
-// present (use DeleteProject to remove a present project). It touches only the registry,
-// not disk (a stray sibling .db is the separate CleanOrphanedSibling concern).
-func (s *FSGitStorage) DropMissingProject(namespace, projectName string) error {
+// data; only an explicit operator request runs it. It reports false when there was no record,
+// and refuses if the project is in fact present (use DeleteProject to remove a present
+// project). It touches only the registry, not disk (a stray sibling .db is the separate
+// CleanOrphanedSibling concern).
+func (s *FSGitStorage) DropMissingProject(namespace, projectName string) (dropped bool, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
+	defer s.lockLifecycle()()
+	if !s.projectManaged(namespace, projectName) {
+		return false, nil
+	}
 	if hasGitRepo(filepath.Join(s.baseDir, namespace, projectName)) {
-		return fmt.Errorf("project %s/%s is present on disk; refusing to drop its managed record", namespace, projectName)
+		return false, fmt.Errorf("project %s/%s is present on disk; refusing to drop its managed record", namespace, projectName)
 	}
-	if s.nsReg == nil {
-		return nil
+	s.decided("drop_missing", namespace+"/"+projectName)
+	if err := s.nsReg.RemoveProject(namespace, projectName); err != nil {
+		return false, err
 	}
-	return s.nsReg.RemoveProject(namespace, projectName)
+	return true, nil
 }
 
 // DropMissingNamespace removes a managed namespace's registry record when its on-disk
-// directory is confirmed absent. NEVER automatic; refuses a present namespace (use
-// DeleteNamespace) and refuses the delete-protected default namespace.
-func (s *FSGitStorage) DropMissingNamespace(namespace string) error {
+// directory is confirmed absent. NEVER automatic; reports false when there was no record,
+// refuses a present namespace (use DeleteNamespace) and refuses the delete-protected default
+// namespace.
+func (s *FSGitStorage) DropMissingNamespace(namespace string) (dropped bool, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
 	if namespace == DefaultNamespace {
-		return fmt.Errorf("the %q namespace cannot be dropped (it is the default entry point)", DefaultNamespace)
+		return false, fmt.Errorf("the %q namespace cannot be dropped (it is the default entry point)", DefaultNamespace)
+	}
+	defer s.lockLifecycle()()
+	if !s.namespaceManaged(namespace) {
+		return false, nil
 	}
 	if _, err := os.Stat(filepath.Join(s.baseDir, namespace)); err == nil {
-		return fmt.Errorf("namespace %s is present on disk; refusing to drop its managed record", namespace)
+		return false, fmt.Errorf("namespace %s is present on disk; refusing to drop its managed record", namespace)
 	}
-	if s.nsReg == nil {
-		return nil
+	s.decided("drop_missing", namespace)
+	if err := s.nsReg.RemoveNamespace(namespace); err != nil {
+		return false, err
 	}
-	return s.nsReg.RemoveNamespace(namespace)
+	return true, nil
 }
 
 // RecoverCorruptedProject re-syncs a corrupted project's write-path baseline to the live
@@ -297,16 +309,16 @@ func (s *FSGitStorage) RecoverCorruptedProject(namespace, projectName string) (P
 }
 
 // CleanOrphanedSibling removes stray sibling .db files (@<name>.<kind>.db for all known
-// kinds) that have no project directory — the ORPHANED case. It refuses when a live .git
-// project of that name exists (so a present project's catalog is never deleted), and
-// removes only the stray sibling DBs, evicting any in-memory handle first. Explicit
-// operator action only.
-func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) error {
+// kinds) that have no project directory — the ORPHANED case. It refuses when a live .git project of that name exists (so a present project's
+// catalog is never deleted), and removes only the stray sibling DBs, evicting any in-memory
+// handle first. It reports false when there was no such file. Explicit operator action only.
+func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) (cleaned bool, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
+	defer s.lockLifecycle()()
 	if hasGitRepo(filepath.Join(s.baseDir, namespace, name)) {
-		return fmt.Errorf("%s/%s is a live project; refusing to clean its catalog/index as orphaned", namespace, name)
+		return false, fmt.Errorf("%s/%s is a live project; refusing to clean its catalog/index as orphaned", namespace, name)
 	}
 	// DATA-LOSS GUARD: refuse to clean a LIVE project's derivative sibling. A name like
 	// "<p>.deleted" or "<p>.project" would, via siblingDBPaths, resolve to <p>.deleted.db /
@@ -316,9 +328,13 @@ func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) error {
 	for kind := range siblingKinds {
 		suf := "." + kind
 		if base := strings.TrimSuffix(name, suf); base != name && hasGitRepo(filepath.Join(s.baseDir, namespace, base)) {
-			return fmt.Errorf("%s/%s is a live project's %q sibling; refusing to clean (would delete live data)", namespace, base, suf)
+			return false, fmt.Errorf("%s/%s is a live project's %q sibling; refusing to clean (would delete live data)", namespace, base, suf)
 		}
 	}
+	if !s.hasOrphanedSibling(namespace, name) {
+		return false, nil
+	}
+	s.decided("clean_orphaned", namespace+"/"+name)
 	s.evictProjectHandles(namespace, name)
 	// Remove every derivative sibling of the stray base (catalog/index/deleted-log) via the
 	// single siblingDBPaths source of truth, so cleaning a stray never leaves one behind.
@@ -329,9 +345,9 @@ func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) error {
 		}
 	}
 	if len(errs) > 0 {
-		return errors.Join(errs...)
+		return false, errors.Join(errs...)
 	}
-	return nil
+	return true, nil
 }
 
 // AdoptForeign brings a valid untracked namespace/project under management — the explicit,
@@ -340,38 +356,54 @@ func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) error {
 // a project name it adopts that project (which must be a valid .git project), auto-
 // registering its parent namespace. With an empty project name it adopts the namespace and
 // every .git project under it (the stage-A predicate). It refuses a target that is not a
-// valid project/namespace, so genuine foreign junk is never absorbed. Idempotent on an
-// already-managed target.
-func (s *FSGitStorage) AdoptForeign(namespace, projectName string) error {
+// valid project/namespace, so genuine foreign junk is never absorbed. It reports false when
+// everything it would have adopted was managed already.
+func (s *FSGitStorage) AdoptForeign(namespace, projectName string) (adopted bool, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
 	if s.nsReg == nil {
-		return nil
+		return false, nil
 	}
+	defer s.lockLifecycle()()
 	if projectName != "" {
-		if !hasGitRepo(filepath.Join(s.baseDir, namespace, projectName)) {
-			return fmt.Errorf("%s/%s is not a valid (.git) project; refusing to adopt", namespace, projectName)
+		if s.projectManaged(namespace, projectName) {
+			return false, nil
 		}
-		return s.nsReg.AddProject(namespace, projectName)
+		if !hasGitRepo(filepath.Join(s.baseDir, namespace, projectName)) {
+			return false, fmt.Errorf("%s/%s is not a valid (.git) project; refusing to adopt", namespace, projectName)
+		}
+		s.decided("adopt", namespace+"/"+projectName)
+		if err := s.nsReg.AddProject(namespace, projectName); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	// Namespace adopt: it must exist on disk and contain ≥1 .git project.
 	if !s.namespaceHasProject(namespace) {
-		return fmt.Errorf("namespace %s has no valid (.git) project; refusing to adopt", namespace)
-	}
-	if err := s.nsReg.EnsureNamespace(namespace); err != nil {
-		return err
+		return false, fmt.Errorf("namespace %s has no valid (.git) project; refusing to adopt", namespace)
 	}
 	entries, err := os.ReadDir(filepath.Join(s.baseDir, namespace))
 	if err != nil {
-		return fmt.Errorf("read namespace dir for adopt: %w", err)
+		return false, fmt.Errorf("read namespace dir for adopt: %w", err)
 	}
+	var unmanaged []string
 	for _, e := range entries {
-		if classifyProjectEntry(filepath.Join(s.baseDir, namespace), e) == entryProject {
-			if aerr := s.nsReg.AddProject(namespace, e.Name()); aerr != nil {
-				return aerr
-			}
+		if classifyProjectEntry(filepath.Join(s.baseDir, namespace), e) == entryProject && !s.projectManaged(namespace, e.Name()) {
+			unmanaged = append(unmanaged, e.Name())
 		}
 	}
-	return nil
+	if s.namespaceManaged(namespace) && len(unmanaged) == 0 {
+		return false, nil
+	}
+	s.decided("adopt", namespace)
+	if err := s.nsReg.EnsureNamespace(namespace); err != nil {
+		return false, err
+	}
+	for _, name := range unmanaged {
+		if aerr := s.nsReg.AddProject(namespace, name); aerr != nil {
+			return false, aerr
+		}
+	}
+	return true, nil
 }

@@ -63,8 +63,9 @@ type StorageService interface {
 	// CreateProjectCtx is CreateProject carrying a context so a sender identity
 	// flows to the project.create notification (the originator is excluded from
 	// its own event). The plain CreateProject delegates here with a background
-	// context (dispatch to all).
-	CreateProjectCtx(ctx context.Context, namespace, projectName string) error
+	// context (dispatch to all). created is false when the project was there
+	// already, decided where it is created.
+	CreateProjectCtx(ctx context.Context, namespace, projectName string) (created bool, err error)
 
 	// WriteFile writes content to a file in a project and performs an atomic Git commit.
 	WriteFile(namespace, projectName, path, content string) error
@@ -86,6 +87,9 @@ type StorageService interface {
 	// *VersionConflictError is returned otherwise). Returns the new etag.
 	Write(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (string, error)
 
+	// WriteReporting is Write returning what it did, decided under the lock it writes under.
+	WriteReporting(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (WriteOutcome, error)
+
 	// Delete removes a file with optimistic concurrency (see Write).
 	Delete(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string) error
 
@@ -101,9 +105,9 @@ type StorageService interface {
 	// (str_replace-style; zero or ≥2 matches are a typed *MatchError — the server
 	// never guesses). The replace runs server-side on the file's faithful bytes
 	// under the per-file lock, so only old/new fragments are LLM-mediated (backlog
-	// B-36). Same write path, etag, and conflict semantics as Write; returns the
-	// new etag.
-	PatchFile(ctx context.Context, sessionID, namespace, projectName, path, oldString, newString string, ifMatch *string) (string, error)
+	// B-36). Same write path, etag, and conflict semantics as Write; returns what
+	// the write did.
+	PatchFile(ctx context.Context, sessionID, namespace, projectName, path, oldString, newString string, ifMatch *string) (WriteOutcome, error)
 
 	// Move renames sourcePath to targetPath within one project as a single atomic
 	// git commit that also rewrites every inbound internal markdown link, and

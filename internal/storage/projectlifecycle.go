@@ -64,25 +64,29 @@ func (s *FSGitStorage) SetScopeCleaner(c ScopeCleaner) { s.scopeCleaner = c }
 // project — only DeleteNamespace removes it. Idempotent: creating an existing namespace
 // is a no-op success (mirroring CreateProjectCtx's already-exists handling). The name is
 // validated with utils.IsValidName (so the wildcard sentinel "*" can never be a real
-// namespace — the authz super-user gate depends on that).
-func (s *FSGitStorage) CreateNamespace(namespace string) error {
+// namespace — the authz super-user gate depends on that). created is true when this call made
+// the namespace and false when it found it (managed, or its directory there).
+func (s *FSGitStorage) CreateNamespace(namespace string) (created bool, err error) {
 	if namespace == "" {
-		namespace = "default"
+		namespace = DefaultNamespace
 	}
 	if !utils.IsValidName(namespace) {
-		return fmt.Errorf("invalid namespace: %s", namespace)
+		return false, fmt.Errorf("invalid namespace: %s", namespace)
 	}
+	defer s.lockLifecycle()()
+	existed := s.NamespaceExists(namespace)
+	s.decided("create_namespace", namespace)
 	if err := os.MkdirAll(filepath.Join(s.baseDir, namespace), 0o755); err != nil {
-		return fmt.Errorf("failed to create namespace directory: %w", err)
+		return false, fmt.Errorf("failed to create namespace directory: %w", err)
 	}
 	// Register it in the managed set (B-28 stage A) — this, not the bare dir, is what makes
 	// the namespace appear in ListNamespaces. Idempotent.
 	if s.nsReg != nil {
 		if err := s.nsReg.EnsureNamespace(namespace); err != nil {
-			return fmt.Errorf("register managed namespace %s: %w", namespace, err)
+			return false, fmt.Errorf("register managed namespace %s: %w", namespace, err)
 		}
 	}
-	return nil
+	return !existed, nil
 }
 
 // DefaultNamespace is the namespace-omitted entry point ("create a project without
@@ -118,6 +122,31 @@ func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName
 		return err
 	}
 
+	if err := s.removeProject(namespace, projectName, projectPath); err != nil {
+		return err
+	}
+	// project_deleted change event + notification (mirrors the project_created emit in
+	// CreateProjectCtx) so open /ws/ui subscriptions viewing this project are told it is
+	// gone. The ctx-borne sender excludes the originator from its own event.
+	s.notify.NotifyFrom(notify.SenderFrom(ctx), "project.delete", namespace+"/"+projectName, "")
+	s.emit(ChangeEvent{
+		Event:     "project_deleted",
+		Namespace: namespace,
+		Project:   projectName,
+		Timestamp: time.Now(),
+	})
+	return nil
+}
+
+// removeProject decides under the lifecycle lock whether there is anything of the project, and
+// removes it: of two deletes of one project, one removes it and the other is ErrNoSuchProject.
+func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string) error {
+	defer s.lockLifecycle()()
+	if !s.ProjectExists(namespace, projectName) {
+		return fmt.Errorf("%w: %s/%s", ErrNoSuchProject, namespace, projectName)
+	}
+	s.decided("delete_project", namespace+"/"+projectName)
+
 	// Fence: refuse while any write lock is held on a path within this project.
 	if s.projectHasActiveLease(projectPath) {
 		return fmt.Errorf("cannot delete project %s/%s: a write is in progress", namespace, projectName)
@@ -151,16 +180,6 @@ func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName
 		return errors.Join(errs...)
 	}
 
-	// project_deleted change event + notification (mirrors the project_created emit in
-	// CreateProjectCtx) so open /ws/ui subscriptions viewing this project are told it is
-	// gone. The ctx-borne sender excludes the originator from its own event.
-	s.notify.NotifyFrom(notify.SenderFrom(ctx), "project.delete", namespace+"/"+projectName, "")
-	s.emit(ChangeEvent{
-		Event:     "project_deleted",
-		Namespace: namespace,
-		Project:   projectName,
-		Timestamp: time.Now(),
-	})
 	// Deregister the project from the managed set (B-28 stage A). The namespace record
 	// itself stays (a namespace survives the deletion of its last project). Best-effort
 	// after the on-disk removal: the project IS gone, so a registry hiccup must not fail
@@ -192,6 +211,11 @@ func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) er
 	if namespace == DefaultNamespace {
 		return fmt.Errorf("the %q namespace cannot be deleted (it is the default entry point)", DefaultNamespace)
 	}
+	defer s.lockLifecycle()()
+	if !s.NamespaceExists(namespace) {
+		return fmt.Errorf("%w: %s", ErrNoSuchNamespace, namespace)
+	}
+	s.decided("delete_namespace", namespace)
 	// EMPTY-ONLY (B-28 part 2): an irreversible namespace delete must be deliberate, so it
 	// refuses a non-empty namespace — the operator deletes each project one at a time first
 	// (each its own high-friction confirm). This replaces part 1's fan-out mass delete. The

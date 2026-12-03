@@ -136,17 +136,18 @@ func spliceAppend(cur, content []byte, position, anchor string) ([]byte, error) 
 // a file is write_file's job, where the format allowlist is enforced. (B-36;
 // 2026-06-22 no-create fix.)
 func (s *FSGitStorage) AppendToFile(ctx context.Context, sessionID, namespace, projectName, path, content, position, anchor string, ifMatch *string) (string, error) {
-	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, true, "",
+	out, err := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, true, "",
 		func(current []byte) ([]byte, error) {
 			return spliceAppend(current, []byte(content), position, anchor)
 		})
+	return out.ETag, err
 }
 
 // PatchFile replaces the single unique occurrence of oldString with newString and
-// returns the new etag, reusing the write_file path verbatim via writeTransformed.
+// returns what the write did, reusing the write_file path verbatim via writeTransformed.
 // The replace runs on the server's faithful bytes under the lock; see splicePatch
 // for the exactly-once rule and typed errors. (B-36.)
-func (s *FSGitStorage) PatchFile(ctx context.Context, sessionID, namespace, projectName, path, oldString, newString string, ifMatch *string) (string, error) {
+func (s *FSGitStorage) PatchFile(ctx context.Context, sessionID, namespace, projectName, path, oldString, newString string, ifMatch *string) (WriteOutcome, error) {
 	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, "",
 		func(current []byte) ([]byte, error) {
 			return splicePatch(current, oldString, newString)

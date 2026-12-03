@@ -30,7 +30,7 @@ func TestNamespaceFirstClass_Lifecycle(t *testing.T) {
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 
-	if err := s.CreateNamespace("foo"); err != nil {
+	if _, err := s.CreateNamespace("foo"); err != nil {
 		t.Fatalf("CreateNamespace: %v", err)
 	}
 	// Enumerated with zero projects.
@@ -45,7 +45,7 @@ func TestNamespaceFirstClass_Lifecycle(t *testing.T) {
 		t.Fatalf("new namespace must have zero projects, got %v", ps)
 	}
 	// Idempotent create.
-	if err := s.CreateNamespace("foo"); err != nil {
+	if _, err := s.CreateNamespace("foo"); err != nil {
 		t.Fatalf("CreateNamespace (idempotent) must not error: %v", err)
 	}
 
@@ -253,7 +253,7 @@ func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.CreateNamespace("foo"); err != nil {
+	if _, err := s.CreateNamespace("foo"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CreateProject("foo", "p1"); err != nil {
@@ -313,7 +313,7 @@ func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
 	}
 
 	// The invariant: re-create foo, and a previously-foo:admin user has NO access to it.
-	if err := s.CreateNamespace("foo"); err != nil {
+	if _, err := s.CreateNamespace("foo"); err != nil {
 		t.Fatal(err)
 	}
 	if err := authz.Authorize(userScope(t, us, "foonly@x"), "foo", "", authz.LevelRead); err == nil {

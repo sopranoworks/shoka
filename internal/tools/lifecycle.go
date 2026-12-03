@@ -2,10 +2,12 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/notify"
+	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/utils"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authz"
@@ -24,7 +26,7 @@ type projectDeleter interface {
 
 // namespaceManager is the storage capability behind create_namespace / delete_namespace.
 type namespaceManager interface {
-	CreateNamespace(namespace string) error
+	CreateNamespace(namespace string) (created bool, err error)
 	DeleteNamespace(ctx context.Context, namespace string) error
 }
 
@@ -85,6 +87,9 @@ func DeleteProjectHandler(s projectDeleter) func(context.Context, *mcp.CallToolR
 		}
 		ctx = notify.WithSender(ctx, mcpSender(req))
 		if err := s.DeleteProject(ctx, input.Namespace, input.ProjectName); err != nil {
+			if errors.Is(err, storage.ErrNoSuchProject) {
+				return lifecycleErr(fmt.Sprintf("failed to delete project: project not found: %s/%s", input.Namespace, input.ProjectName)), DeleteProjectOutput{}, nil
+			}
 			return lifecycleErr(fmt.Sprintf("failed to delete project: %v", err)), DeleteProjectOutput{}, nil
 		}
 		return nil, DeleteProjectOutput{Message: fmt.Sprintf("Project %s/%s deleted", input.Namespace, input.ProjectName)}, nil
@@ -97,6 +102,7 @@ type CreateNamespaceInput struct {
 
 type CreateNamespaceOutput struct {
 	Message string `json:"message"`
+	Existed bool   `json:"existed,omitempty"` // the namespace was there already; nothing was created
 }
 
 // CreateNamespaceHandler creates an explicit, empty namespace. authz: SUPER-USER only
@@ -112,10 +118,11 @@ func CreateNamespaceHandler(s namespaceManager) func(context.Context, *mcp.CallT
 		if denied, ok := requireSuperUser(ctx); !ok {
 			return denied, CreateNamespaceOutput{}, nil
 		}
-		if err := s.CreateNamespace(input.Namespace); err != nil {
+		created, err := s.CreateNamespace(input.Namespace)
+		if err != nil {
 			return lifecycleErr(fmt.Sprintf("failed to create namespace: %v", err)), CreateNamespaceOutput{}, nil
 		}
-		return nil, CreateNamespaceOutput{Message: fmt.Sprintf("Namespace %s created", input.Namespace)}, nil
+		return nil, CreateNamespaceOutput{Message: fmt.Sprintf("Namespace %s created", input.Namespace), Existed: !created}, nil
 	}
 }
 
@@ -142,6 +149,9 @@ func DeleteNamespaceHandler(s namespaceManager) func(context.Context, *mcp.CallT
 		}
 		ctx = notify.WithSender(ctx, mcpSender(req))
 		if err := s.DeleteNamespace(ctx, input.Namespace); err != nil {
+			if errors.Is(err, storage.ErrNoSuchNamespace) {
+				return lifecycleErr("failed to delete namespace: namespace not found: " + input.Namespace), DeleteNamespaceOutput{}, nil
+			}
 			return lifecycleErr(fmt.Sprintf("failed to delete namespace: %v", err)), DeleteNamespaceOutput{}, nil
 		}
 		return nil, DeleteNamespaceOutput{Message: fmt.Sprintf("Namespace %s deleted", input.Namespace)}, nil

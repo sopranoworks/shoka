@@ -157,7 +157,10 @@ type fakeNamespaceManager struct {
 	deletedNS string
 }
 
-func (f *fakeNamespaceManager) CreateNamespace(ns string) error { f.createdNS = ns; return nil }
+func (f *fakeNamespaceManager) CreateNamespace(ns string) (bool, error) {
+	f.createdNS = ns
+	return true, nil
+}
 func (f *fakeNamespaceManager) DeleteNamespace(_ context.Context, ns string) error {
 	f.deletedNS = ns
 	return nil

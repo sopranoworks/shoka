@@ -21,10 +21,10 @@ type namespaceHealthReader interface {
 }
 
 type namespaceRecoverer interface {
-	DropMissingNamespace(namespace string) error
-	DropMissingProject(namespace, projectName string) error
-	CleanOrphanedSibling(namespace, name string) error
-	AdoptForeign(namespace, projectName string) error
+	DropMissingNamespace(namespace string) (dropped bool, err error)
+	DropMissingProject(namespace, projectName string) (dropped bool, err error)
+	CleanOrphanedSibling(namespace, name string) (cleaned bool, err error)
+	AdoptForeign(namespace, projectName string) (adopted bool, err error)
 }
 
 type NamespaceHealthInput struct{}
@@ -112,13 +112,21 @@ func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.Ca
 				if denied, ok := requireSuperUser(ctx); !ok {
 					return denied, NamespaceRecoverOutput{}, nil
 				}
-				if err := s.DropMissingNamespace(input.Namespace); err != nil {
+				dropped, err := s.DropMissingNamespace(input.Namespace)
+				if err != nil {
 					return lifecycleErr(fmt.Sprintf("drop_missing namespace: %v", err)), NamespaceRecoverOutput{}, nil
+				}
+				if !dropped {
+					return nil, NamespaceRecoverOutput{Message: "nothing to drop: namespace " + input.Namespace + " is not in the managed set"}, nil
 				}
 				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Dropped missing namespace %s from the managed set", input.Namespace)}, nil
 			}
-			if err := s.DropMissingProject(input.Namespace, input.ProjectName); err != nil {
+			dropped, err := s.DropMissingProject(input.Namespace, input.ProjectName)
+			if err != nil {
 				return lifecycleErr(fmt.Sprintf("drop_missing project: %v", err)), NamespaceRecoverOutput{}, nil
+			}
+			if !dropped {
+				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("nothing to drop: %s/%s is not in the managed set", input.Namespace, input.ProjectName)}, nil
 			}
 			return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Dropped missing project %s/%s from the managed set", input.Namespace, input.ProjectName)}, nil
 
@@ -126,8 +134,12 @@ func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.Ca
 			if nsLevel {
 				return lifecycleErr("clean_orphaned requires project_name (the stray's base name)"), NamespaceRecoverOutput{}, nil
 			}
-			if err := s.CleanOrphanedSibling(input.Namespace, input.ProjectName); err != nil {
+			cleaned, err := s.CleanOrphanedSibling(input.Namespace, input.ProjectName)
+			if err != nil {
 				return lifecycleErr(fmt.Sprintf("clean_orphaned: %v", err)), NamespaceRecoverOutput{}, nil
+			}
+			if !cleaned {
+				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("nothing to clean: %s/%s has no orphaned databases", input.Namespace, input.ProjectName)}, nil
 			}
 			return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Cleaned orphaned siblings for %s/%s", input.Namespace, input.ProjectName)}, nil
 
@@ -137,12 +149,20 @@ func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.Ca
 					return denied, NamespaceRecoverOutput{}, nil
 				}
 			}
-			if err := s.AdoptForeign(input.Namespace, input.ProjectName); err != nil {
+			adopted, err := s.AdoptForeign(input.Namespace, input.ProjectName)
+			if err != nil {
 				return lifecycleErr(fmt.Sprintf("adopt: %v", err)), NamespaceRecoverOutput{}, nil
 			}
 			target := input.Namespace
 			if input.ProjectName != "" {
 				target = input.Namespace + "/" + input.ProjectName
+			}
+			if !adopted {
+				what := target + " is already managed"
+				if input.ProjectName == "" {
+					what = "namespace " + target + " and its projects are already managed"
+				}
+				return nil, NamespaceRecoverOutput{Message: "nothing to adopt: " + what}, nil
 			}
 			return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Adopted %s into the managed set", target)}, nil
 
