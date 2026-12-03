@@ -120,8 +120,9 @@ project state.
     `related`) and sections covering: outcome, what was done, tests run,
     deviations.
     `write_file`'s `content` is the report's text itself; it cannot read a file from your
-    machine - to put a local file into the project, run `shoka-cli file add` where you have a shell;
-    it refuses a name that already exists unless you pass `--overwrite`.
+    machine - to put a local file into the project, run `shoka-cli file add <local> /<namespace>/<project>/<path>` where you have a shell
+    (`shoka-cli help file add` has the full usage); it refuses a name that already exists unless you
+    pass `--overwrite`.
 
 ## Forbidden behaviours
 
@@ -198,7 +199,7 @@ information that the next agent would need?" If yes, write the report.
   unavailable, note that to the operator and continue, then write the
   report retroactively when Shoka is reachable.
   (`write_file`'s `content` is the text itself; to put a local file into the project, run
-  `shoka-cli file add` where you have a shell.)
+  `shoka-cli file add <local> /<namespace>/<project>/<path>` where you have a shell.)
 
 ## Constraints
 

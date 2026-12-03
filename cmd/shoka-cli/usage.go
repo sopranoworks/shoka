@@ -54,22 +54,18 @@ var commandSummary = map[string]string{
 const commonText = `HOW A COMMAND FINDS ITS SERVER
   --env NAME selects an environment (default: "default"): the file
   <user-config-dir>/shoka/NAME/config.yaml, mode 0600, which "shoka-cli auth" writes. It holds
-  the server's endpoint, the access token and, optionally, a default namespace and project.
+  the server's endpoint and the access token.
   A command that talks to the server (projects, file add) reads it; a missing token is an
   error that says to run "shoka-cli auth". The endpoint is a complete URL:
   http://host:port/mcp for a listener reached directly, https://host/mcp behind a TLS proxy.
   "host:port" alone is refused.
 
-HOW THE TARGET NAMESPACE AND PROJECT ARE DECIDED (file add)
-  The code applies these in this order, per destination:
-    1. A destination that begins with "/" is /NAMESPACE/PROJECT/PATH and names both itself.
-       --namespace and --project are not needed; if given they must equal what it names, or
-       the command fails with "conflicting namespace/project" before anything is sent.
-    2. Otherwise the destination is a path inside a project. The namespace is --namespace if
-       given, else the config's default namespace; the project is --project if given, else the
-       config's default project. Each is decided separately.
-    3. If either is still unknown the command fails and says so. There is no built-in default.
-  The config's defaults are set with "shoka-cli auth --default-namespace NS --default-project PROJ".
+WHERE A FILE GOES (file add)
+  The destination is written one way: /NAMESPACE/PROJECT/PATH, beginning with "/" and naming
+  both the namespace and the project (shoka-cli projects lists the pairs your token can see,
+  as namespace/project). A destination that does not begin with "/" is an error that shows
+  the form with your own arguments filled in. Nothing in the config file or the environment
+  stands in for the namespace or the project.
 
 OUTPUT
   Plain text on stdout: a list is one item per line, a record is "label value" lines, a
@@ -92,15 +88,15 @@ Usage:
   --token-file PATH        read the token from this file. Without it the token is read from
                            stdin (never from the command line, which would put it in your shell
                            history). The token is the one the server's web UI shows once.
-  --default-namespace NS   the namespace a relative file add destination falls back to.
-  --default-project PROJ   the project it falls back to. Both are kept from the existing
-                           config if omitted, so "auth --env NAME" alone refreshes just the token.
+  --default-namespace NS   stored in the config; no command reads it any more (file add takes
+  --default-project PROJ   /NAMESPACE/PROJECT/PATH). Kept from the existing config if omitted, so
+                           "auth --env NAME" alone refreshes just the token.
 
 Writes <user-config-dir>/shoka/NAME/config.yaml (file 0600, directory 0700) and prints one
 line saying where. It does not contact the server.
 
 Examples:
-  $ shoka-cli auth --endpoint http://localhost:8081/mcp --default-namespace acme --default-project handbook --token-file token.txt
+  $ shoka-cli auth --endpoint http://localhost:8081/mcp --token-file token.txt
   stored token for environment "default" at /home/me/.config/shoka/default/config.yaml
   $ shoka-cli auth --endpoint localhost:8081 --token-file token.txt
   shoka-cli: the endpoint "localhost:8081" has no http:// or https:// in front of it; write it as http://host:port/mcp (or https://...)
@@ -126,27 +122,30 @@ Examples:
 	"file add": `shoka-cli file add — upload local files or directories into a project, byte for byte
 
 Usage:
-  shoka-cli file add [--env NAME] [--namespace NS] [--project PROJ] [--overwrite] LOCAL-FILE DEST
-  shoka-cli file add [--env NAME] [--namespace NS] [--project PROJ] [--overwrite] LOCAL-DIR DEST-DIR
-  shoka-cli file add [--env NAME] [--namespace NS] [--project PROJ] [--overwrite] LOCAL... DEST-DIR
+  shoka-cli file add [--env NAME] [--overwrite] LOCAL-FILE /NAMESPACE/PROJECT/PATH
+  shoka-cli file add [--env NAME] [--overwrite] LOCAL-FILE /NAMESPACE/PROJECT/DIR/
+  shoka-cli file add [--env NAME] [--overwrite] LOCAL-DIR /NAMESPACE/PROJECT[/DIR]
+  shoka-cli file add [--env NAME] [--overwrite] LOCAL... /NAMESPACE/PROJECT[/DIR]
+
+  The destination always begins with "/" and names the namespace and the project; there is no
+  --namespace or --project. Run "shoka-cli projects" to see the namespace/project pairs.
+
+  What PATH means is decided by one rule: with ONE local file, PATH is the file's path in the
+  project (a PATH ending in "/" is a directory, and the file goes in it under its own name);
+  with a directory, or with more than one local argument, the destination is a directory,
+  "/NAMESPACE/PROJECT" alone being the project's root.
 
   LOCAL-FILE   a file on this machine. The server accepts .md, .markdown, .json, .yaml and .yml
                and refuses anything else (the file is then not added and the exit status is 1).
-  DEST         where that one file goes. Either an absolute /NAMESPACE/PROJECT/PATH, or a PATH
-               inside a project (notes/a.md) whose namespace and project are decided as described
-               under "shoka-cli help": --namespace/--project, else the config's defaults.
   LOCAL-DIR    a directory: every regular file in its tree is added at the same relative path under
-               DEST-DIR (symbolic links to files are followed; other special files are skipped).
-  DEST-DIR     a directory in a project: /NAMESPACE/PROJECT[/DIR], or a relative DIR inside a
-               project, "." being the project's root. It is created if it does not exist. A plain
-               file is added at DEST-DIR/<its name>.
-  LOCAL...     with more than two arguments the last is DEST-DIR and every other argument is a file
-               or a directory, added as above.
+               the destination directory (symbolic links to files are followed; other special files
+               are skipped). The directory is created if it does not exist.
+  LOCAL...     files or directories, each added as above; the last argument is the destination.
   --overwrite  replace a file that already exists at the destination. Without it an existing file is
                refused ("a file already exists at that path; pass --overwrite to replace it") and
                nothing is changed. A directory destination does not remove anything: files already
-               in DEST-DIR that you are not adding stay.
-  --env, --namespace, --project   see "shoka-cli help".
+               there that you are not adding stay.
+  --env        see "shoka-cli help".
 
 Files are sent one at a time, one commit each, over the server's upload route (not the MCP request,
 so the 4 MiB MCP limit does not apply). A file that fails does not stop the rest; each failure is
@@ -162,18 +161,16 @@ Examples:
   shoka-cli: the file was not added
   $ shoka-cli file add --overwrite notes.md /acme/handbook/inbox/notes.md
   replaced acme/handbook/inbox/notes.md (1,204 bytes)
-  $ shoka-cli file add notes.md reference/notes.md
-  added acme/handbook/reference/notes.md (1,204 bytes)
-  $ shoka-cli file add --project runbooks notes.md reference/notes.md
+  $ shoka-cli file add notes.md /acme/runbooks/reference/
   added acme/runbooks/reference/notes.md (1,204 bytes)
-  $ shoka-cli file add drafts weekly
+  $ shoka-cli file add drafts /acme/handbook/weekly
   added acme/handbook/weekly/a.md (3 bytes)
   added acme/handbook/weekly/sub/b.md (4 bytes)
   $ shoka-cli file add notes.md drafts/a.md /labs/notes/inbox
   added labs/notes/inbox/notes.md (1,204 bytes)
   added labs/notes/inbox/a.md (3 bytes)
-  $ shoka-cli file add --namespace labs notes.md /acme/handbook/x.md
-  shoka-cli: conflicting namespace: absolute destination names "acme" but --namespace is "labs"
+  $ shoka-cli file add notes.md reference/notes.md
+  shoka-cli: the destination must be /<namespace>/<project>/<path>, e.g. shoka-cli file add notes.md /<namespace>/<project>/reference/notes.md (got "reference/notes.md"; "shoka-cli projects" lists the namespace/project pairs you can use)
 `,
 
 	"skill update": `shoka-cli skill update — fetch the skills repository into the local cache

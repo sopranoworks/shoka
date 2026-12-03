@@ -81,9 +81,9 @@ func TestHelpPrintsTheUsageOfACommand(t *testing.T) {
 	if err != nil || errOut != "" || !strings.HasPrefix(out, "shoka-cli file add — ") {
 		t.Fatalf("file add -h: err=%v stderr=%q stdout starts %q", err, errOut, firstLine(out))
 	}
-	// The overview names every command and the rule for the target namespace and project once.
+	// The overview names every command and the one destination form once.
 	out, _, err = capture(t, "help")
-	if err != nil || !strings.Contains(out, "HOW THE TARGET NAMESPACE AND PROJECT ARE DECIDED") {
+	if err != nil || !strings.Contains(out, "WHERE A FILE GOES (file add)") {
 		t.Fatalf("help: %v", err)
 	}
 	for _, c := range commandOrder {

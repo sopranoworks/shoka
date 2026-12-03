@@ -13,78 +13,36 @@ func TestResolveDest(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestResolveDest")()
 	cases := []struct {
 		name                       string
-		dest, flagNS, flagProj     string
-		defNS, defProj             string
+		dest                       string
+		locals                     []string
 		wantNS, wantProj, wantPath string
-		wantErr                    bool
+		wantErr                    string // a substring of the error; "" means success
 	}{
-		{
-			name: "relative with flags",
-			dest: "notes/foo.md", flagNS: "nsA", flagProj: "projA",
-			wantNS: "nsA", wantProj: "projA", wantPath: "notes/foo.md",
-		},
-		{
-			name: "relative with config defaults",
-			dest: "foo.md", defNS: "nsD", defProj: "projD",
-			wantNS: "nsD", wantProj: "projD", wantPath: "foo.md",
-		},
-		{
-			name: "relative flags override defaults",
-			dest: "foo.md", flagNS: "nsF", flagProj: "projF", defNS: "nsD", defProj: "projD",
-			wantNS: "nsF", wantProj: "projF", wantPath: "foo.md",
-		},
-		{
-			name: "relative no flags no defaults is error",
-			dest: "foo.md", wantErr: true,
-		},
-		{
-			name: "relative project missing is error",
-			dest: "foo.md", flagNS: "nsA", wantErr: true,
-		},
-		{
-			name:   "absolute splits ns project path",
-			dest:   "/nsB/projB/dir/foo.md",
-			wantNS: "nsB", wantProj: "projB", wantPath: "dir/foo.md",
-		},
-		{
-			name:   "absolute single-segment path",
-			dest:   "/nsB/projB/foo.md",
-			wantNS: "nsB", wantProj: "projB", wantPath: "foo.md",
-		},
-		{
-			name: "absolute with matching flags ok",
-			dest: "/nsB/projB/foo.md", flagNS: "nsB", flagProj: "projB",
-			wantNS: "nsB", wantProj: "projB", wantPath: "foo.md",
-		},
-		{
-			name: "absolute with conflicting namespace flag is error",
-			dest: "/nsB/projB/foo.md", flagNS: "nsC", wantErr: true,
-		},
-		{
-			name: "absolute with conflicting project flag is error",
-			dest: "/nsB/projB/foo.md", flagProj: "projC", wantErr: true,
-		},
-		{
-			name: "absolute too few segments is error",
-			dest: "/nsB/projB", wantErr: true,
-		},
-		{
-			name: "absolute empty path segment is error",
-			dest: "/nsB/projB/", wantErr: true,
-		},
-		{
-			name: "absolute ns-project shaped path resolves positionally",
-			// The B-47 counter-example: a path that itself looks like ns/project.
-			dest:   "/nsA/projA/nsB/projB/foo.md",
-			wantNS: "nsA", wantProj: "projA", wantPath: "nsB/projB/foo.md",
-		},
+		{name: "absolute splits ns project path", dest: "/nsB/projB/dir/foo.md", locals: []string{"foo.md"},
+			wantNS: "nsB", wantProj: "projB", wantPath: "dir/foo.md"},
+		{name: "absolute single-segment path", dest: "/nsB/projB/foo.md", locals: []string{"x.md"},
+			wantNS: "nsB", wantProj: "projB", wantPath: "foo.md"},
+		{name: "a trailing slash makes the path a directory", dest: "/nsB/projB/dir/", locals: []string{"a/notes.md"},
+			wantNS: "nsB", wantProj: "projB", wantPath: "dir/notes.md"},
+		{name: "ns/project alone is the project root", dest: "/nsB/projB", locals: []string{"notes.md"},
+			wantNS: "nsB", wantProj: "projB", wantPath: "notes.md"},
+		{name: "a path that itself looks like ns/project resolves positionally", dest: "/nsA/projA/nsB/projB/foo.md", locals: []string{"foo.md"},
+			wantNS: "nsA", wantProj: "projA", wantPath: "nsB/projB/foo.md"},
+		{name: "relative is an error that shows the form", dest: "notes/foo.md", locals: []string{"foo.md"},
+			wantErr: "the destination must be /<namespace>/<project>/<path>, e.g. shoka-cli file add foo.md /<namespace>/<project>/notes/foo.md"},
+		{name: "a bare name is relative", dest: "foo.md", locals: []string{"foo.md"},
+			wantErr: "e.g. shoka-cli file add foo.md /<namespace>/<project>/foo.md"},
+		{name: "only a namespace", dest: "/nsB", locals: []string{"foo.md"},
+			wantErr: "the destination must be /<namespace>/<project>/<path>"},
+		{name: "empty project segment", dest: "/nsB//foo.md", locals: []string{"foo.md"},
+			wantErr: "the destination must be /<namespace>/<project>/<path>"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ns, proj, path, err := resolveDest(tc.dest, tc.flagNS, tc.flagProj, tc.defNS, tc.defProj)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("want error, got ns=%q proj=%q path=%q", ns, proj, path)
+			ns, proj, path, err := resolveDest(tc.dest, tc.locals)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one containing %q (got ns=%q proj=%q path=%q)", err, tc.wantErr, ns, proj, path)
 				}
 				return
 			}
@@ -103,26 +61,27 @@ func TestResolveDestDir(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestResolveDestDir")()
 	cases := []struct {
 		name                      string
-		dest, flagNS, flagProj    string
-		defNS, defProj            string
+		dest                      string
+		locals                    []string
 		wantNS, wantProj, wantDir string
-		wantErr                   bool
+		wantErr                   string
 	}{
 		{name: "absolute project root", dest: "/nsA/projA", wantNS: "nsA", wantProj: "projA", wantDir: ""},
 		{name: "absolute project root with slash", dest: "/nsA/projA/", wantNS: "nsA", wantProj: "projA", wantDir: ""},
 		{name: "absolute directory", dest: "/nsA/projA/docs/in", wantNS: "nsA", wantProj: "projA", wantDir: "docs/in"},
-		{name: "absolute too short", dest: "/nsA", wantErr: true},
-		{name: "absolute conflicting namespace flag", dest: "/nsA/projA/d", flagNS: "x", wantErr: true},
-		{name: "relative directory with defaults", dest: "docs", defNS: "n", defProj: "p", wantNS: "n", wantProj: "p", wantDir: "docs"},
-		{name: "relative dot is the project root", dest: ".", flagNS: "n", flagProj: "p", wantNS: "n", wantProj: "p", wantDir: ""},
-		{name: "relative without ns/project", dest: "docs", wantErr: true},
+		{name: "absolute directory with slash", dest: "/nsA/projA/docs/in/", wantNS: "nsA", wantProj: "projA", wantDir: "docs/in"},
+		{name: "absolute too short", dest: "/nsA", wantErr: "the destination must be /<namespace>/<project>/<path>"},
+		{name: "relative directory shows the form with the arguments filled in", dest: "docs", locals: []string{"a.md", "b.md"},
+			wantErr: "e.g. shoka-cli file add a.md b.md /<namespace>/<project>/docs/ "},
+		{name: "dot is relative too", dest: ".", locals: []string{"drafts"},
+			wantErr: "e.g. shoka-cli file add drafts /<namespace>/<project>/ "},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ns, proj, dir, err := resolveDestDir(tc.dest, tc.flagNS, tc.flagProj, tc.defNS, tc.defProj)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("want error, got %q %q %q", ns, proj, dir)
+			ns, proj, dir, err := resolveDestDir(tc.dest, tc.locals)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one containing %q (got %q %q %q)", err, tc.wantErr, ns, proj, dir)
 				}
 				return
 			}

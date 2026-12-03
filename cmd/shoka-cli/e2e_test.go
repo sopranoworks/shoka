@@ -245,10 +245,8 @@ func TestEndToEndFileAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := clientconfig.Save(clientconfig.DefaultEnvironment, &clientconfig.Config{
-		Endpoint:         mcpTS.URL,
-		Token:            rec.AccessToken,
-		DefaultNamespace: "ns",
-		DefaultProject:   "proj",
+		Endpoint: mcpTS.URL,
+		Token:    rec.AccessToken,
 	}); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
@@ -261,9 +259,9 @@ func TestEndToEndFileAdd(t *testing.T) {
 		return p
 	}
 
-	// (a)+(d) UTF-8 markdown, relative dest via config default ns/project.
+	// (a)+(d) UTF-8 markdown; the destination names namespace and project, whatever the config holds.
 	utf8Doc := []byte("# 見出し\n\nByte-faithful 本文。\n")
-	if err := cmdFileAdd([]string{writeLocal("doc.md", utf8Doc), "notes/doc.md"}); err != nil {
+	if err := cmdFileAdd([]string{writeLocal("doc.md", utf8Doc), "/ns/proj/notes/doc.md"}); err != nil {
 		t.Fatalf("(a/d) file add UTF-8 relative: %v", err)
 	}
 	if got, _, _ := s.ReadFileWithETag("ns", "proj", "notes/doc.md"); got != string(utf8Doc) {
@@ -273,11 +271,23 @@ func TestEndToEndFileAdd(t *testing.T) {
 	// (b) Non-UTF-8 bytes survive intact via base64 — a .md path keeps it on the
 	// allowed ingest list.
 	rawBytes := []byte{0xff, 0xfe, 0x00, 0xe9, 0x41, 0x42}
-	if err := cmdFileAdd([]string{writeLocal("raw.bin", rawBytes), "raw.md"}); err != nil {
+	if err := cmdFileAdd([]string{writeLocal("raw.bin", rawBytes), "/ns/proj/raw.md"}); err != nil {
 		t.Fatalf("(b) file add non-UTF-8: %v", err)
 	}
 	if got, _, _ := s.ReadFileWithETag("ns", "proj", "raw.md"); got != string(rawBytes) {
 		t.Fatalf("(b) non-UTF-8 round-trip mismatch:\n got %x\nwant %x", got, rawBytes)
+	}
+
+	// A destination that is not /ns/proj/path is refused before anything is sent, and
+	// the error shows the form; the config's defaults (set here) do not stand in for it.
+	if err := clientconfig.Save(clientconfig.DefaultEnvironment, &clientconfig.Config{Endpoint: mcpTS.URL, Token: rec.AccessToken, DefaultNamespace: "ns", DefaultProject: "proj"}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	if err := cmdFileAdd([]string{writeLocal("rel.md", []byte("x")), "rel.md"}); err == nil || !strings.Contains(err.Error(), "the destination must be /<namespace>/<project>/<path>, e.g. shoka-cli file add ") {
+		t.Fatalf("a relative destination must be refused with the form shown, got %v", err)
+	}
+	if _, _, rerr := s.ReadFileWithETag("ns", "proj", "rel.md"); rerr == nil {
+		t.Fatal("a refused relative destination must not write the file")
 	}
 
 	// (e) Absolute /namespace/project/path dest.
@@ -291,7 +301,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 
 	// (c) A disallowed format is rejected server-side; the client surfaces an error
 	// and nothing is written.
-	if err := cmdFileAdd([]string{writeLocal("foreign.pdf", []byte("%PDF-1.7")), "foreign.pdf"}); err == nil {
+	if err := cmdFileAdd([]string{writeLocal("foreign.pdf", []byte("%PDF-1.7")), "/ns/proj/foreign.pdf"}); err == nil {
 		t.Fatal("(c) disallowed format must be rejected, but file add succeeded")
 	}
 	if _, _, rerr := s.ReadFileWithETag("ns", "proj", "foreign.pdf"); rerr == nil {
@@ -299,13 +309,13 @@ func TestEndToEndFileAdd(t *testing.T) {
 	}
 
 	// (f) An existing name is refused, the file untouched; --overwrite replaces it.
-	if err := cmdFileAdd([]string{writeLocal("doc2.md", []byte("replacement\n")), "notes/doc.md"}); err == nil {
+	if err := cmdFileAdd([]string{writeLocal("doc2.md", []byte("replacement\n")), "/ns/proj/notes/doc.md"}); err == nil {
 		t.Fatal("(f) adding onto an existing name must be refused")
 	}
 	if got, _, _ := s.ReadFileWithETag("ns", "proj", "notes/doc.md"); got != string(utf8Doc) {
 		t.Fatalf("(f) a refused add changed the file: %q", got)
 	}
-	if err := cmdFileAdd([]string{"--overwrite", writeLocal("doc2.md", []byte("replacement\n")), "notes/doc.md"}); err != nil {
+	if err := cmdFileAdd([]string{"--overwrite", writeLocal("doc2.md", []byte("replacement\n")), "/ns/proj/notes/doc.md"}); err != nil {
 		t.Fatalf("(f) --overwrite: %v", err)
 	}
 	if got, _, _ := s.ReadFileWithETag("ns", "proj", "notes/doc.md"); got != "replacement\n" {
@@ -335,7 +345,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 		t.Fatal("(g) the refused type must not be written")
 	}
 	// Several files go to a destination directory, each under its base name.
-	if err := cmdFileAdd([]string{writeLocal("m1.md", []byte("m1\n")), writeLocal("m2.yaml", []byte("k: v\n")), "several"}); err != nil {
+	if err := cmdFileAdd([]string{writeLocal("m1.md", []byte("m1\n")), writeLocal("m2.yaml", []byte("k: v\n")), "/ns/proj/several"}); err != nil {
 		t.Fatalf("(g) several files: %v", err)
 	}
 	for p, want := range map[string]string{"several/m1.md": "m1\n", "several/m2.yaml": "k: v\n"} {
@@ -349,7 +359,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 	if len(big) <= 4<<20 {
 		t.Fatalf("fixture is %d bytes, want over 4 MiB", len(big))
 	}
-	if err := cmdFileAdd([]string{writeLocal("big.md", big), "big.md"}); err != nil {
+	if err := cmdFileAdd([]string{writeLocal("big.md", big), "/ns/proj/big.md"}); err != nil {
 		t.Fatalf("(h) %d-byte file: %v", len(big), err)
 	}
 	if got, _, _ := s.ReadFileWithETag("ns", "proj", "big.md"); got != string(big) {
@@ -358,11 +368,11 @@ func TestEndToEndFileAdd(t *testing.T) {
 
 	// (i) A wrong token is refused and nothing is written.
 	if err := clientconfig.Save(clientconfig.DefaultEnvironment, &clientconfig.Config{
-		Endpoint: mcpTS.URL, Token: "not-a-valid-token", DefaultNamespace: "ns", DefaultProject: "proj",
+		Endpoint: mcpTS.URL, Token: "not-a-valid-token",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdFileAdd([]string{writeLocal("nope.md", []byte("x")), "nope.md"}); err == nil {
+	if err := cmdFileAdd([]string{writeLocal("nope.md", []byte("x")), "/ns/proj/nope.md"}); err == nil {
 		t.Fatal("(i) a wrong token must be refused")
 	}
 	if _, _, rerr := s.ReadFileWithETag("ns", "proj", "nope.md"); rerr == nil {
