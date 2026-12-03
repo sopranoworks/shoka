@@ -56,32 +56,6 @@ import (
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
-// startProc starts the built binary with cfgPath, awaits readiness on every port
-// in ports (port-accepts AND process-alive, generous bound — the shared awaitReady
-// path, NOT a fixed deadline), and returns the running proc. ok is false ONLY when
-// the process exited with a bind failure during startup (a stolen reused port),
-// signalling the caller to retry the whole scenario on fresh ports; a non-bind
-// startup death or a genuine hang is a hard t.Fatalf, never masked.
-func startProc(t *testing.T, cfgPath, logPath string, ports ...int) (*liveProc, bool) {
-	t.Helper()
-	p := launchProc(t, cfgPath, logPath)
-	ready, died := awaitReady(p, ports)
-	if ready {
-		return p, true
-	}
-	p.stop()
-	if died && looksLikeBindFailure(logPath) {
-		return nil, false
-	}
-	if died {
-		t.Fatalf("startProc: server exited during startup without a bind failure "+
-			"(a real defect, not a port steal); see %s", logPath)
-	}
-	t.Fatalf("startProc: ports %v never came up within %s while the server stayed alive "+
-		"(a genuine hang, not a port steal); see %s", ports, liveReadyTimeout, logPath)
-	return nil, false
-}
-
 // callFirstNoArgTool discovers a no-argument tool on a fresh session and calls
 // it, returning the tool name. It is the "tool works" probe for a live server.
 func callFirstNoArgTool(ctx context.Context, t *testing.T, sess *mcp.ClientSession) string {
@@ -102,48 +76,24 @@ func callFirstNoArgTool(ctx context.Context, t *testing.T, sess *mcp.ClientSessi
 
 func TestLiveHTTPServerRestart(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLiveHTTPServerRestart")()
-	// Both server processes deliberately bind the SAME reused port, so a fresh-port
-	// retry (the freePort close-before-rebind TOCTOU fix) must restart the WHOLE
-	// scenario, not an individual launch. runRestartScenario returns false only when
-	// a launch exits with a bind failure (a stolen reused port) before any
-	// assertion; loop on fresh ports up to maxLaunchAttempts.
-	for attempt := 1; attempt <= maxLaunchAttempts; attempt++ {
-		if runRestartScenario(t, attempt) {
-			return
-		}
-		t.Logf("restart scenario attempt %d/%d: a server exited with a bind failure "+
-			"(stolen reused port); retrying the whole scenario on fresh ports", attempt, maxLaunchAttempts)
-	}
-	t.Fatalf("restart scenario: could not secure a stable reused port after %d attempts "+
-		"(persistent port contention)", maxLaunchAttempts)
-}
-
-// runRestartScenario runs the full server-restart scenario once. It returns true
-// when the scenario ran to completion (every assertion executed — any failure
-// already raised via t.Fatalf), and false ONLY when a server process exited with a
-// bind failure during startup (a stolen reused port) before any assertion, telling
-// the caller to retry on fresh ports. Because both processes share one port, that
-// retry must redo the whole scenario rather than re-pick a port mid-flight.
-func runRestartScenario(t *testing.T, attempt int) bool {
-	t.Helper()
-	// Reserve the ports for this attempt; both server processes bind the same MCP
-	// port so the stale client reconnects to the new process exactly as Claude Code
-	// would.
-	httpPort := freePort(t)
-	mcpPort := freePort(t)
+	// Both server processes bind the SAME MCP port, so the stale client reconnects to the new
+	// process exactly as Claude Code would. The port is not chosen by the test: server #1 binds
+	// ":0" and reports its port, and server #2 is configured on that reported number. Between
+	// #1's exit and #2's bind the port is free by the scenario's own design; if something takes
+	// it, #2 fails to bind and the test fails with its log - there is no retry.
+	httpPort := anyPort
+	mcpPort := anyPort
+	httpPort2 := anyPort
 	baseDir := t.TempDir() // shared data dir so the tool catalog is identical across restarts
 	cfgPath := writeLiveConfig(t, baseDir, httpPort, mcpPort, "debug", false, "")
-	mcpURL := mcpEndpoint(mcpPort)
 
 	logPath1 := filepath.Join(t.TempDir(), "server1.log")
 	logPath2 := filepath.Join(t.TempDir(), "server2.log")
 
 	// --- Step 1: server #1 up, stale client connects and a tool works. ---
-	p1, ok := startProc(t, cfgPath, logPath1, httpPort, mcpPort)
-	if !ok {
-		return false // bind-failure on a stolen port → retry the scenario on fresh ports
-	}
-	t.Logf("attempt %d: server #1 started (pid %d), log: %s", attempt, p1.cmd.Process.Pid, logPath1)
+	p1 := startProc(t, cfgPath, logPath1, liveBind{"Web", &httpPort}, liveBind{"MCP-plain", &mcpPort})
+	mcpURL := mcpEndpoint(mcpPort)
+	t.Logf("server #1 started (pid %d), log: %s", p1.cmd.Process.Pid, logPath1)
 
 	// The client/RPC budget is created after #1 is serving so a generous (-race,
 	// saturated-host) startup never eats into it. It must span the #2 startup + the
@@ -169,11 +119,8 @@ func runRestartScenario(t *testing.T, attempt int) bool {
 	t.Logf("server #1 terminated")
 
 	// --- Step 3: server #2 up on the SAME port (fresh, empty session map). ---
-	p2, ok := startProc(t, cfgPath, logPath2, httpPort, mcpPort)
-	if !ok {
-		_ = staleSess.Close()
-		return false // the just-freed reused port was stolen → retry the scenario
-	}
+	cfgPath2 := writeLiveConfig(t, baseDir, httpPort2, mcpPort, "debug", false, "")
+	p2 := startProc(t, cfgPath2, logPath2, liveBind{"Web", &httpPort2}, liveBind{"MCP-plain", &mcpPort})
 	defer p2.stop()
 	t.Logf("server #2 started (pid %d) on the same port, log: %s", p2.cmd.Process.Pid, logPath2)
 
@@ -240,7 +187,6 @@ func runRestartScenario(t *testing.T, attempt int) bool {
 		strings.Join(established, "\n"),
 		strings.Join(lastN(respSent, 3), "\n"))
 
-	return true // scenario completed; all assertions ran
 }
 
 // extractMatchingLines returns every line containing both substrings (the second

@@ -210,10 +210,10 @@ func startDualEraServer(t *testing.T) (mcpURL string, cleanup func()) {
 	baseDir := t.TempDir()
 	var mcpPort int
 	cleanup = startLiveServer(t, func() liveLaunch {
-		httpPort := freePort(t)
-		mcpPort = freePort(t)
+		httpPort := anyPort
+		mcpPort = anyPort
 		cfgPath := writeLiveConfig(t, baseDir, httpPort, mcpPort, "info", false, "")
-		return liveLaunch{cfgPath: cfgPath, logPath: filepath.Join(t.TempDir(), "server.log"), readyPorts: []int{httpPort, mcpPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: filepath.Join(t.TempDir(), "server.log"), binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 	})
 	return mcpEndpoint(mcpPort), cleanup
 }

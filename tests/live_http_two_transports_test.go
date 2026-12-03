@@ -33,20 +33,20 @@ func writeTwoTransportConfig(t *testing.T, baseDir string, httpPort, plainPort i
 	t.Helper()
 
 	mcpBlock := ""
-	if plainPort > 0 {
+	if plainPort != 0 {
+		listen, ext := listenFor(plainPort, "      ")
 		mcpBlock += fmt.Sprintf(`    plain:
-      listen: "127.0.0.1:%d"
-      external_url: "http://127.0.0.1:%d"
-      bearer_auth: %t
-`, plainPort, plainPort, plainBearer)
+      listen: %q
+%s      bearer_auth: %t
+`, listen, ext, plainBearer)
 	}
-	if oauthPort > 0 {
+	if oauthPort != 0 {
+		listen, ext := listenFor(oauthPort, "      ")
 		mcpBlock += fmt.Sprintf(`    oauth:
-      listen: "127.0.0.1:%d"
-      external_url: "http://127.0.0.1:%d"
-      consent_credential: "test-consent"
+      listen: %q
+%s      consent_credential: "test-consent"
       trusted_client_metadata_domains: []
-`, oauthPort, oauthPort)
+`, listen, ext)
 	}
 
 	tokensYAML := "[]"
@@ -61,11 +61,11 @@ func writeTwoTransportConfig(t *testing.T, baseDir string, httpPort, plainPort i
 		tokensYAML += "]"
 	}
 
+	httpListen, httpExt := listenFor(httpPort, "    ")
 	cfg := fmt.Sprintf(`server:
   http:
-    listen: "127.0.0.1:%d"
-    external_url: "http://127.0.0.1:%d"
-  mcp:
+    listen: %q
+%s  mcp:
 %s  auth:
     enabled: %t
     tokens: %s
@@ -75,7 +75,7 @@ func writeTwoTransportConfig(t *testing.T, baseDir string, httpPort, plainPort i
     format: "text"
 storage:
   base_dir: %q
-`, httpPort, httpPort, mcpBlock, len(authTokens) > 0, tokensYAML, baseDir)
+`, httpListen, httpExt, mcpBlock, len(authTokens) > 0, tokensYAML, baseDir)
 
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
@@ -146,11 +146,11 @@ func TestLiveMCP_PlainOnly_Presence(t *testing.T) {
 	var httpPort, plainPort int
 	var logPath string
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		plainPort = freePort(t)
+		httpPort = anyPort
+		plainPort = anyPort
 		cfgPath := writeTwoTransportConfig(t, baseDir, httpPort, plainPort, false, 0, nil)
 		logPath = filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, plainPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &plainPort}}}
 	})
 	defer cleanup()
 
@@ -178,11 +178,11 @@ func TestLiveMCP_OAuthOnly_Presence(t *testing.T) {
 	var httpPort, oauthPort int
 	var logPath string
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		oauthPort = freePort(t)
+		httpPort = anyPort
+		oauthPort = anyPort
 		cfgPath := writeTwoTransportConfig(t, baseDir, httpPort, 0, false, oauthPort, nil)
 		logPath = filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, oauthPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-oauth", &oauthPort}}}
 	})
 	defer cleanup()
 
@@ -206,12 +206,12 @@ func TestLiveMCP_BothPorts_Presence(t *testing.T) {
 	baseDir := t.TempDir()
 	var httpPort, plainPort, oauthPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		plainPort = freePort(t)
-		oauthPort = freePort(t)
+		httpPort = anyPort
+		plainPort = anyPort
+		oauthPort = anyPort
 		cfgPath := writeTwoTransportConfig(t, baseDir, httpPort, plainPort, false, oauthPort, nil)
 		logPath := filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, plainPort, oauthPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &plainPort}, {"MCP-oauth", &oauthPort}}}
 	})
 	defer cleanup()
 
@@ -233,11 +233,11 @@ func TestLiveMCP_PlainPort_BearerAuth(t *testing.T) {
 	baseDir := t.TempDir()
 	var httpPort, plainPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		plainPort = freePort(t)
+		httpPort = anyPort
+		plainPort = anyPort
 		cfgPath := writeTwoTransportConfig(t, baseDir, httpPort, plainPort, true, 0, []string{token})
 		logPath := filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, plainPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &plainPort}}}
 	})
 	defer cleanup()
 
@@ -259,11 +259,11 @@ func TestLiveMCP_PlainPort_NoAuth(t *testing.T) {
 	baseDir := t.TempDir()
 	var httpPort, plainPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		plainPort = freePort(t)
+		httpPort = anyPort
+		plainPort = anyPort
 		cfgPath := writeTwoTransportConfig(t, baseDir, httpPort, plainPort, false, 0, nil)
 		logPath := filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, plainPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &plainPort}}}
 	})
 	defer cleanup()
 
@@ -289,12 +289,12 @@ func TestLiveMCP_OAuthPort_Auth(t *testing.T) {
 
 	var httpPort, oauthPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		oauthPort = freePort(t)
+		httpPort = anyPort
+		oauthPort = anyPort
 		// server.auth.tokens carries a static bearer that the OAuth port must NOT honor.
 		cfgPath := writeTwoTransportConfig(t, baseDir, httpPort, 0, false, oauthPort, []string{staticToken})
 		logPath := filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, oauthPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-oauth", &oauthPort}}}
 	})
 	defer cleanup()
 
