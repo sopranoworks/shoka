@@ -83,6 +83,9 @@ func AppendToFileHandler(s storage.StorageService) func(context.Context, *mcp.Ca
 		ctx = notify.WithSender(ctx, mcpSender(req))
 		etag, err := s.AppendToFile(ctx, "", input.Namespace, input.ProjectName, input.Path, input.Content, input.Position, input.Anchor, input.IfMatch)
 		if err != nil {
+			if text, ok := notAFile(err, "append to", input.Namespace, input.ProjectName, input.Path, "append_to_file takes a file"); ok {
+				return errResult(&AppendToFileOutput{}, text)
+			}
 			if text, ok := classifyPartialEditErr(err); ok {
 				return errResult(&AppendToFileOutput{}, text)
 			}
@@ -95,9 +98,6 @@ func AppendToFileHandler(s storage.StorageService) func(context.Context, *mcp.Ca
 						CurrentETag: conflict,
 						Reason:      reason,
 					}, nil
-			}
-			if errors.Is(err, storage.ErrIsDirectory) {
-				return errResult(&AppendToFileOutput{}, fmt.Sprintf("failed to append to file: %s/%s/%s is a directory (append_to_file takes a file)", input.Namespace, input.ProjectName, input.Path))
 			}
 			return errResult(&AppendToFileOutput{}, fmt.Sprintf("failed to append to file: %v", err))
 		}
@@ -142,6 +142,9 @@ func PatchFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 		ctx = notify.WithSender(ctx, mcpSender(req))
 		done, err := s.PatchFile(ctx, "", input.Namespace, input.ProjectName, input.Path, input.OldString, input.NewString, input.IfMatch)
 		if err != nil {
+			if text, ok := notAFile(err, "patch", input.Namespace, input.ProjectName, input.Path, "patch_file takes a file"); ok {
+				return errResult(&PatchFileOutput{}, text)
+			}
 			if text, ok := classifyPartialEditErr(err); ok {
 				return errResult(&PatchFileOutput{}, text)
 			}
@@ -154,9 +157,6 @@ func PatchFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 						CurrentETag: conflict,
 						Reason:      reason,
 					}, nil
-			}
-			if errors.Is(err, storage.ErrIsDirectory) {
-				return errResult(&PatchFileOutput{}, fmt.Sprintf("failed to patch file: %s/%s/%s is a directory (patch_file takes a file)", input.Namespace, input.ProjectName, input.Path))
 			}
 			return errResult(&PatchFileOutput{}, fmt.Sprintf("failed to patch file: %v", err))
 		}

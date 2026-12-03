@@ -69,6 +69,9 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 	var movedContent []byte
 
 	lockErr := s.locks.WithLocks(ctx, sessionID, lockPaths, func() error {
+		if err := wantsFile(srcFull); err != nil {
+			return fmt.Errorf("%w: %w", ErrMoveSource, err)
+		}
 		// Source must still exist.
 		src, rerr := os.ReadFile(srcFull)
 		if rerr != nil {
@@ -79,8 +82,8 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		// Dual if_match semantic + no-silent-overwrite policy. Unchanged by
 		// the link-rewrite decoupling — it lives entirely here, independent of any
 		// referrer handling.
-		if isDirectory(dstFull) {
-			return ErrIsDirectory
+		if err := wantsFile(dstFull); err != nil {
+			return err
 		}
 		dstExisting, dstErr := os.ReadFile(dstFull)
 		dstExists := dstErr == nil

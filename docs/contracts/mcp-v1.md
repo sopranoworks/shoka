@@ -730,7 +730,9 @@ Apply to every tool unless noted:
   `.yml` (case-insensitive; an extensionless path is rejected) — which reads
   `unsupported file format for ingest: "PATH"; allowed formats are .md, .markdown,
   .json, .yaml, .yml`. A path that is a directory reads `failed to write file:
-  NS/PROJECT/PATH is a directory (write_file takes a file)`. A bad encoding reads `unsupported content_encoding "X"; use
+  NS/PROJECT/PATH is a directory (write_file takes a file)`, and a path that runs through
+  a file (`a.md/b.md`) `failed to write file: file not found: NS/PROJECT/PATH (the path runs
+  through a file)`. A bad encoding reads `unsupported content_encoding "X"; use
   "utf8" or "base64"`, and bad base64 reads `invalid base64 content: …`. Anything else
   reads `failed to write file: …`. (Source: `internal/ingest` (`DecodeContent`).)
 - **A write that cannot be recorded is not left behind** (this holds for every tool that
@@ -1215,10 +1217,10 @@ Apply to every tool unless noted:
 - **Purpose:** rename or move a file **within one project** as a single atomic,
   history-preserving git commit — a **pure path change**. Same-namespace,
   same-project only; cross-project move is not supported.
-  > **Inbound-link rewriting is currently DISABLED.** A move no longer updates
-  > internal Markdown links that point at the moved file, so the `links_rewritten`
-  > line is **never printed today**. It is retained so re-enabling link auto-update
-  > later (once a reverse-link index exists) is additive.
+  > **Inbound-link rewriting is currently DISABLED**. A move no longer
+  > updates internal Markdown links that point at the moved file, so the
+  > `links_rewritten` line is **never printed today**. It is retained so re-enabling
+  > link auto-update later (once a reverse-link index exists) is additive.
 - **Input:** `namespace` (opt), `project_name` (**required**), `source_path`
   (**required**), `target_path` (**required**), `if_match` (string, optional —
   dual semantic: validates the **target's** etag when the target already exists
@@ -1236,7 +1238,10 @@ Apply to every tool unless noted:
   is the **target's** etag and which has no `(you sent if_match …)` part. A stale `if_match`
   names the relevant file's current etag (the target's when the target exists, the
   source's otherwise; see § 5). A target that is a directory, `failed to move file:
-  NS/PROJECT/TARGET is a directory (move_file takes a file path as its target)`. A
+  NS/PROJECT/TARGET is a directory (move_file takes a file path as its target)`; a source
+  that is one, `… NS/PROJECT/SOURCE is a directory (move_file takes a file)`; either path
+  running through a file, `failed to move file: file not found: NS/PROJECT/PATH (the path
+  runs through a file)`. A
   project-state refusal (§ 4.00). Anything else:
   `failed to move file: …`.
 - **A move that cannot be completed or recorded is undone** (§ 4.7): a source that cannot
@@ -1291,7 +1296,8 @@ Apply to every tool unless noted:
   the text, which does not begin `etag conflict:`. A stale `if_match` reads
   `etag conflict: …`; a project-state refusal is as § 4.00. A path that is a directory:
   `failed to append to file: NS/PROJECT/PATH is a directory (append_to_file takes a
-  file)`. Anything else: `failed to append to file: …`.
+  file)`; one that runs through a file: `failed to append to file: file not found:
+  NS/PROJECT/PATH (the path runs through a file)`. Anything else: `failed to append to file: …`.
 - **Side effects:** identical to `write_file` — synchronous atomic file write +
   WAL append; a background git commit (`Update <path>`) and a **`file_written`**
   webhook with `commit_hash` follow; a `file.write` NOTIFY is dispatched to other
@@ -1331,7 +1337,8 @@ Apply to every tool unless noted:
   to create it`). None of these is a conflict. A
   stale `if_match` reads `etag conflict: …`; a project-state refusal is as § 4.00. A path
   that is a directory: `failed to patch file: NS/PROJECT/PATH is a directory (patch_file
-  takes a file)`. Anything else: `failed to patch file: …`.
+  takes a file)`; one that runs through a file: `failed to patch file: file not found:
+  NS/PROJECT/PATH (the path runs through a file)`. Anything else: `failed to patch file: …`.
 - **Side effects:** identical to `write_file` (see § 4.14 side effects — same WAL
   entry, background `Update <path>` commit, `file_written` webhook, `file.write`
   NOTIFY). (Source: `internal/tools/partialedit.go`;
@@ -1429,7 +1436,11 @@ Apply to every tool unless noted:
   project_name are required`; `invalid source namespace or project_name: …` and
   `invalid destination namespace or project_name: …` (the bad-name text, with the
   side named); `unauthorized: insufficient read access on source project`;
-  `failed to read source file: …`; **`destination file already exists: PATH`** (also
+  `failed to read source file: …`; a source or destination that is a directory,
+  `failed to copy file: NS/PROJECT/PATH is a directory (copy_file takes a file)` (for the
+  destination `(copy_file takes a file path as its destination)`); either running through a
+  file, `failed to copy file: file not found: NS/PROJECT/PATH (the path runs through a
+  file)`; **`destination file already exists: PATH`** (also
   when another writer created it between the check and the write — **not** an `etag
   conflict:`); a project-state refusal (§ 4.00); `failed to write destination file: …`.
 - **Side effects:** identical to `write_file` — WAL entry, git commit,
