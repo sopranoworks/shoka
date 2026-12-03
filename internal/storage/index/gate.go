@@ -61,6 +61,28 @@ func newIndex(db *bolt.DB, path string, orderLen int) *Index {
 
 // update runs fn in a write transaction once this writer has its turn.
 func (idx *Index) update(label string, fn func(tx *bolt.Tx) error) error {
+	return idx.updateThen(label, fn, nil)
+}
+
+// updateThen is update, with then run once fn's transaction has committed and before the turn
+// is given up.
+func (idx *Index) updateThen(label string, fn func(tx *bolt.Tx) error, then func()) error {
+	release, err := idx.take(label)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := idx.db.Update(fn); err != nil {
+		return err
+	}
+	if then != nil {
+		then()
+	}
+	return nil
+}
+
+// take waits for the single writer's turn at this index.
+func (idx *Index) take(label string) (release func(), err error) {
 	g := &idx.gate
 	g.init()
 	g.mu.Lock()
@@ -77,7 +99,7 @@ func (idx *Index) update(label string, fn func(tx *bolt.Tx) error) error {
 			case g.turn <- struct{}{}:
 				t.Stop()
 			case <-t.C:
-				return ErrBusy
+				return nil, ErrBusy
 			}
 		}
 	} else {
@@ -86,13 +108,12 @@ func (idx *Index) update(label string, fn func(tx *bolt.Tx) error) error {
 	g.mu.Lock()
 	g.hold, g.held = WriteHold{Label: label, Since: time.Now()}, true
 	g.mu.Unlock()
-	defer func() {
+	return func() {
 		g.mu.Lock()
 		g.held = false
 		g.mu.Unlock()
 		<-g.turn
-	}()
-	return idx.db.Update(fn)
+	}, nil
 }
 
 // UpdateForTest holds the write transaction open for as long as fn runs. It is how a test

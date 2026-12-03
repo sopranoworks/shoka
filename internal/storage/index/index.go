@@ -286,6 +286,10 @@ type Index struct {
 	// gate is the single writer's turn at this index, in front of bbolt's own write lock.
 	// See gate.go.
 	gate gate
+
+	// recounts are the recounts of the corpus counters under way (Settle). Read and
+	// written only by whoever has the gate's turn.
+	recounts map[*recount]bool
 }
 
 // Open opens the index at path. Returns ErrNotFound if the file does not exist,
@@ -400,7 +404,8 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 	if err != nil {
 		return fmt.Errorf("index: encode record: %w", err)
 	}
-	return idx.update("index.put_record", func(tx *bolt.Tx) error {
+	var change countChange
+	return idx.updateThen("index.put_record", func(tx *bolt.Tx) error {
 		b, err := tx.CreateBucketIfNotExists([]byte(filesBucket))
 		if err != nil {
 			return err
@@ -408,8 +413,8 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 		if perr := b.Put([]byte(np), val); perr != nil {
 			return perr
 		}
-		return putLex(tx, idx.orderLen, np, lex)
-	})
+		return putLex(tx, idx.orderLen, np, lex, &change)
+	}, func() { idx.changed(change) })
 }
 
 // DeleteRecord removes the record at a path. Idempotent: removing an absent path
@@ -419,7 +424,8 @@ func (idx *Index) DeleteRecord(p string) error {
 	if np == "" {
 		return nil
 	}
-	return idx.update("index.delete_record", func(tx *bolt.Tx) error {
+	var change countChange
+	return idx.updateThen("index.delete_record", func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if derr := b.Delete([]byte(np)); derr != nil {
 				return derr
@@ -429,8 +435,8 @@ func (idx *Index) DeleteRecord(p string) error {
 		// document scoring for terms it no longer has anywhere — and would keep
 		// inflating those terms' df, which is a corpus-wide error from a single-file
 		// operation.
-		return deleteLex(tx, idx.orderLen, np)
-	})
+		return deleteLex(tx, idx.orderLen, np, &change)
+	}, func() { idx.changed(change) })
 }
 
 // GetRecord returns the record at a path, or false if not present.

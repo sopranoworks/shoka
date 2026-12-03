@@ -181,8 +181,9 @@ const (
 // of its statistics with what is stored. A document that matches is not touched. One that
 // differs is put by the same call the write path makes (PutRecord: record and postings in
 // one transaction), and a path the index holds that the tree no longer does is deleted by
-// the same call a delete makes. Then one short transaction recounts the corpus counters,
-// drops the dead bucket, and records the marker (Index.Settle).
+// the same call a delete makes. Then Index.Settle recounts the corpus counters, a turn at
+// a time with writes let in between, and its last transaction sets them, drops the dead
+// bucket and records the marker.
 //
 // WHAT A READER SEES MEANWHILE. Each document is wholly its old self or wholly its new self:
 // a put replaces its record and its postings together. A reader mid-repair sees a mix of
