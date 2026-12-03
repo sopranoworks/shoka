@@ -200,6 +200,9 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 						Reason:      reason,
 					}, nil
 			}
+			if errors.Is(err, storage.ErrIsDirectory) {
+				return toolError(fmt.Sprintf("failed to write file: %s/%s/%s is a directory (write_file takes a file)", input.Namespace, input.ProjectName, input.Path)), WriteFileOutput{}, nil
+			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to write file: %v", err)}},
 				IsError: true,
@@ -354,6 +357,9 @@ func MoveFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 						CurrentETag: conflict,
 						Reason:      reason,
 					}, nil
+			}
+			if errors.Is(err, storage.ErrIsDirectory) {
+				return toolError(fmt.Sprintf("failed to move file: %s/%s/%s is a directory (move_file takes a file path as its target)", input.Namespace, input.ProjectName, input.TargetPath)), MoveFileOutput{}, nil
 			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to move file: %v", err)}},

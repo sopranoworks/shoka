@@ -50,7 +50,8 @@ var (
 	// creation path that would otherwise bypass the allowlist (2026-06-22 fix).
 	ErrFileNotFound = errors.New("file not found")
 
-	// ErrIsDirectory means delete_file targeted a directory; it deletes files only.
+	// ErrIsDirectory means a delete, or the target of a write, a patch, an append or a move, is
+	// a directory; each takes a file.
 	ErrIsDirectory = errors.New("path is a directory")
 
 	// ErrEmptyOldString means patch_file was called with an empty old_string.

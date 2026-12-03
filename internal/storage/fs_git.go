@@ -944,6 +944,12 @@ func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectN
 	return out.ETag, err
 }
 
+// isDirectory reports whether there is a directory at path, where a file is wanted.
+func isDirectory(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
 // writeTransformed is the shared read-modify-write critical section behind write()
 // (whole-file replace) and the B-36 partial-edit ops AppendToFile / PatchFile.
 // Under the per-file lock it reads the file's current faithful bytes, enforces
@@ -971,6 +977,9 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	var newEtag string
 	var out WriteOutcome
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
+		if isDirectory(fullPath) {
+			return ErrIsDirectory
+		}
 		current, readErr := os.ReadFile(fullPath) // current is empty if absent
 		// requireExisting (append_to_file): an edit op must not bring a file into
 		// existence — creation is write_file's job (and its allowlist gate). An

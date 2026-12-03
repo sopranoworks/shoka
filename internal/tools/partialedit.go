@@ -96,6 +96,9 @@ func AppendToFileHandler(s storage.StorageService) func(context.Context, *mcp.Ca
 						Reason:      reason,
 					}, nil
 			}
+			if errors.Is(err, storage.ErrIsDirectory) {
+				return errResult(&AppendToFileOutput{}, fmt.Sprintf("failed to append to file: %s/%s/%s is a directory (append_to_file takes a file)", input.Namespace, input.ProjectName, input.Path))
+			}
 			return errResult(&AppendToFileOutput{}, fmt.Sprintf("failed to append to file: %v", err))
 		}
 		return nil, AppendToFileOutput{Message: fmt.Sprintf("Appended to %s", input.Path), ETag: etag}, nil
@@ -151,6 +154,9 @@ func PatchFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 						CurrentETag: conflict,
 						Reason:      reason,
 					}, nil
+			}
+			if errors.Is(err, storage.ErrIsDirectory) {
+				return errResult(&PatchFileOutput{}, fmt.Sprintf("failed to patch file: %s/%s/%s is a directory (patch_file takes a file)", input.Namespace, input.ProjectName, input.Path))
 			}
 			return errResult(&PatchFileOutput{}, fmt.Sprintf("failed to patch file: %v", err))
 		}
