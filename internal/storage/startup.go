@@ -277,7 +277,7 @@ func (s *FSGitStorage) reconcileManagedRegistry(projects []projectRef) {
 // is missing, corrupt, or schema-mismatched), registers it, then runs drift
 // detection to set the project's state.
 func (s *FSGitStorage) initProject(namespace, projectName string) {
-	cat, err := catalog.Open(s.catalogPath(namespace, projectName))
+	_, err := s.openedCatalog(namespace, projectName, func(_ string, e error) (*catalog.Catalog, error) { return nil, e })
 	if err != nil {
 		s.countRebuildReason(err)
 		s.log().Warn("catalog open failed, rebuilding from git HEAD",
@@ -288,8 +288,6 @@ func (s *FSGitStorage) initProject(namespace, projectName string) {
 				"namespace", namespace, "project", projectName, "err", rerr)
 			return
 		}
-	} else {
-		s.registerCatalog(namespace, projectName, cat)
 	}
 
 	if _, derr := s.DetectDrift(namespace, projectName); derr != nil {

@@ -260,16 +260,7 @@ func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) er
 // project's keys.
 func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 	key := projectKey(namespace, projectName)
-	s.catMu.Lock()
-	if c, ok := s.catalogs[key]; ok {
-		if c != nil {
-			if err := c.Close(); err != nil {
-				s.log().Warn("catalog close on delete failed", "project", key, "err", err)
-			}
-		}
-		delete(s.catalogs, key)
-	}
-	s.catMu.Unlock()
+	s.closeCatalog(namespace, projectName)
 	s.idxMu.Lock()
 	if ix, ok := s.indexes[key]; ok {
 		if ix != nil {

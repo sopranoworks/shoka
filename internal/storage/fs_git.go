@@ -73,6 +73,7 @@ type FSGitStorage struct {
 	// handles are concurrency-safe; catMu guards only the map.
 	catMu    sync.Mutex
 	catalogs map[string]*catalog.Catalog
+	catOpen  keyedMutex // each project's opening lock: see catalog_store.go
 
 	// indexes holds one open per-project derivative index (the 2026-06-04 I1
 	// directive) keyed by "<namespace>/<project>", at the sibling path
