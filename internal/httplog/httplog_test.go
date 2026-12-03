@@ -179,3 +179,39 @@ func TestMiddleware_NilLoggerDoesNotPanic(t *testing.T) {
 		t.Error("downstream handler was not invoked with a nil logger")
 	}
 }
+
+// The whole path: a tools/call request names the tool, the handler answers with the tool's text
+// form, and the log line for the response holds what the result is and none of the document.
+func TestMiddleware_AResultIsRedactedByTheToolThatAskedForIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_AResultIsRedactedByTheToolThatAskedForIt")()
+	const secret = "SECRET-DOC-TEXT-q7"
+	for _, tc := range []struct{ tool, text string }{
+		{"read_file", "etag e1\n\n# T\n" + secret},
+		{"read_file_at_version", secret},
+		{"search_files", "a.md:1 exact\n  " + secret},
+	} {
+		lg, buf := dbgLogger()
+		h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			frame := `{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":` + quote(tc.text) + `}]}}`
+			io.WriteString(w, "event: message\ndata: "+frame+"\n\n")
+		}))
+		body := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"` + tc.tool + `","arguments":{"path":"a.md"}}}`
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set("Mcp-Session-Id", "S1")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		out := buf.String()
+		if !strings.Contains(out, "mcp response sent") {
+			t.Fatalf("%s: no response line: %s", tc.tool, out)
+		}
+		if strings.Contains(out, secret) {
+			t.Errorf("%s: the document text reached the log: %s", tc.tool, out)
+		}
+	}
+}
+
+func quote(s string) string {
+	b, _ := marshalNoEscape(s)
+	return string(b)
+}
