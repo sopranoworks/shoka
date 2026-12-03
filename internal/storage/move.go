@@ -79,6 +79,9 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		// Dual if_match semantic + no-silent-overwrite policy. Unchanged by
 		// the link-rewrite decoupling — it lives entirely here, independent of any
 		// referrer handling.
+		if isDirectory(dstFull) {
+			return ErrIsDirectory
+		}
 		dstExisting, dstErr := os.ReadFile(dstFull)
 		dstExists := dstErr == nil
 		if dstExists {
