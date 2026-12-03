@@ -138,6 +138,11 @@ type StorageService interface {
 	// GetHistory returns the commit history for a specific file.
 	GetHistory(namespace, projectName, path string, limit int) ([]CommitInfo, error)
 
+	// ResolveCommit expands a commit reference - a full hash, or a unique prefix of at least
+	// MinCommitRefLen characters - to the full hash of a commit in the project's repository. An
+	// ambiguous or unknown prefix is an error (ErrCommitRefAmbiguous / ErrCommitRefUnknown).
+	ResolveCommit(namespace, projectName, ref string) (string, error)
+
 	// ReadFileAtVersion reads the content of a file at a specific Git commit hash.
 	ReadFileAtVersion(namespace, projectName, path, hash string) (string, error)
 

@@ -57,6 +57,14 @@ var (
 // actually happen (content differs). This keeps the guard in ONE place (writeTransformed)
 // with no second checking mechanism.
 func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, namespace, projectName, path, commitHash string, ifMatch *string) (etag string, changed bool, err error) {
+	// The reference may be a prefix; the commit's subject and every message below name the full hash.
+	if full, rerr := s.ResolveCommit(namespace, projectName, commitHash); rerr == nil {
+		commitHash = full
+	} else if errors.Is(rerr, ErrCommitRefUnknown) {
+		return "", false, fmt.Errorf("%w (%s): %w", ErrRestoreCommitNotFound, commitHash, rerr)
+	} else if errors.Is(rerr, ErrCommitRefTooShort) || errors.Is(rerr, ErrCommitRefInvalid) || errors.Is(rerr, ErrCommitRefAmbiguous) {
+		return "", false, rerr
+	}
 	content, verr := s.ReadFileAtVersion(namespace, projectName, path, commitHash)
 	if verr != nil {
 		// ReadFileAtVersion wraps go-git's two failure modes with stable messages;
