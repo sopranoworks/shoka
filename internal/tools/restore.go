@@ -12,11 +12,11 @@ import (
 )
 
 type RestoreFileAtVersionInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string  `json:"path" jsonschema:"required, the path to the file to restore"`
-	CommitHash  string  `json:"commit_hash" jsonschema:"required, the Git commit hash whose content to restore (as returned by get_history); the file is restored to its content at this commit"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at now (from read_file); if set and the file has since changed, the restore is rejected with a conflict instead of overwriting. Omit for a blind restore (last-write-wins). Ignored on the no-op path (already at that version)."`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	Path        string  `json:"path"`
+	CommitHash  string  `json:"commit_hash"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag from read_file; if the file has changed since, refused with a conflict; omit to overwrite blindly"`
 }
 
 type RestoreFileAtVersionOutput struct {

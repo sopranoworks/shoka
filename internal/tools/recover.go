@@ -18,8 +18,8 @@ type projectRecoverer interface {
 }
 
 type RecoverProjectInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project to recover"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
 }
 
 type RecoverProjectOutput struct {

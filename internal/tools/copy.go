@@ -26,12 +26,12 @@ var etagAbsent = func() string {
 }()
 
 type CopyFileInput struct {
-	SourceNamespace   string `json:"source_namespace" jsonschema:"required, the source namespace"`
-	SourceProjectName string `json:"source_project_name" jsonschema:"required, the source project"`
-	SourcePath        string `json:"source_path" jsonschema:"required, the source file path"`
-	Namespace         string `json:"namespace" jsonschema:"required, the destination namespace"`
-	ProjectName       string `json:"project_name" jsonschema:"required, the destination project"`
-	Path              string `json:"path,omitempty" jsonschema:"optional, the destination file path (defaults to the source filename at the destination project root); can include directory path (e.g. reports/copied.md) to place in a subdirectory"`
+	SourceNamespace   string `json:"source_namespace" jsonschema:"source namespace"`
+	SourceProjectName string `json:"source_project_name" jsonschema:"source project"`
+	SourcePath        string `json:"source_path" jsonschema:"source file path"`
+	Namespace         string `json:"namespace" jsonschema:"destination namespace"`
+	ProjectName       string `json:"project_name" jsonschema:"destination project"`
+	Path              string `json:"path,omitempty" jsonschema:"destination path (default: the source's file name at the destination project root)"`
 }
 
 type CopyFileOutput struct {

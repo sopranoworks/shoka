@@ -75,12 +75,12 @@ type NamespaceRecoverInput struct {
 	// target is confirmed absent), "clean_orphaned" (remove a stray catalog/index .db with
 	// no project dir), or "adopt" (bring a valid untracked namespace/project under
 	// management).
-	Action string `json:"action" jsonschema:"required, one of: drop_missing | clean_orphaned | adopt"`
+	Action string `json:"action" jsonschema:"drop_missing, clean_orphaned or adopt"`
 	// Namespace is the target namespace (defaults to 'default').
-	Namespace string `json:"namespace,omitempty" jsonschema:"optional, the target namespace (defaults to 'default')"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
 	// ProjectName is the target project / stray name. Empty ⇒ a namespace-level action
 	// (drop_missing / adopt of a whole namespace), which requires a super-user.
-	ProjectName string `json:"project_name,omitempty" jsonschema:"optional, the target project (or stray name); empty targets the whole namespace (super-user only)"`
+	ProjectName string `json:"project_name,omitempty" jsonschema:"target project or stray name; omit for the whole namespace (super-user)"`
 }
 
 type NamespaceRecoverOutput struct {

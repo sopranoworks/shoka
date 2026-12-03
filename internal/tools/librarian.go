@@ -20,14 +20,14 @@ import (
 var librarianIgnore = []string{".shoka*"}
 
 type AskTheLibrarianInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project to consult"`
-	Question    string `json:"question" jsonschema:"required, the natural-language question to find passages for in the project's documents"`
-	ScopeHint   string `json:"scope_hint,omitempty" jsonschema:"optional, a sub-path or topic to focus the search on"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Question    string `json:"question"`
+	ScopeHint   string `json:"scope_hint,omitempty" jsonschema:"a sub-path or topic to focus on"`
 	// Band is the caller's choice of how wide the search gathers before its judge
 	// orders and the read cut chooses — see the clause named below, and
 	// storage.SearchFilesForAnswer for why this tool is the one that carries it.
-	Band string `json:"band,omitempty" jsonschema:"optional, one of 'strong', 'normal' (default) or 'loose': how far from the question a document may sit and still be gathered. 'strong' narrows the material searched; 'loose' lets it consider every document the index holds, bounded by the ranking's own seats; anything else is an error"`
+	Band string `json:"band,omitempty" jsonschema:"'strong', 'normal' (default) or 'loose': how far from the question a document may be and still be gathered; 'strong' narrows, 'loose' considers every indexed document"`
 }
 
 // AskTheLibrarianOutput is what semantic search found for the question: its ranked rows, as
