@@ -35,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -494,36 +495,87 @@ func (c *Catalog) CommitTimesComplete() (bool, error) {
 	return v != "", err
 }
 
-// BackfillCommitTimes writes the history-derived record set and the
-// completeness marker in ONE transaction, so a reader sees either the
-// unmarked state or the complete one — never a marker over half a backfill.
-// Each put is if-absent: a commit that lands while the backfill's history
-// walk runs stamps its own (newer) record concurrently, and the backfill's
-// older first-sighting must not overwrite it.
-func (c *Catalog) BackfillCommitTimes(times map[string]time.Time) error {
-	return c.db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists([]byte(commitTimesBucket))
-		if err != nil {
-			return err
-		}
-		for p, t := range times {
-			np := document.NormalizePath(p)
-			if np == "" {
-				continue
+// metaCommitTimesForgotten counts how often the record has been dropped: what tells a backfill
+// that was walking the history meanwhile that its walk is of the history before.
+const metaCommitTimesForgotten = "commit_times_forgotten"
+
+// commitTimesPerTx is how many records a backfill puts in one write transaction. The catalog
+// takes one writer at a time, so this is what a write to a file of the project can wait behind.
+const commitTimesPerTx = 256
+
+// ErrCommitTimesForgotten is BackfillCommitTimes' refusal of a walk made before the record was
+// last dropped.
+var ErrCommitTimesForgotten = errors.New("catalog: the commit times were dropped while the history was walked")
+
+// CommitTimesForgotten is asked before a history walk, and handed to BackfillCommitTimes.
+func (c *Catalog) CommitTimesForgotten() (uint64, error) {
+	var n uint64
+	err := c.db.View(func(tx *bolt.Tx) error {
+		n = forgotten(tx)
+		return nil
+	})
+	return n, err
+}
+
+func forgotten(tx *bolt.Tx) uint64 {
+	meta := tx.Bucket([]byte(metaBucket))
+	if meta == nil {
+		return 0
+	}
+	n, _ := strconv.ParseUint(string(meta.Get([]byte(metaCommitTimesForgotten))), 10, 64)
+	return n
+}
+
+// BackfillCommitTimes writes the history-derived record set and then the
+// completeness marker, a bounded number of records to a transaction, so a write
+// to the project waits for one of those and not for the whole set. A reader sees
+// the unmarked state, which it does not read the record under, until the marker:
+// never a marker over half a backfill. Each put is if-absent: a commit that lands
+// while the history walk runs stamps its own (newer) record, and the backfill's
+// older first-sighting must not overwrite it. since is what CommitTimesForgotten
+// answered before the walk: where the record has been dropped from then on,
+// nothing more is written and nothing is marked.
+func (c *Catalog) BackfillCommitTimes(times map[string]time.Time, since uint64) error {
+	paths := make([]string, 0, len(times))
+	for p := range times {
+		paths = append(paths, p)
+	}
+	for {
+		n := min(len(paths), commitTimesPerTx)
+		some, rest := paths[:n], paths[n:]
+		if err := c.db.Update(func(tx *bolt.Tx) error {
+			if forgotten(tx) != since {
+				return ErrCommitTimesForgotten
 			}
-			if b.Get([]byte(np)) != nil {
-				continue // a landed commit already stamped a newer value
-			}
-			if err := b.Put([]byte(np), []byte(t.UTC().Format(commitTimeFormat))); err != nil {
+			b, err := tx.CreateBucketIfNotExists([]byte(commitTimesBucket))
+			if err != nil {
 				return err
 			}
-		}
-		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
-		if err != nil {
+			for _, p := range some {
+				np := document.NormalizePath(p)
+				if np == "" || b.Get([]byte(np)) != nil {
+					continue // a landed commit already stamped a newer value
+				}
+				if err := b.Put([]byte(np), []byte(times[p].UTC().Format(commitTimeFormat))); err != nil {
+					return err
+				}
+			}
+			if len(rest) > 0 {
+				return nil
+			}
+			meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
+			if err != nil {
+				return err
+			}
+			return meta.Put([]byte(MetaCommitTimesComplete), []byte("1"))
+		}); err != nil {
 			return err
 		}
-		return meta.Put([]byte(MetaCommitTimesComplete), []byte("1"))
-	})
+		if len(rest) == 0 {
+			return nil
+		}
+		paths = rest
+	}
 }
 
 // Paths returns every file path the catalog records. It reads keys only: what is recorded under
@@ -584,10 +636,14 @@ func (c *Catalog) ForgetCommitTimes() error {
 				return err
 			}
 		}
-		if meta := tx.Bucket([]byte(metaBucket)); meta != nil {
-			return meta.Delete([]byte(MetaCommitTimesComplete))
+		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
+		if err != nil {
+			return err
 		}
-		return nil
+		if err := meta.Put([]byte(metaCommitTimesForgotten), []byte(strconv.FormatUint(forgotten(tx)+1, 10))); err != nil {
+			return err
+		}
+		return meta.Delete([]byte(MetaCommitTimesComplete))
 	})
 }
 
