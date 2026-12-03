@@ -11,6 +11,8 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/pkg/doctime"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
@@ -306,15 +308,30 @@ func (r indexRebuildReason) String() string {
 // reconcileDocument compares one document with what the index holds for it and rewrites it
 // if they differ, under the document's file lock — the lock a write holds across its own
 // index update, so the bytes read here are not older than a put that lands after it.
+//
+// Where the record of landing instants is incomplete, answering for the document walks the
+// whole history. That walk is made before the lock is taken; under it the record is only read,
+// and what the walk answered stands where the record has nothing.
 func (s *FSGitStorage) reconcileDocument(namespace, projectName, rel, full string, ix *index.Index, have index.Stored) reconcileOutcome {
 	out := reconciledSame
+	var walked time.Time
+	var had bool
+	s.resolve(document.NewFileRef(rel), doctime.FromTheName, func(p string) (time.Time, bool) {
+		walked, had = s.landedAt(namespace, projectName, p)
+		return walked, had
+	})
 	_ = s.locks.WithLock(context.Background(), "", full, func() error {
 		data, rerr := os.ReadFile(full)
 		if rerr != nil {
 			return nil // gone since the walk: the deletion pass or the next sweep sees it
 		}
 		etag := sha256Hex(data)
-		ord := s.orderOf(namespace, projectName, rel)
+		ord := s.resolve(document.NewFileRef(rel), doctime.FromTheName, func(p string) (time.Time, bool) {
+			if t, ok := s.landedAsRecorded(namespace, projectName, p); ok {
+				return t, true
+			}
+			return walked, had
+		})
 		if have.Etag == etag && have.HasLex && have.Order == ord.Key() {
 			return nil
 		}
