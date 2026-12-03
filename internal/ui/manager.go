@@ -672,7 +672,7 @@ type namespaceRecoverer interface {
 	DropMissingNamespace(namespace string) (dropped bool, err error)
 	DropMissingProject(namespace, projectName string) (dropped bool, err error)
 	CleanOrphanedSibling(namespace, name string) (cleaned bool, err error)
-	AdoptForeign(namespace, projectName string) (adopted bool, err error)
+	AdoptForeign(namespace, projectName string) (adopted []string, err error)
 }
 
 // handleGetProjects returns one entry per project across every namespace, each

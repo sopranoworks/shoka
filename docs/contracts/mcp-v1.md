@@ -398,8 +398,8 @@ The rules, stated once; each tool's section below gives only what is particular 
    thing happen one after the other (a call on a namespace as a whole names its projects):
    a delete of a name a rename or a move has just taken away answers that it is not found,
    and takes no grant. Calls that name different things do not wait for each other. An
-   adoption of a whole namespace takes its projects one at a time, so of two at once each
-   answers `Adopted` if it was the one that adopted any of them.
+   adoption of a whole namespace takes its projects one at a time, and its answer names
+   those it adopted itself: two at once name different projects.
 
 A mutating tool answers with a **verb and the path** (`written`, `replaced`,
 `appended`, `patched`, `moved A -> B`, `copied A -> B`, `deleted`, `revived`,
@@ -1866,13 +1866,19 @@ Apply to every tool unless noted:
   `project_name` (opt — **empty targets the whole namespace**).
 - **Result:** one line saying what was done: `Dropped missing namespace N from the
   managed set`, `Dropped missing project N/P from the managed set`, `Cleaned orphaned
-  siblings for N/P`, or `Adopted TARGET into the managed set`; or, when there was nothing
+  siblings for N/P`, or `Adopted N/P into the managed set`; for an adoption of a whole
+  namespace, one line for each project this call adopted, `adopted N/P` (`adopted N`
+  where only the namespace itself had to be recorded); or, when there was nothing
   to do, what was not there: `nothing to drop: N/P is not in the managed set` (also `nothing
   to drop: namespace N is not in the managed set`), `nothing to clean: N/P has no orphaned
   databases`, `nothing to adopt: N/P is already managed` or, for a whole namespace, `nothing
   to adopt: namespace N and its projects are already managed` (plain results).
   ```text
   Adopted docs/stray into the managed set
+  ```
+  ```text
+  adopted found/one
+  adopted found/two
   ```
 - **Errors:** `invalid action: must be drop_missing | clean_orphaned | adopt`;
   `clean_orphaned requires project_name (the stray's base name)`; the bad-name errors
