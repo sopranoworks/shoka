@@ -103,6 +103,9 @@ func (s *FSGitStorage) ReviveFile(ctx context.Context, namespace, projectName, p
 	// A project being changed, or gone, by now is left to that hook: the change waits for the commit.
 	if leave, err := s.enterWrite(namespace, projectName); err == nil {
 		defer leave()
+		unlock := s.dlLocks.lock(projectKey(namespace, projectName))
+		defer unlock()
+		s.noteDeletedChange(namespace, projectName, rel, nil)
 		if st := s.deletedLogForRead(namespace, projectName); st != nil {
 			if derr := st.Drop(rel); derr != nil {
 				s.log().Warn("deleted-log revive drop failed",

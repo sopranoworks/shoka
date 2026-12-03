@@ -300,10 +300,18 @@ func (st *Store) Count() (int, error) {
 // FIFO cap (keeping the newest maxEntries by DeletedAt). This is the wholesale
 // rebuild the bounded repair walk performs: the bucket is dropped and recreated so
 // stale entries cannot survive, then the capped record set is written — all or
-// nothing.
+// nothing. A set so written is one built from deletions, and carries the origin
+// marker saying so.
 func (st *Store) ReplaceAll(records []DeletedRecord, maxEntries int) error {
 	kept := capNewest(records, maxEntries)
 	return st.db.Update(func(tx *bolt.Tx) error {
+		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
+		if err != nil {
+			return err
+		}
+		if err := meta.Put([]byte(MetaOrigin), []byte(OriginDeletion)); err != nil {
+			return err
+		}
 		if b := tx.Bucket([]byte(deletedBucket)); b != nil {
 			if err := tx.DeleteBucket([]byte(deletedBucket)); err != nil {
 				return err
