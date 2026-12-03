@@ -193,7 +193,8 @@ func mintThroughTheForm(t *testing.T, httpPort int, scope string) (token, denied
 
 func writeKindConfig(t *testing.T, baseDir, mcpBlock, authBlock string, httpPort int) string {
 	t.Helper()
-	cfg := "server:\n  http:\n    listen: \"127.0.0.1:" + itoa(httpPort) + "\"\n  mcp:\n" + mcpBlock +
+	httpListen, _ := listenFor(httpPort, "")
+	cfg := "server:\n  http:\n    listen: " + quote(httpListen) + "\n  mcp:\n" + mcpBlock +
 		"  auth:\n" + authBlock + "  log:\n    level: info\n    format: text\nstorage:\n  base_dir: " + quote(baseDir) + "\n"
 	p := filepath.Join(t.TempDir(), "shoka.yaml")
 	if err := os.WriteFile(p, []byte(cfg), 0o600); err != nil {
@@ -206,16 +207,16 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 func quote(s string) string { return strconv.Quote(s) }
 
-func startKind(t *testing.T, baseDir string, mcpPorts func(httpPort, mcpPort int) (mcpBlock, authBlock string)) (httpPort, mcpPort int) {
+func startKind(t *testing.T, baseDir string, mcpName string, mcpPorts func(httpPort, mcpPort int) (mcpBlock, authBlock string)) (httpPort, mcpPort int) {
 	t.Helper()
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort = freePort(t)
-		mcpPort = freePort(t)
+		httpPort = anyPort
+		mcpPort = anyPort
 		mcpBlock, authBlock := mcpPorts(httpPort, mcpPort)
 		return liveLaunch{
-			cfgPath:    writeKindConfig(t, baseDir, mcpBlock, authBlock, httpPort),
-			logPath:    filepath.Join(t.TempDir(), "server.log"),
-			readyPorts: []int{httpPort, mcpPort},
+			cfgPath: writeKindConfig(t, baseDir, mcpBlock, authBlock, httpPort),
+			logPath: filepath.Join(t.TempDir(), "server.log"),
+			binds:   []liveBind{{"Web", &httpPort}, {mcpName, &mcpPort}},
 		}
 	})
 	t.Cleanup(cleanup)
@@ -232,8 +233,8 @@ var listenerKinds = []listenerKind{
 		name: "plain-bearer",
 		start: func(t *testing.T, baseDir string) (string, mintFunc) {
 			const token = "static-token-for-the-cli-test"
-			_, port := startKind(t, baseDir, func(_, mcp int) (string, string) {
-				return "    plain:\n      listen: \"127.0.0.1:" + itoa(mcp) + "\"\n      bearer_auth: true\n",
+			_, port := startKind(t, baseDir, "MCP-plain", func(_, mcp int) (string, string) {
+				return "    plain:\n      listen: \"127.0.0.1:" + itoa(listenPort(mcp)) + "\"\n      bearer_auth: true\n",
 					"    enabled: true\n    tokens: [" + quote(token) + "]\n    allowed_origins: []\n"
 			})
 			return "http://127.0.0.1:" + itoa(port) + "/mcp", func(*testing.T, string) (string, string) { return token, "" }
@@ -244,8 +245,8 @@ var listenerKinds = []listenerKind{
 		name:  "oauth-internal",
 		oauth: true,
 		start: func(t *testing.T, baseDir string) (string, mintFunc) {
-			httpPort, port := startKind(t, baseDir, func(_, mcp int) (string, string) {
-				return "    oauth:\n      listen: \"127.0.0.1:" + itoa(mcp) + "\"\n", openWeb
+			httpPort, port := startKind(t, baseDir, "MCP-oauth", func(_, mcp int) (string, string) {
+				return "    oauth:\n      listen: \"127.0.0.1:" + itoa(listenPort(mcp)) + "\"\n", openWeb
 			})
 			return "http://127.0.0.1:" + itoa(port) + "/mcp", func(t *testing.T, scope string) (string, string) {
 				return mintThroughTheForm(t, httpPort, scope)
@@ -260,8 +261,8 @@ var listenerKinds = []listenerKind{
 		oauth: true,
 		start: func(t *testing.T, baseDir string) (string, mintFunc) {
 			const public = "https://shoka.public.test"
-			httpPort, port := startKind(t, baseDir, func(_, mcp int) (string, string) {
-				return "    oauth:\n      listen: \"127.0.0.1:" + itoa(mcp) + "\"\n      external_url: " + quote(public) + "\n", openWeb
+			httpPort, port := startKind(t, baseDir, "MCP-oauth", func(_, mcp int) (string, string) {
+				return "    oauth:\n      listen: \"127.0.0.1:" + itoa(listenPort(mcp)) + "\"\n      external_url: " + quote(public) + "\n", openWeb
 			})
 			target, _ := url.Parse("http://127.0.0.1:" + itoa(port))
 			rp := httputil.NewSingleHostReverseProxy(target)
