@@ -64,7 +64,7 @@ func cmdInit(args []string) error {
 	// Phase 1 — config-setup (the connection). Skip if already configured.
 	if !*noConfig {
 		configured := false
-		if cfg, err := clientconfig.Load(*env); err == nil && cfg.Endpoint != "" && cfg.Token != "" {
+		if cfg, err := loadConfig(*env); err == nil && cfg.Endpoint != "" && cfg.Token != "" {
 			configured = true
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("[config] %w", err)

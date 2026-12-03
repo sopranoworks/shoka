@@ -79,7 +79,6 @@ var usageTexts = map[string]string{
 
 Usage:
   shoka-cli auth [--env NAME] [--endpoint URL] [--token-file PATH]
-                 [--default-namespace NS] [--default-project PROJ]
 
   --env NAME               the environment to write (default "default").
   --endpoint URL           the server's MCP endpoint, a complete URL such as
@@ -88,9 +87,6 @@ Usage:
   --token-file PATH        read the token from this file. Without it the token is read from
                            stdin (never from the command line, which would put it in your shell
                            history). The token is the one the server's web UI shows once.
-  --default-namespace NS   stored in the config; no command reads it any more (file add takes
-  --default-project PROJ   /NAMESPACE/PROJECT/PATH). Kept from the existing config if omitted, so
-                           "auth --env NAME" alone refreshes just the token.
 
 Writes <user-config-dir>/shoka/NAME/config.yaml (file 0600, directory 0700) and prints one
 line saying where. It does not contact the server.

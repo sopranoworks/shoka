@@ -30,10 +30,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSaveLoadRoundTrip")()
 	withTempConfigHome(t)
 	in := &Config{
-		Endpoint:         "https://example.invalid/mcp",
-		Token:            "secret-token-value",
-		DefaultNamespace: "ns",
-		DefaultProject:   "proj",
+		Endpoint: "https://example.invalid/mcp",
+		Token:    "secret-token-value",
 	}
 	if err := Save("prod", in); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -42,7 +40,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if *out != *in {
+	if out.Endpoint != in.Endpoint || out.Token != in.Token || len(out.NoLongerRead) != 0 {
 		t.Fatalf("round-trip mismatch:\n got %+v\nwant %+v", *out, *in)
 	}
 }
