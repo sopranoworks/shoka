@@ -94,6 +94,7 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	var wrong []string
 	stale := false
 	for _, rel := range paths {
+		s.step("drift.verify", namespace, projectName, rel)
 		found, err := s.comparePath(head, namespace, projectName, rel)
 		if err != nil {
 			return dangerous(err)
@@ -130,7 +131,7 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	// Added: working-tree files the catalog does not record. Informational only;
 	// they never change the state (the catalog deliberately filters this noise).
 	// EmptyDirs (B-48) rides the same walk — empty-directory reclaim candidates.
-	if wt, emptyDirs, werr := workingTreeContentHashes(projectPath); werr == nil {
+	if wt, emptyDirs, werr := workingTreeContentHashes(projectPath, s.stepper("drift.walk", namespace, projectName)); werr == nil {
 		for p := range wt {
 			if has, herr := cat.HasFile(p); herr != nil || has {
 				continue
@@ -174,7 +175,7 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 // iff no file marks it as an ancestor; this identifies whole empty chains, but
 // the sweep reaps with rm semantics so non-leaf candidates simply no-op
 // (ENOTEMPTY) until their subdirs are gone — one level per pass.
-func workingTreeContentHashes(projectPath string) (map[string]string, []string, error) {
+func workingTreeContentHashes(projectPath string, step ...func(string)) (map[string]string, []string, error) {
 	m := map[string]string{}
 	dirSeen := map[string]struct{}{}     // every visited non-root, non-derivative dir
 	hasFileDesc := map[string]struct{}{} // dirs with >=1 file anywhere beneath
@@ -198,6 +199,7 @@ func workingTreeContentHashes(projectPath string) (map[string]string, []string, 
 		if relErr != nil {
 			return nil
 		}
+		each(step, filepath.ToSlash(rel))
 		data, readErr := os.ReadFile(p)
 		if readErr != nil {
 			return nil

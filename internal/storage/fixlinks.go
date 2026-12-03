@@ -79,6 +79,7 @@ func (s *FSGitStorage) fixLinks(ctx context.Context, namespace, projectName, src
 		if ref == src || ref == dst {
 			continue
 		}
+		s.step("fixlinks.referrer", namespace, projectName, ref)
 		s.fixLinksRewriteReferrer(ctx, namespace, projectName, projectPath, ref, src, dst)
 	}
 }

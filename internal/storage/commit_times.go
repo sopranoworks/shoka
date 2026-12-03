@@ -186,6 +186,7 @@ func (s *FSGitStorage) backfillCommitTimes(namespace, projectName, projectPath s
 		defer cIter.Close()
 		decided := make(map[string]bool)
 		werr := cIter.ForEach(func(c *object.Commit) error {
+			s.step("committimes.commit", namespace, projectName, c.Hash.String())
 			added, removed, modified, derr := commitTreeChanges(r, c)
 			if derr != nil {
 				return nil // a commit we cannot diff is skipped, not fatal — the walk's own rule

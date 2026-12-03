@@ -66,7 +66,7 @@ func (idx *Index) Inventory() (map[string]Stored, error) {
 // for the same reason: an adjusted counter can carry a divergence forward, a recounted one
 // cannot. The recount reads each document's length and nothing else, so the transaction is
 // as long as the number of documents is, with no tokenising in it.
-func (idx *Index) Settle(commit string) error {
+func (idx *Index) Settle(commit string, step ...func()) error {
 	return idx.update("index.settle", func(tx *bolt.Tx) error {
 		n, total := 0, 0
 		if docs := tx.Bucket([]byte(lexDocsBucket)); docs != nil {
@@ -74,6 +74,9 @@ func (idx *Index) Settle(commit string) error {
 				dl, w := binary.Uvarint(v)
 				if w <= 0 {
 					dl = 0
+				}
+				for _, f := range step {
+					f()
 				}
 				n++
 				total += int(dl)

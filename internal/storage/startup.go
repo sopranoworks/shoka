@@ -204,6 +204,7 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 // area, never project history.
 func (s *FSGitStorage) relocateLeftovers(leftovers []leftover, now time.Time) {
 	for _, lf := range leftovers {
+		s.step("leftover.relocate", lf.namespace, lf.name, lf.name)
 		// Idempotency / interrupted-move guard: if the tree is already gone there is
 		// nothing to relocate (a prior boot moved it, or a crash landed mid-move).
 		if _, err := os.Stat(lf.treePath); err != nil {
