@@ -25,12 +25,10 @@ func newTestRecorder(under http.ResponseWriter, sink io.Writer, contentType stri
 
 func messageFrame(t *testing.T, id int, body string) []byte {
 	t.Helper()
-	mirror, _ := json.Marshal(map[string]any{"content": body, "version": "vhash"})
 	resp, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": id,
 		"result": map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(mirror)}},
-			"structuredContent": map[string]any{"content": body, "version": "vhash"},
+			"content": []any{map[string]any{"type": "text", "text": "etag vhash\n\n" + body}},
 		},
 	})
 	frame := append([]byte("event: message\nid: 42_1\ndata: "), resp...)
@@ -62,6 +60,7 @@ func TestRespRecorder_EventStreamMessageRedacted(t *testing.T) {
 	var sink bytes.Buffer
 	under := httptest.NewRecorder()
 	w := newTestRecorder(under, &sink, "text/event-stream")
+	w.calls = map[string]string{"4": "read_file"}
 	w.Write(frame)
 
 	if under.Body.String() != string(frame) {
@@ -83,18 +82,17 @@ func TestRespRecorder_EventStreamMessageRedacted(t *testing.T) {
 func TestRespRecorder_JSONResponseRedacted(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRespRecorder_JSONResponseRedacted")()
 	const body = "SECRET-JSON-BODY-555"
-	mirror, _ := json.Marshal(map[string]any{"content": body, "version": "vh2"})
 	resp, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 7,
 		"result": map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(mirror)}},
-			"structuredContent": map[string]any{"content": body, "version": "vh2"},
+			"content": []any{map[string]any{"type": "text", "text": "etag vh2\n\n" + body}},
 		},
 	})
 
 	var sink bytes.Buffer
 	under := httptest.NewRecorder()
 	w := newTestRecorder(under, &sink, "application/json")
+	w.calls = map[string]string{"7": "read_file"}
 	w.Write(resp)
 	w.finish()
 
