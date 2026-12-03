@@ -38,9 +38,9 @@ func TestLogging_Protocol(t *testing.T) {
 	s.SetLogger(logger)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-proto-test", Version: "0.0.0"}, &mcp.ServerOptions{Logger: logger})
-	mcp.AddTool(srv, &mcp.Tool{Name: "create_project"}, tools.LoggedTool(logger, "create_project", tools.CreateProjectHandler(s)))
-	mcp.AddTool(srv, &mcp.Tool{Name: "write_file"}, tools.LoggedTool(logger, "write_file", tools.WriteFileHandler(s)))
-	mcp.AddTool(srv, &mcp.Tool{Name: "read_file"}, tools.LoggedTool(logger, "read_file", tools.ReadFileHandler(s)))
+	mcp.AddTool(srv, &mcp.Tool{Name: "create_project"}, tools.LoggedTool(logger, "create_project", tools.TextOnly(tools.ErrorScrubber(""), tools.CreateProjectHandler(s), tools.RenderCreateProject)))
+	mcp.AddTool(srv, &mcp.Tool{Name: "write_file"}, tools.LoggedTool(logger, "write_file", tools.TextOnly(tools.ErrorScrubber(""), tools.WriteFileHandler(s), tools.RenderWriteFile)))
+	mcp.AddTool(srv, &mcp.Tool{Name: "read_file"}, tools.LoggedTool(logger, "read_file", tools.TextOnly(tools.ErrorScrubber(""), tools.ReadFileHandler(s), tools.RenderReadFile)))
 
 	// Production-shaped chain: logging outermost, then auth, then the Streamable
 	// HTTP handler.

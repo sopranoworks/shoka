@@ -4,10 +4,10 @@ package tests
 //
 // This pin reads the WIRE. The hermetic tests of Result.Trace in internal/librariansrc do
 // not: a Go struct field with a value in it says nothing about what a caller received, and
-// the point is what a caller is told. Every assertion below reads res.StructuredContent —
-// the object the CLIENT SESSION decoded from bytes that crossed an MCP transport — which
-// is the discipline librarian_standin_mcp_test.go and search_files_mcp_test.go also apply
-// to their own contract clauses.
+// the point is what a caller is told. Every assertion below reads the text of the result —
+// the one text block the CLIENT SESSION received over an MCP transport — which is the
+// discipline librarian_standin_mcp_test.go and search_files_mcp_test.go also apply to
+// their own contract clauses.
 //
 // # No model, no endpoint, no network
 //
@@ -19,6 +19,7 @@ package tests
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func newShortfallSession(t *testing.T, refuse string) (*mcp.ClientSession, int) 
 	require.NoError(t, err, "the offline vector index never concluded a pass")
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-shortfall", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.TextOnly(tools.ErrorScrubber(""), tools.AskTheLibrarianHandler(s), tools.RenderAsk))
 
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
@@ -111,8 +112,8 @@ func newShortfallSession(t *testing.T, refuse string) (*mcp.ClientSession, int) 
 }
 
 // askShortfall issues one ask_the_librarian call and returns the result as the CLIENT
-// decoded it from the wire.
-func askShortfall(t *testing.T, sess *mcp.ClientSession) map[string]any {
+// received it.
+func askShortfall(t *testing.T, sess *mcp.ClientSession) askResult {
 	t.Helper()
 	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "ask_the_librarian",
@@ -122,16 +123,14 @@ func askShortfall(t *testing.T, sess *mcp.ClientSession) map[string]any {
 			"question":     shortfallQuery,
 		},
 	})
-	require.NoError(t, err, "the MCP call itself")
-	require.False(t, res.IsError, "ask_the_librarian returned an error result: %+v", res.Content)
-	out, ok := res.StructuredContent.(map[string]any)
-	require.True(t, ok, "structured content is %T, not an object", res.StructuredContent)
-	return out
+	text := mustText(t, res, err)
+	ps, tr := askAnswer(text)
+	return askResult{text: text, passages: ps, trailers: tr}
 }
 
 // TestMCP_AskTheLibrarian_UnindexedOnTheWire asserts, through the door, that a caller
-// who is handed ranked passages and never sees the corpus is told, in a field they can
-// branch on, that the corpus was short.
+// who is handed ranked passages and never sees the corpus is told, in a trailer line they can
+// branch on (`unindexed N`), that the corpus was short.
 //
 // docs/contracts/mcp-v1.md#clause-ask-unindexed.
 func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
@@ -143,24 +142,24 @@ func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
 	out := askShortfall(t, sess)
 
 	// The rows are still rows: this field describes the CORPUS, not a failure.
-	require.NotEmpty(t, objects(t, out, "passages"), "a short corpus still returns the rows it has")
+	require.NotEmpty(t, out.passages, "a short corpus still returns the rows it has")
 
-	raw, ok := out["unindexed"]
-	require.True(t, ok, "the answer over a short project carries `unindexed`; the caller got: %+v", out)
-	n, ok := raw.(float64)
-	require.True(t, ok, "unindexed is %T, not a JSON number", raw)
-	require.Equal(t, float64(short), n,
-		"the count on the wire is the one the store concluded")
+	raw, ok := trailer(out.trailers, "unindexed")
+	require.True(t, ok, "the answer over a short project carries `unindexed N`; the caller got: %q", out.text)
+	n, err := strconv.Atoi(raw)
+	require.NoError(t, err, "unindexed %q is not a number", raw)
+	require.Equal(t, short, n,
+		"the count in the text is the one the store concluded")
 
-	// And it is not reported as a not-found, which is the neighbouring field it must
+	// And it is not reported as a not-found, which is the neighbouring trailer it must
 	// never be folded into: the corpus was short AND the search returned rows.
-	require.NotEqual(t, true, out["searched_and_not_found"],
+	require.False(t, out.has("searched and found nothing"),
 		"a short corpus is not a not-found verdict")
 }
 
 // TestMCP_AskTheLibrarian_UnindexedAbsentWhenTheIndexIsWhole is the complement at the
 // door, so the field above cannot be satisfied by something always present: the same
-// fixture with nothing refused omits the key entirely.
+// fixture with nothing refused prints no `unindexed` line at all.
 func TestMCP_AskTheLibrarian_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_AskTheLibrarian_UnindexedAbsentWhenTheIndexIsWhole")()
 	sess, short := newShortfallSession(t, "")
@@ -168,7 +167,6 @@ func TestMCP_AskTheLibrarian_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
 		"FIXTURE: nothing was refused, so the index holds every document; the store says %d", short)
 
 	out := askShortfall(t, sess)
-	_, present := out["unindexed"]
-	require.False(t, present,
-		"a whole index sends no `unindexed` key; the caller got: %+v", out)
+	require.False(t, out.has("unindexed"),
+		"a whole index sends no `unindexed` line; the caller got: %q", out.text)
 }
