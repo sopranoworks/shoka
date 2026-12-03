@@ -283,16 +283,7 @@ func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 		delete(s.deletedLogs, key)
 	}
 	s.dlMu.Unlock()
-	s.vecStoreMu.Lock()
-	if st, ok := s.vecStores[key]; ok {
-		if st != nil {
-			if err := st.Close(); err != nil {
-				s.log().Warn("vector index close on delete failed", "project", key, "err", err)
-			}
-		}
-		delete(s.vecStores, key)
-	}
-	s.vecStoreMu.Unlock()
+	s.closeVectorStore(key)
 	// NOTE: vecPass is intentionally NOT cleared here. This helper is called only by
 	// the relocation sites (rename/move project + rename namespace), which resolve
 	// readiness via transferVectorReady AFTER the relocation completes (it needs both

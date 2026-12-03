@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
@@ -604,17 +605,40 @@ func (s *FSGitStorage) VectorEmbedSkippedGone() int64 { return s.vecEmbedSkipped
 // model mismatch.
 func (s *FSGitStorage) discardAllVectorStores() {
 	s.vecStoreMu.Lock()
-	defer s.vecStoreMu.Unlock()
-	for key, st := range s.vecStores {
-		if st != nil {
-			_ = st.Close()
-		}
-		delete(s.vecStores, key)
+	s.vecDiscards++
+	discarded := s.vecStores
+	s.vecStores = make(map[string]*vectorindex.Store)
+	closing := make(map[string]chan struct{}, len(discarded))
+	for key := range discarded {
+		closing[key] = make(chan struct{})
+		s.vecClosing[key] = closing[key]
 		// The endpoint's verdicts go with the stores they were recorded beside: this
 		// runs on a MODEL CHANGE, and what one model would not embed says nothing
 		// about what another will.
 		delete(s.vecVerdict, key)
 	}
+	s.vecStoreMu.Unlock()
+	// Each store is closed by itself: an opener of one project waits for that close and no
+	// other.
+	var closed sync.WaitGroup
+	for key, st := range discarded {
+		closed.Add(1)
+		go func(key string, st *vectorindex.Store, done chan struct{}) {
+			defer closed.Done()
+			ns, proj := splitProjectKeyLocal(key)
+			s.step("vector.discard", ns, proj, key)
+			if st != nil {
+				_ = st.Close()
+			}
+			s.vecStoreMu.Lock()
+			if s.vecClosing[key] == done {
+				delete(s.vecClosing, key)
+			}
+			s.vecStoreMu.Unlock()
+			close(done)
+		}(key, st, closing[key])
+	}
+	closed.Wait()
 }
 
 // VectorConfigured reports whether the vector index is active.
@@ -672,18 +696,66 @@ func (s *FSGitStorage) VectorStatus() VectorStatusInfo {
 	}
 }
 
+// A project's vector store is opened, replaced and closed under that project's own opening lock
+// (vecOpen), as its catalog is. vecStoreMu guards only the maps. A discard of every store takes
+// them all out of the map at once, so that none of them is handed out again, and closes each on
+// its own: vecClosing is what an opener of the same project waits on.
+
+func (s *FSGitStorage) cachedVectorStore(key string) *vectorindex.Store {
+	s.vecStoreMu.Lock()
+	defer s.vecStoreMu.Unlock()
+	return s.vecStores[key]
+}
+
+// lockVectorStore takes a project's opening lock, once a discard of its store has closed it.
+func (s *FSGitStorage) lockVectorStore(key string) (unlock func()) {
+	unlock = s.vecOpen.lock(key)
+	s.vecStoreMu.Lock()
+	closing := s.vecClosing[key]
+	s.vecStoreMu.Unlock()
+	if closing != nil {
+		<-closing
+	}
+	return unlock
+}
+
+// openedVectorStore returns a project's vector store, opening it with open if none is open. A
+// discard that comes while it is being opened takes it too: it was opened under what has just
+// been discarded.
+func (s *FSGitStorage) openedVectorStore(key string, open func() (*vectorindex.Store, error)) (*vectorindex.Store, error) {
+	if st := s.cachedVectorStore(key); st != nil {
+		return st, nil
+	}
+	unlock := s.lockVectorStore(key)
+	defer unlock()
+	for {
+		s.vecStoreMu.Lock()
+		st, discards := s.vecStores[key], s.vecDiscards
+		s.vecStoreMu.Unlock()
+		if st != nil {
+			return st, nil
+		}
+		st, err := open()
+		if err != nil {
+			return nil, err
+		}
+		s.vecStoreMu.Lock()
+		if s.vecDiscards == discards {
+			s.vecStores[key] = st
+			s.vecStoreMu.Unlock()
+			return st, nil
+		}
+		s.vecStoreMu.Unlock()
+		_ = st.Close()
+	}
+}
+
 // vectorForRead returns the open vector store for a project without ever creating
 // one. Returns nil if no store is registered and none can be opened, or if the
 // model/dimensions don't match the current config (triggering a rebuild).
 func (s *FSGitStorage) vectorForRead(namespace, projectName string) *vectorindex.Store {
-	key := projectKey(namespace, projectName)
-	s.vecStoreMu.Lock()
-	defer s.vecStoreMu.Unlock()
-	if st, ok := s.vecStores[key]; ok && st != nil {
-		return st
-	}
-	st, err := vectorindex.Open(s.vectorPath(namespace, projectName))
-	if err != nil {
+	st, err := s.openedVectorStore(projectKey(namespace, projectName), func() (*vectorindex.Store, error) {
+		st, err := vectorindex.Open(s.vectorPath(namespace, projectName))
 		if errors.Is(err, vectorindex.ErrSchemaMismatch) {
 			// The one refusal Open makes on a CONDITION rather than on damage, and the
 			// one the sweep's discard cannot name for itself: the store never opened,
@@ -695,9 +767,11 @@ func (s *FSGitStorage) vectorForRead(namespace, projectName string) *vectorindex
 				"new", vectorindex.CurrentSchemaVersion,
 				"namespace", namespace, "project", projectName)
 		}
+		return st, err
+	})
+	if err != nil {
 		return nil
 	}
-	s.vecStores[key] = st
 	return st
 }
 
@@ -705,15 +779,12 @@ func (s *FSGitStorage) vectorForRead(namespace, projectName string) *vectorindex
 // on demand. Returns an error if the store cannot be opened/created, or if the
 // model/dimensions have changed (the caller should rebuild).
 func (s *FSGitStorage) vectorFor(namespace, projectName string) (*vectorindex.Store, error) {
-	key := projectKey(namespace, projectName)
-	s.vecStoreMu.Lock()
-	defer s.vecStoreMu.Unlock()
-	if st, ok := s.vecStores[key]; ok && st != nil {
-		return st, nil
-	}
-	p := s.vectorPath(namespace, projectName)
-	st, err := vectorindex.Open(p)
-	if errors.Is(err, vectorindex.ErrNotFound) {
+	return s.openedVectorStore(projectKey(namespace, projectName), func() (*vectorindex.Store, error) {
+		p := s.vectorPath(namespace, projectName)
+		st, err := vectorindex.Open(p)
+		if !errors.Is(err, vectorindex.ErrNotFound) {
+			return st, err
+		}
 		cfg := s.currentVecConfig()
 		if cfg == nil {
 			return nil, errVectorNotConfigured
@@ -726,42 +797,54 @@ func (s *FSGitStorage) vectorFor(namespace, projectName string) (*vectorindex.St
 			return nil, fmt.Errorf("vectorindex: dimensions not yet resolved")
 		}
 		st, err = vectorindex.Create(p, namespace, projectName, cfg.Model, dims)
-		if err == nil {
-			// Record the non-Create BuildConditions (identity, chunker version,
-			// max_bytes, …) so the next open can detect a process change.
-			if merr := st.PutMeta(s.currentExtraMeta()); merr != nil {
-				_ = st.Close()
-				return nil, merr
-			}
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	s.vecStores[key] = st
-	return st, nil
+		// Record the non-Create BuildConditions (identity, chunker version,
+		// max_bytes, …) so the next open can detect a process change.
+		if merr := st.PutMeta(s.currentExtraMeta()); merr != nil {
+			_ = st.Close()
+			return nil, merr
+		}
+		return st, nil
+	})
 }
 
 // registerVectorStore records an already-open vector store handle.
 func (s *FSGitStorage) registerVectorStore(namespace, projectName string, st *vectorindex.Store) {
 	key := projectKey(namespace, projectName)
+	unlock := s.lockVectorStore(key)
+	defer unlock()
 	s.vecStoreMu.Lock()
-	if old, ok := s.vecStores[key]; ok && old != nil && old != st {
-		_ = old.Close()
-	}
+	old := s.vecStores[key]
 	s.vecStores[key] = st
 	s.vecStoreMu.Unlock()
+	if old != nil && old != st {
+		_ = old.Close()
+	}
+}
+
+// closeVectorStore closes a project's vector store, if one is open.
+func (s *FSGitStorage) closeVectorStore(key string) {
+	unlock := s.lockVectorStore(key)
+	defer unlock()
+	s.vecStoreMu.Lock()
+	old := s.vecStores[key]
+	delete(s.vecStores, key)
+	s.vecStoreMu.Unlock()
+	if old != nil {
+		if err := old.Close(); err != nil {
+			s.log().Warn("vector index close failed", "project", key, "err", err)
+		}
+	}
 }
 
 // removeVectorFile deletes a project's on-disk vector DB and drops any registered
 // handle. Used by the sweep to discard a stale/corrupt store before recreating.
 func (s *FSGitStorage) removeVectorFile(namespace, projectName string) {
 	key := projectKey(namespace, projectName)
+	s.closeVectorStore(key)
 	s.vecStoreMu.Lock()
-	if old, ok := s.vecStores[key]; ok && old != nil {
-		_ = old.Close()
-		delete(s.vecStores, key)
-	}
 	// Every discard reaches here — a changed build condition, an unreadable store, a
 	// model mismatch — and the endpoint's verdicts are discarded with it. That is what
 	// invalidates the record: it is only as good as the conditions the answers were
