@@ -25,7 +25,7 @@ func cmdProjects(args []string) error {
 		return err
 	}
 
-	cfg, err := clientconfig.Load(*env)
+	cfg, err := loadConfig(*env)
 	if err != nil {
 		return err
 	}

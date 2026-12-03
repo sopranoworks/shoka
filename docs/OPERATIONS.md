@@ -213,9 +213,11 @@ with your own arguments filled in.
 **Upgrade note (2026-12-03).** `file add` no longer has `--namespace` or `--project`, and a
 relative destination (`notes/a.md`) is an error; scripts that used either must write the full
 `/<namespace>/<project>/<path>`. The client config's `default_namespace` / `default_project`
-(set by `shoka-cli auth --default-namespace/--default-project`) are no longer read by any
-command — `file add` was the only one that read them. They are still accepted and stored, and
-are not removed here.
+keys, and the `shoka-cli auth --default-namespace` / `--default-project` flags that set them, are
+gone: nothing read them once `file add` stopped. A config file that still holds the keys loads, and
+every command that reads the config prints one line on stderr naming them as no longer read, so
+you can delete them (the next `shoka-cli auth` writes the file without them). `auth` with either
+old flag is refused like any unknown flag (`flag provided but not defined: -default-namespace`).
 
 Each file that went in prints one line, `added` (or `replaced` under `--overwrite`), where it
 landed and its size; a refusal goes to stderr as `not added: <local> -> <ns>/<proj>/<path>: <why>`:

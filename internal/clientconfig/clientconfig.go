@@ -37,11 +37,14 @@ type Config struct {
 	// Token is the OAuth access token (the display-once token-to-self credential).
 	// THE ONLY SECRET. Local-only; never committed, never logged.
 	Token string `yaml:"token"`
-	// DefaultNamespace / DefaultProject are optional ergonomics so subcommands can
-	// omit the namespace/project when the operator works mostly in one place.
-	DefaultNamespace string `yaml:"default_namespace,omitempty"`
-	DefaultProject   string `yaml:"default_project,omitempty"`
+	// NoLongerRead names the keys a loaded file holds that nothing reads any more (see
+	// removedKeys). It is filled by Load and never written: saving what was loaded drops them.
+	NoLongerRead []string `yaml:"-"`
 }
+
+// removedKeys are the keys earlier versions wrote and no version reads: a file that still holds one
+// loads, and Config.NoLongerRead says which, so a command can tell the operator to remove them.
+var removedKeys = []string{"default_namespace", "default_project"}
 
 // dirPerm/filePerm keep the config tree operator-private: the directory is
 // owner-only (0700) and the file owner-read/write (0600), because the file holds
@@ -106,6 +109,14 @@ func Load(environment string) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("clientconfig: parse %s: %w", path, err)
+	}
+	var keys map[string]any
+	if err := yaml.Unmarshal(data, &keys); err == nil {
+		for _, k := range removedKeys {
+			if _, ok := keys[k]; ok {
+				cfg.NoLongerRead = append(cfg.NoLongerRead, k)
+			}
+		}
 	}
 	return &cfg, nil
 }
