@@ -32,6 +32,11 @@ import (
 // new one is registered before anything is put in it, so every call reaches the same catalog
 // while it is filled.
 func (s *FSGitStorage) openCatalog(namespace, projectName string) (*catalog.Catalog, error) {
+	done, err := s.examine(namespace, projectName)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	key := projectKey(namespace, projectName)
 	s.catMu.Lock()
 	defer s.catMu.Unlock()
@@ -174,6 +179,11 @@ func lookAt(full string) (onDisk, error) {
 func (s *FSGitStorage) lookingAt(namespace, projectName, rel string, fn func(cat *catalog.Catalog, full string) error) error {
 	full := filepath.Join(s.baseDir, namespace, projectName, filepath.FromSlash(rel))
 	return s.locks.Look(context.Background(), full, func() error {
+		done, err := s.examine(namespace, projectName)
+		if err != nil {
+			return err
+		}
+		defer done()
 		cat, err := s.catalogFor(namespace, projectName)
 		if err != nil {
 			return err
@@ -278,7 +288,7 @@ func (s *FSGitStorage) adoptCommitted(head *headFiles, namespace, projectName st
 // whatever Shoka has changed and not yet committed. A file HEAD holds that is gone with no record
 // of its going is reported: missing says so.
 func (s *FSGitStorage) fillCatalog(head *headFiles, namespace, projectName string) (missing bool, err error) {
-	cat, err := s.catalogFor(namespace, projectName)
+	cat, err := s.openCatalog(namespace, projectName)
 	if err != nil {
 		return false, err
 	}
@@ -325,11 +335,22 @@ func (s *FSGitStorage) fillCatalog(head *headFiles, namespace, projectName strin
 			return missing, err
 		}
 	}
-	cat, err = s.catalogFor(namespace, projectName)
+	cat, err = s.openCatalog(namespace, projectName)
 	if err != nil {
 		return missing, err
 	}
 	return missing, cat.SetRebuilding(false)
+}
+
+// found records a verdict, unless the project has gone or is going from this name.
+func (s *FSGitStorage) found(namespace, projectName string, state ProjectState) error {
+	done, err := s.examine(namespace, projectName)
+	if err != nil {
+		return err
+	}
+	defer done()
+	s.setState(namespace, projectName, state)
+	return nil
 }
 
 // rebuildAndRegister makes a project's catalog afresh from its repository and working tree
@@ -354,7 +375,7 @@ func (s *FSGitStorage) rebuildAndRegister(namespace, projectName string) error {
 		return fmt.Errorf("rebuild catalog: %w", err)
 	}
 	if missing {
-		s.setState(namespace, projectName, StateCorrupted)
+		return s.found(namespace, projectName, StateCorrupted)
 	}
 	return nil
 }

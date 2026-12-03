@@ -39,14 +39,15 @@ import (
 
 const (
 	namespacesBucket = "namespaces"
-	// journalBucket holds the single-entry op-journal (B-28 project move + ns/proj
-	// rename): an in-progress special op (move / rename_project / rename_namespace)
-	// records its intent here so an interruption can be AUTOMATICALLY resumed or rolled
-	// back at startup, with no operator action. Only one special op runs at a time
-	// (storage serialises them under its lifecycle lock), so a single key suffices. The bucket name is
-	// kept as "move_journal" so a legacy in-flight move-journal survives the upgrade.
+	// journalBucket holds the op-journal (B-28 project move + ns/proj rename): each
+	// in-progress special op (move / rename_project / rename_namespace) records its
+	// intent here so an interruption can be AUTOMATICALLY resumed or rolled back at
+	// startup, with no operator action. Operations on different names run at once, so
+	// each has an entry of its own, keyed by what it is taking away: storage lets no two
+	// operations take the same name at the same time. The bucket name is kept as
+	// "move_journal", and an entry under the one key there used to be ("current") is
+	// read like any other, so a legacy in-flight journal survives the upgrade.
 	journalBucket = "move_journal"
-	journalKey    = "current"
 )
 
 // OpJournal records an in-progress SPECIAL op (move / rename_project / rename_namespace) so
@@ -69,6 +70,7 @@ type OpJournal struct {
 	// decodes losslessly (recovery falls back to it when OldProject/NewProject are empty).
 	Project string `json:"project,omitempty"`
 	Phase   string `json:"phase"`
+	at      string // the key the entry was read from
 }
 
 // Record is one managed namespace: its name, when Shoka took it under management, and the
@@ -423,35 +425,51 @@ func (r *Registry) RenameNamespace(old, new string) error {
 	})
 }
 
-// SetOpJournal records (or overwrites) the single in-progress op-journal entry.
+// key is where an operation's entry is: where it was read from, or, for one being written,
+// the name it takes away (a project, or with no project a whole namespace).
+func (j OpJournal) key() []byte {
+	if j.at != "" {
+		return []byte(j.at)
+	}
+	project := j.OldProject
+	if project == "" {
+		project = j.Project
+	}
+	return []byte(j.OldNamespace + "/" + project)
+}
+
+// SetOpJournal records (or overwrites) the journal entry of one operation in progress.
 func (r *Registry) SetOpJournal(j OpJournal) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
 		val, err := json.Marshal(&j)
 		if err != nil {
 			return fmt.Errorf("nsregistry: encode op journal: %w", err)
 		}
-		return tx.Bucket([]byte(journalBucket)).Put([]byte(journalKey), val)
+		return tx.Bucket([]byte(journalBucket)).Put(j.key(), val)
 	})
 }
 
-// GetOpJournal returns the in-progress op-journal entry; found is false when none. A legacy
+// OpJournals returns the entries of the operations that were in progress. A legacy
 // move-journal decodes into OpJournal with Op=="" and only the legacy Project field set.
-func (r *Registry) GetOpJournal() (j OpJournal, found bool, err error) {
+func (r *Registry) OpJournals() (out []OpJournal, err error) {
 	err = r.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket([]byte(journalBucket)).Get([]byte(journalKey))
-		if v == nil {
+		return tx.Bucket([]byte(journalBucket)).ForEach(func(k, v []byte) error {
+			var j OpJournal
+			if err := json.Unmarshal(v, &j); err != nil {
+				return fmt.Errorf("nsregistry: decode op journal %q: %w", k, err)
+			}
+			j.at = string(k)
+			out = append(out, j)
 			return nil
-		}
-		found = true
-		return json.Unmarshal(v, &j)
+		})
 	})
-	return j, found, err
+	return out, err
 }
 
-// ClearOpJournal removes the op-journal entry (idempotent) — the op completed or was fully
+// ClearOpJournal removes an operation's entry (idempotent): it completed or was fully
 // rolled back.
-func (r *Registry) ClearOpJournal() error {
+func (r *Registry) ClearOpJournal(j OpJournal) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket([]byte(journalBucket)).Delete([]byte(journalKey))
+		return tx.Bucket([]byte(journalBucket)).Delete(j.key())
 	})
 }

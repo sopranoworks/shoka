@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Namespace health (B-28 ns/proj-management stage B): the check that compares the managed
@@ -262,7 +263,7 @@ func (s *FSGitStorage) DropMissingProject(namespace, projectName string) (droppe
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
-	defer s.lockLifecycle()()
+	defer s.lockNames(aProject(namespace, projectName))()
 	if !s.projectManaged(namespace, projectName) {
 		return false, nil
 	}
@@ -287,7 +288,7 @@ func (s *FSGitStorage) DropMissingNamespace(namespace string) (dropped bool, err
 	if namespace == DefaultNamespace {
 		return false, fmt.Errorf("the %q namespace cannot be dropped (it is the default entry point)", DefaultNamespace)
 	}
-	defer s.lockLifecycle()()
+	defer s.lockNames(aNamespace(namespace))()
 	if !s.namespaceManaged(namespace) {
 		return false, nil
 	}
@@ -316,7 +317,14 @@ func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) (cleaned boo
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
-	defer s.lockLifecycle()()
+	// A name that reads as another project's sibling is decided against that project too.
+	names := []lifecycleName{aProject(namespace, name)}
+	for kind := range siblingKinds {
+		if base := strings.TrimSuffix(name, "."+kind); base != name && base != "" {
+			names = append(names, aProject(namespace, base))
+		}
+	}
+	defer s.lockNames(names...)()
 	if hasGitRepo(filepath.Join(s.baseDir, namespace, name)) {
 		return false, fmt.Errorf("%s/%s is a live project; refusing to clean its catalog/index as orphaned", namespace, name)
 	}
@@ -358,6 +366,9 @@ func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) (cleaned boo
 // every .git project under it (the stage-A predicate). It refuses a target that is not a
 // valid project/namespace, so genuine foreign junk is never absorbed. It reports false when
 // everything it would have adopted was managed already.
+//
+// An adoption of a namespace looks through it holding nothing, then takes each project it found
+// in turn, under that project's name, and decides about it there.
 func (s *FSGitStorage) AdoptForeign(namespace, projectName string) (adopted bool, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
@@ -365,19 +376,8 @@ func (s *FSGitStorage) AdoptForeign(namespace, projectName string) (adopted bool
 	if s.nsReg == nil {
 		return false, nil
 	}
-	defer s.lockLifecycle()()
 	if projectName != "" {
-		if s.projectManaged(namespace, projectName) {
-			return false, nil
-		}
-		if !hasGitRepo(filepath.Join(s.baseDir, namespace, projectName)) {
-			return false, fmt.Errorf("%s/%s is not a valid (.git) project; refusing to adopt", namespace, projectName)
-		}
-		s.decided("adopt", namespace+"/"+projectName)
-		if err := s.nsReg.AddProject(namespace, projectName); err != nil {
-			return false, err
-		}
-		return true, nil
+		return s.adoptProject(namespace, projectName, func() { s.decided("adopt", namespace+"/"+projectName) })
 	}
 	// Namespace adopt: it must exist on disk and contain ≥1 .git project.
 	if !s.namespaceHasProject(namespace) {
@@ -393,18 +393,50 @@ func (s *FSGitStorage) AdoptForeign(namespace, projectName string) (adopted bool
 			unmanaged = append(unmanaged, e.Name())
 		}
 	}
-	if s.namespaceManaged(namespace) && len(unmanaged) == 0 {
+	var once sync.Once
+	decide := func() { once.Do(func() { s.decided("adopt", namespace) }) }
+	for _, name := range unmanaged {
+		did, aerr := s.adoptProject(namespace, name, func() {
+			decide()
+			s.step("adopt.project", namespace, name, name)
+		})
+		if errors.Is(aerr, errNotAProject) {
+			continue // gone from this name since the look
+		}
+		if aerr != nil {
+			return adopted, aerr
+		}
+		adopted = adopted || did
+	}
+	if adopted || s.namespaceManaged(namespace) {
+		return adopted, nil
+	}
+	defer s.lockNames(aNamespace(namespace))()
+	if s.namespaceManaged(namespace) || !s.namespaceHasProject(namespace) {
 		return false, nil
 	}
-	s.decided("adopt", namespace)
+	decide()
 	if err := s.nsReg.EnsureNamespace(namespace); err != nil {
 		return false, err
 	}
-	for _, name := range unmanaged {
-		s.step("adopt.project", namespace, name, name)
-		if aerr := s.nsReg.AddProject(namespace, name); aerr != nil {
-			return false, aerr
-		}
+	return true, nil
+}
+
+var errNotAProject = errors.New("not a valid (.git) project")
+
+// adoptProject adopts one project, deciding under its name; adding is called once it is decided
+// that there is something to adopt.
+func (s *FSGitStorage) adoptProject(namespace, projectName string, adding func()) (bool, error) {
+	defer s.lockNames(aProject(namespace, projectName))()
+	if s.projectManaged(namespace, projectName) {
+		return false, nil
+	}
+	if !hasGitRepo(filepath.Join(s.baseDir, namespace, projectName)) {
+		return false, fmt.Errorf("%s/%s is %w; refusing to adopt", namespace, projectName, errNotAProject)
+	}
+	adding()
+	if err := s.nsReg.AddProject(namespace, projectName); err != nil {
+		return false, err
 	}
 	return true, nil
 }

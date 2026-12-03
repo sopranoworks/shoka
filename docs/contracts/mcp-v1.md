@@ -394,9 +394,12 @@ The rules, stated once; each tool's section below gives only what is particular 
    there is a **refusal** (`isError`, one line), never a success text. The words are decided
    where the thing is done, under the lock it is done under: of two calls that would do the
    same thing at once, one says it did it and the other says what it then found. Creating,
-   deleting, moving, renaming and recovering projects and namespaces happen one at a time: a
-   delete of a name a rename or a move has just taken away answers that it is not found, and
-   takes no grant.
+   deleting, moving, renaming and recovering projects and namespaces that name the same
+   thing happen one after the other (a call on a namespace as a whole names its projects):
+   a delete of a name a rename or a move has just taken away answers that it is not found,
+   and takes no grant. Calls that name different things do not wait for each other. An
+   adoption of a whole namespace takes its projects one at a time, so of two at once each
+   answers `Adopted` if it was the one that adopted any of them.
 
 A mutating tool answers with a **verb and the path** (`written`, `replaced`,
 `appended`, `patched`, `moved A -> B`, `copied A -> B`, `deleted`, `revived`,
@@ -1709,6 +1712,15 @@ Apply to every tool unless noted:
   the project. Not recoverable through Shoka. (Source: `internal/tools/lifecycle.go`;
   `internal/storage/projectlifecycle.go` `DeleteProject`.)
 
+- **Calls beside a change to a project** (this tool, `move_project`, `rename_project`,
+  `rename_namespace`): a write, move or delete of a file either finishes before the change
+  acts or is refused. The change is refused with `a write is in progress` while one is under
+  way, or while a recovery of the project from the admin surface is. A file call that arrives while the change is under way is refused with `project is
+  being moved, renamed or deleted; retry shortly`; one that arrives after it, with
+  `project not found: …`. Before it acts, the change waits for the commits of the writes
+  already answered; if they do not land within 10 s it is refused with `… commit(s)
+  acknowledged before this call have not landed after 10s` and changes nothing.
+
 ### 4.26 `create_namespace`
 - **Purpose:** create an explicit, empty namespace that is listed even with zero
   projects and survives deleting its last project.
@@ -1767,7 +1779,7 @@ Apply to every tool unless noted:
   move. Relocates the project directory **and all sibling DBs as-is** (git history
   travels; nothing is rebuilt); it is journaled so an interruption is auto-recovered
   at startup. History is preserved. (Source: `internal/tools/lifecycle.go`;
-  `internal/storage/projectmove.go`.)
+  `internal/storage/projectmove.go`.) File calls beside it: see § 4.25.
 
 ### 4.29 `rename_project`
 - **Purpose:** rename a project **within its namespace**.
@@ -1784,7 +1796,8 @@ Apply to every tool unless noted:
   namespace, so — unlike `move_project` — it is **not** tightened to super-user).
 - **Behaviour / side effects:** refuses if the new name is taken; relocates the dir
   and sibling DBs as-is; git history preserved; journaled/recoverable. (Source:
-  `internal/tools/lifecycle.go`; `internal/storage/projectrename.go`.)
+  `internal/tools/lifecycle.go`; `internal/storage/projectrename.go`.) File calls beside
+  it: see § 4.25.
 
 ### 4.30 `rename_namespace`
 - **Purpose:** relabel an entire namespace (all its projects travel with it).
@@ -1804,6 +1817,7 @@ Apply to every tool unless noted:
   every project-specific grant are rewritten; journaled/recoverable. Unlike
   `delete_namespace` this is **not** empty-only — a populated namespace renames
   fine. (Source: `internal/tools/lifecycle.go`; `internal/storage/projectrename.go`.)
+  File calls beside it: see § 4.25.
 
 ### 4.31 `namespace_health`
 - **Purpose:** report the managed-namespace health picture (registry-vs-disk drift:
