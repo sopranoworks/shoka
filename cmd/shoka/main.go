@@ -865,6 +865,9 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	// only the listing order — registration and tools/call dispatch are unaffected.
 	mcpServer.AddReceivingMiddleware(tools.CoreFirstToolsMiddleware())
 
+	// The end of every MCP session (the idle reap included) writes one INFO line.
+	mcpserve.WatchSessionEnds(mcpServer, logger)
+
 	// Authorization choke point (2026-06-15 authz foundation): one receiving
 	// middleware through which EVERY tools/call flows, so authz lives in a single
 	// place rather than scattering across handlers as tools grow. It reads the
