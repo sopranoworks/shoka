@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,16 +21,20 @@ func bigDoc(n, terms int) string {
 	return b.String()
 }
 
-// A rebuild of a project's index must not hold the index's write transaction for as long as
-// the rebuild takes: a write to the project, issued while it runs, is answered while it is
-// still running. This is the 2026-11-23 defect (a write that had committed waited minutes
-// on the sweep's one transaction); the project here is large enough that the rebuild takes
-// measurable time, and the pin compares the write's wait with the rebuild's length.
+// A rebuild of a project's index does not hold the index's write transaction for as long as
+// the rebuild takes: with the rebuild held part way through its documents, a write to the
+// project is answered and its document is in the index, though the rebuild has not gone on.
+// This is the 2026-11-23 defect (a write that had committed waited minutes on the sweep's one
+// transaction).
+//
+// It decided this by comparing the write's wait with the rebuild's measured length until
+// 2026-12-04; a held rebuild does not go on, so a write that needed it to would have no answer
+// however long it was given.
 func TestIndexSweep_ARebuildDoesNotHoldTheWriteLockForItsLength(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_ARebuildDoesNotHoldTheWriteLockForItsLength")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
-	const docs, terms = 120, 3000
+	const docs, terms = 20, 300
 	for i := 0; i < docs; i++ {
 		_, err := s.Write(context.Background(), "sess", "ns", "proj", fmt.Sprintf("d%03d.md", i), bigDoc(i, terms), nil)
 		require.NoError(t, err)
@@ -39,34 +44,51 @@ func TestIndexSweep_ARebuildDoesNotHoldTheWriteLockForItsLength(t *testing.T) {
 	evictIndexHandle(s, "ns", "proj")
 	s.removeIndexFile("ns", "proj")
 
-	total := make(chan time.Duration, 1)
-	go func() {
-		t0 := time.Now()
-		s.reconcileIndex("ns", "proj")
-		total <- time.Since(t0)
-	}()
-
-	// Wait for the rebuild to hold the index's write transaction, then write.
-	deadline := time.Now().Add(30 * time.Second)
-	for len(s.IndexWriteHolds()) == 0 {
-		select {
-		case <-total:
-			t.Fatal("the rebuild finished before it was seen holding a transaction")
-		default:
+	held, release := make(chan struct{}), make(chan struct{})
+	var arrived atomic.Int64
+	hook := func(stage, _, _, _ string) {
+		if stage == "index.document" && arrived.Add(1) == docs/2 {
+			close(held)
+			<-release
 		}
-		require.True(t, time.Now().Before(deadline), "the rebuild never took the write transaction")
-		// DERIVED: the poll's resolution; the 30s deadline above is a hang bound on an
-		// in-process handoff, far above any rebuild of this size.
-		time.Sleep(time.Millisecond)
 	}
-	t1 := time.Now()
-	_, err := s.Write(context.Background(), "sess", "ns", "proj", "during.md", "written while the index is being rebuilt", nil)
-	wait := time.Since(t1)
-	require.NoError(t, err)
-	length := <-total
-	t.Logf("write waited %v; the rebuild took %v", wait, length)
-	require.Less(t, wait*4, length,
-		"a write waited behind the rebuild for %v of its %v: the index's write transaction is held for the rebuild's length", wait, length)
+	s.passStep.Store(&hook)
+	rebuilt := make(chan error, 1)
+	go func() { s.reconcileIndex("ns", "proj"); rebuilt <- nil }()
+	reaches(t, held, "the rebuild was never held at a document")
+
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := s.Write(context.Background(), "sess", "ns", "proj", "during.md", "written while the index is being rebuilt", nil)
+		wrote <- err
+	}()
+	answered := answersWhileHeld(t, wrote)
+	if answered {
+		ix, err := s.indexFor("ns", "proj")
+		require.NoError(t, err)
+		_, found, err := ix.GetRecord("during.md")
+		require.NoError(t, err)
+		require.True(t, found, "the write answered and its document is in the index")
+	}
+	close(release)
+	require.NoError(t, finishes(t, rebuilt, "the rebuild did not finish after its release"))
+	require.True(t, answered, "the write had no answer while the rebuild was held")
+}
+
+// answersWhileHeld reports whether a call answers while what it must not wait for is still
+// held. A held thing does not go on, so a call that needs it to has no answer however long
+// it is given; passHang is only how long it is given to show that.
+func answersWhileHeld(t *testing.T, done <-chan error) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), passHang)
+	defer cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // A project written between two sweeps is not rebuilt: the sweep finds the one file that
@@ -121,18 +143,23 @@ func TestAWriteDoesNotWaitForeverOnABusyIndex(t *testing.T) {
 	}()
 	<-held
 
-	failedBefore, _, _ := s.IndexCounters()
-	t0 := time.Now()
-	_, err = s.Write(ctx, "sess", "ns", "proj", "busy.md", "written while the index is busy", nil)
-	waited := time.Since(t0)
-	require.NoError(t, err)
-	require.Less(t, waited, 10*bound, "the write waited on a transaction it does not own")
+	// The transaction is held until the write has answered, so an answer at all is one that
+	// did not wait for it to end: the write gave the index up at its bound. (Until
+	// 2026-12-04 this was decided by the write's wait being under ten times the bound.)
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := s.Write(ctx, "sess", "ns", "proj", "busy.md", "written while the index is busy", nil)
+		wrote <- err
+	}()
+	answered := answersWhileHeld(t, wrote)
+	if !answered {
+		close(release)
+	}
+	require.True(t, answered, "the write waited on a transaction it does not own")
 
 	got, rerr := s.ReadFile("ns", "proj", "busy.md")
 	require.NoError(t, rerr, "the file is there: only the index missed it")
 	require.Contains(t, got, "busy")
-	_ = failedBefore
-
 	close(release)
 	require.NoError(t, <-done)
 	drain(t, s)
