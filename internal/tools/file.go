@@ -73,9 +73,9 @@ func agentFromMCP(req *mcp.CallToolRequest) identity.Agent {
 }
 
 type ReadFileInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path" jsonschema:"required, the path to the file to read"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Path        string `json:"path"`
 }
 
 type ReadFileOutput struct {
@@ -118,11 +118,11 @@ func ReadFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 }
 
 type WriteFileInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string  `json:"path" jsonschema:"required, the path to the file to write"`
-	Content     string  `json:"content" jsonschema:"required, the file's text itself; this tool cannot read a file from the caller's machine, so to put a local file into a project run 'shoka-cli file add' where a shell is available"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at (from read_file); if set and stale, the write is rejected with a conflict and no change is made"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	Path        string  `json:"path"`
+	Content     string  `json:"content" jsonschema:"the file's text itself"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag from read_file; if the file has changed since, refused with a conflict and nothing changes"`
 	// ContentEncoding selects how 'content' is interpreted. Empty or "utf8" (the
 	// default) treats 'content' as the literal file text, unchanged. "base64"
 	// decodes 'content' from standard base64 to raw bytes before writing — use it
@@ -130,7 +130,7 @@ type WriteFileInput struct {
 	// base64 is pure ASCII and survives the JSON wire intact where genuinely
 	// non-UTF-8 bytes would otherwise be silently mangled. Regardless of encoding,
 	// the destination path's format is restricted to markdown/json/yaml.
-	ContentEncoding string `json:"content_encoding,omitempty" jsonschema:"optional, the encoding of 'content': 'utf8' (default) is literal text; 'base64' decodes content from base64 to raw bytes before writing (byte-faithful ingest). The path must be a markdown/json/yaml file (.md/.markdown/.json/.yaml/.yml) regardless of encoding."`
+	ContentEncoding string `json:"content_encoding,omitempty" jsonschema:"'utf8' (default) or 'base64' (decoded to bytes before writing); the path must be .md, .markdown, .json, .yaml or .yml either way"`
 }
 
 // The base64 decode + closed markdown/json/yaml allowlist used on the ingest
@@ -235,10 +235,10 @@ func classifyWriteErr(err error) (text, currentETag, reason string, ok bool) {
 }
 
 type DeleteFileInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string  `json:"path" jsonschema:"required, the path to the file to delete"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at; if set and stale, the delete is rejected with a conflict"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	Path        string  `json:"path"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag from read_file; if the file has changed since, refused with a conflict"`
 }
 
 type DeleteFileOutput struct {
@@ -292,11 +292,11 @@ func DeleteFileHandler(s storage.StorageService) func(context.Context, *mcp.Call
 }
 
 type MoveFileInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	SourcePath  string  `json:"source_path" jsonschema:"required, the current path of the file to move"`
-	TargetPath  string  `json:"target_path" jsonschema:"required, the new path for the file (same project)"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, an etag for optimistic concurrency: validates the target's etag when the target already exists (explicit overwrite), otherwise the source's etag; a move never silently overwrites an existing target"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	SourcePath  string  `json:"source_path"`
+	TargetPath  string  `json:"target_path"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag of the target when it exists (an explicit overwrite), else of the source; a move never overwrites without it"`
 }
 
 type MoveFileOutput struct {
@@ -364,11 +364,11 @@ func MoveFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 }
 
 type GetHistoryInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path,omitempty" jsonschema:"optional, the path to the file to get history for (if empty, returns project history)"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"optional, the maximum number of history entries to return (defaults to 10)"`
-	Since       string `json:"since,omitempty" jsonschema:"optional, only commits after this RFC3339 timestamp or commit hash (exclusive)"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Path        string `json:"path,omitempty" jsonschema:"a file; omit for the project's history"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"maximum entries (default 10)"`
+	Since       string `json:"since,omitempty" jsonschema:"RFC3339 timestamp or commit hash (exclusive): only later commits"`
 }
 
 // filterHistorySince keeps only commits after the given point, which may be an
@@ -458,10 +458,10 @@ func GetHistoryHandler(s storage.StorageService) func(context.Context, *mcp.Call
 }
 
 type ReadFileAtVersionInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path" jsonschema:"required, the path to the file to read"`
-	CommitHash  string `json:"commit_hash" jsonschema:"required, the Git commit hash to read the file from"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Path        string `json:"path"`
+	CommitHash  string `json:"commit_hash"`
 }
 
 type ReadFileAtVersionOutput struct {
@@ -500,11 +500,11 @@ func ReadFileAtVersionHandler(s storage.StorageService) func(context.Context, *m
 }
 
 type GetDiffInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path" jsonschema:"required, the path to the single file to diff"`
-	FromHash    string `json:"from_hash" jsonschema:"required, the 'from' version's Git commit hash (as returned by get_history)"`
-	ToHash      string `json:"to_hash" jsonschema:"required, the 'to' version's Git commit hash (as returned by get_history)"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
+	Path        string `json:"path"`
+	FromHash    string `json:"from_hash"`
+	ToHash      string `json:"to_hash"`
 }
 
 // GetDiffOutput carries the structured diff of one file between two explicit

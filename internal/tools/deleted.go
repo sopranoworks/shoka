@@ -17,8 +17,8 @@ import (
 // authz template.
 
 type ListDeletedInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string `json:"project_name"`
 }
 
 // DeletedFileOut is one currently-deleted file in the list_deleted response.
@@ -61,11 +61,11 @@ func ListDeletedHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 }
 
 type ReviveFileInput struct {
-	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string  `json:"path" jsonschema:"required, the within-project path of the deleted file to revive"`
-	FromCommit  string  `json:"from_commit,omitempty" jsonschema:"optional, override the deletion commit hash; when omitted the recorded deletion commit (or a name-specified history lookup) is used"`
-	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the target is expected to be at now; if set and stale the revive is rejected with a conflict instead of overwriting. To assert the file is STILL deleted, pass the empty-content etag (sha256 of no bytes). Omit for a blind revive (today's behavior)."`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"defaults to 'default'"`
+	ProjectName string  `json:"project_name"`
+	Path        string  `json:"path" jsonschema:"a path from list_deleted"`
+	FromCommit  string  `json:"from_commit,omitempty" jsonschema:"a deletion commit hash to use instead of the recorded one"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"etag the target is at now; if stale, refused with a conflict. Pass the empty-content etag (sha256 of no bytes) to require the file is still deleted"`
 }
 
 type ReviveFileOutput struct {

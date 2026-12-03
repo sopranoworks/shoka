@@ -923,157 +923,157 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "get_server_info",
-		Description: "Get information about the server's public URL and configuration. Lines: `http ADDR`, `mcp ADDR`, `storage DIR`, then `external_url`, `wal_pending`, `wal_oldest_entry_age_s` and `wal_write_disabled` only when set.",
+		Description: "The server's addresses. Lines: `http ADDR`, `mcp ADDR`, `storage DIR`, then `external_url`, `wal_pending`, `wal_oldest_entry_age_s` and `wal_write_disabled` only when set.",
 	}, tools.LoggedTool(logger, "get_server_info", tools.TextOnly(scrub, tools.GetServerInfoHandler(cfg, s), tools.RenderServerInfo)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "create_project",
-		Description: "Create a new project with Git initialization",
+		Description: "Create a project (a Git repository) in a namespace.",
 	}, tools.LoggedTool(logger, "create_project", tools.TextOnly(scrub, tools.CreateProjectHandler(s), tools.RenderCreateProject)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "list_projects",
-		Description: "List all projects in a namespace. One `namespace/project` per line.",
+		Description: "List projects, one `namespace/project` per line.",
 	}, tools.LoggedTool(logger, "list_projects", tools.TextOnly(scrub, tools.ListProjectsHandler(s), tools.RenderListProjects)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "read_file",
-		Description: "Read a file from a project. Returns `etag HASH`, a blank line, then the file text as it is.",
+		Description: "Read a file. Returns `etag HASH`, a blank line, then the file text as it is.",
 	}, tools.LoggedTool(logger, "read_file", tools.TextOnly(scrub, tools.ReadFileHandler(s), tools.RenderReadFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "write_file",
-		Description: "Create a new file OR overwrite an existing one, as one atomic Git commit (the prior content stays recoverable via get_history / read_file_at_version). Writing to an existing path replaces it; there is no separate delete needed. if_match is an OPTIONAL optimistic-concurrency guard: omit it and the overwrite always proceeds; pass the file's current etag (from read_file) and the write is rejected with a conflict if the file has changed since. Fails if the project does not exist. content is the file's text itself - this tool cannot read a file from the caller's machine; to put a local file into a project, run `shoka-cli file add` where a shell is available. Answers `written PATH` or `replaced PATH` (the path held a file), then `etag HASH`.",
+		Description: "Create or overwrite a file as one Git commit (earlier content stays in get_history / read_file_at_version). Fails if the project does not exist. content is the file's text itself; this tool cannot read the caller's machine, so to put a local file into a project run `shoka-cli file add` where a shell is available. if_match is optional: omit it and an overwrite always proceeds. Answers `written PATH` or `replaced PATH` (the path held a file), then `etag HASH`.",
 	}, tools.LoggedTool(logger, "write_file", tools.TextOnly(scrub, tools.WriteFileHandler(s), tools.RenderWriteFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "delete_file",
-		Description: "Delete a file from a project with atomic Git commit",
+		Description: "Delete a file as one Git commit (list_deleted and revive_file bring it back).",
 	}, tools.LoggedTool(logger, "delete_file", tools.TextOnly(scrub, tools.DeleteFileHandler(s), tools.RenderDeleteFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "append_to_file",
-		Description: "Insert text into a file without resending the whole file: append at end (default) or insert before/after a unique anchor string. Server-side splice on the file's faithful bytes under the per-file lock; same atomic Git commit and if_match etag as write_file. For large append-mostly files (backlog, journal) this sends only the changed span. Answers `appended PATH`, then `etag HASH`.",
+		Description: "Insert text into an existing file without resending it: at the end (default) or before/after a unique anchor. Same commit and if_match as write_file. Answers `appended PATH`, then `etag HASH`.",
 	}, tools.LoggedTool(logger, "append_to_file", tools.TextOnly(scrub, tools.AppendToFileHandler(s), tools.RenderAppendToFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "patch_file",
-		Description: "Replace a single unique occurrence of old_string with new_string (str_replace-style; the server never guesses — zero or multiple matches are an error). Server-side splice on the file's faithful bytes under the per-file lock; same atomic Git commit and if_match etag as write_file. Sends only the changed span, not the whole file. Answers `patched PATH`, then `etag HASH`.",
+		Description: "Replace the one occurrence of old_string with new_string; no match or several is an error. Sends only the changed span. Same commit and if_match as write_file. Answers `patched PATH`, then `etag HASH`.",
 	}, tools.LoggedTool(logger, "patch_file", tools.TextOnly(scrub, tools.PatchFileHandler(s), tools.RenderPatchFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "move_file",
-		Description: "Rename or move a file within a project as a single atomic Git commit: a pure, history-preserving rename. It does not rewrite Markdown links that point at the file. Answers `moved FROM -> TO`, then `etag HASH`.",
+		Description: "Rename or move a file within a project as one Git commit (history follows it; Markdown links to it are not rewritten). Answers `moved FROM -> TO`, then `etag HASH`.",
 	}, tools.LoggedTool(logger, "move_file", tools.TextOnly(scrub, tools.MoveFileHandler(s), tools.RenderMoveFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "copy_file",
-		Description: "Copy a file from one namespace/project to another (or within the same project). Useful for using templates or correcting misplaced writes. Does NOT overwrite — fails if the destination path already exists. Does NOT delete the source (this is copy, not move). No destructive side effects. Answers `copied FROM -> TO`, then `etag HASH`.",
+		Description: "Copy a file to another path or project. Never overwrites (fails if the destination exists) and leaves the source. Answers `copied FROM -> TO`, then `etag HASH`.",
 	}, tools.LoggedTool(logger, "copy_file", tools.TextOnly(scrub, tools.CopyFileHandler(s), tools.RenderCopyFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "list_files",
-		Description: "List files in a project path. Rows, in directory order: `NAME  MODIFIED` (a directory's name ends in `/`; MODIFIED is the working-tree modification time, UTC to the second); with include_summaries each file is followed by its heading and its frontmatter as `  heading TEXT` and `  KEY: VALUE` lines.",
+		Description: "List files in a project directory. Rows, in directory order: `NAME  MODIFIED` (a directory's name ends in `/`; MODIFIED is the working-tree modification time, UTC to the second); with include_summaries each file is followed by `  heading TEXT` and `  KEY: VALUE` frontmatter lines.",
 	}, tools.LoggedTool(logger, "list_files", tools.TextOnly(scrub, tools.ListFilesHandler(s), tools.RenderListFiles)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "get_history",
-		Description: "Get Git commit history for a project or file, newest first. Rows: `HASH12 DATE OP AUTHOR | SUBJECT` (DATE keeps the offset it was authored in; OP is write, delete or move, `-` when the commit names none; AUTHOR is quoted when it holds a space). `since` is an RFC3339 timestamp or a commit hash (12 characters or more).",
+		Description: "Git commit history of a project or file, newest first. Rows: `HASH12 DATE OP AUTHOR | SUBJECT` (DATE keeps the offset it was authored in; OP is write, delete or move, `-` when the commit names none; AUTHOR is quoted when it holds a space).",
 	}, tools.LoggedTool(logger, "get_history", tools.TextOnly(scrub, tools.GetHistoryHandler(s), tools.RenderGetHistory)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "read_file_at_version",
-		Description: "Read a file at a specific Git commit; the hash is a full hash or a unique prefix of at least 12 characters. Returns the file text as it was, with no header.",
+		Description: "Read a file as it was at a commit; commit_hash is a full hash or a unique prefix of at least 12 characters, as get_history prints it. Returns the text with no header.",
 	}, tools.LoggedTool(logger, "read_file_at_version", tools.TextOnly(scrub, tools.ReadFileAtVersionHandler(s), tools.RenderReadFileAtVersion)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "get_diff",
-		Description: "Diff two explicit versions of a SINGLE file (Shoka commits one file per commit), returning a per-hunk diff. Pass from_hash and to_hash as commit hashes from get_history (a full hash or a unique prefix of at least 12 characters). Lines: `STATUS PATH` (modified, added or deleted), then each hunk as `@@ -OLDSTART,OLDLINES +NEWSTART,NEWLINES @@` followed by its lines prefixed with a space (unchanged), `-` (removed) or `+` (added); `binary` or `suppressed REASON` (too_large, timeout) stands in for a diff that was not made.",
+		Description: "Diff one file between two commits (from_hash, to_hash: a full hash or a unique prefix of at least 12 characters, as get_history prints it). Lines: `STATUS PATH` (modified, added or deleted), then each hunk as `@@ -OLDSTART,OLDLINES +NEWSTART,NEWLINES @@` followed by its lines prefixed with a space (unchanged), `-` (removed) or `+` (added); `binary` or `suppressed REASON` (too_large, timeout) stands in for a diff that was not made.",
 	}, tools.LoggedTool(logger, "get_diff", tools.TextOnly(scrub, tools.GetDiffHandler(s), tools.RenderGetDiff)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "read_summary",
-		Description: "Get a context-efficient summary of a Markdown file without its full body. Lines: `etag`, `size`, `modified`, `heading`, the frontmatter as `KEY: VALUE` lines, then `excerpt TEXT` (continuation lines indented two spaces).",
+		Description: "A Markdown file's summary without its body. Lines: `etag`, `size`, `modified`, `heading`, the frontmatter as `KEY: VALUE` lines, then `excerpt TEXT` (continuation lines indented two spaces).",
 	}, tools.LoggedTool(logger, "read_summary", tools.TextOnly(scrub, tools.ReadSummaryHandler(s), tools.RenderReadSummary)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "list_files_since",
-		Description: "List files changed after a given RFC3339 timestamp or commit hash (12 characters or more), with each file's change kind. Rows: `KIND HASH12 PATH` (added, modified or deleted; the hash is the commit of that change).",
+		Description: "Files changed after a point in time (since: an RFC3339 timestamp, or a commit hash of 12 characters or more). Rows: `KIND HASH12 PATH` (added, modified or deleted; the hash is the commit of that change).",
 	}, tools.LoggedTool(logger, "list_files_since", tools.TextOnly(scrub, tools.ListFilesSinceHandler(s), tools.RenderListFilesSince)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "search_files",
-		Description: "Search a project's files by filename, content, or both, returning matches with context snippets. Default mode 'exact' is case-insensitive SUBSTRING search: it asks whether a file contains your query as one literal phrase, so a multi-word query usually finds nothing. With mode:'hybrid' the query's TERMS are scored too (BM25) and semantically similar files are returned as well, which is what makes a multi-word or natural-language query work. Each hybrid result is labeled match: 'exact'|'semantic'|'lexical'|'both' and carries a cosine 'similarity' (computed for every result, including exact matches — never a fake 1.0) and a 'lexical' term score, so a caller can tell 'contains my words' from 'is about my question'. Results are ranked by fusing those two signals; substring matches are never dropped. Hybrid degrades to exact+term matches (a `degraded` line) when the embedding backend is unavailable. Rows: `PATH[:LINE] MATCH sim S bm25 B` with the snippet on the lines after it, indented two spaces (LINE is 0-based; the other fields appear only when they apply); then `spread`, `degraded`, `notice`, `truncated` and `unindexed N` lines only when set, or `no matches`.",
+		Description: "Search a project's files by filename, content, or both. Default mode 'exact' is a case-insensitive SUBSTRING search for one literal phrase, so a multi-word query usually finds nothing. mode 'hybrid' also scores the query's terms (BM25) and adds semantically similar files, which makes a multi-word or natural-language query work; substring matches are never dropped, and it degrades to exact + terms (a `degraded` line) when the embedding backend is unavailable. Rows: `PATH[:LINE] MATCH sim S bm25 B` with the snippet on the lines after it, indented two spaces (MATCH is exact, semantic, lexical or both; sim is cosine similarity; LINE is 0-based; fields appear only when they apply); then `spread`, `degraded`, `notice`, `truncated` and `unindexed N` lines only when set, or `no matches`.",
 	}, tools.LoggedTool(logger, "search_files", tools.TextOnly(scrub, tools.SearchFilesHandler(s), tools.RenderSearchFiles)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "list_deleted",
-		Description: "List a project's currently-deleted files, a cheap read of the deleted-file log. Admin-only. Pair with revive_file to restore one. Rows: `PATH DELETED_AT HASH12` (UTC to the second; the hash is the deleting commit).",
+		Description: "A project's currently deleted files, from the deleted-file log; revive_file brings one back. Admin-only. Rows: `PATH DELETED_AT HASH12` (UTC to the second; the hash is the deleting commit).",
 	}, tools.LoggedTool(logger, "list_deleted", tools.TextOnly(scrub, tools.ListDeletedHandler(s), tools.RenderListDeleted)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "revive_file",
-		Description: "Restore a deleted file by re-creating its last content as a NEW commit (forward-only; history is preserved). Pass the path from list_deleted; from_commit optionally overrides the deletion commit. Optional if_match makes the revive conditional (rejected with a conflict if the target changed since); to require the file is still deleted, pass the empty-content etag — omit if_match for a blind revive. Admin-only. Errors clearly if git no longer has the deletion (cap eviction or external history rewrite).",
+		Description: "Bring a deleted file back with its last content as a NEW commit (history is kept). path comes from list_deleted; from_commit optionally names the deletion commit. if_match is optional: omit it to revive blindly. Admin-only. Errors if Git no longer has the deletion.",
 	}, tools.LoggedTool(logger, "revive_file", tools.TextOnly(scrub, tools.ReviveFileHandler(s), tools.RenderReviveFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "restore_file_at_version",
-		Description: "Restore a file's content to a past commit as a NEW forward commit (history is never rewritten; this is not git revert). Pass commit_hash from get_history (a full hash or a unique prefix of at least 12 characters). Idempotent: if the file's current content already matches that version, nothing is written and the answer is `unchanged PATH: already matches HASH12`; otherwise a new commit is made and the answer is `restored PATH to HASH12`, then `etag HASH`. Optional if_match (an etag from read_file) makes it conditional — rejected with a conflict if the file changed since, instead of overwriting; omit it for a blind restore. if_match is ignored on the no-op path (already at that version). Works on a live OR currently-deleted file (restoring a deleted file un-deletes it forward-only). Requires write access.",
+		Description: "Restore a file to its content at a past commit as a NEW commit (history is never rewritten). commit_hash: a full hash or a unique prefix of at least 12 characters, as get_history prints it. Idempotent: if the content already matches, nothing is written and the answer is `unchanged PATH: already matches HASH12` (if_match is ignored then); otherwise `restored PATH to HASH12`, then `etag HASH`. Works on a deleted file too (it comes back). Requires write access.",
 	}, tools.LoggedTool(logger, "restore_file_at_version", tools.TextOnly(scrub, tools.RestoreFileAtVersionHandler(s), tools.RenderRestoreFile)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "recover_project",
-		Description: "Recover a project stuck in a 'corrupted' (uncommitted working-tree drift) state by re-syncing its write-path baseline to the ACTUAL on-disk git HEAD and clearing a FALSE corrupted flag. Non-destructive: it neither commits nor discards working-tree content. Use it when a project went corrupted after an external git HEAD move (a host 'git reset', an out-of-band 'git add' landing/revert) even though the working tree is clean — writes are re-enabled. A project with GENUINE uncommitted drift stays corrupted (the response says so); resolve that from the Web UI recover action (accept-working-tree to adopt, accept-head to discard).",
+		Description: "Re-sync a 'corrupted' project's write baseline to the on-disk Git HEAD, which clears a false corrupted flag (after a host `git reset` or an out-of-band `git add`) and re-enables writes. It neither commits nor discards working-tree content; a project with genuine uncommitted drift stays corrupted (the answer says so) and is resolved from the Web UI (accept-working-tree or accept-head).",
 	}, tools.LoggedTool(logger, "recover_project", tools.TextOnly(scrub, tools.RecoverProjectHandler(s), tools.RenderRecoverProject)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "delete_project",
-		Description: "Permanently delete an ENTIRE project — its working tree, git history, and derivative state — distinct from delete_file (which removes one file). DESTRUCTIVE and irreversible. Requires admin on the target namespace.",
+		Description: "Permanently delete an ENTIRE project: working tree, history and derived state. Irreversible. Requires admin on the namespace. (delete_file removes one file.)",
 	}, tools.LoggedTool(logger, "delete_project", tools.TextOnly(scrub, tools.DeleteProjectHandler(s), tools.RenderDeleteProject)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "create_namespace",
-		Description: "Create an explicit, empty namespace that is listed even with zero projects and survives deleting its last project. Requires a super-user.",
+		Description: "Create an empty namespace; it is listed with zero projects and survives deleting its last project. Requires a super-user.",
 	}, tools.LoggedTool(logger, "create_namespace", tools.TextOnly(scrub, tools.CreateNamespaceHandler(s), tools.RenderCreateNamespace)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "delete_namespace",
-		Description: "Permanently delete an EMPTY namespace. Refused if any project remains — you must delete each project first with delete_project; there is deliberately no cascade/force option, so this never bulk-destroys projects. Irreversible. Requires a super-user.",
+		Description: "Permanently delete an EMPTY namespace; refused while any project remains (delete each with delete_project; there is no cascade). Requires a super-user.",
 	}, tools.LoggedTool(logger, "delete_namespace", tools.TextOnly(scrub, tools.DeleteNamespaceHandler(s), tools.RenderDeleteNamespace)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "namespace_health",
-		Description: "Report managed-namespace health: for every namespace you administer (a super-user sees all), each managed project's state (healthy/corrupted/dangerous/missing), plus orphaned catalog/index DBs and untracked-foreign dirs (flagged adoptable). Read-only diagnostic — nothing is changed. Lines: a namespace name (then `missing` or `unhealthy` when it is), and under it two-space-indented `PROJECT STATE` and `NAME foreign [adoptable]` lines.",
+		Description: "Health of every namespace you administer (a super-user sees all): each project's state (healthy, corrupted, dangerous, missing), orphaned catalog/index DBs and untracked foreign directories (adoptable). Read-only. Lines: a namespace name (then `missing` or `unhealthy` when it is), and under it two-space-indented `PROJECT STATE`, `NAME foreign [adoptable]` and `BASE orphaned (FILES)` lines.",
 	}, tools.LoggedTool(logger, "namespace_health", tools.TextOnly(scrub, tools.NamespaceHealthHandler(s), tools.RenderNamespaceHealth)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "namespace_recover",
-		Description: "Run one explicit, non-destructive-by-default recovery action on the managed set: action 'drop_missing' (remove a registry record whose on-disk target is confirmed gone — for corrupted projects use recover_project instead), 'clean_orphaned' (remove a stray catalog/index DB with no project dir), or 'adopt' (bring a valid untracked namespace/project under management). Project-level actions need admin on the namespace; whole-namespace actions (omit project_name) need a super-user.",
+		Description: "One recovery action on the managed set: drop_missing (remove a registry record whose on-disk target is gone; use recover_project for a corrupted project), clean_orphaned (remove a stray catalog/index DB with no project directory) or adopt (bring a valid untracked namespace or project under management). Project actions need admin on the namespace; whole-namespace actions (no project_name) need a super-user.",
 	}, tools.LoggedTool(logger, "namespace_recover", tools.TextOnly(scrub, tools.NamespaceRecoverHandler(s), tools.RenderNamespaceRecover)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "move_project",
-		Description: "Move an ENTIRE project from one namespace to another, preserving its name and full git history. The target namespace must already exist; refuses if a project of that name is already there (no overwrite). Distinct from delete — nothing is destroyed. Requires a super-user.",
+		Description: "Move an ENTIRE project to another namespace, keeping its name and history. The target namespace must exist and must not hold a project of that name. Requires a super-user.",
 	}, tools.LoggedTool(logger, "move_project", tools.TextOnly(scrub, tools.MoveProjectHandler(s), tools.RenderMoveProject)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "rename_project",
-		Description: "Rename a project WITHIN its namespace, preserving its full git history and derivative state. Refuses if a project of the new name already exists in the namespace (no overwrite). Distinct from move (which changes the namespace) and delete (which destroys). Requires admin on the namespace.",
+		Description: "Rename a project within its namespace, keeping its history; refused if the new name exists there. Requires admin on the namespace.",
 	}, tools.LoggedTool(logger, "rename_project", tools.TextOnly(scrub, tools.RenameProjectHandler(s), tools.RenderRenameProject)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "rename_namespace",
-		Description: "Rename (relabel) an ENTIRE namespace, carrying every project under it with their full git history, and re-home every grant that referenced the old name. Allowed even when the namespace has projects (it is a relabel, not a delete). Refuses if the new name already exists, and the 'default' namespace cannot be renamed. Requires a super-user.",
+		Description: "Rename an ENTIRE namespace with every project under it and every grant that referenced it. Refused if the new name exists; 'default' cannot be renamed. Requires a super-user.",
 	}, tools.LoggedTool(logger, "rename_namespace", tools.TextOnly(scrub, tools.RenameNamespaceHandler(s), tools.RenderRenameNamespace)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "subscribe",
-		Description: "Subscribe to scoped file-change notifications. Pass a pattern '<namespace>/<project>/<path>' where namespace and project are required and literal (no wildcards) and the path part is a prefix (e.g. 'directives/') or a single-segment glob (e.g. 'directives/2026-*'); recursive '**' is not supported. The session then receives a notifications/message for each external file.write/file.move/file.delete under a matching pattern — never its own writes. Additive: call again to watch more patterns (Redis SUBSCRIBE semantics). Requires the client to issue logging/setLevel to receive the messages",
+		Description: "Watch file changes: pattern is '<namespace>/<project>/<path>' where namespace and project are literal (no wildcards) and path is a prefix ('directives/') or a single-segment glob ('directives/2026-*'); '**' is not supported. The session then gets a notifications/message for each external write, move or delete under a matching pattern, never its own writes. Additive: call again to watch more. The client must issue logging/setLevel to receive them.",
 	}, tools.LoggedTool(logger, "subscribe", tools.TextOnly(scrub, subMgr.SubscribeHandler(), tools.RenderSubscribe)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "unsubscribe",
-		Description: "Remove a change-notification pattern previously registered with subscribe; omit the pattern to clear ALL of this session's subscriptions (Redis UNSUBSCRIBE semantics)",
+		Description: "Stop watching a pattern given to subscribe; with no pattern, clears all of this session's subscriptions.",
 	}, tools.LoggedTool(logger, "unsubscribe", tools.TextOnly(scrub, subMgr.UnsubscribeHandler(), tools.RenderUnsubscribe)))
 
 	// ask_the_librarian: registered ONLY when the librarian is configured (the
@@ -1093,7 +1093,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	if cfg.Librarian.LibrarianActive() {
 		mcp.AddTool(mcpServer, &mcp.Tool{
 			Name:        "ask_the_librarian",
-			Description: "Ask a natural-language question about a project's documents and get back the passages that bear on it. The project's files are searched (read-only) and the ranked results come back as they are, in rank order, each with its [[ref:N]] marker and path - the top ones as the text found in the document, the rest as the snippet they matched with - and no answer is written over them. Rows: `[[ref:N]] PATH (STATUS)` with the passage text on the lines after it, indented two spaces; `searched and found nothing` when there is no row, `unindexed N` when set. Requires read access to the namespace/project.",
+			Description: "Ask a natural-language question about a project's documents; the passages that bear on it come back as they are, in rank order (the top ones as the document's text, the rest as the snippet they matched), with no answer written over them. Read-only; requires read access. Rows: `[[ref:N]] PATH (STATUS)` with the passage text on the lines after it, indented two spaces; `searched and found nothing` when there is no row, `unindexed N` when set.",
 		}, tools.LoggedTool(logger, "ask_the_librarian", tools.TextOnly(scrub, tools.AskTheLibrarianHandler(s), tools.RenderAsk)))
 	}
 

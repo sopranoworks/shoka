@@ -424,7 +424,7 @@ func patternList(set map[string]pattern) []string {
 // SubscribeInput is the subscribe tool argument: one fully-addressed pattern added
 // to this session's set (Redis SUBSCRIBE semantics).
 type SubscribeInput struct {
-	Pattern string `json:"pattern" jsonschema:"required, a change-notification pattern '<namespace>/<project>/<path>'. namespace and project are required and literal (no wildcards). The path part is a prefix (e.g. 'directives/') or a single-segment glob via path.Match (e.g. 'directives/2026-*'); recursive '**' is not supported. Adds the pattern to this session's subscription set; the session then receives a notifications/message for each external file.write/file.move/file.delete under a matching pattern (never its own writes)"`
+	Pattern string `json:"pattern" jsonschema:"'<namespace>/<project>/<path>' (see the tool description)"`
 }
 
 // SubscribeOutput reports the registered pattern and the session's full set.
@@ -437,7 +437,7 @@ type SubscribeOutput struct {
 // UnsubscribeInput is the unsubscribe tool argument: a pattern to remove, or empty
 // to clear all of this session's subscriptions (Redis UNSUBSCRIBE semantics).
 type UnsubscribeInput struct {
-	Pattern string `json:"pattern,omitempty" jsonschema:"optional, the pattern to remove from this session's subscription set; omit to clear ALL of this session's subscriptions"`
+	Pattern string `json:"pattern,omitempty" jsonschema:"the pattern to remove; omit to clear all"`
 }
 
 // UnsubscribeOutput reports what happened and the remaining set.
