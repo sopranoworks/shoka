@@ -100,13 +100,12 @@ type FSGitStorage struct {
 	dlRebuilds     map[string]map[*deletedChanges]bool
 	dlUpdateFailed atomic.Int64
 
-	// Commit-times record: the per-live-path landed-commit instant kept in the
-	// catalog's _commit_times bucket by the commit-land funnel. ctUpdateFailed
-	// counts best-effort hook failures (the dlUpdateFailed precedent): a
-	// failure never fails the commit; the path's record stays at its previous
-	// value until the next landed commit stamps it or a catalog rebuild forces
-	// the backfill. ctBackfillMu serialises the once-per-project history
-	// backfill.
+	// Commit-times record: the per-live-path landed-commit instant kept in
+	// the catalog's _commit_times bucket by the commit-land funnel.
+	// ctUpdateFailed counts best-effort hook failures (like dlUpdateFailed):
+	// a failure never fails the commit; the path's record stays at its
+	// previous value until the next landed commit stamps it or a catalog
+	// rebuild forces the backfill (backfillCommitTimes).
 	ctUpdateFailed atomic.Int64
 	// ctRecordReads counts step 2 of the rule for a document's time: every read of
 	// the commit-time record made because a document's NAME could not answer. A
@@ -114,7 +113,6 @@ type FSGitStorage struct {
 	// this unmoved; one whose names say nothing pays one read per document per
 	// search, and no more, because a reference carries what was resolved for it.
 	ctRecordReads atomic.Int64
-	ctBackfillMu  keyedMutex
 
 	// Deleted-log tunables (from Options.DeletedLog / config storage.deleted_log).
 	// There is deliberately NO interval: repair is lazy on two triggers (log absent;

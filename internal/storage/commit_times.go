@@ -125,9 +125,8 @@ func (s *FSGitStorage) indexOrderApply(e wal.Entry) {
 // "rebuilt when absent" shape. (An explicit stamp would be destroyed by that
 // same rebuild; TestRecoveryCommitIsCovered pins the mechanism.)
 
-// keyedMutex serialises the once-per-project backfill: concurrent first
-// searches on one project wait rather than both paying the history walk.
-// Entries are never removed — one mutex per project for the process lifetime.
+// keyedMutex is a lock per key. Entries are never removed — one mutex per key for the
+// process lifetime.
 type keyedMutex struct {
 	mu sync.Mutex
 	m  map[string]*sync.Mutex
@@ -149,8 +148,9 @@ func (k *keyedMutex) lock(key string) (unlock func()) {
 }
 
 // backfillCommitTimes derives the whole record set from git — one full-history
-// walk, newest-first, first sighting per path — and commits it together with
-// the completeness marker in one catalog transaction. It classifies each
+// walk, newest-first, first sighting per path — and writes it, the completeness
+// marker last. It holds nothing while it walks: a second reader that finds the
+// record incomplete meanwhile walks too, and does not wait for this one. It It classifies each
 // commit's changes with commitTreeChanges (the deleted-log repair's shared
 // classifier) so a path whose NEWEST touching commit removed it is decided but
 // not recorded: the record covers live paths, mirroring what the land hook
@@ -162,13 +162,9 @@ func (k *keyedMutex) lock(key string) (unlock func()) {
 // no HEAD yet backfills the empty set and marks complete: every future commit
 // stamps its own record.
 func (s *FSGitStorage) backfillCommitTimes(namespace, projectName, projectPath string, cat *catalog.Catalog) error {
-	unlock := s.ctBackfillMu.lock(projectKey(namespace, projectName))
-	defer unlock()
-	// A concurrent caller may have finished while this one waited on the lock.
-	if done, err := cat.CommitTimesComplete(); err != nil {
+	since, err := cat.CommitTimesForgotten()
+	if err != nil {
 		return err
-	} else if done {
-		return nil
 	}
 	r, err := git.PlainOpen(projectPath)
 	if err != nil {
@@ -213,7 +209,7 @@ func (s *FSGitStorage) backfillCommitTimes(namespace, projectName, projectPath s
 			return fmt.Errorf("commit-times backfill: walk: %w", werr)
 		}
 	}
-	return cat.BackfillCommitTimes(times)
+	return cat.BackfillCommitTimes(times, since)
 }
 
 // LastCommitTimes returns, for each requested path, the committer time of the

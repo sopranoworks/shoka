@@ -341,8 +341,7 @@ func restoreRecovery(f *passFixture) func() {
 }
 
 const (
-	openSettle       = "settling a repaired index holds its write transaction over every document"
-	openBackfillLock = "an index repair holds a document's lock across a walk of the whole history"
+	openSettle = "settling a repaired index holds its write transaction over every document"
 )
 
 func passCases() []passCase {
@@ -357,9 +356,17 @@ func passCases() []passCase {
 		{name: "index sweep, index absent: documents", stage: "index.document", arrange: absentIndex},
 		{name: "index sweep, index absent: settling", open: openSettle, stage: "index.settle", arrange: absentIndex},
 		{name: "index sweep, index full of files that are gone", stage: "index.removal", arrange: indexOfGoneFiles},
-		{name: "index sweep, no record of when anything landed", open: openBackfillLock, stage: "committimes.commit", more: sweptDocument,
+		{name: "index sweep, no record of when anything landed", stage: "committimes.commit", more: sweptDocument,
 			arrange: func(f *passFixture) func() { noCommitTimes(f); return absentIndex(f) }},
 		{name: "commit-times backfill for a search", stage: "committimes.commit",
+			more: []passCall{{name: "a second search that needs the record",
+				run: func(s *FSGitStorage, ns, proj string) error {
+					times, err := s.LastCommitTimes(ns, proj, []string{"f01.md"})
+					if err == nil && times["f01.md"].IsZero() {
+						return fmt.Errorf("no landing instant for f01.md")
+					}
+					return err
+				}}},
 			arrange: func(f *passFixture) func() {
 				noCommitTimes(f)
 				return func() { _, _ = f.s.LastCommitTimes("ns", "big", []string{"f00.md"}) }

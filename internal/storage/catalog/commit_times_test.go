@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestCommitTimes_MarkerIsAbsentUntilBackfill(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, done, "a fresh catalog has no completeness marker")
 
-	require.NoError(t, c.BackfillCommitTimes(map[string]time.Time{}))
+	require.NoError(t, c.BackfillCommitTimes(map[string]time.Time{}, 0))
 	done, err = c.CommitTimesComplete()
 	require.NoError(t, err)
 	require.True(t, done, "an empty history backfills the empty set and IS complete")
@@ -62,12 +63,49 @@ func TestCommitTimes_BackfillDoesNotOverwriteANewerStamp(t *testing.T) {
 	require.NoError(t, c.BackfillCommitTimes(map[string]time.Time{
 		"a.md": older, // the walk's first sighting, from before the land
 		"b.md": older,
-	}))
+	}, 0))
 
 	got, err := c.CommitTimes([]string{"a.md", "b.md"})
 	require.NoError(t, err)
 	require.True(t, got["a.md"].Equal(newer), "the land's stamp survives the backfill")
 	require.True(t, got["b.md"].Equal(older), "an unstamped path takes the walk's value")
+}
+
+// A walk made before the record was dropped is of the history before: it is not
+// written, and nothing is marked complete over it.
+func TestCommitTimes_AWalkFromBeforeTheRecordWasDroppedIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitTimes_AWalkFromBeforeTheRecordWasDroppedIsRefused")()
+	c := newTestCatalog(t)
+	since, err := c.CommitTimesForgotten()
+	require.NoError(t, err)
+	require.NoError(t, c.ForgetCommitTimes()) // while the walk runs
+
+	err = c.BackfillCommitTimes(map[string]time.Time{"a.md": time.Unix(1, 0)}, since)
+	require.ErrorIs(t, err, ErrCommitTimesForgotten)
+	done, err := c.CommitTimesComplete()
+	require.NoError(t, err)
+	require.False(t, done)
+	got, err := c.CommitTimes([]string{"a.md"})
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	since, err = c.CommitTimesForgotten()
+	require.NoError(t, err)
+	many := map[string]time.Time{}
+	for i := 0; i < 2*commitTimesPerTx+1; i++ {
+		many[fmt.Sprintf("f%04d.md", i)] = time.Unix(int64(i+1), 0)
+	}
+	require.NoError(t, c.BackfillCommitTimes(many, since))
+	done, err = c.CommitTimesComplete()
+	require.NoError(t, err)
+	require.True(t, done)
+	paths := make([]string, 0, len(many))
+	for p := range many {
+		paths = append(paths, p)
+	}
+	got, err = c.CommitTimes(paths)
+	require.NoError(t, err)
+	require.Len(t, got, len(many))
 }
 
 // A corrupt stored value must degrade to the caller's slow-but-correct
