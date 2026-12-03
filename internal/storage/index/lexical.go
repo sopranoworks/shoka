@@ -387,7 +387,7 @@ func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]L
 // The order matters: the postings of terms that LEFT are deleted before the survivors are
 // rewritten, so a term whose count merely changed is never briefly absent, and a term
 // that is gone is gone.
-func putLex(tx *bolt.Tx, orderLen int, np string, lex LexDoc) error {
+func putLex(tx *bolt.Tx, orderLen int, np string, lex LexDoc, change *countChange) error {
 	post, err := tx.CreateBucketIfNotExists([]byte(lexPostingsBucket))
 	if err != nil {
 		return err
@@ -432,6 +432,7 @@ func putLex(tx *bolt.Tx, orderLen int, np string, lex LexDoc) error {
 	if had {
 		dn = 0
 	}
+	*change = countChange{path: key, n: dn, total: lex.DL - oldDL}
 	return bumpLexCorpus(tx, dn, lex.DL-oldDL)
 }
 
@@ -533,7 +534,7 @@ func (idx *Index) LexOrderOf(p string) (string, bool) {
 
 // deleteLex removes one document's statistics, inside the caller's transaction. Absent is
 // not an error: the delete path is idempotent, and so is this.
-func deleteLex(tx *bolt.Tx, orderLen int, np string) error {
+func deleteLex(tx *bolt.Tx, orderLen int, np string, change *countChange) error {
 	docs := tx.Bucket([]byte(lexDocsBucket))
 	if docs == nil {
 		return nil
@@ -553,6 +554,7 @@ func deleteLex(tx *bolt.Tx, orderLen int, np string) error {
 	if derr := docs.Delete(key); derr != nil {
 		return derr
 	}
+	*change = countChange{path: key, n: -1, total: -dl}
 	return bumpLexCorpus(tx, -1, -dl)
 }
 
