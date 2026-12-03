@@ -120,6 +120,7 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 		NewNamespace: newNs, NewProject: projectName, Project: projectName, Phase: movePhaseStarted,
 	}
 	s.setOpJournal(journal)
+	s.step("change.journaled", oldNs, projectName, projectName)
 
 	// Evict the in-memory handles so the .db siblings can be renamed with no open handle.
 	s.evictProjectHandles(oldNs, projectName)

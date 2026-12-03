@@ -113,6 +113,7 @@ func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, ne
 		NewNamespace: namespace, NewProject: newName, Phase: movePhaseStarted,
 	}
 	s.setOpJournal(journal)
+	s.step("change.journaled", namespace, oldName, oldName)
 
 	s.evictProjectHandles(namespace, oldName)
 
