@@ -280,7 +280,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 
 	// A destination that is not /ns/proj/path is refused before anything is sent, and
 	// the error shows the form; the config's defaults (set here) do not stand in for it.
-	if err := clientconfig.Save(clientconfig.DefaultEnvironment, &clientconfig.Config{Endpoint: mcpTS.URL, Token: rec.AccessToken, DefaultNamespace: "ns", DefaultProject: "proj"}); err != nil {
+	if err := clientconfig.Save(clientconfig.DefaultEnvironment, &clientconfig.Config{Endpoint: mcpTS.URL, Token: rec.AccessToken}); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
 	if err := cmdFileAdd([]string{writeLocal("rel.md", []byte("x")), "rel.md"}); err == nil || !strings.Contains(err.Error(), "the destination must be /<namespace>/<project>/<path>, e.g. shoka-cli file add ") {

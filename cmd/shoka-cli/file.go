@@ -74,7 +74,7 @@ func cmdFileAdd(args []string) error {
 		return fmt.Errorf("file add needs at least a local path and a destination; see `shoka-cli help file add`")
 	}
 
-	cfg, err := clientconfig.Load(*env)
+	cfg, err := loadConfig(*env)
 	if err != nil {
 		return err
 	}

@@ -22,8 +22,6 @@ func cmdAuth(args []string) error {
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
 	endpoint := fs.String("endpoint", "", "MCP endpoint URL (kept from existing config if omitted)")
 	tokenFile := fs.String("token-file", "", "read the token from this file instead of stdin")
-	defNS := fs.String("default-namespace", "", "optional default namespace for ergonomics")
-	defProj := fs.String("default-project", "", "optional default project for ergonomics")
 	if err := fs.Parse(args); err != nil {
 		if isHelp(err) {
 			return nil
@@ -32,7 +30,7 @@ func cmdAuth(args []string) error {
 	}
 
 	// Start from the existing config (if any) so we update rather than clobber.
-	cfg, err := clientconfig.Load(*env)
+	cfg, err := loadConfig(*env)
 	if err != nil {
 		// Load reports a missing config as a wrapped os.ErrNotExist (so this is the
 		// first-time "not authenticated yet" case): start from an empty config.
@@ -45,12 +43,6 @@ func cmdAuth(args []string) error {
 
 	if *endpoint != "" {
 		cfg.Endpoint = strings.TrimSpace(*endpoint)
-	}
-	if *defNS != "" {
-		cfg.DefaultNamespace = strings.TrimSpace(*defNS)
-	}
-	if *defProj != "" {
-		cfg.DefaultProject = strings.TrimSpace(*defProj)
 	}
 
 	token, err := readToken(*tokenFile)
@@ -113,4 +105,19 @@ func isInteractiveStdin() bool {
 		return false
 	}
 	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// loadConfig is clientconfig.Load for a command, plus one line on stderr when the file holds keys that
+// nothing reads any more (default_namespace, default_project from earlier versions), so the operator can
+// remove them. The file still loads.
+func loadConfig(env string) (*clientconfig.Config, error) {
+	cfg, err := clientconfig.Load(env)
+	if err != nil {
+		return cfg, err
+	}
+	if len(cfg.NoLongerRead) > 0 {
+		path, _ := clientconfig.Path(env)
+		fmt.Fprintf(stderr, "shoka-cli: %s holds %s, which are no longer read; remove them\n", path, strings.Join(cfg.NoLongerRead, " and "))
+	}
+	return cfg, nil
 }

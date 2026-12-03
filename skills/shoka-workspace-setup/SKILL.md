@@ -13,7 +13,7 @@ sends you to when no workspace JSON exists yet.
 
 It does exactly one thing: choose an assignment and record it. It does **not**
 configure the connection (endpoint + token) — that is a separate concern (see
-"The three layers" below).
+"The two layers" below).
 
 ## When this skill runs
 
@@ -58,7 +58,7 @@ You choose two things and pass them to that command:
 2. **Confirm Shoka is reachable.** This skill needs the Shoka MCP server
    connected (it uses `list_projects`). If no Shoka MCP server is connected, tell
    the user — the *connection* (endpoint + token) must be configured first via
-   `shoka-cli auth` (see "The three layers"). Do not guess an assignment without
+   `shoka-cli auth` (see "The two layers"). Do not guess an assignment without
    being able to list real projects.
 
 3. **Discover the available namespaces/projects.** Call the **`list_projects`**
@@ -114,15 +114,14 @@ You choose two things and pass them to that command:
    `shoka-directive-onboarding` sent you here, it should re-read the workspace
    JSON and proceed with its workflow.
 
-## The three layers — do not conflate
+## The two layers — do not conflate
 
-This skill writes only the **assignment**. Keep the three layers separate (the
+This skill writes only the **assignment**. Keep the two layers separate (the
 full table is in `skills/README.md`):
 
 | Layer | What it holds | Scope | Set by |
 |-------|---------------|-------|--------|
 | **Connection** | endpoint + token | user-level, per-environment | `shoka-cli auth` (the clientconfig `config.yaml`) |
-| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | `shoka-cli` config (stored; no command reads them) |
 | **Agent assignment** | `namespace` / `project` (+ optional `environment`) | **per-working-dir** | **this skill** — the workspace JSON |
 
 "Tell, don't do": this skill may *tell* the user the connection is

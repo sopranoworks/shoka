@@ -48,18 +48,17 @@ file for their namespace/project instead of hard-coding it; if it is absent, the
 agent runs the initial-setup guidance skill (`shoka-workspace-setup`, below) or
 asks the user, rather than assuming a default.
 
-### Three distinct layers — do not conflate
+### Two distinct layers — do not conflate
 
 | Layer | What it holds | Scope | Where |
 |-------|---------------|-------|-------|
 | **Connection** | endpoint + token | user-level, per-environment | `os.UserConfigDir()/shoka/<env>/config.yaml` (`internal/clientconfig`) |
-| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | same `config.yaml` — stored, but no `shoka-cli` command reads them (`file add` takes `/<namespace>/<project>/<path>`) |
 | **Agent assignment** | `namespace` / `project` (+ optional `environment`) | **per-working-dir** | the **workspace JSON** in the runtime convention dir |
 
 The workspace JSON is the new, separate **assignment** layer. It is not a reuse
-of the CLI client config's connection fields, nor of its `default_namespace`/
-`default_project` ergonomics (a different question from "which ns/project is *this
-agent in this working dir* responsible for").
+of the CLI client config's connection fields (a different question from "which
+ns/project is *this agent in this working dir* responsible for"). `shoka-cli file add`
+takes the namespace and project in the destination, `/<namespace>/<project>/<path>`.
 
 There is **no Go reader** of the workspace JSON in this step — the **agent** is
 the reader, by following the skill prose.
