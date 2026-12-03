@@ -109,6 +109,8 @@ type EntryHead struct {
 	Seq, Size                             int64
 	Ts                                    time.Time
 	Namespace, Project, Path, Op, Version string
+	// MoveFrom is the path a move takes the file from.
+	MoveFrom string
 }
 
 // wireEntry is the exact on-disk JSON shape. seq is a 16-hex string; ts is
@@ -396,6 +398,21 @@ func (l *Log) PendingBytes() int64 {
 	return l.pendingBytes
 }
 
+// PendingFor returns the latest pending entry that changes path in a project: one that writes or
+// deletes it, or moves a file to or from it.
+func (l *Log) PendingFor(namespace, project, path string) (EntryHead, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var found EntryHead
+	ok := false
+	for _, h := range l.pending {
+		if h.Namespace == namespace && h.Project == project && (h.Path == path || h.MoveFrom == path) && (!ok || h.Seq > found.Seq) {
+			found, ok = h, true
+		}
+	}
+	return found, ok
+}
+
 // ListPending returns all pending entries (without Content), sorted by seq.
 func (l *Log) ListPending() ([]EntryHead, error) {
 	l.mu.Lock()
@@ -612,6 +629,7 @@ func headOf(e Entry) EntryHead {
 		Path:      e.Path,
 		Op:        e.Op,
 		Version:   e.Version,
+		MoveFrom:  e.MoveFrom,
 	}
 }
 

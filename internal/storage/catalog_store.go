@@ -85,7 +85,7 @@ func (s *FSGitStorage) catalogFor(namespace, projectName string) (*catalog.Catal
 	p := s.catalogPath(namespace, projectName)
 	c, err := catalog.Open(p)
 	if errors.Is(err, catalog.ErrNotFound) {
-		c, err = catalog.Create(p, namespace, projectName)
+		c, err = s.newCatalog(p, namespace, projectName)
 	}
 	if err != nil {
 		return nil, err

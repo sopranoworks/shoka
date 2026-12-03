@@ -3,15 +3,12 @@ package storage
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sopranoworks/shoka/internal/storage/catalog"
 	"github.com/sopranoworks/shoka/pkg/reposcaffold"
 )
@@ -326,94 +323,4 @@ func (s *FSGitStorage) countRebuildReason(err error) {
 	default:
 		s.catRebuildUnreadable.Add(1)
 	}
-}
-
-// rebuildAndRegister closes and unregisters any open handle for the project
-// (so the .db file can be replaced), rebuilds it from git HEAD, and registers
-// the new handle.
-func (s *FSGitStorage) rebuildAndRegister(namespace, projectName string) error {
-	key := projectKey(namespace, projectName)
-	s.catMu.Lock()
-	if old, ok := s.catalogs[key]; ok && old != nil {
-		_ = old.Close()
-		delete(s.catalogs, key)
-	}
-	s.catMu.Unlock()
-
-	cat, err := s.rebuildCatalog(namespace, projectName)
-	if err != nil {
-		return err
-	}
-	s.registerCatalog(namespace, projectName, cat)
-	return nil
-}
-
-// rebuildCatalog rebuilds a project's catalog from git HEAD (directive §7). It
-// removes any existing DB file, creates a fresh catalog, and inserts one entry
-// per HEAD path using the WORKING TREE file's content hash, size, and mtime. A
-// HEAD path that is missing from the working tree is logged and the project is
-// marked corrupted (the rare case needing operator attention). A repository
-// with no commits yields an empty catalog.
-func (s *FSGitStorage) rebuildCatalog(namespace, projectName string) (*catalog.Catalog, error) {
-	p := s.catalogPath(namespace, projectName)
-	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("remove stale catalog: %w", err)
-	}
-	cat, err := catalog.Create(p, namespace, projectName)
-	if err != nil {
-		return nil, fmt.Errorf("create catalog: %w", err)
-	}
-
-	projectPath := filepath.Join(s.baseDir, namespace, projectName)
-	r, err := git.PlainOpen(projectPath)
-	if err != nil {
-		_ = cat.Close()
-		return nil, fmt.Errorf("open git: %w", err)
-	}
-	ref, err := r.Head()
-	if err != nil {
-		// No commits yet: an empty catalog is the correct initial state.
-		return cat, nil
-	}
-	commit, err := r.CommitObject(ref.Hash())
-	if err != nil {
-		_ = cat.Close()
-		return nil, fmt.Errorf("resolve HEAD commit: %w", err)
-	}
-	tree, err := commit.Tree()
-	if err != nil {
-		_ = cat.Close()
-		return nil, fmt.Errorf("resolve HEAD tree: %w", err)
-	}
-
-	corrupted := false
-	walkErr := tree.Files().ForEach(func(f *object.File) error {
-		full := filepath.Join(projectPath, filepath.FromSlash(f.Name))
-		info, serr := os.Stat(full)
-		if serr != nil {
-			// HEAD references a path absent from the working tree: genuine trouble.
-			s.log().Error("rebuild: HEAD path missing from working tree",
-				"namespace", namespace, "project", projectName, "path", f.Name)
-			corrupted = true
-			return nil
-		}
-		data, rerr := os.ReadFile(full)
-		if rerr != nil {
-			corrupted = true
-			return nil
-		}
-		return cat.PutFile(f.Name, catalog.FileEntry{
-			Etag:       sha256Hex(data),
-			Size:       info.Size(),
-			ModifiedAt: info.ModTime().UTC(),
-		})
-	})
-	if walkErr != nil {
-		_ = cat.Close()
-		return nil, fmt.Errorf("walk HEAD tree: %w", walkErr)
-	}
-	if corrupted {
-		s.setState(namespace, projectName, StateCorrupted)
-	}
-	return cat, nil
 }

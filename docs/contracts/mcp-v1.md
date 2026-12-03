@@ -393,7 +393,10 @@ The rules, stated once; each tool's section below gives only what is particular 
    healthy project is `nothing to recover: ns/p is healthy`. A call whose target is not
    there is a **refusal** (`isError`, one line), never a success text. The words are decided
    where the thing is done, under the lock it is done under: of two calls that would do the
-   same thing at once, one says it did it and the other says what it then found.
+   same thing at once, one says it did it and the other says what it then found. Creating,
+   deleting, moving, renaming and recovering projects and namespaces happen one at a time: a
+   delete of a name a rename or a move has just taken away answers that it is not found, and
+   takes no grant.
 
 A mutating tool answers with a **verb and the path** (`written`, `replaced`,
 `appended`, `patched`, `moved A -> B`, `copied A -> B`, `deleted`, `revived`,

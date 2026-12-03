@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/sopranoworks/shoka/internal/storage/catalog"
 )
 
 // DriftSummary reports how a project differs from its catalog (the set of files
@@ -43,10 +44,11 @@ func (d DriftSummary) HasDrift() bool {
 // opened it is rebuilt from git HEAD before verification.
 //
 // Catalog violations are reconciled against the LIVE on-disk git HEAD before they
-// become a verdict (see the block below): a catalog left stale by an EXTERNAL HEAD
-// move over a clean working tree is re-synced from HEAD and reads healthy, not
-// corrupted (2026-06-16 stale-HEAD fix). Only a working tree that genuinely diverges
-// from HEAD stays corrupted.
+// become a verdict: an entry left stale by an EXTERNAL HEAD move is corrected where
+// the file is what HEAD holds, and is not drift (2026-06-16 stale-HEAD fix). Only a
+// file that genuinely diverges from HEAD stays corrupted.
+//
+// Nothing is held across the check: see reconcile_catalog.go.
 func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -60,69 +62,69 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 		return DriftSummary{State: StateDangerous}, nil
 	}
 
-	cat, err := s.catalogFor(namespace, projectName)
-	if err != nil {
-		// The catalog is disposable — rebuild it from git HEAD.
-		if rerr := s.rebuildAndRegister(namespace, projectName); rerr != nil {
-			s.setState(namespace, projectName, StateDangerous)
-			return DriftSummary{State: StateDangerous}, nil
-		}
-		cat, err = s.catalogFor(namespace, projectName)
-		if err != nil {
-			s.setState(namespace, projectName, StateDangerous)
-			return DriftSummary{State: StateDangerous}, nil
-		}
-	}
-
-	// With no delete between its removal and its catalog update (removeAndRecord).
-	s.removing.Lock()
-	violations, verr := cat.VerifyInvariant(projectPath)
-	s.removing.Unlock()
-	if verr != nil {
+	dangerous := func(cerr error) (DriftSummary, error) {
+		s.log().Error("drift: project cannot be checked",
+			"namespace", namespace, "project", projectName, "err", cerr)
 		s.setState(namespace, projectName, StateDangerous)
 		return DriftSummary{State: StateDangerous}, nil
 	}
+	// The catalog is disposable: one that cannot be read is replaced, and one that does not yet
+	// record every file is filled from the repository first.
+	cat, err := s.openCatalog(namespace, projectName)
+	if err != nil {
+		return dangerous(err)
+	}
+	head := &headFiles{r: r}
+	if filling, err := cat.Rebuilding(); err != nil {
+		return dangerous(err)
+	} else if filling {
+		if _, err := s.fillCatalog(head, namespace, projectName); err != nil {
+			return dangerous(err)
+		}
+	}
 
-	// Reconcile a divergent catalog against the ACTUAL on-disk git HEAD (re-read
-	// live, every call). The catalog is the drift baseline and is maintained
-	// SYNCHRONOUSLY on the write path (catalogPut/catalogDelete under the per-file
-	// lock), so catalog↔working-tree is correct even during the async-commit window
-	// where git HEAD still lags — which is why the hot path trusts it. But an
-	// EXTERNAL HEAD move (a host `git reset`, the documented out-of-band "git add"
-	// landing, a revert) changes the working tree WITHOUT updating the catalog,
-	// leaving stale etags that VerifyInvariant reports as drift. That false positive
-	// is the stale-HEAD defect: it stranded a clean project in `corrupted`
-	// permanently — the `.db` persists, so every restart re-derived it, and the D1
-	// lazy-rescan re-confirmed it against the same stale catalog. state.go documents
-	// corrupted as "working tree drifted from HEAD"; this restores that intent.
-	//
-	// When the catalog reports drift but the working tree is CLEAN against the
-	// current HEAD, the catalog is merely stale: rebuild it from HEAD (re-sync the
-	// baseline) and the project is healthy. A working tree that GENUINELY diverges
-	// from HEAD (an un-committed hand-edit/delete) is NOT clean, so it correctly
-	// stays corrupted and is never silently rebuilt over. The git status is computed
-	// ONLY on this violation path — never on the healthy hot path.
-	if len(violations) > 0 {
-		if clean, cerr := worktreeCleanVsHead(r); cerr == nil && clean {
-			if rerr := s.rebuildAndRegister(namespace, projectName); rerr == nil {
-				violations = nil
-				if fresh, ferr := s.catalogFor(namespace, projectName); ferr == nil {
-					cat = fresh
-				}
-			} else {
-				s.log().Warn("drift: catalog re-sync to HEAD failed (staying with catalog verdict)",
-					"namespace", namespace, "project", projectName, "err", rerr)
-			}
+	paths, err := cat.Paths()
+	if err != nil {
+		return dangerous(err)
+	}
+	// Each path on its own, under its own lock (reconcile_catalog.go). A catalog left behind by a
+	// history that moved without Shoka (a host `git reset`, an out-of-band commit, a revert) is
+	// corrected where the file is what HEAD holds; a file that is not stays drift, and is never
+	// recorded over.
+	var wrong []string
+	stale := false
+	for _, rel := range paths {
+		found, err := s.comparePath(head, namespace, projectName, rel)
+		if err != nil {
+			return dangerous(err)
+		}
+		stale = stale || found.stale
+		if found.kind != "" {
+			wrong = append(wrong, rel)
+		}
+	}
+	if stale {
+		if err := s.adoptCommitted(head, namespace, projectName, cat); err != nil {
+			return dangerous(err)
+		}
+		if err := cat.ForgetCommitTimes(); err != nil {
+			return dangerous(err)
 		}
 	}
 
 	var sum DriftSummary
-	for _, v := range violations {
-		switch v.Kind {
+	// What was wrong is looked at once more before it becomes a verdict: it may have been put
+	// right while the rest was being compared.
+	for _, rel := range wrong {
+		found, err := s.comparePath(head, namespace, projectName, rel)
+		if err != nil {
+			return dangerous(err)
+		}
+		switch found.kind {
 		case "missing_from_working_tree":
-			sum.Deleted = append(sum.Deleted, v.Path)
+			sum.Deleted = append(sum.Deleted, rel)
 		case "etag_mismatch":
-			sum.Modified = append(sum.Modified, v.Path)
+			sum.Modified = append(sum.Modified, rel)
 		}
 	}
 	// Added: working-tree files the catalog does not record. Informational only;
@@ -130,9 +132,20 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	// EmptyDirs (B-48) rides the same walk — empty-directory reclaim candidates.
 	if wt, emptyDirs, werr := workingTreeContentHashes(projectPath); werr == nil {
 		for p := range wt {
-			if has, herr := cat.HasFile(p); herr == nil && !has {
-				sum.Added = append(sum.Added, p)
+			if has, herr := cat.HasFile(p); herr != nil || has {
+				continue
 			}
+			// The walk took no lock: a file it passed may have been written or removed since.
+			_ = s.lookingAt(namespace, projectName, p, func(cat *catalog.Catalog, full string) error {
+				if has, herr := cat.HasFile(p); herr != nil || has {
+					return herr
+				}
+				if _, serr := os.Lstat(full); serr != nil {
+					return nil
+				}
+				sum.Added = append(sum.Added, p)
+				return nil
+			})
 		}
 		sum.EmptyDirs = emptyDirs
 	}
@@ -148,42 +161,6 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	}
 	s.setState(namespace, projectName, sum.State)
 	return sum, nil
-}
-
-// worktreeCleanVsHead reports whether the working tree has NO uncommitted drift of
-// tracked files against the current on-disk git HEAD — i.e. no tracked path whose
-// git worktree status is Modified or Deleted. This is the live, authoritative test
-// that distinguishes a merely-stale catalog (the tree matches a validly-moved HEAD)
-// from genuine corruption (the tree diverges from HEAD), and it re-reads HEAD every
-// call rather than trusting any cached baseline.
-//
-// Untracked files ('?': .DS_Store, .claude/, the derivative dirs, an out-of-band
-// commit's brand-new file) are NOT drift — they are informational noise
-// (DriftSummary.Added), exactly as before. The tracked Modified/Deleted set mirrors
-// precisely what RepairTrackedChanges would adopt / RestoreToLatest would discard,
-// so "not clean" ⟺ "there are tracked uncommitted changes a recovery would act on".
-//
-// A repository with no commits yet (unborn HEAD: CreateProject git-inits without an
-// initial commit) has no committed baseline, so nothing can have drifted from it —
-// reported clean. This also keeps go-git's Status off an unborn HEAD.
-func worktreeCleanVsHead(r *git.Repository) (bool, error) {
-	if _, herr := r.Head(); herr != nil {
-		return true, nil
-	}
-	w, err := r.Worktree()
-	if err != nil {
-		return false, err
-	}
-	st, err := w.Status()
-	if err != nil {
-		return false, err
-	}
-	for _, fileStatus := range st {
-		if fileStatus.Worktree == git.Modified || fileStatus.Worktree == git.Deleted {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // workingTreeContentHashes maps each working-tree path to the sha256 of its

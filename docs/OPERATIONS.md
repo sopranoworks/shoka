@@ -1756,6 +1756,9 @@ them) must change:
   when there was nothing; `list_files` of a path that holds nothing is an error, and an empty
   list is one word (`no files`, `no commits`, `no changes`, `no deleted files`, `no projects`),
   never an empty text.
+- Deletes, moves and renames of projects and namespaces now exclude one another. Earlier
+  builds let a `delete_project` run beside a rename or move of the same project, answer
+  `deleted`, and remove the grants of a project that survived under its new name.
 - A write or a move whose record cannot be appended (a full disk under `.shoka/wal`, for
   one) now puts the disk back and is an error. Earlier builds left the new content or the
   moved file on disk, unrecorded; a project this happened to is `corrupted`, or after a move

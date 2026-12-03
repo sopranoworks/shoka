@@ -526,6 +526,71 @@ func (c *Catalog) BackfillCommitTimes(times map[string]time.Time) error {
 	})
 }
 
+// Paths returns every file path the catalog records. It reads keys only: what is recorded under
+// each is read when that file is looked at.
+func (c *Catalog) Paths() ([]string, error) {
+	var out []string
+	err := c.db.View(func(tx *bolt.Tx) error {
+		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
+			n := string(name)
+			if !isDirectoryBucket(n) {
+				return nil
+			}
+			dir := strings.TrimPrefix(n, "/")
+			return b.ForEach(func(k, v []byte) error {
+				if v == nil {
+					return nil
+				}
+				rel := string(k)
+				if dir != "" {
+					rel = dir + "/" + rel
+				}
+				out = append(out, rel)
+				return nil
+			})
+		})
+	})
+	return out, err
+}
+
+// metaRebuilding marks a catalog that does not yet record every file: it was started empty over
+// a repository with a history, or its rebuild was begun and not finished.
+const metaRebuilding = "rebuilding"
+
+// SetRebuilding sets or clears the mark.
+func (c *Catalog) SetRebuilding(on bool) error {
+	v := ""
+	if on {
+		v = "1"
+	}
+	return c.SetMeta(metaRebuilding, v)
+}
+
+// Rebuilding reports whether the mark is set.
+func (c *Catalog) Rebuilding() (bool, error) {
+	v, err := c.Meta(metaRebuilding)
+	return v != "", err
+}
+
+// ForgetCommitTimes drops the record of when each path last landed, and its completeness mark:
+// for a history that moved without Shoka. The next reader of the record derives it again.
+func (c *Catalog) ForgetCommitTimes() error {
+	return c.db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket([]byte(commitTimesBucket)) != nil {
+			if err := tx.DeleteBucket([]byte(commitTimesBucket)); err != nil {
+				return err
+			}
+			if _, err := tx.CreateBucket([]byte(commitTimesBucket)); err != nil {
+				return err
+			}
+		}
+		if meta := tx.Bucket([]byte(metaBucket)); meta != nil {
+			return meta.Delete([]byte(MetaCommitTimesComplete))
+		}
+		return nil
+	})
+}
+
 // InvariantViolation describes a single inconsistency between the catalog and a
 // working tree. Returned by VerifyInvariant.
 type InvariantViolation struct {
@@ -537,7 +602,8 @@ type InvariantViolation struct {
 
 // VerifyInvariant walks the catalog and checks every entry against the working
 // tree at workingTreeRoot. Returns violations (empty slice if everything is
-// consistent). Used by drift detection and tests; not on the hot path.
+// consistent). It holds one read of the whole catalog while it compares, so the server
+// does not use it; tests do.
 func (c *Catalog) VerifyInvariant(workingTreeRoot string) ([]InvariantViolation, error) {
 	violations := []InvariantViolation{}
 	err := c.db.View(func(tx *bolt.Tx) error {
