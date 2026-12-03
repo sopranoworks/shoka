@@ -12,7 +12,7 @@ import (
 )
 
 // Project move between namespaces (B-28). A move is a SPECIAL op with a coarse-lock
-// licence: it is serialized (moveMu), fences the source against in-flight writes (the
+// licence: it is serialized (the lifecycle lock), fences the source against in-flight writes (the
 // part-1 lease fence + the moving-set), and journals its intent so an interruption is
 // AUTOMATICALLY resumed or rolled back at startup — a manual move never also needs manual
 // health recovery. The sibling .db's are namespace-informational only (the
@@ -76,6 +76,8 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	if oldNs == newNs {
 		return fmt.Errorf("cannot move project %s/%s onto the same namespace", oldNs, projectName)
 	}
+	// What is there is decided and acted on under the lifecycle lock.
+	defer s.lockLifecycle()()
 	if !hasGitRepo(oldDir) {
 		return ErrProjectNotFound
 	}
@@ -97,12 +99,11 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 		return fmt.Errorf("a directory for %s/%s already exists on disk", newNs, projectName)
 	}
 
-	// Special-op coarse lock: serialize all moves, then fence the source.
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
+	// Fence the source.
 	if s.projectHasActiveLease(oldDir) {
 		return fmt.Errorf("cannot move project %s/%s: a write is in progress", oldNs, projectName)
 	}
+	s.decided("move_project", oldNs+"/"+projectName)
 	s.markMoving(oldNs, projectName)
 	s.markMoving(newNs, projectName)
 	defer s.unmarkMoving(oldNs, projectName)

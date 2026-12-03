@@ -193,11 +193,7 @@ type FSGitStorage struct {
 	// removeFile is how a delete or a move removes a file; os.Remove outside tests.
 	removeFile func(path string) error
 	// appendRecord is how a mutation appends its record; s.wal.Append outside tests.
-	appendRecord func(wal.Entry) (uint64, error)
-	// removing is held shared by a delete from its removal until the catalog has been told,
-	// and exclusively by whoever judges a catalog path that has no file: in that span the
-	// difference is a delete under way, not a broken catalog.
-	removing             sync.RWMutex
+	appendRecord         func(wal.Entry) (uint64, error)
 	catRebuildMissing    atomic.Int64
 	catRebuildCorrupt    atomic.Int64
 	catRebuildSchema     atomic.Int64
@@ -367,21 +363,16 @@ type FSGitStorage struct {
 	// (decided.go): what such a call reports is decided and acted on under it.
 	life lifecycle
 
-	// moveMu serializes project moves (B-28 project move). A move is a SPECIAL op for which
-	// coarse locking is acceptable for safety, so only one move runs at a time — no
-	// move-vs-move interleaving can occur. moving is the set of "<ns>/<project>" keys
-	// currently being moved (both the source and target keys for the duration), which
-	// checkWritable consults to refuse writes to a moving project with the retriable
-	// ErrProjectMoving; reads take no lock and are not fenced (the dir rename is atomic and
-	// handles are evicted first, so a racing read sees the old location or not-found).
-	// moveMu (the op-mutex) serializes every SPECIAL op — move + ns/proj rename (B-28) — so
-	// only one runs at a time. moving holds the "<ns>/<project>" keys currently being moved or
-	// renamed; movingNs holds the namespace names currently being renamed (a whole-namespace
-	// quiesce: a namespace rename relabels every project under it at once, so checkWritable
-	// fences the namespace as a whole rather than enumerating-and-marking each project, which
-	// would race a concurrent project create). Both are consulted by checkWritable to refuse
-	// writes with the retriable ErrProjectMoving for the op's (short, serialized) duration.
-	moveMu   sync.Mutex
+	// The special ops (move and the namespace and project renames, B-28) run under the
+	// lifecycle lock (life), with the creates, deletes and recovery actions, so that of two of
+	// them the second sees what the first did. A special op is the ONLY thing permitted to move
+	// the established <ns>/<project> layout, and only under its fence: the op journals its
+	// intent (auto-recovered on interruption) and the target keys are fenced in the sets below
+	// (moving holds project keys; movingNs holds whole namespaces for a namespace rename,
+	// which fences the namespace as a whole rather than enumerating-and-marking each project,
+	// which would race a concurrent project create). Both are consulted by checkWritable to
+	// refuse writes with the retriable ErrProjectMoving for the op's (short, serialized)
+	// duration.
 	movingMu sync.Mutex
 	moving   map[string]bool
 	movingNs map[string]bool
@@ -928,7 +919,7 @@ func (s *FSGitStorage) Write(ctx context.Context, sessionID, namespace, projectN
 // WriteReporting is Write returning what it did: whether the path held a file, and whether that
 // file already held these bytes, both read under the per-file lock the write is made under.
 func (s *FSGitStorage) WriteReporting(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (WriteOutcome, error) {
-	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, "",
+	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, false, "",
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 }
 
@@ -963,7 +954,7 @@ func isDirectory(path string) bool {
 // for a partial edit the only LLM-mediated bytes are whatever it splices in. No
 // new lock, WAL op, commit branch, or NOTIFY kind: append/patch are, to every
 // observer, just file writes.
-func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting bool, subject string, transform func(current []byte) ([]byte, error)) (WriteOutcome, error) {
+func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting, keepIfSame bool, subject string, transform func(current []byte) ([]byte, error)) (WriteOutcome, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return WriteOutcome{}, err
@@ -972,9 +963,13 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	if err != nil {
 		return WriteOutcome{}, err
 	}
-	if err := s.checkWritable(namespace, projectName); err != nil {
-		return WriteOutcome{}, err
+	// A call that writes only where the content differs may find nothing to write, which a
+	// project that refuses writes can still answer; its refusal waits for that look.
+	unwritable := s.checkWritable(namespace, projectName)
+	if unwritable != nil && (!keepIfSame || s.State(namespace, projectName) == StateDangerous) {
+		return WriteOutcome{}, unwritable
 	}
+	kept := false
 
 	var newEtag string
 	var out WriteOutcome
@@ -983,6 +978,19 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 			return ErrIsDirectory
 		}
 		current, readErr := os.ReadFile(fullPath) // current is empty if absent
+		// keepIfSame (restore): a file that already holds what would be written is left alone,
+		// whatever if_match says, since nothing is overwritten.
+		if keepIfSame {
+			if same, terr := transform(current); terr == nil && readErr == nil && bytes.Equal(current, same) {
+				out.Existed, out.Unchanged, kept = true, true, true
+				newEtag = sha256Hex(current)
+				s.decided("write", namespace+"/"+projectName+"/"+rel)
+				return nil
+			}
+			if unwritable != nil {
+				return unwritable
+			}
+		}
 		// requireExisting (append_to_file): an edit op must not bring a file into
 		// existence — creation is write_file's job (and its allowlist gate). An
 		// append to an absent path is a typed error that writes nothing. The check
@@ -1058,6 +1066,10 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	})
 	if lockErr != nil {
 		return WriteOutcome{}, lockErr
+	}
+	if kept {
+		out.ETag = newEtag
+		return out, nil
 	}
 	s.pool.Notify()
 	// Notification center: publish only on success, after the write is durable
@@ -1174,9 +1186,6 @@ func (s *FSGitStorage) Delete(ctx context.Context, sessionID, namespace, project
 // deleted, and the operator accepts the removal or restores the file. A crash after the record
 // is finished at the next start: the log is committed and the catalog rebuilt.
 func (s *FSGitStorage) removeAndRecord(ctx context.Context, sessionID, namespace, projectName, rel, fullPath string, content []byte) error {
-	s.removing.RLock()
-	defer s.removing.RUnlock()
-
 	if err := s.remove(fullPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to remove file from disk: %w", err)
 	}
@@ -1216,23 +1225,21 @@ func (s *FSGitStorage) remove(path string) error {
 	return os.Remove(path)
 }
 
-// claimedWithoutFile reports whether the catalog claims a path that has no file while no delete
-// is under way. It never waits: with a delete between its removal and its catalog update the
-// answer is no.
+// claimedWithoutFile reports whether the catalog claims a path that has no file while no change
+// to it is under way. It never waits: with the file's lock held the answer is no.
 func (s *FSGitStorage) claimedWithoutFile(c *catalog.Catalog, rel, fullPath string) bool {
 	if had, err := c.HasFile(rel); err != nil || !had {
 		return false
 	}
-	if !s.removing.TryLock() {
-		return false
-	}
-	defer s.removing.Unlock()
-	had, err := c.HasFile(rel)
-	if err != nil || !had {
-		return false
-	}
-	_, serr := os.Lstat(fullPath)
-	return errors.Is(serr, os.ErrNotExist)
+	claimed := false
+	s.locks.TryLook(fullPath, func() {
+		if had, err := c.HasFile(rel); err != nil || !had {
+			return
+		}
+		_, serr := os.Lstat(fullPath)
+		claimed = errors.Is(serr, os.ErrNotExist)
+	})
+	return claimed
 }
 
 func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string) (string, error) {

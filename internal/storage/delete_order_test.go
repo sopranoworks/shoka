@@ -156,17 +156,16 @@ func TestDelete_ADriftCheckDuringADeleteIsNotCorruption(t *testing.T) {
 			sum, derr := s.DetectDrift("ns", "p")
 			checked <- verdict{sum, derr}
 		}()
-		// The check either finishes inside the delete or is waiting for it, which shows as
-		// no further shared hold being granted. Which one is observed, never assumed.
-		for got == nil {
-			if !s.removing.TryRLock() {
-				break
-			}
-			s.removing.RUnlock()
+		// The check either finishes inside the delete or is waiting for the file the delete
+		// holds. Which one is observed, never assumed.
+		// DERIVED: the interval paces the looking; nothing is decided by it.
+		look := time.NewTicker(time.Millisecond)
+		defer look.Stop()
+		for got == nil && s.locks.Waiting() == 0 {
 			select {
 			case v := <-checked:
 				got = &v
-			case <-time.After(time.Millisecond):
+			case <-look.C:
 			}
 		}
 		return err

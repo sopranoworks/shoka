@@ -23,12 +23,12 @@ var (
 //  1. Reads the content of path as of commitHash (reusing ReadFileAtVersion — the
 //     same lock-free git read the read_file_at_version tool uses; no bespoke commit
 //     path). A missing commit / absent-at-commit path is a distinguishable error.
-//  2. Compares that content to the file's CURRENT content (the working tree, which is
-//     what every reader sees). If they are equal it does nothing — no commit, no
-//     store write — and returns changed=false with the current etag (the idempotent
-//     no-op the directive requires).
-//  3. Otherwise writes the content forward via s.Write, landing as an ordinary new
-//     commit. Riding s.Write means it inherits synchronous full-text indexPut plus
+//  2. Under the per-file lock, compares that content to the file's CURRENT content (the
+//     working tree, which is what every reader sees). If they are equal it does nothing —
+//     no commit, no store write — and returns changed=false with the current etag (the
+//     idempotent no-op the directive requires).
+//  3. Otherwise, under the same lock, writes the content forward, landing as an ordinary new
+//     commit. Riding the write path means it inherits synchronous full-text indexPut plus
 //     async vectorEnqueue for free — no per-route index/vector wiring (the reason the
 //     index-consistency investigation was ordered before this tool).
 //
@@ -45,8 +45,7 @@ var (
 // ifMatch is an OPTIONAL optimistic-concurrency guard on the OVERWRITE. When non-nil
 // it is threaded into writeTransformed's existing guard, which checks it against the
 // current etag UNDER THE LOCK and returns *VersionConflictError on mismatch — closing
-// the restore-vs-concurrent-write race (the read above is outside the lock; the
-// authoritative check is inside it). When nil (omitted) the behavior is byte-identical
+// the restore-vs-concurrent-write race. When nil (omitted) the behavior is byte-identical
 // to before: a blind last-write-wins.
 //
 // No-op interaction (deliberate — see the add-if-match-to-restore directive §0): if the
@@ -81,28 +80,23 @@ func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, name
 		}
 	}
 
-	// Idempotence (a requirement, not an optimization): if the current content already
-	// equals the requested version, do nothing and report the no-op. A currently-absent
-	// file (rerr != nil) is treated as "differs", so a restore un-deletes it.
-	if current, curEtag, rerr := s.ReadFileWithETag(namespace, projectName, path); rerr == nil && current == content {
-		return curEtag, false, nil
-	}
-
 	// Forward-only write via the shared write path (writeTransformed — the same
 	// critical section behind Write), with a descriptive commit subject so history is
 	// self-explanatory (§3.4). This still rides the shared path — full-text indexPut +
 	// async vectorEnqueue run exactly as for any write; nothing is bypassed. The
-	// identity transform ignores current bytes (a whole-file replace). ifMatch is
-	// threaded into the guard: the authoritative check happens UNDER THE LOCK here
-	// (the ReadFileWithETag above is outside it), so a concurrent write that lands
-	// between the two yields a clean conflict rather than a silent overwrite.
+	// identity transform ignores current bytes (a whole-file replace).
+	//
+	// Idempotence (a requirement, not an optimization) is decided there too, under the
+	// per-file lock: a file that already holds the version is left alone and reported
+	// unchanged. A currently-absent file differs, so a restore un-deletes it. ifMatch
+	// is checked under the same lock when there is something to overwrite.
 	subject := fmt.Sprintf("Restore %s to content at %s", path, shortHash(commitHash))
-	out, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, subject,
+	out, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, true, subject,
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 	if werr != nil {
 		return "", false, werr
 	}
-	return out.ETag, true, nil
+	return out.ETag, !out.Unchanged, nil
 }
 
 // shortHash abbreviates a git commit hash to 12 chars for a commit subject, leaving
