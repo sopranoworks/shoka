@@ -94,8 +94,8 @@ func newB71Env(t *testing.T) b71Env {
 
 	// --- The auth-enforced MCP resource, with the tools/call scope gate (production wiring) ---
 	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_projects", Description: "list projects"}, tools.ListProjectsHandler(s))
-	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_files", Description: "list files"}, tools.ListFilesHandler(s))
+	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_projects", Description: "list projects"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ListProjectsHandler(s), tools.RenderListProjects))
+	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_files", Description: "list files"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ListFilesHandler(s), tools.RenderListFiles))
 	mcpSrv.AddReceivingMiddleware(tools.AuthzMiddleware()) // the dormant scope gate, now live
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, nil)
 	// ValidateToken mirrors cmd/shoka: an expired token is rejected (ReasonExpired); the token's

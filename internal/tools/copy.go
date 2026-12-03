@@ -37,6 +37,9 @@ type CopyFileInput struct {
 type CopyFileOutput struct {
 	Message string `json:"message,omitempty"`
 	ETag    string `json:"etag,omitempty"`
+	// Path is where the copy landed in the destination project (the source's file name at
+	// the project root when the caller gave none).
+	Path string `json:"path,omitempty"`
 }
 
 func CopyFileHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, CopyFileInput) (*mcp.CallToolResult, CopyFileOutput, error) {
@@ -136,6 +139,7 @@ func CopyFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 				input.SourceNamespace, input.SourceProjectName, input.SourcePath,
 				input.Namespace, input.ProjectName, destPath),
 			ETag: etag,
+			Path: destPath,
 		}, nil
 	}
 }

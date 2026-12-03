@@ -158,10 +158,10 @@ func toolNames(t *testing.T, ctx context.Context, sess *mcp.ClientSession) map[s
 }
 
 // hybridNotice runs search_files mode:"hybrid" on a seeded project and returns the
-// degradation notice. The precise signal for the CLASSIFIER GATE is whether that
-// notice says semantic search is "not configured" (the VectorConfigured() gate) —
-// not the Degraded flag alone, which is also set transiently while a freshly
-// written project's index is still building.
+// degradation notice (the `notice TEXT` line of the text answer). The precise signal for
+// the CLASSIFIER GATE is whether that notice says semantic search is "not configured"
+// (the VectorConfigured() gate) — not the `degraded` line alone, which is also printed
+// transiently while a freshly written project's index is still building.
 func hybridNotice(t *testing.T, ctx context.Context, sess *mcp.ClientSession) string {
 	t.Helper()
 	call := func(name string, args map[string]any) *mcp.CallToolResult {
@@ -181,18 +181,11 @@ func hybridNotice(t *testing.T, ctx context.Context, sess *mcp.ClientSession) st
 	res := call("search_files", map[string]any{
 		"namespace": "ns", "project_name": "proj", "query": "beacon", "mode": "hybrid",
 	})
-	var out struct {
-		Degraded bool   `json:"degraded"`
-		Notice   string `json:"notice"`
-	}
-	raw, err := json.Marshal(res.StructuredContent)
-	if err != nil {
-		t.Fatalf("marshal structured content: %v", err)
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("decode search_files output: %v", err)
-	}
-	return out.Notice
+	// The notice is the `notice TEXT` trailer line of the text answer; "" when there is none.
+	text := mustText(t, res, nil)
+	_, trailers := searchRows(text)
+	notice, _ := trailer(trailers, "notice")
+	return notice
 }
 
 // TestEnablementMatrix_AllFourCells: each combination starts and exposes exactly

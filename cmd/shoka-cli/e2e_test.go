@@ -79,7 +79,7 @@ func TestEndToEndCredentialPath(t *testing.T) {
 
 	// --- The auth-enforced MCP server (the resource the CLI calls) ---------------
 	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_projects", Description: "list projects"}, tools.ListProjectsHandler(s))
+	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_projects", Description: "list projects"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ListProjectsHandler(s), tools.RenderListProjects))
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, nil)
 	validate := func(token string) (auth.Principal, auth.RejectReason, bool) {
 		if token == "" {
@@ -208,7 +208,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 
 	// The auth-enforced MCP server exposing the real write_file tool.
 	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "write_file", Description: "write a file"}, tools.WriteFileHandler(s))
+	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "write_file", Description: "write a file"}, tools.TextOnly(tools.ErrorScrubber(""), tools.WriteFileHandler(s), tools.RenderWriteFile))
 	dm, err := drafts.NewManager(dir)
 	if err != nil {
 		t.Fatal(err)

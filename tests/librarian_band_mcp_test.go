@@ -137,7 +137,7 @@ func newBandSession(t *testing.T) *bandSession {
 	require.Zero(t, short, "FIXTURE: every document must be indexed")
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-band", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.TextOnly(tools.ErrorScrubber(""), tools.AskTheLibrarianHandler(s), tools.RenderAsk))
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func newBandSession(t *testing.T) *bandSession {
 }
 
 // gathered is the documents the search read at the given band - the rows whose status is
-// `read` - as the client decoded them from the wire.
+// `read` - as the client read them from the text.
 func gathered(t *testing.T, band string) []string {
 	t.Helper()
 	x := newBandSession(t)
@@ -162,16 +162,14 @@ func gathered(t *testing.T, band string) []string {
 		args["band"] = band
 	}
 	res, err := x.sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "ask_the_librarian", Arguments: args})
-	require.NoError(t, err, "the MCP call itself")
-	require.False(t, res.IsError, "ask_the_librarian returned an error result: %+v", res.Content)
-	out, ok := res.StructuredContent.(map[string]any)
-	require.True(t, ok, "structured content is %T, not an object", res.StructuredContent)
+	text := mustText(t, res, err)
 	// The documents the search read for the caller: the rows of the read cut. The listed rows
 	// beyond it come from the term half, which a band does not narrow.
 	var got []string
-	for _, r := range objects(t, out, "passages") {
-		if r["status"] == "read" {
-			got = append(got, r["path"].(string))
+	passages, _ := askAnswer(text)
+	for _, r := range passages {
+		if r.Status == "read" {
+			got = append(got, r.Path)
 		}
 	}
 	sort.Strings(got)
@@ -238,7 +236,7 @@ func TestMCP_SearchFiles_TakesNoBand(t *testing.T) {
 	}
 	res, err := x.sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "search_files", Arguments: withBand})
 	require.NoError(t, err, "the MCP call itself")
-	require.True(t, res.IsError, "search_files must refuse a band, not ignore it; it answered: %v", res.StructuredContent)
+	require.True(t, res.IsError, "search_files must refuse a band, not ignore it; it answered: %s", textOf(res))
 	text, ok := res.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	require.Contains(t, text.Text, "band", "the refusal names the property it refused: %s", text.Text)

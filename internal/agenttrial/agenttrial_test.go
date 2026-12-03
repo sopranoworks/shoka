@@ -95,25 +95,33 @@ func TestANeededDocumentThatIsNotThereRefusesTheRun(t *testing.T) {
 
 func TestResultsAreReadForTheDocumentsTheyName(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestResultsAreReadForTheDocumentsTheyName")()
-	docs, ask := ParseResult(ToolAsk, `{"passages":[{"marker":"[[ref:1]]","path":"a.md","status":"read","text":"abc"},`+
-		`{"marker":"[[ref:2]]","path":"c.md","status":"listed","text":"d"}],"unindexed":3}`)
+	docs, ask := ParseResult(ToolAsk, "[[ref:1]] a.md (read)\n  abc\n[[ref:2]] c.md (listed)\n  d\nunindexed 3")
 	require.NotNil(t, ask)
 	assert.Len(t, ask.References, 2)
 	assert.Equal(t, 3, ask.Unindexed)
 	assert.Len(t, docs, 2)
 	assert.Equal(t, "listed", ask.References[1].Status)
 
-	docs, ask = ParseResult(ToolSearch, `{"matches":[{"path":"x.md","match":"exact"},{"path":"y.md","match":"semantic","similarity":0.5}]}`)
+	docs, ask = ParseResult(ToolSearch, "x.md:3 exact sim 0.40 bm25 1.2\n  a snippet\n  and more\ny.md semantic sim 0.50 chunk 7 window 12\nspread 0.20")
 	assert.Nil(t, ask)
 	require.Len(t, docs, 2)
 	assert.Equal(t, 2, docs[1].Place)
 	assert.Equal(t, "semantic", docs[1].Status)
 	require.NotNil(t, docs[1].Resembles)
 
-	docs, _ = ParseResult(ToolList, `{"files":["a/","a/b.md"],"modified_at":{}}`)
-	assert.Len(t, docs, 2)
-	docs, _ = ParseResult(ToolSearch, `not json: an error message`)
+	docs, _ = ParseResult(ToolList, "a/  2026-12-01T00:00:00Z\nb.md  2026-12-01T00:00:00Z\n  heading B\n  status: active")
+	require.Len(t, docs, 2)
+	assert.Equal(t, "a/", docs[0].Path)
+	assert.Equal(t, "b.md", docs[1].Path)
+	docs, _ = ParseResult(ToolSearch, "no matches\nunindexed 2")
 	assert.Empty(t, docs)
+	docs, _ = ParseResult(ToolListSince, "modified 4071539be926 plans/q2.md\nadded 9c32ff3a0000 my notes.md")
+	require.Len(t, docs, 2)
+	assert.Equal(t, "my notes.md", docs[1].Path)
+	_, ask = ParseResult(ToolAsk, "searched and found nothing\nunindexed 4")
+	require.NotNil(t, ask)
+	assert.True(t, ask.NotFound)
+	assert.Equal(t, 4, ask.Unindexed)
 }
 
 func TestACallIsJudgedAgainstTheNeededDocuments(t *testing.T) {
@@ -361,7 +369,7 @@ func TestTheTablesKeepTheArmsApartAndCountFromTheTrace(t *testing.T) {
 
 func TestAPassagesResultIsCounted(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAPassagesResultIsCounted")()
-	_, a := ParseResult(ToolAsk, `{"passages":[{"marker":"[[ref:1]]","path":"d/a.md","status":"read","text":"abcd"},{"marker":"[[ref:2]]","path":"d/b.md","status":"listed","text":"ef"}]}`)
+	_, a := ParseResult(ToolAsk, "[[ref:1]] d/a.md (read)\n  abcd\n[[ref:2]] d/b.md (listed)\n  ef")
 	require.NotNil(t, a)
 	assert.Equal(t, 2, a.Passages)
 	assert.Equal(t, 6, a.PassageChars)

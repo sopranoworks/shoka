@@ -238,6 +238,28 @@ func TestMCPSurface_TheRegisteredSetIsExactlyThis(t *testing.T) {
 		"with no librarian configured the surface must be the same set minus ask_the_librarian")
 }
 
+// TestMCPSurface_NoToolDeclaresAnOutputSchemaOrSendsStructuredContent pins that every tool is
+// text only: tools/list carries no outputSchema for any of them, and a result carries no
+// structuredContent (docs/contracts/mcp-v1.md, "Result forms").
+func TestMCPSurface_NoToolDeclaresAnOutputSchemaOrSendsStructuredContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_NoToolDeclaresAnOutputSchemaOrSendsStructuredContent")()
+	cs := surfaceSession(t, librarianConfigured(), "")
+	for _, tl := range listed(t, cs) {
+		assert.Nil(t, tl.OutputSchema, "%s declares an outputSchema; every tool returns text only", tl.Name)
+	}
+	for _, name := range []string{"get_server_info", "list_projects"} {
+		res := call(t, cs, name, map[string]any{})
+		assert.False(t, res.IsError, "%s: %s", name, resultText(res))
+		assert.Nil(t, res.StructuredContent, "%s sent structuredContent", name)
+		require.Len(t, res.Content, 1, "%s: one text block", name)
+		_, isText := res.Content[0].(*mcp.TextContent)
+		assert.True(t, isText, "%s: content is %T, want text", name, res.Content[0])
+	}
+	res := call(t, cs, "list_projects", map[string]any{})
+	assert.Equal(t, surfaceNS+"/"+surfaceProj, strings.TrimSpace(resultText(res)),
+		"list_projects is one ns/proj per line")
+}
+
 // TestMCPSurface_TheCoreToolsComeFirstOnTheRealServer pins the core-first ordering
 // against the tools this server actually registers. internal/tools' own ordering
 // test uses stub tools of the same names, which proves the middleware reorders but

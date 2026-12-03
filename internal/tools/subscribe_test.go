@@ -150,10 +150,10 @@ func newNotifTestServer(t *testing.T) *notifTestServer {
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "write_file", Description: "write"}, WriteFileHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "write_file", Description: "write"}, TextOnly(ErrorScrubber(""), WriteFileHandler(s), RenderWriteFile))
 	mgr := NewSubscriptionManager(center, s, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "subscribe", Description: "subscribe"}, mgr.SubscribeHandler())
-	mcp.AddTool(srv, &mcp.Tool{Name: "unsubscribe", Description: "unsubscribe"}, mgr.UnsubscribeHandler())
+	mcp.AddTool(srv, &mcp.Tool{Name: "subscribe", Description: "subscribe"}, TextOnly(ErrorScrubber(""), mgr.SubscribeHandler(), RenderSubscribe))
+	mcp.AddTool(srv, &mcp.Tool{Name: "unsubscribe", Description: "unsubscribe"}, TextOnly(ErrorScrubber(""), mgr.UnsubscribeHandler(), RenderUnsubscribe))
 	mgr.SetServer(srv)
 
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
