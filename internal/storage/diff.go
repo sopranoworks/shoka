@@ -69,6 +69,15 @@ func (s *FSGitStorage) DiffVersions(ctx context.Context, namespace, projectName,
 
 	// Two EXPLICIT immutable commits (no implicit "diff against current"). A
 	// bad/unknown hash is a clean typed error, never a panic.
+	fromHash, err = resolveRef(r, fromHash)
+	if err != nil {
+		return FileDiff{}, fmt.Errorf("'from' commit: %w", err)
+	}
+	toHash, err = resolveRef(r, toHash)
+	if err != nil {
+		return FileDiff{}, fmt.Errorf("'to' commit: %w", err)
+	}
+	fd.FromHash, fd.ToHash = fromHash, toHash
 	fromCommit, err := r.CommitObject(plumbing.NewHash(fromHash))
 	if err != nil {
 		return FileDiff{}, fmt.Errorf("failed to get 'from' commit %q: %w", fromHash, err)

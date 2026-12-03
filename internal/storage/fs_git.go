@@ -1388,7 +1388,11 @@ func (s *FSGitStorage) ReadFileAtVersion(namespace, projectName, path, hash stri
 	if err != nil {
 		return "", fmt.Errorf("failed to open git repository: %w", err)
 	}
-	commit, err := r.CommitObject(plumbing.NewHash(hash))
+	full, err := resolveRef(r, hash)
+	if err != nil {
+		return "", err
+	}
+	commit, err := r.CommitObject(plumbing.NewHash(full))
 	if err != nil {
 		return "", fmt.Errorf("failed to get commit object: %w", err)
 	}
