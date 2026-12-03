@@ -33,16 +33,14 @@ package tests
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -98,69 +96,29 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// handedOutPorts records every port freePort has ever returned in this process, so no
-// number is issued twice. It is one of two guards; the other is the range itself — see
-// reservablePortRange, which explains why a number drawn from the kernel's ephemeral pool
-// could be stolen by a concurrent binder in the same binary and why this one cannot.
-var handedOutPorts sync.Map
+// anyPort, handed to a config writer in place of a port number, means "listen on :0 and leave
+// the port to the process". The test then learns the port from what the server reports (see
+// startLiveServer), so no number is chosen by the test and handed to a process that binds it
+// later: the process that binds the port is the one that reports it, and there is no gap.
+const anyPort = -1
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	lo, hi := reservablePortRange()
-	for attempt := 0; attempt < 200; attempt++ {
-		p := lo + mrand.IntN(hi-lo+1)
-		if _, seen := handedOutPorts.LoadOrStore(p, true); seen {
-			continue
-		}
-		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
-		if err != nil {
-			continue // something outside this process holds it
-		}
-		l.Close()
-		return p
+// listenPort is the port number to write into a config that is built by hand: 0 (the kernel's
+// choice) for anyPort, the number itself otherwise.
+func listenPort(p int) int {
+	if p == anyPort {
+		return 0
 	}
-	t.Fatalf("freePort: could not obtain an unused port after 200 attempts in %d-%d", lo, hi)
-	return 0
+	return p
 }
 
-// reservablePortRange returns a port range the kernel will NEVER hand out on its own.
-//
-// A port is reserved here by binding it, learning the number, and closing the listener —
-// there is no way to hold it, because the whole point of the fail-fast test is that OUR
-// server must be free to bind it and provably does not. That leaves a window, and the
-// window used to be fatal: freePort asked for 127.0.0.1:0, so it drew from the kernel's
-// EPHEMERAL range, which is exactly where every httptest server in this package also draws
-// from. A concurrent test could therefore be handed the number this one had just reserved,
-// bind it, accept a connection inside the probe window, and shut down again before the
-// foreignListener guard looked — so the run failed claiming a half-started server, when
-// nothing of the sort had happened. It showed as a 1-in-30 failure of
-// TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero under a loaded gate.
-//
-// Choosing BELOW ip_local_port_range closes the window rather than narrowing it: an
-// automatic assignment cannot land outside that range, so no `:0` listen anywhere in the
-// process can collide with a number handed out here. handedOutPorts still prevents this
-// helper from issuing the same number twice, and the bind check still rejects a port some
-// other process on the machine holds.
-func reservablePortRange() (int, int) {
-	lo, hi := 20000, 30000
-	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
-	if err != nil {
-		return lo, hi // not Linux, or unreadable: the defaults sit below the usual range
+// listenFor returns the listen address and the external_url line (with its indentation and
+// trailing newline) a config writer puts in for port. For anyPort the address is ":0" on the
+// loopback and there is no external_url: the server composes it from the port it bound.
+func listenFor(port int, indent string) (listen, externalURL string) {
+	if port == anyPort {
+		return "127.0.0.1:0", ""
 	}
-	f := strings.Fields(string(b))
-	if len(f) != 2 {
-		return lo, hi
-	}
-	low, err := strconv.Atoi(f[0])
-	if err != nil || low <= 1024 {
-		return lo, hi
-	}
-	// A thousand ports immediately below the ephemeral range, kept clear of the
-	// well-known range at the bottom.
-	if top := low - 1; top > 11024 {
-		return max(1024, top-9999), top
-	}
-	return lo, hi
+	return fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("%sexternal_url: \"http://127.0.0.1:%d\"\n", indent, port)
 }
 
 // mcpEndpoint builds the canonical Streamable HTTP endpoint URL for a port.
@@ -180,15 +138,15 @@ func writeLiveConfig(t *testing.T, baseDir string, httpPort, mcpPort int, level 
 	if authEnabled && token != "" {
 		tokensYAML = fmt.Sprintf("[%q]", token)
 	}
+	httpListen, httpExt := listenFor(httpPort, "    ")
+	mcpListen, mcpExt := listenFor(mcpPort, "      ")
 	cfg := fmt.Sprintf(`server:
   http:
-    listen: "127.0.0.1:%d"
-    external_url: "http://127.0.0.1:%d"
-  mcp:
+    listen: %q
+%s  mcp:
     plain:
-      listen: "127.0.0.1:%d"
-      external_url: "http://127.0.0.1:%d"
-      bearer_auth: %t
+      listen: %q
+%s      bearer_auth: %t
   auth:
     enabled: %t
     tokens: %s
@@ -198,7 +156,7 @@ func writeLiveConfig(t *testing.T, baseDir string, httpPort, mcpPort int, level 
     format: "text"
 storage:
   base_dir: %q
-`, httpPort, httpPort, mcpPort, mcpPort, authEnabled, authEnabled, tokensYAML, level, baseDir)
+`, httpListen, httpExt, mcpListen, mcpExt, authEnabled, authEnabled, tokensYAML, level, baseDir)
 
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
@@ -207,21 +165,10 @@ storage:
 	return path
 }
 
-// maxLaunchAttempts bounds the retry that closes the freePort close-before-rebind
-// TOCTOU: when a launched server exits during startup because a chosen port was
-// stolen (a logged bind failure), the harness relaunches on freshly chosen ports
-// up to this many times. A server that dies for any OTHER reason fails fast (no
-// retry) and one that hangs while alive is never retried — so the retry can only
-// absorb an actual port steal, never a real defect.
-const maxLaunchAttempts = 6
-
-// liveReadyTimeout bounds how long the harness waits for a launched server to begin
-// serving. It is deliberately generous: under the whole-module
-// `go test -race -count=30 ./...` gate ~16 packages build and run at once and a
-// `-race` binary can take many seconds to start on a CPU-saturated host. It is NOT
-// a tuned timing knob (B-29) — readiness is decided by the real post-condition (the
-// ports accept) and process death is surfaced immediately, so this only caps a
-// genuine hang rather than standing in for the readiness signal.
+// liveReadyTimeout bounds how long the harness waits for a launched server to report its
+// ports. It caps a genuine hang: readiness is decided by the real post-condition (the server
+// has bound and reported every listener, and each accepts), and a process that dies is
+// surfaced immediately, so this is not a tuned timing knob.
 const liveReadyTimeout = 60 * time.Second
 
 // liveProc is a launched Shoka server process whose cmd.Wait is owned by a single
@@ -232,6 +179,8 @@ type liveProc struct {
 	logFile *os.File
 	logPath string
 	waited  chan struct{} // closed when the background cmd.Wait() returns
+	// portsFile is where the server reports the ports it bound (SHOKA_E2E_PORTS_FILE).
+	portsFile string
 }
 
 // launchProc starts the built binary with cfgPath, tees stdout+stderr to logPath,
@@ -250,13 +199,15 @@ func launchProc(t *testing.T, cfgPath, logPath string) *liveProc {
 	// item FH) was the defect a prior commit (30ddf9b3) fixed, so this comment no longer
 	// names an open question.
 	cmd := exec.Command(builtServerBin, "-config", cfgPath)
+	portsFile := logPath + ".ports.json"
+	cmd.Env = append(os.Environ(), "SHOKA_E2E_PORTS_FILE="+portsFile)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
 		logFile.Close()
 		t.Fatalf("launchProc: start: %v", err)
 	}
-	p := &liveProc{cmd: cmd, logFile: logFile, logPath: logPath, waited: make(chan struct{})}
+	p := &liveProc{cmd: cmd, logFile: logFile, logPath: logPath, waited: make(chan struct{}), portsFile: portsFile}
 	go func() { _ = cmd.Wait(); close(p.waited) }()
 	return p
 }
@@ -314,22 +265,48 @@ func allAccept(ports []int) bool {
 	return true
 }
 
-// awaitReady polls until every port in ports accepts a connection (the server is
-// fully serving) or p exits (a crashed / bind-failed start), whichever happens
-// first, bounded by liveReadyTimeout. ready is true iff all ports accepted; died is
-// true iff the process exited before that. Both false means the generous bound
-// elapsed while the process was still alive — a genuine hang, not a port steal.
-//
-// Awaiting EVERY configured listener (not just one) is what makes a bind steal on
-// any of a server's ports trigger the retry: a single process exits on any
-// listener's bind failure, and waiting on all of them avoids proceeding in the
-// brief window where one port is briefly accepting while the process is already
-// tearing down because another failed to bind.
-func awaitReady(p *liveProc, ports []int) (ready, died bool) {
+// liveBind names a listener the server opens ("Web", "MCP-plain", "MCP-oauth") and the variable
+// that receives the port the server bound for it.
+type liveBind struct {
+	name string
+	port *int
+}
+
+// liveLaunch is one launch's specification: the config to run, where its log goes, and the
+// listeners whose bound ports are read back from the server.
+type liveLaunch struct {
+	cfgPath string
+	logPath string
+	binds   []liveBind
+}
+
+// awaitBound waits until the server has reported every listener in binds, stores each bound
+// port through its pointer, and then confirms each accepts a connection. It returns early with
+// died=true if the process exits first. Both results false with ok=false means the bound
+// elapsed with the process alive: a genuine hang.
+func awaitBound(p *liveProc, binds []liveBind) (ok, died bool) {
 	deadline := time.Now().Add(liveReadyTimeout)
 	for time.Now().Before(deadline) {
-		if allAccept(ports) {
-			return true, false
+		var content struct {
+			Ports map[string]int `json:"ports"`
+		}
+		if data, err := os.ReadFile(p.portsFile); err == nil && json.Unmarshal(data, &content) == nil {
+			all := true
+			for _, b := range binds {
+				if _, has := content.Ports[b.name]; !has {
+					all = false
+				}
+			}
+			if all {
+				var ports []int
+				for _, b := range binds {
+					*b.port = content.Ports[b.name]
+					ports = append(ports, *b.port)
+				}
+				if allAccept(ports) {
+					return true, false
+				}
+			}
 		}
 		if !p.alive() {
 			return false, true
@@ -339,77 +316,39 @@ func awaitReady(p *liveProc, ports []int) (ready, died bool) {
 	return false, false
 }
 
-// looksLikeBindFailure reports whether the server log records a listener bind
-// failure (a stolen port). It distinguishes a port steal — which startLiveServer
-// retries on a fresh port — from any other startup death, which must NOT be masked.
-func looksLikeBindFailure(logPath string) bool {
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		return false
+// startProc launches the built binary and returns once every listener in binds has been
+// reported bound by the server itself and accepts a connection. There is no retry: a server that
+// exits or hangs fails the test with its log.
+func startProc(t *testing.T, cfgPath, logPath string, binds ...liveBind) *liveProc {
+	t.Helper()
+	p := launchProc(t, cfgPath, logPath)
+	ok, died := awaitBound(p, binds)
+	if ok {
+		return p
 	}
-	s := string(data)
-	return strings.Contains(s, "address already in use") || strings.Contains(s, "bind:")
+	p.stop()
+	if died {
+		t.Fatalf("startProc: the server exited during startup; see %s", logPath)
+	}
+	t.Fatalf("startProc: no bound ports reported within %s while the server stayed alive; see %s", liveReadyTimeout, logPath)
+	return nil
 }
 
-// liveLaunch is one launch attempt's specification: the config to run, where its
-// log goes, and the ports whose readiness is awaited (every listener the config
-// opens). A fresh one — with freshly chosen ports — is produced per attempt so a
-// stolen port is retried, not failed.
-type liveLaunch struct {
-	cfgPath    string
-	logPath    string
-	readyPorts []int
-}
-
-// startLiveServer launches the built binary and waits until it is actually serving
-// — every configured port accepts a connection AND the process is alive — then
-// returns a cleanup func that terminates it. build is invoked once per attempt and
-// must allocate fresh ports, write the config, and return the launch spec; callers
-// capture the chosen ports via the closure so a retry's fresh ports are visible.
-//
-// This addresses both harness root causes named in the 2026-06-13 live-harness
-// robustness directive: (1) the freePort close-before-rebind TOCTOU is closed
-// structurally — a server that exits during startup with a bind failure in its log
-// (a stolen port) is relaunched on freshly chosen ports, up to maxLaunchAttempts;
-// (2) the former fixed 10s readiness deadline is replaced by awaiting the real
-// post-condition with a generous-under-load bound, with process death surfaced
-// immediately rather than waited out. No synthetic timing, no sleep band-aid: a
-// non-bind startup death or a genuine hang fails fast with the server log.
+// startLiveServer launches the built binary, waits until it is serving, and returns a cleanup
+// func that terminates it. build is invoked once, writes the config (with anyPort for every
+// listener) and returns the launch spec; the harness fills the ports in through the spec's
+// pointers from what the server reports.
 func startLiveServer(t *testing.T, build func() liveLaunch) func() {
 	t.Helper()
-	// Starting a server is not the thing any of these tests claims, and stopping one is
-	// not either. Both are recorded as what they are — pkg/testspan's Launch and Teardown —
-	// so that neither is ever added into the figure a reader compares, and so that the five
-	// seconds stop() below can spend is VISIBLE instead of arriving inside a package line.
 	launchStart := time.Now()
-	for attempt := 1; attempt <= maxLaunchAttempts; attempt++ {
-		spec := build()
-		p := launchProc(t, spec.cfgPath, spec.logPath)
-		ready, died := awaitReady(p, spec.readyPorts)
-		if ready {
-			testspan.Record(t, testspan.Launch, "live server start", time.Since(launchStart), "")
-			return func() {
-				done := testspan.Open(t, testspan.Teardown, "live server stop")
-				p.stop()
-				done()
-			}
-		}
+	spec := build()
+	p := startProc(t, spec.cfgPath, spec.logPath, spec.binds...)
+	testspan.Record(t, testspan.Launch, "live server start", time.Since(launchStart), "")
+	return func() {
+		done := testspan.Open(t, testspan.Teardown, "live server stop")
 		p.stop()
-		if died && looksLikeBindFailure(spec.logPath) {
-			t.Logf("startLiveServer: attempt %d/%d: server exited with a bind failure on "+
-				"ports %v (stolen port); relaunching on fresh ports", attempt, maxLaunchAttempts, spec.readyPorts)
-			continue
-		}
-		if died {
-			t.Fatalf("startLiveServer: server exited during startup without a bind failure "+
-				"(a real defect, not a port steal); see %s", spec.logPath)
-		}
-		t.Fatalf("startLiveServer: ports %v never came up within %s while the server stayed "+
-			"alive (a genuine hang, not a port steal); see %s", spec.readyPorts, liveReadyTimeout, spec.logPath)
+		done()
 	}
-	t.Fatalf("startLiveServer: server could not bind a free port after %d attempts "+
-		"(persistent port contention)", maxLaunchAttempts)
-	return func() {}
 }
 
 // serverStartedListener reports whether the launched server's captured startup
@@ -582,11 +521,11 @@ func TestLiveHTTPInterop_NoAuth(t *testing.T) {
 			baseDir := t.TempDir()
 			var mcpPort int
 			cleanup := startLiveServer(t, func() liveLaunch {
-				httpPort := freePort(t)
-				mcpPort = freePort(t)
+				httpPort := anyPort
+				mcpPort = anyPort
 				cfgPath := writeLiveConfig(t, baseDir, httpPort, mcpPort, level, false, "")
 				logPath := filepath.Join(t.TempDir(), "server.log")
-				return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
+				return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 			})
 			defer cleanup()
 
@@ -606,11 +545,11 @@ func TestLiveHTTPInterop_Auth(t *testing.T) {
 	baseDir := t.TempDir()
 	var mcpPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort := freePort(t)
-		mcpPort = freePort(t)
+		httpPort := anyPort
+		mcpPort = anyPort
 		cfgPath := writeLiveConfig(t, baseDir, httpPort, mcpPort, "debug", true, token)
 		logPath := filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 	})
 	defer cleanup()
 

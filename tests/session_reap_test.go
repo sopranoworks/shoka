@@ -49,16 +49,16 @@ import (
 // helper's signature is untouched.
 func writeReapConfig(t *testing.T, baseDir string, httpPort, mcpPort int, sessionTimeout string) string {
 	t.Helper()
+	httpListen, httpExt := listenFor(httpPort, "    ")
+	mcpListen, mcpExt := listenFor(mcpPort, "      ")
 	cfg := fmt.Sprintf(`server:
   http:
-    listen: "127.0.0.1:%d"
-    external_url: "http://127.0.0.1:%d"
-  mcp:
+    listen: %q
+%s  mcp:
     session_timeout: %q
     plain:
-      listen: "127.0.0.1:%d"
-      external_url: "http://127.0.0.1:%d"
-      bearer_auth: false
+      listen: %q
+%s      bearer_auth: false
   auth:
     enabled: false
     tokens: []
@@ -68,7 +68,7 @@ func writeReapConfig(t *testing.T, baseDir string, httpPort, mcpPort int, sessio
     format: "text"
 storage:
   base_dir: %q
-`, httpPort, httpPort, sessionTimeout, mcpPort, mcpPort, baseDir)
+`, httpListen, httpExt, sessionTimeout, mcpListen, mcpExt, baseDir)
 
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
@@ -150,10 +150,10 @@ func TestLiveMCPSessionReap(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "server.log")
 	var mcpPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort := freePort(t)
-		mcpPort = freePort(t)
+		httpPort := anyPort
+		mcpPort = anyPort
 		cfgPath := writeReapConfig(t, baseDir, httpPort, mcpPort, sessionTimeout.String())
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 	})
 	defer cleanup()
 	mcpURL := mcpEndpoint(mcpPort)

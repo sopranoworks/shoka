@@ -45,11 +45,11 @@ func TestLiveHTTPSessionCalls(t *testing.T) {
 			var mcpPort int
 			var logPath string
 			cleanup := startLiveServer(t, func() liveLaunch {
-				httpPort := freePort(t)
-				mcpPort = freePort(t)
+				httpPort := anyPort
+				mcpPort = anyPort
 				cfgPath := writeLiveConfig(t, baseDir, httpPort, mcpPort, level, false, "")
 				logPath = filepath.Join(t.TempDir(), "server.log")
-				return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
+				return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 			})
 			defer cleanup()
 			t.Logf("server log (level=%s): %s", level, logPath)

@@ -87,6 +87,7 @@ func writeMatrixConfig(t *testing.T, baseDir string, httpPort, mcpPort int, back
 	if classifierOn {
 		classifier = "  embedding:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
 	}
+	httpPort, mcpPort = listenPort(httpPort), listenPort(mcpPort)
 	cfg := fmt.Sprintf(`server:
   http:
     listen: "127.0.0.1:%d"
@@ -118,11 +119,11 @@ func startMatrixServer(t *testing.T, backend string, librarianOn, classifierOn b
 	baseDir := t.TempDir()
 	var mcpPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort := freePort(t)
-		mcpPort = freePort(t)
+		httpPort := anyPort
+		mcpPort = anyPort
 		cfgPath := writeMatrixConfig(t, baseDir, httpPort, mcpPort, backend, librarianOn, classifierOn)
 		logPath := filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 	})
 	return mcpEndpoint(mcpPort), cleanup
 }

@@ -304,7 +304,7 @@ func TestStartup_UndeclaredLibrarian_StartsAnywayWithDeprecationWarn(t *testing.
 	var httpPort, mcpPort int
 	var logPath string
 	cleanup := startLiveServer(t, func() liveLaunch {
-		httpPort, mcpPort = freePort(t), freePort(t)
+		httpPort, mcpPort = anyPort, anyPort
 		// Same unreachable backend, but the `enabled:` line omitted entirely.
 		cfg := fmt.Sprintf(`server:
   http:
@@ -323,13 +323,13 @@ librarian:
   provider: "openai"
   model: "gpt-legacy-test"
   base_url: "http://127.0.0.1:1/v1"
-`, httpPort, mcpPort, baseDir)
+`, listenPort(httpPort), listenPort(mcpPort), baseDir)
 		cfgPath := filepath.Join(t.TempDir(), "shoka.yaml")
 		if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
 		logPath = filepath.Join(t.TempDir(), "server.log")
-		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
+		return liveLaunch{cfgPath: cfgPath, logPath: logPath, binds: []liveBind{{"Web", &httpPort}, {"MCP-plain", &mcpPort}}}
 	})
 	defer cleanup()
 
