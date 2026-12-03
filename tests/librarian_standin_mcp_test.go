@@ -9,16 +9,16 @@ package tests
 // composed over them. Every dependency it has is exercisable without a model or an
 // endpoint: the store is real, the corpus is generated, and the handler is the production
 // handler. What these assertions observe is retrieval, the read cut, the references and the
-// serialization - and whether the document a question needs is among the rows, and at what
+// text form - and whether the document a question needs is among the rows, and at what
 // place.
 //
 // # It goes through the surface, not around it
 //
-// Every assertion below reads res.StructuredContent - the object the CLIENT SESSION decoded
-// from bytes that crossed an MCP transport. A key absent from that map is a key the caller
-// never received, and a Go struct with a zero field says nothing about it. That is the same
-// discipline search_files_mcp_test.go applies to its own contract clause, for the same
-// reason.
+// Every assertion below reads the text of the result - the one text block the CLIENT SESSION
+// received over an MCP transport, with nothing structured beside it. A line or part absent from
+// that text is one the caller never received, and a Go struct with a zero field says nothing
+// about it. That is the same discipline search_files_mcp_test.go applies to its own contract
+// clause, for the same reason.
 //
 // # No model, no endpoint, no network
 //
@@ -29,9 +29,9 @@ package tests
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"sort"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,7 +170,7 @@ func buildStandInSession(t *testing.T, caseName string, at time.Time, embedder l
 
 	// The production handler and nothing else.
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-standin", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.TextOnly(tools.ErrorScrubber(""), tools.AskTheLibrarianHandler(s), tools.RenderAsk))
 
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
@@ -183,9 +183,23 @@ func buildStandInSession(t *testing.T, caseName string, at time.Time, embedder l
 	return &standInSession{sess: sess, s: s, corpus: w.Manifest()}, nil
 }
 
-// ask issues one ask_the_librarian call and returns the result as the CLIENT decoded it
-// from the wire.
-func (x *standInSession) ask(t *testing.T, question string) map[string]any {
+// askResult is an ask_the_librarian result as the CLIENT received it: the text, split into its
+// passages (`[[ref:N]] PATH (STATUS)` and the indented text under it) and its trailer lines
+// (`searched and found nothing`, `unindexed N`).
+type askResult struct {
+	text     string
+	passages []askPassage
+	trailers []string
+}
+
+// has reports whether the result carries the trailer line.
+func (a askResult) has(word string) bool {
+	_, ok := trailer(a.trailers, word)
+	return ok
+}
+
+// ask issues one ask_the_librarian call and returns the result as the CLIENT received it.
+func (x *standInSession) ask(t *testing.T, question string) askResult {
 	t.Helper()
 	res, err := x.sess.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "ask_the_librarian",
@@ -195,11 +209,9 @@ func (x *standInSession) ask(t *testing.T, question string) map[string]any {
 			"question":     question,
 		},
 	})
-	require.NoError(t, err, "the MCP call itself")
-	require.False(t, res.IsError, "ask_the_librarian returned an error result: %+v", res.Content)
-	out, ok := res.StructuredContent.(map[string]any)
-	require.True(t, ok, "structured content is %T, not an object", res.StructuredContent)
-	return out
+	text := mustText(t, res, err)
+	ps, tr := askAnswer(text)
+	return askResult{text: text, passages: ps, trailers: tr}
 }
 
 // holds reports whether the project holds a document at path, asked of the store rather
@@ -209,74 +221,42 @@ func (x *standInSession) holds(path string) bool {
 	return err == nil
 }
 
-// --- reading the wire --------------------------------------------------------
+// --- reading the text --------------------------------------------------------
 
-// objects is a wire array of objects, as the client received it.
-func objects(t *testing.T, out map[string]any, key string) []map[string]any {
-	t.Helper()
-	raw, ok := out[key].([]any)
-	require.True(t, ok, "%s is %T, not an array", key, out[key])
-	res := make([]map[string]any, 0, len(raw))
-	for i, r := range raw {
-		m, ok := r.(map[string]any)
-		require.True(t, ok, "%s[%d] is %T, not an object", key, i, r)
-		res = append(res, m)
-	}
-	return res
-}
-
-// pathsOf is the `path` of every row, in wire order.
-func pathsOf(t *testing.T, rows []map[string]any) []string {
-	t.Helper()
-	out := make([]string, 0, len(rows))
-	for i, r := range rows {
-		p, ok := r["path"].(string)
-		require.True(t, ok, "row %d carries no string path: %+v", i, r)
-		out = append(out, p)
+// pathsOf is the path of every passage, in the order the text carries them.
+func pathsOf(ps []askPassage) []string {
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, p.Path)
 	}
 	return out
 }
 
 // passageFor is the passage for one path, or nil.
-func passageFor(t *testing.T, out map[string]any, path string) map[string]any {
-	t.Helper()
-	for _, c := range objects(t, out, "passages") {
-		if c["path"] == path {
-			return c
+func passageFor(out askResult, path string) *askPassage {
+	for i := range out.passages {
+		if out.passages[i].Path == path {
+			return &out.passages[i]
 		}
 	}
 	return nil
 }
 
 // placeOf is the 1-based place of path among the rows, or 0.
-func placeOf(t *testing.T, out map[string]any, path string) int {
-	t.Helper()
-	for i, p := range pathsOf(t, objects(t, out, "passages")) {
-		if p == path {
+func placeOf(out askResult, path string) int {
+	for i, p := range out.passages {
+		if p.Path == path {
 			return i + 1
 		}
 	}
 	return 0
 }
 
-// keysOf is a wire object's keys, sorted, for a set comparison whose failure message
-// says what was actually there.
-func keysOf(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func logRows(t *testing.T, out map[string]any) {
+func logRows(t *testing.T, out askResult) {
 	t.Helper()
-	t.Logf("  wire keys: %v", keysOf(out))
-	if _, ok := out["passages"]; ok {
-		for i, c := range objects(t, out, "passages") {
-			t.Logf("  row %d: marker=%v path=%v status=%v text=%d chars", i+1, c["marker"], c["path"], c["status"], len(fmt.Sprint(c["text"])))
-		}
+	t.Logf("  trailers: %v", out.trailers)
+	for i, c := range out.passages {
+		t.Logf("  row %d: marker=%v path=%v status=%v text=%d chars", i+1, c.Marker, c.Path, c.Status, len(c.Text))
 	}
 }
 
@@ -295,15 +275,16 @@ func TestLibrarianStandIn_MCP_TheNeededDocumentIsAmongTheRows(t *testing.T) {
 	out := x.ask(t, c.Question())
 	logRows(t, out)
 
-	place := placeOf(t, out, libbench.NeedlePath)
+	place := placeOf(out, libbench.NeedlePath)
 	require.NotZero(t, place, "%s answers the question and must be among the rows", libbench.NeedlePath)
-	t.Logf("%s is row %d of %d", libbench.NeedlePath, place, len(objects(t, out, "passages")))
-	row := passageFor(t, out, libbench.NeedlePath)
-	require.Equal(t, string(librarian.ReferenceRead), row["status"],
+	t.Logf("%s is row %d of %d", libbench.NeedlePath, place, len(out.passages))
+	row := passageFor(out, libbench.NeedlePath)
+	require.NotNil(t, row)
+	require.Equal(t, string(librarian.ReferenceRead), row.Status,
 		"the needle is in the read cut: its row carries the text found in the document")
-	require.NotEmpty(t, row["text"])
-	require.Regexp(t, `^\[\[ref:[1-9][0-9]*\]\]$`, row["marker"], "the marker is the form the search hands out")
-	for _, p := range pathsOf(t, objects(t, out, "passages")) {
+	require.NotEmpty(t, row.Text)
+	require.Regexp(t, `^\[\[ref:[1-9][0-9]*\]\]$`, row.Marker, "the marker is the form the search hands out")
+	for _, p := range pathsOf(out.passages) {
 		require.True(t, x.holds(p), "row %s is a document of the project", p)
 	}
 }
@@ -317,18 +298,18 @@ func TestLibrarianStandIn_MCP_TheRowsAreInTheSearchsOrder(t *testing.T) {
 	x := newStandInSession(t, standInCase, time.Now().Truncate(time.Second), false)
 
 	out := x.ask(t, c.Question())
-	rows := objects(t, out, "passages")
+	rows := out.passages
 	require.Greater(t, len(rows), librarian.AutoReadPlaces(), "FIXTURE: more rows than the read cut, so both statuses occur")
 
 	seen := map[string]bool{}
 	for i, r := range rows {
-		p := fmt.Sprint(r["path"])
+		p := r.Path
 		require.False(t, seen[p], "row %d repeats %s", i+1, p)
 		seen[p] = true
 	}
 	reads := 0
 	for _, r := range rows {
-		if r["status"] == string(librarian.ReferenceRead) {
+		if r.Status == string(librarian.ReferenceRead) {
 			reads++
 		}
 	}
@@ -347,7 +328,7 @@ func TestLibrarianStandIn_MCP_TheRowsAreInTheSearchsOrder(t *testing.T) {
 	for _, p := range direct.Passages {
 		want = append(want, p.Path)
 	}
-	require.Equal(t, want, pathsOf(t, rows), "the wire carries the rows in the order the search produced them")
+	require.Equal(t, want, pathsOf(rows), "the text carries the rows in the order the search produced them")
 }
 
 // TestLibrarianStandIn_MCP_AFileNameInTheTextIsNotARow: the needle's own sentence names
@@ -359,22 +340,32 @@ func TestLibrarianStandIn_MCP_AFileNameInTheTextIsNotARow(t *testing.T) {
 	x := newStandInSession(t, standInCase, time.Now().Truncate(time.Second), false)
 
 	out := x.ask(t, c.Question())
-	row := passageFor(t, out, libbench.NeedlePath)
+	row := passageFor(out, libbench.NeedlePath)
 	require.NotNil(t, row)
-	require.Contains(t, fmt.Sprint(row["text"]), libbench.NeedleMissingDoc,
+	require.Contains(t, row.Text, libbench.NeedleMissingDoc,
 		"FIXTURE: the needle's text names %s", libbench.NeedleMissingDoc)
 	require.False(t, x.holds(libbench.NeedleMissingDoc), "FIXTURE: this project must not hold %s", libbench.NeedleMissingDoc)
-	for _, p := range pathsOf(t, objects(t, out, "passages")) {
+	for _, p := range pathsOf(out.passages) {
 		require.NotEqual(t, libbench.NeedleMissingDoc, p, "a name in the text is not a row")
 	}
 }
 
-// TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds: every field docs/contracts/mcp-v1.md
-// 4.33 promises, present or absent as the clause says, read off the bytes the client received.
+// TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds: the text form docs/contracts/mcp-v1.md
+// 4.33 promises, present or absent as the clause says, read off the text the client received:
+// nothing structured is sent, every line is a passage head, passage text or a declared trailer,
+// and a trailer that does not apply is not printed.
 func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds")()
-	// The fields 4.33 declares, and nothing else may appear beside them.
-	declared := map[string]bool{"passages": true, "searched_and_not_found": true, "unindexed": true}
+	// The forms 4.33 declares, and nothing else may appear beside them: a passage head, its
+	// indented text, and the two trailers.
+	head := regexp.MustCompile(`^\[\[ref:[1-9][0-9]*\]\] \S+ \((read|listed)\)$`)
+	checkLines := func(t *testing.T, text string) {
+		t.Helper()
+		for _, l := range textLines(text) {
+			ok := head.MatchString(l) || strings.HasPrefix(l, "  ") || l == "searched and found nothing" || regexp.MustCompile(`^unindexed [1-9][0-9]*$`).MatchString(l)
+			require.True(t, ok, "the text carries the line %q, which 4.33 does not declare", l)
+		}
+	}
 
 	t.Run("AQuestionThatFoundSomething", func(t *testing.T) {
 		c := libbench.Cases[standInCase]
@@ -382,27 +373,26 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		out := x.ask(t, c.Question())
 		logRows(t, out)
 
-		for _, k := range keysOf(out) {
-			require.True(t, declared[k], "the wire carries %q, which 4.33 does not declare", k)
-		}
-		require.Contains(t, out, "passages", "rows were found, so `passages` applies")
-		require.NotContains(t, out, "searched_and_not_found", "rows were found, so it does not apply and must be omitted")
-		require.NotContains(t, out, "unindexed",
-			"this project's index holds every document, so `unindexed` does not apply and must be omitted")
+		checkLines(t, out.text)
+		require.NotEmpty(t, out.passages, "rows were found, so passages apply")
+		require.False(t, out.has("searched and found nothing"), "rows were found, so it does not apply and must not be printed")
+		require.False(t, out.has("unindexed"),
+			"this project's index holds every document, so `unindexed` does not apply and must not be printed")
 
 		statuses := map[string]bool{
 			string(librarian.ReferenceRead):   true,
 			string(librarian.ReferenceListed): true,
 		}
-		for i, r := range objects(t, out, "passages") {
-			require.Equal(t, []string{"marker", "path", "status", "text"}, keysOf(r), "passages[%d] carries other than the four declared", i)
-			require.True(t, statuses[fmt.Sprint(r["status"])], "passages[%d] status %v is neither read nor listed", i, r["status"])
+		for i, r := range out.passages {
+			require.NotEmpty(t, r.Marker, "passages[%d] carries no marker", i)
+			require.NotEmpty(t, r.Path, "passages[%d] carries no path", i)
+			require.True(t, statuses[r.Status], "passages[%d] status %v is neither read nor listed", i, r.Status)
 		}
 	})
 
 	t.Run("AQuestionThatFoundNothing", func(t *testing.T) {
 		// A question whose words this corpus does not hold: the search returns no row, which
-		// is `searched_and_not_found` and not a failure.
+		// is `searched and found nothing` and not a failure.
 		const unanswerable = "zzqxwv jabberwock frumious bandersnatch"
 		// The tiny in-repo `smoke` corpus, and the vector half ON: coverage is only
 		// measurable when the lexical half is not degraded.
@@ -410,18 +400,16 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		out := x.ask(t, unanswerable)
 		logRows(t, out)
 
-		for _, k := range keysOf(out) {
-			require.True(t, declared[k], "the wire carries %q, which 4.33 does not declare", k)
-		}
-		require.Equal(t, true, out["searched_and_not_found"])
-		require.NotContains(t, out, "passages", "no row was returned, so `passages` is omitted rather than sent empty")
-		require.NotContains(t, out, "unindexed", "the vector half is on and its index is whole")
+		checkLines(t, out.text)
+		require.True(t, out.has("searched and found nothing"))
+		require.Empty(t, out.passages, "no row was returned, so no passage is printed")
+		require.False(t, out.has("unindexed"), "the vector half is on and its index is whole")
 	})
 }
 
 // TestLibrarianStandIn_MCP_IsDeterministic is the property that makes the gates above gates
 // rather than samples: same corpus hash, same rows in order, same bytes across repeats. The
-// whole decoded wire object is compared, not a chosen field.
+// whole text is compared, not a chosen line.
 func TestLibrarianStandIn_MCP_IsDeterministic(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_IsDeterministic")()
 	c := libbench.Cases[standInCase]
@@ -433,9 +421,7 @@ func TestLibrarianStandIn_MCP_IsDeterministic(t *testing.T) {
 	for i := 0; i < runs; i++ {
 		x := newStandInSession(t, standInCase, at, false)
 		out := x.ask(t, c.Question())
-		b, err := json.Marshal(out)
-		require.NoError(t, err)
-		got[i] = outcome{corpus: x.corpus.String(), wire: string(b)}
+		got[i] = outcome{corpus: x.corpus.String(), wire: out.text}
 		t.Logf("run %d: %s wire=%d bytes", i+1, got[i].corpus, len(got[i].wire))
 	}
 	for i := 1; i < runs; i++ {

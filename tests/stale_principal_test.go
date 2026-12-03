@@ -56,21 +56,21 @@ func testValidateToken(token string) (auth.Principal, auth.RejectReason, bool) {
 func principalServer(t *testing.T, legs ...mcpserve.CredentialResolver) *mcp.Server {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	report := func(ctx context.Context, req *mcp.CallToolRequest, in struct {
+	type reportIn struct {
 		Namespace   string `json:"namespace"`
 		ProjectName string `json:"project_name"`
-	}) (*mcp.CallToolResult, struct {
-		Principal string `json:"principal"`
-		Scope     string `json:"scope"`
-	}, error) {
-		p, _ := auth.PrincipalFrom(ctx)
-		return nil, struct {
-			Principal string `json:"principal"`
-			Scope     string `json:"scope"`
-		}{Principal: p.Name, Scope: p.Scope}, nil
 	}
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_server_info", Description: "read-level stand-in"}, report)
-	mcp.AddTool(srv, &mcp.Tool{Name: "write_file", Description: "write-level stand-in"}, report)
+	type reportOut struct{ Principal, Scope string }
+	report := func(ctx context.Context, req *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, reportOut, error) {
+		p, _ := auth.PrincipalFrom(ctx)
+		return nil, reportOut{Principal: p.Name, Scope: p.Scope}, nil
+	}
+	// The real surface: the same text-only wrapper every shipped tool goes through. The stand-in
+	// renders the identity it saw as two labelled lines.
+	render := func(_ reportIn, o reportOut) string { return "principal " + o.Principal + "\nscope " + o.Scope }
+	wrapped := tools.TextOnly(tools.ErrorScrubber(""), report, render)
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_server_info", Description: "read-level stand-in"}, wrapped)
+	mcp.AddTool(srv, &mcp.Tool{Name: "write_file", Description: "write-level stand-in"}, wrapped)
 	srv.AddReceivingMiddleware(tools.CoreFirstToolsMiddleware())
 	srv.AddReceivingMiddleware(tools.AuthzMiddleware())
 	if len(legs) > 0 {
@@ -155,12 +155,9 @@ func (c *mcpCaller) call(token, tool, namespace string) callResult {
 	}
 	var envelope struct {
 		Result struct {
-			IsError           bool `json:"isError"`
-			StructuredContent struct {
-				Principal string `json:"principal"`
-				Scope     string `json:"scope"`
-			} `json:"structuredContent"`
-			Content []struct {
+			IsError           bool            `json:"isError"`
+			StructuredContent json.RawMessage `json:"structuredContent"`
+			Content           []struct {
 				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"result"`
@@ -172,8 +169,14 @@ func (c *mcpCaller) call(token, tool, namespace string) callResult {
 	if res.denied && len(envelope.Result.Content) > 0 {
 		res.deniedMsg = envelope.Result.Content[0].Text
 	}
-	res.principal = envelope.Result.StructuredContent.Principal
-	res.scope = envelope.Result.StructuredContent.Scope
+	if len(envelope.Result.StructuredContent) != 0 {
+		c.t.Fatalf("a tool result carried structuredContent: %s", envelope.Result.StructuredContent)
+	}
+	if !res.denied && len(envelope.Result.Content) > 0 {
+		text := envelope.Result.Content[0].Text
+		res.principal, _ = labelled(text, "principal")
+		res.scope, _ = labelled(text, "scope")
+	}
 	return res
 }
 

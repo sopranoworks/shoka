@@ -152,6 +152,10 @@ type WriteFileOutput struct {
 	// allowlist | "invalid_encoding" when content_encoding or the base64 content
 	// is malformed).
 	Reason string `json:"reason,omitempty"`
+	// Replaced is true when the path held a file when the call was made, so that the
+	// result can say "replaced" and an overwrite is never silent. It is read just before
+	// the write, so a file created by another writer in between is reported as "written".
+	Replaced bool `json:"replaced,omitempty"`
 }
 
 func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, WriteFileInput) (*mcp.CallToolResult, WriteFileOutput, error) {
@@ -183,6 +187,7 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 
 		ctx = withWriteIdentity(ctx, req)
 		ctx = notify.WithSender(ctx, mcpSender(req))
+		prev, _ := s.GetCurrentVersion(input.Namespace, input.ProjectName, input.Path)
 		etag, err := s.Write(ctx, "", input.Namespace, input.ProjectName, input.Path, content, input.IfMatch)
 		if err != nil {
 			if text, conflict, reason, ok := classifyWriteErr(err); ok {
@@ -201,7 +206,7 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 			}, WriteFileOutput{}, nil
 		}
 
-		return nil, WriteFileOutput{Message: fmt.Sprintf("File %s written successfully", input.Path), ETag: etag}, nil
+		return nil, WriteFileOutput{Message: fmt.Sprintf("File %s written successfully", input.Path), ETag: etag, Replaced: prev != ""}, nil
 	}
 }
 
@@ -211,7 +216,11 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 func classifyWriteErr(err error) (text, currentETag, reason string, ok bool) {
 	var conflict *storage.VersionConflictError
 	if errors.As(err, &conflict) {
-		return fmt.Sprintf("etag conflict: file is now at %s (you sent if_match %s); re-read the file and retry with the current etag", conflict.Current, conflict.Expected),
+		sent := ""
+		if conflict.Expected != "" {
+			sent = fmt.Sprintf(" (you sent if_match %s)", conflict.Expected)
+		}
+		return fmt.Sprintf("etag conflict: file is now at %s%s; re-read the file and retry with the current etag", conflict.Current, sent),
 			conflict.Current, "", true
 	}
 	switch {
@@ -427,7 +436,18 @@ func GetHistoryHandler(s storage.StorageService) func(context.Context, *mcp.Call
 		}
 
 		if input.Since != "" {
-			history = filterHistorySince(history, input.Since)
+			since := input.Since
+			if _, terr := time.Parse(time.RFC3339, since); terr != nil {
+				full, rerr := s.ResolveCommit(input.Namespace, input.ProjectName, since)
+				if rerr != nil {
+					return &mcp.CallToolResult{
+						Content: []mcp.Content{&mcp.TextContent{Text: "invalid 'since': " + rerr.Error()}},
+						IsError: true,
+					}, GetHistoryOutput{}, nil
+				}
+				since = full
+			}
+			history = filterHistorySince(history, since)
 			if len(history) > limit {
 				history = history[:limit]
 			}

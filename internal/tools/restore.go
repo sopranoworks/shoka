@@ -29,6 +29,9 @@ type RestoreFileAtVersionOutput struct {
 	// Restored, or the unchanged current etag when NoChange.
 	ETag string `json:"etag,omitempty"`
 	Path string `json:"path,omitempty"`
+	// Commit is the full hash of the commit the file was restored to (the caller may have
+	// passed a prefix).
+	Commit string `json:"commit,omitempty"`
 	// Conflict is true when a supplied if_match did not match; CurrentETag then holds
 	// the file's actual current etag (identical shape to write_file, contract § 5).
 	Conflict    bool   `json:"conflict,omitempty"`
@@ -54,6 +57,11 @@ func RestoreFileAtVersionHandler(s storage.StorageService) func(context.Context,
 
 		ctx = withWriteIdentity(ctx, req)
 		ctx = notify.WithSender(ctx, mcpSender(req))
+		full, rerr := s.ResolveCommit(input.Namespace, input.ProjectName, input.CommitHash)
+		if rerr != nil {
+			return errResult(&RestoreFileAtVersionOutput{Path: input.Path}, "commit_hash: "+rerr.Error())
+		}
+		input.CommitHash = full
 		etag, changed, err := s.RestoreFileToVersion(ctx, "", input.Namespace, input.ProjectName, input.Path, input.CommitHash, input.IfMatch)
 		if err != nil {
 			// Distinguishable, actionable messages for the two source-version errors.
@@ -81,12 +89,12 @@ func RestoreFileAtVersionHandler(s storage.StorageService) func(context.Context,
 
 		if !changed {
 			return nil, RestoreFileAtVersionOutput{
-				NoChange: true, ETag: etag, Path: input.Path,
+				NoChange: true, ETag: etag, Path: input.Path, Commit: input.CommitHash,
 				Message: fmt.Sprintf("%s already matches commit %s; nothing to do", input.Path, input.CommitHash),
 			}, nil
 		}
 		return nil, RestoreFileAtVersionOutput{
-			Restored: true, ETag: etag, Path: input.Path,
+			Restored: true, ETag: etag, Path: input.Path, Commit: input.CommitHash,
 			Message: fmt.Sprintf("Restored %s to its content at commit %s", input.Path, input.CommitHash),
 		}, nil
 	}

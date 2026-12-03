@@ -35,7 +35,7 @@ func textResult(s string) *mcp.CallToolResult {
 
 func TestProjectsIsOneNamespaceSlashProjectPerLine(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestProjectsIsOneNamespaceSlashProjectPerLine")()
-	got, err := projectLines(textResult(`{"projects":["Codebook/maintenance","z280/references"]}`))
+	got, err := projectLines(textResult("Codebook/maintenance\nz280/references"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestProjectsIsOneNamespaceSlashProjectPerLine(t *testing.T) {
 		t.Fatalf("projects printed %q, want %q", b.String(), want)
 	}
 	// Nothing in the list: nothing printed.
-	none, err := projectLines(textResult(`{"projects":[]}`))
+	none, err := projectLines(textResult(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,9 +53,6 @@ func TestProjectsIsOneNamespaceSlashProjectPerLine(t *testing.T) {
 	lines(&b, none)
 	if b.Len() != 0 {
 		t.Fatalf("an empty project list printed %q; it must print nothing", b.String())
-	}
-	if _, err := projectLines(textResult(`not json`)); err == nil {
-		t.Fatal("a result that is not a project list must be an error, not printed through")
 	}
 }
 

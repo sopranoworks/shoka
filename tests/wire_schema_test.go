@@ -25,15 +25,15 @@ func wireStart(t *testing.T) (*mcp.ClientSession, func()) {
 	require.NoError(t, err)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-wire-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "create_project"}, tools.CreateProjectHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "read_file"}, tools.ReadFileHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "write_file"}, tools.WriteFileHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "delete_file"}, tools.DeleteFileHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "list_files"}, tools.ListFilesHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_history"}, tools.GetHistoryHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "read_summary"}, tools.ReadSummaryHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "list_files_since"}, tools.ListFilesSinceHandler(s))
-	mcp.AddTool(srv, &mcp.Tool{Name: "search_files"}, tools.SearchFilesHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "create_project"}, tools.TextOnly(tools.ErrorScrubber(""), tools.CreateProjectHandler(s), tools.RenderCreateProject))
+	mcp.AddTool(srv, &mcp.Tool{Name: "read_file"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ReadFileHandler(s), tools.RenderReadFile))
+	mcp.AddTool(srv, &mcp.Tool{Name: "write_file"}, tools.TextOnly(tools.ErrorScrubber(""), tools.WriteFileHandler(s), tools.RenderWriteFile))
+	mcp.AddTool(srv, &mcp.Tool{Name: "delete_file"}, tools.TextOnly(tools.ErrorScrubber(""), tools.DeleteFileHandler(s), tools.RenderDeleteFile))
+	mcp.AddTool(srv, &mcp.Tool{Name: "list_files"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ListFilesHandler(s), tools.RenderListFiles))
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_history"}, tools.TextOnly(tools.ErrorScrubber(""), tools.GetHistoryHandler(s), tools.RenderGetHistory))
+	mcp.AddTool(srv, &mcp.Tool{Name: "read_summary"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ReadSummaryHandler(s), tools.RenderReadSummary))
+	mcp.AddTool(srv, &mcp.Tool{Name: "list_files_since"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ListFilesSinceHandler(s), tools.RenderListFilesSince))
+	mcp.AddTool(srv, &mcp.Tool{Name: "search_files"}, tools.TextOnly(tools.ErrorScrubber(""), tools.SearchFilesHandler(s), tools.RenderSearchFiles))
 
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return srv }, nil)
 	httpSrv := httptest.NewServer(h)
@@ -62,17 +62,6 @@ func wireText(res *mcp.CallToolResult) string {
 	return out
 }
 
-func wireStructString(res *mcp.CallToolResult, key string) string {
-	m, ok := res.StructuredContent.(map[string]any)
-	if !ok {
-		return ""
-	}
-	if v, ok := m[key].(string); ok {
-		return v
-	}
-	return ""
-}
-
 // TestWireSchema_OptionalFieldsMayBeOmitted is the F2 regression fixture: every
 // field documented as optional must be omittable over the wire. If any silently
 // becomes required again, the corresponding sub-assertion fails.
@@ -92,7 +81,8 @@ func TestWireSchema_OptionalFieldsMayBeOmitted(t *testing.T) {
 	// read_file without namespace; capture etag for the locking checks.
 	r = wireCall(t, sess, "read_file", map[string]any{"project_name": "p", "path": "a.md"})
 	assert.False(t, r.IsError, "read_file (omit namespace): %s", wireText(r))
-	etag := wireStructString(r, "etag")
+	require.Nil(t, r.StructuredContent, "no tool sends structuredContent")
+	etag, _ := readFileParts(t, wireText(r))
 	require.NotEmpty(t, etag, "read_file should report an etag")
 
 	// write_file WITH a correct if_match still works (present-field path).

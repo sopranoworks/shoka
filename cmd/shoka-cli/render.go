@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -15,8 +14,8 @@ import (
 // per line with nothing around it, a record is `label value` lines, a section with nothing
 // in it is not printed, and an error goes to stderr. JSON costs an agent tokens for
 // brackets, quotes and keys and gives a person nothing
-// (directives/2026-12-01-cli-prints-text-not-json.md). The MCP tools' results are not
-// changed; only this client's rendering of them.
+// (directives/2026-12-01-cli-prints-text-not-json.md). The MCP tools' results are text too;
+// this client prints what it needs of them.
 //
 // stdout and stderr are variables so a test (and the usage-example test) can capture what a
 // command printed without a subprocess.
@@ -25,27 +24,16 @@ var (
 	stderr io.Writer = os.Stderr
 )
 
-// projectLines is list_projects' result as one `namespace/project` per line. The tool's
-// text is {"projects":["ns/proj",...]}; the structured content, when present, is the same.
+// projectLines is list_projects' result as one `namespace/project` per line. The tool's text is
+// already that (one per line, nothing when there are none); blank lines are dropped.
 func projectLines(res *mcp.CallToolResult) ([]string, error) {
-	var body struct {
-		Projects []string `json:"projects"`
-	}
-	raw := renderContent(res)
-	if raw == "" && res.StructuredContent != nil {
-		b, err := json.Marshal(res.StructuredContent)
-		if err != nil {
-			return nil, err
+	var out []string
+	for _, l := range strings.Split(renderContent(res), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
 		}
-		raw = string(b)
 	}
-	if raw == "" {
-		return nil, nil
-	}
-	if err := json.Unmarshal([]byte(raw), &body); err != nil {
-		return nil, fmt.Errorf("list_projects returned something that is not a project list: %w", err)
-	}
-	return body.Projects, nil
+	return out, nil
 }
 
 // byteCount is "1 byte", "512 bytes", "1,204 bytes".

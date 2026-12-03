@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,18 +41,19 @@ import (
 // # Why this file exists
 //
 // docs/contracts/mcp-v1.md § 4.12 makes promises about this tool's WIRE SHAPE —
-// which fields are present, which are omitted, and what an omission means — and
+// which parts of a row are printed, which are omitted, and what an omission means — and
 // until 2026-08-21 no test asserted any of them through an MCP session. The
 // handler was tested (internal/tools), the derivation was tested
 // (pkg/search), and the boundary between them and a client was not.
-// That is exactly where the promises live: `snippet` omitted for a filename-only
-// match, `offset` omitted at 0, `chunk_offset` absent meaning "no position was
-// determined" rather than line 0 — every one of them is a statement about
-// SERIALIZED JSON, and a Go struct with a zero field says nothing about it.
+// That is exactly where the promises live: no snippet lines under a filename-only
+// match (and no `:LINE` on its row), no `sim` on a row whose meaning was never
+// measured, `chunk N` printed only when the part starts on another line than the
+// match — every one of them is a statement about the TEXT a client reads, and a Go
+// struct with a zero field says nothing about it.
 //
-// So the assertions here read res.StructuredContent, which the client session
-// decodes from the bytes that crossed the wire: a key absent from that map is a key
-// the client never received.
+// So the assertions here read the text the client session received over the
+// transport (the one text block; nothing structured is sent): a part that is not in
+// that text is a part the client never received.
 //
 // # No LLM
 //
@@ -122,7 +124,7 @@ func buildSearchSession(t *testing.T, embedder llm.Embedder, start bool) *search
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "search_files", Description: "search"}, tools.SearchFilesHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "search_files", Description: "search"}, tools.TextOnly(tools.ErrorScrubber(""), tools.SearchFilesHandler(s), tools.RenderSearchFiles))
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
 	require.NoError(t, err)
@@ -145,48 +147,52 @@ func (x *searchSession) settle(t *testing.T) {
 	require.True(t, x.s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 }
 
-// call issues one search_files call and returns the answer as the CLIENT decoded
-// it from the wire. A key absent from the returned map is a key that was not sent.
-func (x *searchSession) call(t *testing.T, args map[string]any) map[string]any {
+// searchAnswer is a search_files answer as the CLIENT received it: the text, split into its
+// rows and its trailer lines (spread, degraded, notice, truncated, unindexed, no matches).
+type searchAnswer struct {
+	text     string
+	rows     []searchRow
+	trailers []string
+}
+
+// call issues one search_files call and returns the answer as the CLIENT received it. A part
+// that is not in the returned text is a part that was not sent.
+func (x *searchSession) call(t *testing.T, args map[string]any) searchAnswer {
 	t.Helper()
 	res, err := x.sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "search_files", Arguments: args})
-	require.NoError(t, err)
-	require.False(t, res.IsError, "search_files returned an error result: %+v", res.Content)
-	out, ok := res.StructuredContent.(map[string]any)
-	require.True(t, ok, "structured content is %T, not an object", res.StructuredContent)
-	return out
+	text := mustText(t, res, err)
+	r, tr := searchRows(text)
+	return searchAnswer{text: text, rows: r, trailers: tr}
 }
 
-// rows is the answer's matches, each as the object the client received.
-func rows(t *testing.T, out map[string]any) []map[string]any {
-	t.Helper()
-	raw, ok := out["matches"].([]any)
-	require.True(t, ok, "matches is %T, not an array", out["matches"])
-	got := make([]map[string]any, 0, len(raw))
-	for _, r := range raw {
-		m, ok := r.(map[string]any)
-		require.True(t, ok, "a match is %T, not an object", r)
-		got = append(got, m)
-	}
-	return got
+// has reports whether the answer carries the trailer line (`degraded`, `truncated`, `spread`, ...).
+func (a searchAnswer) has(word string) bool {
+	_, ok := trailer(a.trailers, word)
+	return ok
 }
 
-func rowFor(t *testing.T, out map[string]any, path string) map[string]any {
+// rows is the answer's matches, each as the row the client received.
+func rows(t *testing.T, out searchAnswer) []searchRow {
 	t.Helper()
-	for _, r := range rows(t, out) {
-		if r["path"] == path {
+	return out.rows
+}
+
+func rowFor(t *testing.T, out searchAnswer, path string) searchRow {
+	t.Helper()
+	for _, r := range out.rows {
+		if r.Path == path {
 			return r
 		}
 	}
-	t.Fatalf("no row for %q in %v", path, out)
-	return nil
+	t.Fatalf("no row for %q in %q", path, out.text)
+	return searchRow{}
 }
 
-func paths(t *testing.T, out map[string]any) []string {
+func paths(t *testing.T, out searchAnswer) []string {
 	t.Helper()
 	var got []string
-	for _, r := range rows(t, out) {
-		got = append(got, r["path"].(string))
+	for _, r := range out.rows {
+		got = append(got, r.Path)
 	}
 	return got
 }
@@ -222,50 +228,41 @@ func TestMCP_SearchFiles_ExactOutputShape(t *testing.T) {
 
 	t.Run("path is always present", func(t *testing.T) {
 		for _, r := range rows(t, out) {
-			p, ok := r["path"].(string)
-			assert.True(t, ok, "a row carries no path: %v", r)
-			assert.NotEmpty(t, p)
+			assert.NotEmpty(t, r.Path, "a row carries no path: %+v", r)
 		}
 	})
 
 	t.Run("snippet is omitted for a filename-only match", func(t *testing.T) {
 		fileOnly := rowFor(t, out, "2026-03-09-gamma-"+fruit+".md")
-		_, present := fileOnly["snippet"]
-		assert.False(t, present,
+		assert.Empty(t, fileOnly.Snippet,
 			"the query's words are in the name and not in the text, so there is no excerpt "+
-				"and no position — and the field is OMITTED, not sent empty: %v", fileOnly)
+				"and no position — no snippet lines are printed under the row: %+v", fileOnly)
 
 		withText := rowFor(t, out, "2026-01-15-alpha.md")
-		assert.Contains(t, withText["snippet"], fruit, "a content match carries its excerpt")
+		assert.Contains(t, withText.Snippet, fruit, "a content match carries its excerpt")
 	})
 
-	t.Run("offset is the 0-based line, omitted at 0", func(t *testing.T) {
+	t.Run("the line is the 0-based line, printed with the excerpt", func(t *testing.T) {
+		// In the text form the row's `:LINE` goes with the snippet: a row with an excerpt names
+		// the line it starts on, line 0 included; a row without one names none.
 		first := rowFor(t, out, "2026-01-15-alpha.md")
-		_, present := first["offset"]
-		assert.False(t, present,
-			"the match is on line 0 and the field is omitted; a client reading a missing "+
-				"offset as 'unknown' would be wrong, and one reading it as 0 is right: %v", first)
+		assert.Equal(t, 0, first.Line,
+			"the match is on line 0 and the row says `:0` beside its excerpt: %+v", first)
 
 		later := rowFor(t, out, "2026-06-01-beta.md")
-		assert.EqualValues(t, 3, later["offset"], "the snippet starts on the 0-based line 3")
+		assert.Equal(t, 3, later.Line, "the snippet starts on the 0-based line 3")
 
 		fileOnly := rowFor(t, out, "2026-03-09-gamma-"+fruit+".md")
-		_, present = fileOnly["offset"]
-		assert.False(t, present, "a filename-only match carries no position at all")
+		assert.Equal(t, -1, fileOnly.Line, "a filename-only match carries no position at all")
 	})
 
 	t.Run("match is absent in this mode and only in this mode", func(t *testing.T) {
 		for _, r := range rows(t, out) {
-			_, present := r["match"]
-			assert.False(t, present,
+			assert.Empty(t, r.matchKind(),
 				"exact mode drops provenance at the boundary (internal/storage/discovery.go, "+
-					"ExactRows): %v", r)
-		}
-		for _, field := range []string{"similarity", "lexical", "chunk_offset"} {
-			for _, r := range rows(t, out) {
-				_, present := r[field]
-				assert.False(t, present, "exact mode carries no %s: %v", field, r)
-			}
+					"ExactRows): %+v", r)
+			// Nothing follows the path and line: no match kind, sim, bm25, chunk or window.
+			assert.Empty(t, r.Rest, "exact mode carries no scores or part positions: %+v", r)
 		}
 	})
 }
@@ -281,10 +278,10 @@ func TestMCP_SearchFiles_HybridDegradesWithoutABackend(t *testing.T) {
 		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
 	})
 
-	assert.Equal(t, true, out["degraded"],
+	assert.True(t, out.has("degraded"),
 		"semantic search was asked for and no backend is configured; the answer says so "+
 			"rather than pretending it ran")
-	notice, _ := out["notice"].(string)
+	notice, _ := trailer(out.trailers, "notice")
 	assert.Contains(t, notice, "not configured",
 		"the notice names THIS cause, not a generic failure (the contract lists four, "+
 			"each with its own text)")
@@ -293,12 +290,10 @@ func TestMCP_SearchFiles_HybridDegradesWithoutABackend(t *testing.T) {
 		"a degraded hybrid search still answers: term scoring runs and the substring half "+
 			"is unaffected")
 	for _, r := range rows(t, out) {
-		_, present := r["similarity"]
-		assert.False(t, present,
-			"this degradation replaces the MEANING retrieval, so no row can carry a cosine: %v", r)
-		_, present = r["chunk_offset"]
-		assert.False(t, present,
-			"and no part position was determined either — which is not the same as line 0: %v", r)
+		assert.False(t, r.has("sim"),
+			"this degradation replaces the MEANING retrieval, so no row can carry a cosine: %+v", r)
+		assert.False(t, r.has("chunk"),
+			"and no part position was determined either — which is not the same as line 0: %+v", r)
 	}
 }
 
@@ -317,9 +312,9 @@ func TestMCP_SearchFiles_Truncated(t *testing.T) {
 	x.write(t, "sole.md", "this one says pomelo\n")
 	x.settle(t)
 
-	t.Run("present and true when the answer stopped short", func(t *testing.T) {
+	t.Run("present when the answer stopped short", func(t *testing.T) {
 		out := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": fruit})
-		assert.Equal(t, true, out["truncated"],
+		assert.True(t, out.has("truncated"),
 			"%d documents match and the answer holds %d: it STOPPED rather than ended",
 			search.PhraseSeats+1, search.PhraseSeats)
 		assert.Len(t, rows(t, out), search.PhraseSeats)
@@ -327,10 +322,9 @@ func TestMCP_SearchFiles_Truncated(t *testing.T) {
 
 	t.Run("absent when it did not", func(t *testing.T) {
 		out := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": "pomelo"})
-		_, present := out["truncated"]
-		assert.False(t, present,
+		assert.False(t, out.has("truncated"),
 			"absent is the STRONG statement — the answer holds every match there is — and it "+
-				"is absent rather than false so a complete answer serializes as it always did: %v", out)
+				"is not printed at all, so a complete answer reads as it always did: %q", out.text)
 		assert.Len(t, rows(t, out), 1)
 	})
 }
@@ -386,11 +380,14 @@ func TestMCP_SearchFiles_DateRange(t *testing.T) {
 
 // --- chunk_offset: its presence rule ----------------------------------------
 
-// TestMCP_SearchFiles_ChunkOffsetPresenceRule is the field whose ABSENCE carries a
-// meaning, which is the whole reason it is a pointer in Go and omitempty on the
-// wire: line 0 is an ordinary and common part start — it is the opening part, the
-// one a report states its outcome in — so a zero sentinel would discard exactly the
-// case the field exists for.
+// TestMCP_SearchFiles_ChunkOffsetPresenceRule is the part whose ABSENCE carries a
+// meaning. In the text form `chunk N` is printed only when the best part starts on a
+// different line than the row's own `:LINE`, so a row that prints no `chunk` says the
+// part starts where the match does (or that no part position was determined, as in
+// exact mode — the two cannot be told apart by the absence alone, and the row's `sim`
+// says which route produced it). Line 0 is an ordinary and common part start — it is
+// the opening part, the one a report states its outcome in — and it must read as
+// `:0` beside the excerpt, not be dropped.
 func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_ChunkOffsetPresenceRule")()
 	x := newSearchSession(t, &hashEmbedder{})
@@ -417,37 +414,29 @@ func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
 	out := x.call(t, map[string]any{
 		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
 	})
-	require.NotEqual(t, true, out["degraded"], "the arm is only meaningful undegraded: %v", out)
+	require.False(t, out.has("degraded"), "the arm is only meaningful undegraded: %q", out.text)
 
 	note := rowFor(t, out, "2026-02-02-note.md")
-	off, present := note["chunk_offset"]
-	require.True(t, present,
-		"a row whose best part WAS determined carries the part's start line: %v", note)
-	assert.EqualValues(t, 0, off,
-		"the best part starts at line 0 — and it is SENT as 0, which is the whole point: "+
-			"present-and-zero and absent are different answers")
+	// The meaning arm ran for this row (it carries a cosine), and the row names the line 0 its
+	// excerpt starts on — SENT as `:0`, not dropped, which is the whole point.
+	require.True(t, note.has("sim"), "the row must come from the meaning arm: %+v", note)
+	assert.Equal(t, 0, note.Line,
+		"the best part starts at line 0 and the row says `:0`: %+v", note)
+	// A part that starts on the row's own line prints no `chunk`, and a part the embedder took
+	// whole (every part of this two-line document) prints no `window`
+	// (docs/contracts/mcp-v1.md#clause-search-window-offset): neither is a position elsewhere.
+	assert.False(t, note.has("chunk"), "the part starts on the row's own line, so no `chunk` is printed: %+v", note)
+	assert.False(t, note.has("window"), "a one-window part prints no `window`: %+v", note)
 
-	// window_offset (docs/contracts/mcp-v1.md#clause-search-window-offset, 2026-09-02):
-	// present exactly when chunk_offset is, and 0 for a part the embedder took whole —
-	// which every part of this two-line document is.
-	woff, wpresent := note["window_offset"]
-	require.True(t, wpresent,
-		"a row whose best part WAS determined carries where within it the passage begins: %v", note)
-	assert.EqualValues(t, 0, woff, "a one-window part is SENT as 0, not omitted")
-
-	t.Run("absence is not line 0", func(t *testing.T) {
-		// The same query in EXACT mode, where the best part is never consulted. The
-		// field is absent, and the row it is absent from is the same row that carried
-		// chunk_offset: 0 above — so absent cannot be read as 0.
+	t.Run("absence is not a part elsewhere", func(t *testing.T) {
+		// The same query in EXACT mode, where the best part is never consulted. The row is
+		// the same one, with no part position and no cosine at all: the text says the meaning
+		// arm was not consulted by printing no `sim`, not by naming some other line.
 		exact := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": fruit})
 		same := rowFor(t, exact, "2026-02-02-note.md")
-		_, present := same["chunk_offset"]
-		assert.False(t, present,
-			"exact mode determines no part position, and says so by omitting the field rather "+
-				"than by sending the line number that a determined position could legitimately "+
-				"have: %v", same)
-		_, wpresent := same["window_offset"]
-		assert.False(t, wpresent, "and no window offset either, on the same terms: %v", same)
+		assert.False(t, same.has("chunk"), "exact mode determines no part position: %+v", same)
+		assert.False(t, same.has("window"), "and no window offset either, on the same terms: %+v", same)
+		assert.False(t, same.has("sim"), "and no cosine: the best part was never consulted: %+v", same)
 	})
 }
 
@@ -495,14 +484,14 @@ func TestMCP_SearchFiles_UnindexedOnTheWire(t *testing.T) {
 		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
 	})
 
-	assert.EqualValues(t, 1, out["unindexed"],
-		"the answer does not say the index is short: a client cannot tell this corpus "+
-			"from a whole one without reading the server's log (%v)", out)
-	assert.NotEqual(t, true, out["degraded"],
+	n, has := trailer(out.trailers, "unindexed")
+	assert.True(t, has && n == "1",
+		"the answer does not say the index is short (`unindexed 1`): a client cannot tell this corpus "+
+			"from a whole one without reading the server's log (%q)", out.text)
+	assert.False(t, out.has("degraded"),
 		"a short index was sent as `degraded`, whose every notice ends \"returning exact and "+
-			"term matches only\" — false of an answer whose two halves both ran (%v)", out)
-	_, hasNotice := out["notice"]
-	assert.False(t, hasNotice, "a short index wrote a degraded notice: %v", out)
+			"term matches only\" — false of an answer whose two halves both ran (%q)", out.text)
+	assert.False(t, out.has("notice"), "a short index wrote a degraded notice: %q", out.text)
 	require.NotEmpty(t, rows(t, out), "the answer is empty, so nothing about it is observed")
 }
 
@@ -520,8 +509,7 @@ func TestMCP_SearchFiles_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
 	out := x.call(t, map[string]any{
 		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
 	})
-	_, present := out["unindexed"]
-	assert.False(t, present, "a whole index sent `unindexed`: absent is what says it is whole (%v)", out)
+	assert.False(t, out.has("unindexed"), "a whole index sent `unindexed`: absent is what says it is whole (%q)", out.text)
 }
 
 // markerEmbedder embeds by counting three marker words, so the cosine between
@@ -553,7 +541,7 @@ func newMarkerSession(t *testing.T) *searchSession {
 	storagetest.StartVectorWorker(t, s, 0)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "search_files", Description: "search"}, tools.SearchFilesHandler(s))
+	mcp.AddTool(srv, &mcp.Tool{Name: "search_files", Description: "search"}, tools.TextOnly(tools.ErrorScrubber(""), tools.SearchFilesHandler(s), tools.RenderSearchFiles))
 	ct, st := mcp.NewInMemoryTransports()
 	_, err = srv.Connect(ctx, st, nil)
 	require.NoError(t, err)
@@ -565,8 +553,8 @@ func newMarkerSession(t *testing.T) *searchSession {
 }
 
 // TestMCP_SearchFiles_ResemblesOnTheWire is the boundary pin for
-// #clause-search-resembles, asserted on the bytes a client decodes: each row
-// after the first carries `resembles` naming an EARLIER row and the cosine
+// #clause-search-resembles, asserted on the text a client reads: each row
+// after the first carries `resembles S PATH` naming an EARLIER row and the cosine
 // against it; a restatement reads near 1 and a distinct row's measured 0 is
 // still PRESENT (measured is not absent); the first row and every degraded or
 // exact row carry nothing.
@@ -603,34 +591,32 @@ func TestMCP_SearchFiles_ResemblesOnTheWire(t *testing.T) {
 	require.Len(t, got, 3)
 
 	t.Run("the first row carries nothing", func(t *testing.T) {
-		_, present := got[0]["resembles"]
-		assert.False(t, present, "no earlier row exists, so nothing was measured: %v", got[0])
+		assert.False(t, got[0].has("resembles"), "no earlier row exists, so nothing was measured: %+v", got[0])
 	})
 
 	t.Run("every later row points backward at an earlier row", func(t *testing.T) {
 		seen := map[string]int{"": -1}
 		for i, r := range got {
-			if res, present := r["resembles"]; present {
-				obj, ok := res.(map[string]any)
-				require.True(t, ok, "resembles is %T, not an object", res)
-				at, known := seen[obj["path"].(string)]
+			if r.has("resembles") {
+				target, ok := r.resemblesPath()
+				require.True(t, ok, "resembles names no path: %+v", r)
+				at, known := seen[target]
 				assert.True(t, known && at < i,
-					"row %d resembles %q, which is not an earlier row of this answer", i, obj["path"])
+					"row %d resembles %q, which is not an earlier row of this answer", i, target)
 			}
-			seen[r["path"].(string)] = i
+			seen[r.Path] = i
 		}
 	})
 
 	t.Run("a restatement reads near 1 and names its original", func(t *testing.T) {
 		twinRows := 0
 		for i, r := range got {
-			p := r["path"].(string)
+			p := r.Path
 			if p != "2026-01-01-original.md" && p != "2026-01-02-restated.md" {
 				continue
 			}
-			if res, present := r["resembles"]; present {
-				obj := res.(map[string]any)
-				assert.Greater(t, obj["similarity"].(float64), 0.99,
+			if r.has("resembles") {
+				assert.Greater(t, r.num(t, "resembles"), 0.99,
 					"the twins share one profile, and row %d says so", i)
 				twinRows++
 			}
@@ -640,26 +626,23 @@ func TestMCP_SearchFiles_ResemblesOnTheWire(t *testing.T) {
 
 	t.Run("a measured low value is present, not absent", func(t *testing.T) {
 		other := rowFor(t, out, "2026-01-03-other.md")
-		res, present := other["resembles"]
-		require.True(t, present,
+		require.True(t, other.has("resembles"),
 			"the cherry document was MEASURED against the rows above it; a measured 0 must not "+
-				"serialize like the degraded route's absence: %v", other)
-		obj := res.(map[string]any)
-		assert.Less(t, obj["similarity"].(float64), 0.1, "and the value says it resembles nothing above it")
+				"read like the degraded route's absence: %+v", other)
+		assert.Less(t, other.num(t, "resembles"), 0.1, "and the value says it resembles nothing above it")
 	})
 
 	t.Run("exact mode never carries it", func(t *testing.T) {
 		exact := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": "kumquat"})
 		for _, r := range rows(t, exact) {
-			_, present := r["resembles"]
-			assert.False(t, present, "mode:\"exact\" never embeds, so nothing is measurable: %v", r)
+			assert.False(t, r.has("resembles"), "mode:\"exact\" never embeds, so nothing is measurable: %+v", r)
 		}
 	})
 }
 
 // TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute: the degrade route has
-// no cosines at all, and the field's ABSENCE — not a zero — is what crosses the
-// wire, on every row.
+// no cosines at all, and the part's ABSENCE — not a zero — is what the text says,
+// on every row.
 func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute")()
 	x := newSearchSession(t, nil) // no embedder at all
@@ -668,13 +651,12 @@ func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
 	out := x.call(t, map[string]any{
 		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
 	})
-	require.Equal(t, true, out["degraded"])
+	require.True(t, out.has("degraded"))
 	require.NotEmpty(t, rows(t, out))
 	for _, r := range rows(t, out) {
-		_, present := r["resembles"]
-		assert.False(t, present,
+		assert.False(t, r.has("resembles"),
 			"no vector exists on this route, so no pair was measured for any row — and absence "+
-				"is the statement, not similarity 0: %v", r)
+				"is the statement, not similarity 0: %+v", r)
 	}
 }
 
@@ -683,7 +665,8 @@ func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
 // TestMCP_SearchFiles_SpreadOnTheWire: hybrid mode carries one figure for the
 // whole answer — `spread`, the standard deviation of the `resembles` values the
 // response's own rows carry — and it equals what those rows imply, computed
-// here from the same serialized answer. Exact mode never carries it.
+// here from the same text answer (to the 2 decimals the text prints). Exact mode never
+// carries it.
 func TestMCP_SearchFiles_SpreadOnTheWire(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_SpreadOnTheWire")()
 	x := newMarkerSession(t)
@@ -711,36 +694,35 @@ func TestMCP_SearchFiles_SpreadOnTheWire(t *testing.T) {
 	got := rows(t, out)
 	require.Len(t, got, 3)
 
-	raw, present := out["spread"]
-	require.True(t, present, "three rows, two carried values: the answer carries its figure: %v", out)
-	sd, ok := raw.(float64)
-	require.True(t, ok, "spread is %T, not a number", raw)
+	raw, present := trailer(out.trailers, "spread")
+	require.True(t, present, "three rows, two carried values: the answer carries its figure: %q", out.text)
+	sd, err := strconv.ParseFloat(raw, 64)
+	require.NoError(t, err, "spread %q is not a number", raw)
 
 	// The figure the response's own rows imply — no other population in reach.
 	var vals []float64
 	for _, r := range got {
-		if res, has := r["resembles"]; has {
-			obj, isObj := res.(map[string]any)
-			require.True(t, isObj)
-			vals = append(vals, obj["similarity"].(float64))
+		if r.has("resembles") {
+			vals = append(vals, r.num(t, "resembles"))
 		}
 	}
 	require.Len(t, vals, 2, "the first row carries nothing; the other two carry one value each")
 	mean := (vals[0] + vals[1]) / 2
 	exp := math.Sqrt(((vals[0]-mean)*(vals[0]-mean) + (vals[1]-mean)*(vals[1]-mean)) / 2)
-	assert.InDelta(t, exp, sd, 1e-9,
+	// Both the row values and the figure are printed to 2 decimals, so the figure agrees with
+	// what the printed values imply to within the rounding of those.
+	assert.InDelta(t, exp, sd, 0.02,
 		"`spread` is the standard deviation of the `resembles` values this same answer carries")
 
 	t.Run("exact mode never carries it", func(t *testing.T) {
 		exact := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": "kumquat"})
-		_, has := exact["spread"]
-		assert.False(t, has, "mode:\"exact\" never embeds, so no row carries a value to measure: %v", exact)
+		assert.False(t, exact.has("spread"), "mode:\"exact\" never embeds, so no row carries a value to measure: %q", exact.text)
 	})
 }
 
 // TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured: absence carries
-// absence — a degraded answer and a one-row answer serialize NO `spread` key,
-// which is not a spread of 0.0.
+// absence — a degraded answer and a one-row answer print NO `spread` line,
+// which is not a spread of 0.00.
 func TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured")()
 	t.Run("the degraded route", func(t *testing.T) {
@@ -749,11 +731,10 @@ func TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured(t *testing.T) {
 		out := x.call(t, map[string]any{
 			"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
 		})
-		require.Equal(t, true, out["degraded"])
+		require.True(t, out.has("degraded"))
 		require.NotEmpty(t, rows(t, out))
-		_, present := out["spread"]
-		assert.False(t, present,
-			"no vector exists on this route, so no row carries a value and the answer has no figure: %v", out)
+		assert.False(t, out.has("spread"),
+			"no vector exists on this route, so no row carries a value and the answer has no figure: %q", out.text)
 	})
 
 	t.Run("a one-row answer", func(t *testing.T) {
@@ -777,9 +758,8 @@ func TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured(t *testing.T) {
 			"namespace": "ns", "project_name": "proj", "query": "apple kumquat", "mode": "hybrid",
 		})
 		require.Len(t, rows(t, out), 1)
-		_, present := out["spread"]
-		assert.False(t, present,
+		assert.False(t, out.has("spread"),
 			"a single row carries no value, so there is nothing to measure a spread of — "+
-				"a phantom zero for the first row would be a measurement nobody took: %v", out)
+				"a phantom zero for the first row would be a measurement nobody took: %q", out.text)
 	})
 }

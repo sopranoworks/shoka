@@ -91,6 +91,13 @@ func ReviveFileHandler(s storage.StorageService) func(context.Context, *mcp.Call
 		if !utils.IsValidName(input.Namespace) || !utils.IsValidName(input.ProjectName) {
 			return errResult(&ReviveFileOutput{}, "invalid namespace or project_name: only alphanumeric, hyphen, and underscore are allowed")
 		}
+		if input.FromCommit != "" {
+			full, rerr := s.ResolveCommit(input.Namespace, input.ProjectName, input.FromCommit)
+			if rerr != nil {
+				return errResult(&ReviveFileOutput{}, "from_commit: "+rerr.Error())
+			}
+			input.FromCommit = full
+		}
 		if err := s.ReviveFile(ctx, input.Namespace, input.ProjectName, input.Path, input.FromCommit, input.IfMatch); err != nil {
 			// A stale if_match surfaces as a conflict (current_etag), same shape as
 			// write_file (contract § 5); other failures stay generic.

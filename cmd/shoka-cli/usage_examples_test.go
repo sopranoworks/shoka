@@ -188,7 +188,7 @@ func startUsageServer(t *testing.T) (endpoint, token string) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
-	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_projects", Description: "list projects"}, tools.ListProjectsHandler(s))
+	mcp.AddTool(mcpSrv, &mcp.Tool{Name: "list_projects", Description: "list projects"}, tools.TextOnly(tools.ErrorScrubber(""), tools.ListProjectsHandler(s), tools.RenderListProjects))
 	dm, err := drafts.NewManager(dir)
 	if err != nil {
 		t.Fatal(err)
