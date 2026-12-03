@@ -77,6 +77,12 @@ jobs:
           go vet ./...
           go vet -C pkg ./...
 
+      # Every wait in the tree says where its number comes from: derived from something, or the
+      # operator's to configure. The census that checks it is part of the test runner, which is
+      # built under the devtool tag, so the go test step below does not reach it.
+      - name: Every wait is derived or configured
+        run: go test -tags devtool ./tools/shoka-test -run '^TestEveryWaitInTheTreeIsDerivedOrConfigured$' -count=1 -v
+
       # The operator's-path test in tests/ builds its images FROM two base images and pulls
       # nothing; under CI it fails when one is absent. They are pulled here by the digests pinned
       # in the test's own table (dockerBaseImages), read from that file so no image name or digest
