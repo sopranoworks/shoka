@@ -6,7 +6,7 @@ import (
 )
 
 // The questions asked about whether a thing is there. None takes a lock: a call that reports what
-// it did asks them under the lifecycle lock it acts under.
+// it did asks them holding the names it acts on.
 
 // ProjectExists reports whether there is anything of the project: its directory (with or without a
 // repository), its record in the managed set, or one of its databases. A project that is broken is

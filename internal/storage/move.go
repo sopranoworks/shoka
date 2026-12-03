@@ -47,6 +47,7 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 	if err := s.checkWritable(namespace, projectName); err != nil {
 		return "", 0, err
 	}
+	s.decided("checked", namespace+"/"+projectName+"/"+srcRel)
 
 	// Link auto-update on move is DECOUPLED and disabled. A move is
 	// a PURE path change: an atomic, history-preserving git rename and nothing else.
@@ -69,6 +70,11 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 	var movedContent []byte
 
 	lockErr := s.locks.WithLocks(ctx, sessionID, lockPaths, func() error {
+		leave, err := s.enterWrite(namespace, projectName)
+		if err != nil {
+			return err
+		}
+		defer leave()
 		if err := wantsFile(srcFull); err != nil {
 			return fmt.Errorf("%w: %w", ErrMoveSource, err)
 		}

@@ -321,7 +321,7 @@ func TestRename_LockingAndAutoRecovery(t *testing.T) {
 		if has, _ := s2.nsReg.HasProject("ns1", "old"); has {
 			t.Error("auto-recovery must remove the old name from the registry")
 		}
-		if _, found, _ := s2.nsReg.GetOpJournal(); found {
+		if js, _ := s2.nsReg.OpJournals(); len(js) != 0 {
 			t.Error("auto-recovery must clear the op journal")
 		}
 	})
@@ -356,7 +356,7 @@ func TestRename_LockingAndAutoRecovery(t *testing.T) {
 		if has, _ := s2.nsReg.HasNamespace("src"); has {
 			t.Error("auto-recovery must remove the old namespace from the registry")
 		}
-		if _, found, _ := s2.nsReg.GetOpJournal(); found {
+		if js, _ := s2.nsReg.OpJournals(); len(js) != 0 {
 			t.Error("auto-recovery must clear the op journal")
 		}
 	})
@@ -369,7 +369,7 @@ func TestRename_LockingAndAutoRecovery(t *testing.T) {
 			Op: opRenameNamespace, OldNamespace: "src", NewNamespace: "dst", Phase: movePhaseStarted,
 		})
 		s.recoverInterruptedOp()
-		if _, found, _ := s.nsReg.GetOpJournal(); found {
+		if js, _ := s.nsReg.OpJournals(); len(js) != 0 {
 			t.Error("rollback must clear the journal")
 		}
 		if has, _ := s.nsReg.HasNamespace("src"); !has {
@@ -411,7 +411,7 @@ func TestRename_LockingAndAutoRecovery(t *testing.T) {
 		if has, _ := s2.nsReg.HasProject("dst", "proj"); !has {
 			t.Error("a legacy move-journal (Op=\"\") must forward-complete as a move to dst")
 		}
-		if _, found, _ := s2.nsReg.GetOpJournal(); found {
+		if js, _ := s2.nsReg.OpJournals(); len(js) != 0 {
 			t.Error("legacy move recovery must clear the op journal")
 		}
 	})

@@ -58,14 +58,19 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	// Dangerous: .git is missing/unreadable.
 	r, oerr := git.PlainOpen(projectPath)
 	if oerr != nil {
-		s.setState(namespace, projectName, StateDangerous)
+		if err := s.found(namespace, projectName, StateDangerous); err != nil {
+			return DriftSummary{}, err
+		}
 		return DriftSummary{State: StateDangerous}, nil
 	}
 
 	dangerous := func(cerr error) (DriftSummary, error) {
+		// A project that went from this name while it was checked has no verdict.
+		if err := s.found(namespace, projectName, StateDangerous); err != nil {
+			return DriftSummary{}, err
+		}
 		s.log().Error("drift: project cannot be checked",
 			"namespace", namespace, "project", projectName, "err", cerr)
-		s.setState(namespace, projectName, StateDangerous)
 		return DriftSummary{State: StateDangerous}, nil
 	}
 	// The catalog is disposable: one that cannot be read is replaced, and one that does not yet
@@ -160,7 +165,9 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	} else {
 		sum.State = StateHealthy
 	}
-	s.setState(namespace, projectName, sum.State)
+	if err := s.found(namespace, projectName, sum.State); err != nil {
+		return DriftSummary{}, err
+	}
 	return sum, nil
 }
 

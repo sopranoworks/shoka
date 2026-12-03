@@ -389,6 +389,19 @@ func (l *Log) PendingBelow(seq uint64) int {
 	return n
 }
 
+// PendingInProject counts the pending entries of a project below seq.
+func (l *Log) PendingInProject(namespace, project string, seq uint64) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for q, h := range l.pending {
+		if q < seq && h.Namespace == namespace && h.Project == project {
+			n++
+		}
+	}
+	return n
+}
+
 // PendingBytes returns the summed Size of pending entries. Backs the
 // shoka_wal_pending_bytes metric. Cached, refreshed on add/remove.
 func (l *Log) PendingBytes() int64 {

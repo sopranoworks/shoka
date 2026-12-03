@@ -11,13 +11,14 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
 )
 
-// Project move between namespaces. A move is a SPECIAL op under a coarse lock: it is
-// serialized (the lifecycle lock), fences the source against in-flight writes (the lease fence +
-// the moving-set), and journals its intent so an interruption is AUTOMATICALLY resumed or rolled
-// back at startup — a manual move never also needs manual health recovery. The sibling .db's are
-// namespace-informational only (VerifyInvariant is path-relative), so the artefacts RELOCATE
-// AS-IS via os.Rename — no rebuild; git history travels with the self-contained project dir; both
-// namespaces are under base_dir (same fs ⇒ atomic rename).
+// Project move between namespaces. A move is a SPECIAL op: it holds the project's
+// name in both namespaces (lockNames), fences the source against in-flight writes (the
+// lease fence + the moving-set), and journals its intent so an interruption is
+// AUTOMATICALLY resumed or rolled back at startup — a manual move never also needs manual
+// health recovery. The sibling .db's are namespace-informational only (VerifyInvariant is
+// path-relative), so the artefacts RELOCATE AS-IS via os.Rename — no rebuild; git history
+// travels with the self-contained project dir; both namespaces are under base_dir (same
+// fs ⇒ atomic rename).
 
 // Op-journal phases (the journal also records the op + old/new ns/proj). Recovery is driven
 // primarily by ON-DISK reality (where the dir actually is); the phase is a logged hint.
@@ -75,8 +76,8 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	if oldNs == newNs {
 		return fmt.Errorf("cannot move project %s/%s onto the same namespace", oldNs, projectName)
 	}
-	// What is there is decided and acted on under the lifecycle lock.
-	defer s.lockLifecycle()()
+	// What is there is decided and acted on holding the project's name in both namespaces.
+	defer s.lockNames(aProject(oldNs, projectName), aProject(newNs, projectName))()
 	if !hasGitRepo(oldDir) {
 		return ErrProjectNotFound
 	}
@@ -103,16 +104,22 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 		return fmt.Errorf("cannot move project %s/%s: a write is in progress", oldNs, projectName)
 	}
 	s.decided("move_project", oldNs+"/"+projectName)
-	s.markMoving(oldNs, projectName)
-	s.markMoving(newNs, projectName)
+	if err := s.markUnwritten(oldNs, projectName); err != nil {
+		return fmt.Errorf("cannot move project %s/%s: %w", oldNs, projectName, err)
+	}
 	defer s.unmarkMoving(oldNs, projectName)
+	s.markMoving(newNs, projectName)
 	defer s.unmarkMoving(newNs, projectName)
+	if err := s.settle(oldNs, projectName); err != nil {
+		return fmt.Errorf("cannot move project %s/%s: %w", oldNs, projectName, err)
+	}
 
 	// Journal the intent so an interruption is auto-recovered at startup.
-	s.setOpJournal(nsregistry.OpJournal{
+	journal := nsregistry.OpJournal{
 		Op: opMove, OldNamespace: oldNs, OldProject: projectName,
 		NewNamespace: newNs, NewProject: projectName, Project: projectName, Phase: movePhaseStarted,
-	})
+	}
+	s.setOpJournal(journal)
 
 	// Evict the in-memory handles so the .db siblings can be renamed with no open handle.
 	s.evictProjectHandles(oldNs, projectName)
@@ -120,13 +127,11 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	// The atomic pivot: rename the project dir (git history travels). On failure nothing
 	// has moved — clear the journal and abort.
 	if rerr := os.Rename(oldDir, newDir); rerr != nil {
-		s.clearOpJournal()
+		s.clearOpJournal(journal)
 		return fmt.Errorf("move: rename project dir %s/%s → %s/%s: %w", oldNs, projectName, newNs, projectName, rerr)
 	}
-	s.setOpJournal(nsregistry.OpJournal{
-		Op: opMove, OldNamespace: oldNs, OldProject: projectName,
-		NewNamespace: newNs, NewProject: projectName, Project: projectName, Phase: movePhaseDirMoved,
-	})
+	journal.Phase = movePhaseDirMoved
+	s.setOpJournal(journal)
 
 	// Complete the (idempotent) remainder: relocate the .db siblings, swap the registry,
 	// rewrite grants, emit the event. On failure the journal stays so StartupInit finishes
@@ -138,7 +143,7 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	// is immediately full there (no needless "still building" degrade) and drop the
 	// stale old-key entry.
 	s.transferVectorReady(oldNs, projectName, newNs, projectName)
-	s.clearOpJournal()
+	s.clearOpJournal(journal)
 	return nil
 }
 
@@ -210,11 +215,11 @@ func (s *FSGitStorage) setOpJournal(j nsregistry.OpJournal) {
 	}
 }
 
-func (s *FSGitStorage) clearOpJournal() {
+func (s *FSGitStorage) clearOpJournal(j nsregistry.OpJournal) {
 	if s.nsReg == nil {
 		return
 	}
-	if err := s.nsReg.ClearOpJournal(); err != nil {
+	if err := s.nsReg.ClearOpJournal(j); err != nil {
 		s.log().Warn("op: clear journal failed", "err", err)
 	}
 }
@@ -234,14 +239,19 @@ func (s *FSGitStorage) recoverInterruptedOp() {
 	if s.nsReg == nil {
 		return
 	}
-	j, found, err := s.nsReg.GetOpJournal()
+	journals, err := s.nsReg.OpJournals()
 	if err != nil {
 		s.log().Error("op recovery: read journal failed", "err", err)
 		return
 	}
-	if !found {
-		return
+	for _, j := range journals {
+		s.recoverOp(j)
 	}
+}
+
+// recoverOp resolves one interrupted operation, and clears its entry unless it is to be tried
+// again at a later start.
+func (s *FSGitStorage) recoverOp(j nsregistry.OpJournal) {
 	op := j.Op
 	if op == "" {
 		op = opMove // legacy move-journal
@@ -289,7 +299,7 @@ func (s *FSGitStorage) recoverInterruptedOp() {
 				"op", op, "old", oldKey, "new", newKey, "oldHasGit", oldHasGit, "newHasGit", newHasGit)
 		}
 	}
-	s.clearOpJournal()
+	s.clearOpJournal(j)
 }
 
 // rollbackProjectDirOp restores the managed record/grants to the source after a pre-rename

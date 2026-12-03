@@ -188,7 +188,7 @@ func TestMoveProject_AutoRecovery_ForwardOnRestart(t *testing.T) {
 	if has, _ := s2.nsReg.HasProject("src", "proj"); has {
 		t.Error("auto-recovery must remove the project from src")
 	}
-	if _, found, _ := s2.nsReg.GetOpJournal(); found {
+	if js, _ := s2.nsReg.OpJournals(); len(js) != 0 {
 		t.Error("auto-recovery must clear the move journal")
 	}
 	if _, err := os.Stat(s2.catalogPath("dst", "proj")); err != nil {
@@ -210,7 +210,7 @@ func TestMoveProject_AutoRecovery_RollbackBeforeRename(t *testing.T) {
 
 	s.recoverInterruptedOp()
 
-	if _, found, _ := s.nsReg.GetOpJournal(); found {
+	if js, _ := s.nsReg.OpJournals(); len(js) != 0 {
 		t.Error("rollback must clear the journal")
 	}
 	if has, _ := s.nsReg.HasProject("src", "proj"); !has {

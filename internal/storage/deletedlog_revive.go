@@ -100,11 +100,15 @@ func (s *FSGitStorage) ReviveFile(ctx context.Context, namespace, projectName, p
 	// revive returns; the later commit-land Drop is then an idempotent no-op. Best-effort and
 	// counted, mirroring the hook — it never fails the revive, and the bounded repair remains
 	// the safety net. deletedLogForRead is non-nil here (a log exists: rel was deleted).
-	if st := s.deletedLogForRead(namespace, projectName); st != nil {
-		if derr := st.Drop(rel); derr != nil {
-			s.log().Warn("deleted-log revive drop failed",
-				"namespace", namespace, "project", projectName, "path", rel, "err", derr)
-			s.dlUpdateFailed.Add(1)
+	// A project being changed, or gone, by now is left to that hook: the change waits for the commit.
+	if leave, err := s.enterWrite(namespace, projectName); err == nil {
+		defer leave()
+		if st := s.deletedLogForRead(namespace, projectName); st != nil {
+			if derr := st.Drop(rel); derr != nil {
+				s.log().Warn("deleted-log revive drop failed",
+					"namespace", namespace, "project", projectName, "path", rel, "err", derr)
+				s.dlUpdateFailed.Add(1)
+			}
 		}
 	}
 	return nil

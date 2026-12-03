@@ -2,6 +2,7 @@ package nsregistry
 
 import (
 	"github.com/sopranoworks/shoka/pkg/testspan"
+	bolt "go.etcd.io/bbolt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -142,22 +143,61 @@ func TestRegistry_MoveProject(t *testing.T) {
 func TestRegistry_OpJournal(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRegistry_OpJournal")()
 	r := open(t)
-	if _, found, _ := r.GetOpJournal(); found {
-		t.Fatal("a fresh registry must have no op journal")
+	if got, err := r.OpJournals(); err != nil || len(got) != 0 {
+		t.Fatalf("a fresh registry must have no op journal: %+v, %v", got, err)
 	}
-	j := OpJournal{Op: "rename_namespace", OldNamespace: "src", NewNamespace: "dst", Phase: "dir_moved"}
-	if err := r.SetOpJournal(j); err != nil {
+	// Two operations on different names are journaled side by side, and one's end leaves
+	// the other's entry.
+	whole := OpJournal{Op: "rename_namespace", OldNamespace: "src", NewNamespace: "dst", Phase: "dir_moved"}
+	one := OpJournal{Op: "move", OldNamespace: "a", OldProject: "p", NewNamespace: "b", NewProject: "p", Phase: "started"}
+	for _, j := range []OpJournal{whole, one} {
+		if err := r.SetOpJournal(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.OpJournals()
+	if err != nil || len(got) != 2 {
+		t.Fatalf("OpJournals = (%+v, %v), want two", got, err)
+	}
+	if err := r.ClearOpJournal(whole); err != nil {
 		t.Fatal(err)
 	}
-	got, found, err := r.GetOpJournal()
-	if err != nil || !found || got != j {
-		t.Fatalf("GetOpJournal = (%+v, %v, %v), want %+v", got, found, err, j)
+	got, err = r.OpJournals()
+	if err != nil || len(got) != 1 {
+		t.Fatalf("OpJournals after one cleared = (%+v, %v), want one", got, err)
 	}
-	if err := r.ClearOpJournal(); err != nil {
+	read := got[0]
+	read.at = ""
+	if read != one {
+		t.Fatalf("OpJournals = %+v, want %+v", read, one)
+	}
+	if err := r.ClearOpJournal(got[0]); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, _ := r.GetOpJournal(); found {
-		t.Fatal("ClearOpJournal must remove the entry")
+	if got, _ := r.OpJournals(); len(got) != 0 {
+		t.Fatalf("ClearOpJournal must remove the entry: %+v", got)
+	}
+}
+
+// An entry under the one key there used to be is read, and cleared, like any other.
+func TestRegistry_OpJournal_Legacy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_OpJournal_Legacy")()
+	r := open(t)
+	if err := r.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(journalBucket)).Put([]byte("current"),
+			[]byte(`{"old_namespace":"a","new_namespace":"b","project":"p","phase":"started"}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.OpJournals()
+	if err != nil || len(got) != 1 || got[0].Project != "p" || got[0].Op != "" {
+		t.Fatalf("OpJournals = (%+v, %v)", got, err)
+	}
+	if err := r.ClearOpJournal(got[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.OpJournals(); len(got) != 0 {
+		t.Fatalf("the legacy entry stayed: %+v", got)
 	}
 }
 
