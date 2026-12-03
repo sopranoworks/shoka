@@ -1756,6 +1756,11 @@ them) must change:
   when there was nothing; `list_files` of a path that holds nothing is an error, and an empty
   list is one word (`no files`, `no commits`, `no changes`, `no deleted files`, `no projects`),
   never an empty text.
+- A delete is recorded after the file is removed, not before. Earlier builds appended the
+  record first, so a removal the filesystem refused answered with an error and was committed
+  anyway, leaving the file untracked on disk (repair as in the next item). Now such a call
+  records nothing. A server killed between the removal and the record starts with the project
+  `corrupted` and the path listed as deleted; accept the removal or restore the file.
 - `delete_file` takes a file. A directory is refused (`… is a directory (delete_file takes
   a file)`), and so is a path that runs through a file (`file not found`). Earlier builds
   answered such a call with an error, or with `deleted` for an empty directory, and for a
