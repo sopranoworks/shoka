@@ -264,6 +264,7 @@ func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 	s.idxMu.Lock()
 	if ix, ok := s.indexes[key]; ok {
 		if ix != nil {
+			s.step("index.close", namespace, projectName, key)
 			if err := ix.Close(); err != nil {
 				s.log().Warn("index close on delete failed", "project", key, "err", err)
 			}
@@ -276,6 +277,7 @@ func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 	s.dlMu.Lock()
 	if dl, ok := s.deletedLogs[key]; ok {
 		if dl != nil {
+			s.step("deletedlog.close", namespace, projectName, key)
 			if err := dl.Close(); err != nil {
 				s.log().Warn("deleted-log close on delete failed", "project", key, "err", err)
 			}
