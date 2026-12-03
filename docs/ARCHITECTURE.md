@@ -46,7 +46,9 @@ Shoka is a single Go binary running two HTTP listeners (Source:
 - **Lost+found worker** — `internal/storage`. A periodic sweep over each namespace:
   untracked files matching the `shoka.disposable` marker are deleted, anything else
   is relocated to a `.shoka-lostfound` holding area rather than altered in place, so
-  project trees stay clean without losing data. (Source:
+  project trees stay clean without losing data. The sweep lists the untracked
+  files holding nothing, then looks at each again under that file's lock and takes
+  it only if it is still untracked. (Source: `internal/storage/lostfound.go`,
   `internal/storage/lostfound_area.go`.)
 - **MCP server (Streamable HTTP)** — `internal/tools` + the MCP Go SDK. Exposes
   the 18 tools (path `/mcp`) over the Streamable HTTP transport (spec
