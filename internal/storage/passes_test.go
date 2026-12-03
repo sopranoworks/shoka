@@ -341,9 +341,8 @@ func restoreRecovery(f *passFixture) func() {
 }
 
 const (
-	openSettle        = "settling a repaired index holds its write transaction over every document"
-	openBackfillLock  = "an index repair holds a document's lock across a walk of the whole history"
-	openDeletedRepair = "a deleted-log repair writes over a delete recorded while it walked"
+	openSettle       = "settling a repaired index holds its write transaction over every document"
+	openBackfillLock = "an index repair holds a document's lock across a walk of the whole history"
 )
 
 func passCases() []passCase {
@@ -381,7 +380,7 @@ func passCases() []passCase {
 			arrange: func(f *passFixture) func() {
 				return func() { _ = f.s.SnapshotProject(context.Background(), "ns", "big", io.Discard) }
 			}},
-		{name: "deleted-log repair", open: openDeletedRepair, stage: "deletedlog.commit", at: 25,
+		{name: "deleted-log repair", stage: "deletedlog.commit", at: 25,
 			arrange: func(f *passFixture) func() {
 				f.s.removeDeletedLogFile("ns", "big")
 				return func() { _, _ = f.s.ListDeleted("ns", "big") }
