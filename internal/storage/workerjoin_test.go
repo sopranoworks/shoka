@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// workerJoinCeiling is a HANG bound, not a budget: the loop returns as soon as it sees its
+// DERIVED: workerJoinCeiling is a hang bound, not a budget: the loop returns as soon as it sees its
 // context cancelled, well inside a second.
 const workerJoinCeiling = 30 * time.Second
 

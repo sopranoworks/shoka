@@ -76,7 +76,7 @@ func TestListDeleted_AnAcknowledgedDeleteIsListedWhileLaterWritesKeepArriving(t 
 		got <- result{f, err, time.Since(start)}
 	}()
 	for s.barrierWaiting.Load() < 1 { // ListDeleted is inside its barrier wait
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // DERIVED: paces the looking; nothing is decided by it
 	}
 
 	// A writer keeps acknowledging writes to the same project from here on: all of them are
@@ -97,25 +97,23 @@ func TestListDeleted_AnAcknowledgedDeleteIsListedWhileLaterWritesKeepArriving(t 
 			if _, err := s.Write(context.Background(), "w", "ns", "proj", fmt.Sprintf("w%d.md", i), "x", nil); err == nil {
 				wrote.Add(1)
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(time.Millisecond) // DERIVED: paces the writer; nothing is decided by it
 		}
 	}()
 	t.Cleanup(func() { close(stop); wg.Wait() })
 	for wrote.Load() < 3 {
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // DERIVED: paces the looking; nothing is decided by it
 	}
 
 	g.setUpTo(deleteSeq) // the delete's commit lands; the writer's stay held
-	select {
-	case r := <-got:
-		if r.err != nil {
-			t.Fatalf("ListDeleted: %v (after %s)", r.err, r.took)
-		}
-		if len(r.files) != 1 || r.files[0].Path != "a.md" {
-			t.Fatalf("ListDeleted = %+v, want [a.md]", r.files)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("ListDeleted did not return within 1s of the delete's commit landing, with later writes pending: it waits for writes that arrived after the call")
+	// A list that waited for what arrived after the call would be waiting on held commits,
+	// and would come back with the barrier's refusal at its bound.
+	r := <-got
+	if r.err != nil {
+		t.Fatalf("ListDeleted: %v (after %s)", r.err, r.took)
+	}
+	if len(r.files) != 1 || r.files[0].Path != "a.md" {
+		t.Fatalf("ListDeleted = %+v, want [a.md]", r.files)
 	}
 	if s.wal.PendingCount() == 0 {
 		t.Fatal("the test did not keep the WAL non-empty")
@@ -140,17 +138,14 @@ func TestListDeleted_ReturnsAnErrorWhenTheStoreIsClosing(t *testing.T) {
 		got <- err
 	}()
 	for s.barrierWaiting.Load() < 1 { // it is inside the barrier wait
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // DERIVED: paces the looking; nothing is decided by it
 	}
 	closed := make(chan struct{})
 	go func() { _ = s.Close(); close(closed) }()
-	select {
-	case err := <-got:
-		if !errors.Is(err, ErrStoreClosing) {
-			t.Fatalf("ListDeleted during Close = %v, want ErrStoreClosing", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ListDeleted did not return when the store began closing")
+	// Where the closing did not end the wait, the barrier's own bound would, with another
+	// refusal.
+	if err := <-got; !errors.Is(err, ErrStoreClosing) {
+		t.Fatalf("ListDeleted during Close = %v, want ErrStoreClosing", err)
 	}
 	g.release()
 	<-closed

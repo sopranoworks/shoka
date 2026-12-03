@@ -27,7 +27,9 @@ func TestSubscribeWindow_AnEventPublishedBeforeSubscribeIsLost(t *testing.T) {
 
 	conn := dialWS(t, srv.URL)
 	defer conn.Close()
-	time.Sleep(50 * time.Millisecond) // the old tests' guess: long past, the handler is still held
+	// DERIVED: decides nothing. The handler is held on a channel, so any length gives the
+	// same verdict; it stands for the guess earlier tests made.
+	time.Sleep(50 * time.Millisecond)
 	center.Notify("file.write", "ns/proj", "lost.md")
 	close(release)
 
@@ -55,12 +57,14 @@ func TestSubscribeWindow_AwaitSubscribedWaitsForTheSubscription(t *testing.T) {
 	select {
 	case <-returned:
 		t.Fatal("awaitSubscribed returned while the handler was held before SubscribeAs")
-	case <-time.After(300 * time.Millisecond): // the handler cannot answer: it is held
+	// DERIVED: not a ceiling on anything. The handler cannot answer while it is held, so this
+	// is only how long a wait that does not wait for it is given to show itself.
+	case <-time.After(300 * time.Millisecond):
 	}
 	close(release)
 	select {
 	case <-returned:
-	case <-time.After(5 * time.Second):
+	case <-time.After(5 * time.Second): // DERIVED: a hang bound; the handler has been released
 		t.Fatal("awaitSubscribed did not return after the handler was released")
 	}
 	center.Notify("file.write", "ns/proj", "kept.md")
