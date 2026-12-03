@@ -61,7 +61,7 @@ func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 		t.Fatal("health check must NOT auto-drop the missing project's registry record")
 	}
 	// DropMissingProject removes it only when explicitly called.
-	if err := s.DropMissingProject("ns", "gone"); err != nil {
+	if _, err := s.DropMissingProject("ns", "gone"); err != nil {
 		t.Fatal(err)
 	}
 	if rec, _, _ := s.nsReg.Get("ns"); contains(rec.Projects, "gone") {
@@ -71,7 +71,7 @@ func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 	if err := s.CreateProject("ns", "live"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DropMissingProject("ns", "live"); err == nil {
+	if _, err := s.DropMissingProject("ns", "live"); err == nil {
 		t.Fatal("DropMissingProject must refuse a present project")
 	}
 }
@@ -146,7 +146,7 @@ func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
 	if nh.Healthy {
 		t.Fatal("namespace with an orphaned sibling must be unhealthy")
 	}
-	if err := s.CleanOrphanedSibling("ns", "stray"); err != nil {
+	if _, err := s.CleanOrphanedSibling("ns", "stray"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.catalogPath("ns", "stray")); !os.IsNotExist(err) {
@@ -162,7 +162,7 @@ func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
 	if err := s.CreateProject("ns", "alive"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CleanOrphanedSibling("ns", "alive"); err == nil {
+	if _, err := s.CleanOrphanedSibling("ns", "alive"); err == nil {
 		t.Fatal("CleanOrphanedSibling must refuse a live project")
 	}
 }
@@ -200,14 +200,14 @@ func TestHealth_ForeignIgnorableButAdoptable(t *testing.T) {
 	if rec, _, _ := s.nsReg.Get("ns"); contains(rec.Projects, "foreignproj") {
 		t.Fatal("health check must NOT auto-adopt a foreign project")
 	}
-	if err := s.AdoptForeign("ns", "foreignproj"); err != nil {
+	if _, err := s.AdoptForeign("ns", "foreignproj"); err != nil {
 		t.Fatal(err)
 	}
 	if rec, _, _ := s.nsReg.Get("ns"); !contains(rec.Projects, "foreignproj") {
 		t.Fatal("AdoptForeign must register the foreign project")
 	}
 	// AdoptForeign refuses a non-.git (junk) dir.
-	if err := s.AdoptForeign("ns", "emptyforeign"); err == nil {
+	if _, err := s.AdoptForeign("ns", "emptyforeign"); err == nil {
 		t.Fatal("AdoptForeign must refuse a non-.git dir")
 	}
 }

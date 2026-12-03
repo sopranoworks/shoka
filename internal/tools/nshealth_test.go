@@ -43,17 +43,20 @@ type fakeNSRecoverer struct {
 	adoptedNamespace string
 }
 
-func (f *fakeNSRecoverer) DropMissingNamespace(ns string) error { f.droppedNamespace = ns; return nil }
-func (f *fakeNSRecoverer) DropMissingProject(ns, proj string) error {
-	f.droppedProject = ns + "/" + proj
-	return nil
+func (f *fakeNSRecoverer) DropMissingNamespace(ns string) (bool, error) {
+	f.droppedNamespace = ns
+	return true, nil
 }
-func (f *fakeNSRecoverer) CleanOrphanedSibling(ns, name string) error { return nil }
-func (f *fakeNSRecoverer) AdoptForeign(ns, proj string) error {
+func (f *fakeNSRecoverer) DropMissingProject(ns, proj string) (bool, error) {
+	f.droppedProject = ns + "/" + proj
+	return true, nil
+}
+func (f *fakeNSRecoverer) CleanOrphanedSibling(ns, name string) (bool, error) { return true, nil }
+func (f *fakeNSRecoverer) AdoptForeign(ns, proj string) (bool, error) {
 	if proj == "" {
 		f.adoptedNamespace = ns
 	}
-	return nil
+	return true, nil
 }
 
 // #6 (MCP handler) — whole-namespace recovery actions (empty project) are SUPER-USER only;

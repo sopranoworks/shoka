@@ -41,6 +41,7 @@ type CreateProjectInput struct {
 
 type CreateProjectOutput struct {
 	Message string `json:"message"`
+	Existed bool   `json:"existed,omitempty"` // the project was there already; nothing was created
 }
 
 func CreateProjectHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, CreateProjectInput) (*mcp.CallToolResult, CreateProjectOutput, error) {
@@ -66,7 +67,7 @@ func CreateProjectHandler(s storage.StorageService) func(context.Context, *mcp.C
 		// MCP-side subscriber that originated it (2026-06-01 directive). MCP
 		// sessions do not subscribe today, so this reaches every /ws/ui client.
 		ctx = notify.WithSender(ctx, mcpSender(req))
-		err := s.CreateProjectCtx(ctx, input.Namespace, input.ProjectName)
+		created, err := s.CreateProjectCtx(ctx, input.Namespace, input.ProjectName)
 		if err != nil {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to create project: %v", err)}},
@@ -74,7 +75,7 @@ func CreateProjectHandler(s storage.StorageService) func(context.Context, *mcp.C
 			}, CreateProjectOutput{}, nil
 		}
 
-		return nil, CreateProjectOutput{Message: fmt.Sprintf("Project %s/%s created successfully", input.Namespace, input.ProjectName)}, nil
+		return nil, CreateProjectOutput{Message: fmt.Sprintf("Project %s/%s created successfully", input.Namespace, input.ProjectName), Existed: !created}, nil
 	}
 }
 
@@ -181,6 +182,12 @@ func ListFilesHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to list files: %v", err)}},
 				IsError: true,
 			}, ListFilesOutput{}, nil
+		}
+
+		// A directory with nothing in it does not exist in Shoka (empty directories are not kept), so a
+		// listing of a path that returns nothing is a path that is not there.
+		if len(files) == 0 && strings.Trim(input.Path, "/") != "" {
+			return toolError(fmt.Sprintf("failed to list files: file not found: %s/%s/%s (list_files shows what exists)", input.Namespace, input.ProjectName, strings.Trim(input.Path, "/"))), ListFilesOutput{}, nil
 		}
 
 		// modified_at is always present, keyed by every entry in files, as

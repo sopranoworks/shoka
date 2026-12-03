@@ -356,9 +356,13 @@ those.)
 The rules, stated once; each tool's section below gives only what is particular to it.
 
 1. **Plain text.** No wrapper object, no markup, no trailing summary.
-2. **A list is one item per line.** An empty list is an empty text, with two
-   exceptions where silence would be ambiguous: `search_files` prints `no matches`
-   and `ask_the_librarian` prints `searched and found nothing`.
+2. **A list is one item per line, and a result is never an empty text** (an empty
+   text says nothing, and a client cannot tell it from a failure). An empty list is one
+   word: `list_projects` prints `no projects`, `list_files` `no files`, `get_history`
+   `no commits`, `list_files_since` `no changes`, `list_deleted` `no deleted files`,
+   `search_files` `no matches`, `ask_the_librarian` `searched and found nothing`,
+   `subscribe`/`unsubscribe` `no subscriptions`. `namespace_health` is the one list that
+   can still be an empty text.
 3. **A row is its fields on one line, space-separated, in a fixed order** — the order
    this contract states for the tool (the tool's own description in `tools/list`
    repeats it). Free text goes last, or on the following lines indented **two
@@ -383,6 +387,13 @@ The rules, stated once; each tool's section below gives only what is particular 
 9. **An error is one line**, with no server filesystem path, saying what was wrong
    and what to do. `isError: true` stays on the result; the text is the whole error
    (see [Errors and refusals](#clause-errors)).
+10. **A result says what happened.** A call that did nothing says so and is not worded as
+   if it had done the thing: a write of the content the file already holds is
+   `unchanged PATH`, a create of what exists is `ns/p already exists`, a recovery of a
+   healthy project is `nothing to recover: ns/p is healthy`. A call whose target is not
+   there is a **refusal** (`isError`, one line), never a success text. The words are decided
+   where the thing is done, under the lock it is done under: of two calls that would do the
+   same thing at once, one says it did it and the other says what it then found.
 
 A mutating tool answers with a **verb and the path** (`written`, `replaced`,
 `appended`, `patched`, `moved A -> B`, `copied A -> B`, `deleted`, `revived`,
@@ -545,7 +556,7 @@ Apply to every tool unless noted:
 - **Input:** `namespace` (string, **optional**). When omitted, projects from
   **all** namespaces are returned; when given, only that namespace's projects.
 - **Result:** one `namespace/project` per line, sorted ascending (namespace, then
-  name); the prefix is present in **both** modes. An **empty text** means no project
+  name); the prefix is present in **both** modes. `no projects` means no project
   matched *that the caller may read* — see below.
   ```text
   docs/notes
@@ -554,7 +565,7 @@ Apply to every tool unless noted:
   - `list_projects()` → e.g. the two lines above;
     `list_projects(namespace="lab")` → `lab/big`.
 - **Filtered to the caller's read scope.** A project the caller has no `LevelRead`
-  grant for is not listed. An empty result therefore means "no project you may read",
+  grant for is not listed. `no projects` therefore means "no project you may read",
   which is not the same as "no project exists" — see § 8 on per-namespace ACLs.
   (Source: `internal/tools/project.go` (`ListProjectsHandler`).)
 - **Errors:** `invalid namespace: only alphanumeric, hyphen, and underscore are
@@ -572,15 +583,21 @@ Apply to every tool unless noted:
 - **Input:** `namespace` (optional, default `"default"`), `project_name` (string,
   **required**).
 - **Result:** `created NAMESPACE/PROJECT` (the namespace is printed as `default`
-  when it was omitted).
+  when it was omitted); for a project that was already there, `NAMESPACE/PROJECT already
+  exists` and nothing is created (a plain result, not an error). The word is decided where
+  the project is created: of concurrent creates of one name, exactly one answers
+  `created`.
   ```text
   created docs/notes
+  ```
+  ```text
+  docs/notes already exists
   ```
 - **Errors:** `project_name is required`; the bad-name error; `failed to create
   project: …`.
 - **Side effects:** `git init` the project directory (no commit is produced);
   emits a **`project_created`** webhook (no `commit_hash`). Creating an existing
-  project is a no-op success with the same answer. (Source:
+  project does nothing and says so. (Source:
   `internal/tools/project.go` (`CreateProjectHandler`);
   `internal/storage/fs_git.go` (`CreateProject`).)
 
@@ -593,7 +610,10 @@ Apply to every tool unless noted:
   `NAME  MODIFIED` — the name, **two spaces**, the modification time. A directory's
   name ends in `/`. `MODIFIED` is the **working-tree modification time**
   (`os.Stat().ModTime()`), **UTC to the second**; a row whose time is unknown prints
-  the name alone. An empty directory is an empty text.
+  the name alone. A project with no file is `no files`. A directory that holds nothing does
+  not exist in Shoka (empty directories are not kept), so a listing of a `path` that returns
+  nothing is a **refusal**: `failed to list files: file not found: NS/PROJECT/PATH
+  (list_files shows what exists)`.
   ```text
   README.md  2026-12-01T15:30:16Z
   plans/  2026-12-01T15:30:17Z
@@ -696,9 +716,10 @@ Apply to every tool unless noted:
   `shoka-cli file add` where a shell is available; it uploads over the upload route
   (§ 2), not through this tool, so the file is not bounded by the MCP request cap.
 - **Result:** `written PATH` or `replaced PATH`, then `etag HASH` (the new content
-  etag). `replaced` means the path held a file when the call was made; it is read just
-  before the write, so a file another writer created in between is still reported
-  `written`. An overwrite is therefore never silent.
+  etag). `replaced` means the write found a file at the path. An overwrite is therefore
+  never silent. When that file already held exactly this content the answer is `unchanged
+  PATH`, then the same `etag`: the file is as it was, and no commit is made unless the
+  repository did not already hold those bytes.
   ```text
   replaced README.md
   etag a77b
@@ -726,8 +747,11 @@ Apply to every tool unless noted:
   ```text
   deleted a.md
   ```
-- **Refusals:** a stale `if_match` (`etag conflict: …`); a project-state refusal
-  (§ 4.00); `failed to delete file: …` for anything else.
+- **Refusals:** a path that is not there, `failed to delete file: file not found:
+  NS/PROJECT/PATH (list_files shows what exists)` — decided before anything is logged or
+  committed, so nothing reaches the deleted log and `if_match` is not consulted; a stale
+  `if_match` (`etag conflict: …`); a project-state refusal (§ 4.00); `failed to delete
+  file: …` for anything else.
 - **Side effects:** synchronous file removal + WAL append; a background commit
   (`Delete <path>`) and a **`file_deleted`** webhook with `commit_hash` follow.
   (Source: `internal/tools/file.go`; `internal/storage/fs_git.go`.)
@@ -757,7 +781,7 @@ Apply to every tool unless noted:
   e073baf1ddc9 2026-12-02T00:31:06+09:00 - inv | Initial commit
   ```
   When `since` is set, results are filtered to commits after that point and then
-  truncated to `limit`. An empty text means no such commit. (Source:
+  truncated to `limit`. `no commits` means no such commit. (Source:
   `internal/storage/storage.go` (`CommitInfo`); `internal/tools/file.go`
   (`GetHistoryHandler`); `internal/tools/forms.go` (`RenderGetHistory`).)
 - **Errors:** `project_name is required`; the bad-name error; `invalid 'since': …`
@@ -804,7 +828,7 @@ Apply to every tool unless noted:
   [Commit hashes](#clause-commit-hashes)).
 - **Result:** one row per changed path, newest change first: `KIND HASH12 PATH` —
   `KIND` is `added`, `modified` or `deleted`, `HASH12` is the commit that made that
-  change, `PATH` is last (so a path with a space is unambiguous). An empty text means
+  change, `PATH` is last (so a path with a space is unambiguous). `no changes` means
   nothing changed after `since`.
   ```text
   modified 4071539be926 plans/q2.md
@@ -1277,7 +1301,8 @@ Apply to every tool unless noted:
   `old_string` is itself a positional integrity check — the patch applies only if
   the expected text is actually there.
 - **Result:** `patched PATH`, then `etag HASH` (the new content etag of the
-  **whole** file).
+  **whole** file). A replacement that leaves the file as it was (`new_string` equal to
+  `old_string`) is `unchanged PATH`, then the same `etag`: the file is as it was.
   ```text
   patched j.md
   etag e2
@@ -1316,26 +1341,29 @@ Apply to every tool unless noted:
   unwritable even though the working tree is clean. **Non-destructive:** it neither
   commits nor discards working-tree content.
 - **Input:** `namespace` (opt), `project_name` (**required**).
-- **Result:** one line.
-  - recovered (the project is now `healthy`, writes are enabled):
+- **Result:** one line, and three answers.
+  - recovered (the project was not healthy and is now; writes are enabled):
     `recovered NAMESPACE/PROJECT`;
-  - not recovered: `not recovered NAMESPACE/PROJECT: STATE (MESSAGE)`, where `STATE` is
-    `corrupted` or `dangerous` and `MESSAGE` says why and what to do (the parenthesis is
-    absent when there is no message).
+  - nothing to recover (it was healthy): `nothing to recover: NAMESPACE/PROJECT is healthy`
+    — a plain result;
+  - could not recover (it is still `corrupted` or `dangerous`): an **`isError`** result,
+    `could not recover NAMESPACE/PROJECT: REASON`, where `REASON` says why and what to do.
   ```text
   recovered docs/notes
   ```
   ```text
-  not recovered docs/notes: dangerous (git repository unreadable)
+  nothing to recover: docs/notes is healthy
   ```
-  Not recovering is **not** an error result (`isError` is not set): the answer is the
-  project's state.
+  ```text
+  could not recover docs/notes: it has genuine uncommitted working-tree drift, not a stale baseline; resolve it from the Web UI recover action (accept-working-tree to adopt the changes, accept-head to discard them)
+  ```
 - **Behaviour:** a clean-on-disk project is restored to `healthy` and writes are
   re-enabled. A project with **genuine** uncommitted drift stays `corrupted` and the
   message directs the operator to the Web UI recover action's destructive modes
   (`accept-working-tree` to adopt, `accept-head` to discard). A `dangerous` project
   (unreadable `.git`) is not recoverable over MCP.
-- **Errors:** `project_name is required`; the bad-name error; `recover_project failed: …`.
+- **Errors:** `project_name is required`; the bad-name error; `recover_project failed:
+  project not found: NAMESPACE/PROJECT`; `recover_project failed: …`.
 - **Side effects:** no commit and no webhook; it may rebuild the project's disposable
   catalog from HEAD. (Source: `internal/tools/recover.go`;
   `internal/storage/recovery.go` `ResyncToHead`; `internal/storage/drift.go`
@@ -1506,8 +1534,8 @@ Apply to every tool unless noted:
 - **Input:** `namespace` (opt), `project_name` (**required**).
 - **Result:** one row per deleted file: `PATH DELETED_AT HASH12` — the path, the
   deletion time (UTC to the second), and the first 12 characters of the **deleting
-  commit** (the one `revive_file`'s `from_commit` names). An empty text means no
-  file is currently deleted. The deleted-log itself stores the full hash
+  commit** (the one `revive_file`'s `from_commit` names). `no deleted files`
+  means no file is currently deleted. The deleted-log itself stores the full hash
   ([Commit hashes](#clause-commit-hashes)).
   ```text
   plans/q1-moved.md 2026-12-01T15:30:16Z 25b1d8e1646c
@@ -1600,11 +1628,12 @@ Apply to every tool unless noted:
   the session's subscriptions.
 - **Input:** `pattern` (opt) — the pattern to remove; **omit to clear ALL** of this
   session's subscriptions (Redis-`UNSUBSCRIBE` semantics).
-- **Result:** the first line says what happened, the second line the remaining set.
+- **Result:** what it removed, then the remaining set.
   - `unsubscribed PATTERN` — the pattern was removed;
   - `not subscribed PATTERN` — the session held no such pattern (nothing changed);
-  - `cleared` — no pattern was given, so every subscription was dropped (printed
-    whether or not there were any).
+  - with no pattern, one `unsubscribed PATTERN` line for **each** subscription it
+    dropped, or just `no subscriptions` when the session held none (nothing is said to
+    have been cleared that was not there).
   Then `no subscriptions` when none remain, otherwise `subscriptions:` and one
   pattern per line indented two spaces.
   ```text
@@ -1613,7 +1642,8 @@ Apply to every tool unless noted:
     lab/big/x
   ```
   ```text
-  cleared
+  unsubscribed docs/notes/plans/
+  unsubscribed lab/big/x
   no subscriptions
   ```
 - **Errors:** `unsubscribe requires an MCP session`.
@@ -1630,8 +1660,11 @@ Apply to every tool unless noted:
   ```text
   deleted docs/notes
   ```
-- **Errors:** `failed to delete project: …` (e.g. `cannot delete project N/P: a write
-  is in progress`); the missing-argument and bad-name errors.
+- **Errors:** a project of which nothing is there (no directory, no record in the managed
+  set, no sibling database), `failed to delete project: project not found:
+  NAMESPACE/PROJECT` (nothing is removed). A broken project, such as one whose `.git` is
+  gone, is there and is deleted. `failed to delete project: …` (e.g. `cannot
+  delete project N/P: a write is in progress`); the missing-argument and bad-name errors.
 - **Permission:** **admin** (`LevelAdmin`) on the target namespace.
 - **Side effects:** removes the project directory (working tree + `.git`) and its
   sibling `@<proj>.*.db` files (catalog, index, deleted-log, vector), evicts the
@@ -1643,7 +1676,9 @@ Apply to every tool unless noted:
 - **Purpose:** create an explicit, empty namespace that is listed even with zero
   projects and survives deleting its last project.
 - **Input:** `namespace` (**required**).
-- **Result:** `created namespace NAME`.
+- **Result:** `created namespace NAME`; for one that was already there, `namespace NAME
+  already exists` (a plain result; nothing is created). As with `create_project`, of
+  concurrent creates of one name exactly one answers `created`.
   ```text
   created namespace lab
   ```
@@ -1662,7 +1697,8 @@ Apply to every tool unless noted:
   deleted namespace lab
   ```
 - **Errors:** `unauthorized: namespace management requires a super-user`;
-  `failed to delete namespace: ` followed by the refusal — `namespace N is not empty
+  `failed to delete namespace: ` followed by the refusal — `namespace not found: N`
+  (neither in the managed set nor on disk; nothing is removed), `namespace N is not empty
   (K project(s)); delete its projects first`, or `the "default" namespace cannot be
   deleted (it is the default entry point)`.
 - **Permission:** **super-user** (enforced in the handler).
@@ -1776,7 +1812,11 @@ Apply to every tool unless noted:
   `project_name` (opt — **empty targets the whole namespace**).
 - **Result:** one line saying what was done: `Dropped missing namespace N from the
   managed set`, `Dropped missing project N/P from the managed set`, `Cleaned orphaned
-  siblings for N/P`, or `Adopted TARGET into the managed set`.
+  siblings for N/P`, or `Adopted TARGET into the managed set`; or, when there was nothing
+  to do, what was not there: `nothing to drop: N/P is not in the managed set` (also `nothing
+  to drop: namespace N is not in the managed set`), `nothing to clean: N/P has no orphaned
+  databases`, `nothing to adopt: N/P is already managed` or, for a whole namespace, `nothing
+  to adopt: namespace N and its projects are already managed` (plain results).
   ```text
   Adopted docs/stray into the managed set
   ```

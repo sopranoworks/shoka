@@ -1769,6 +1769,17 @@ them) must change:
   PATH to HASH12` or, when nothing needed writing, `unchanged PATH: already matches
   HASH12` (it was `restored` / `no_change`).
 - `read_file` answers `etag HASH`, a blank line, then the file's text unchanged.
+- A result says what happened (2026-12-03, same note). `delete_file` of a path that is not
+  there is an error (`failed to delete file: file not found: NS/PROJECT/PATH …`) and no
+  longer commits or writes a deleted-log record; `delete_project` and `delete_namespace` of
+  something that is not there are errors; `recover_project` answers `recovered`, `nothing to
+  recover` (plain) or `could not recover …` (an error); `unsubscribe` with no pattern lists
+  what it removed, or says `no subscriptions`; `write_file` / `patch_file` that change
+  nothing answer `unchanged PATH`; `create_project` / `create_namespace` of what exists
+  answer `… already exists`; `namespace_recover` says `nothing to drop` / `clean` / `adopt`
+  when there was nothing; `list_files` of a path that holds nothing is an error, and an empty
+  list is one word (`no files`, `no commits`, `no changes`, `no deleted files`, `no projects`),
+  never an empty text.
 
 The debug log redacts a result by the text form of the tool that made it (see *Protocol-level
 output at `debug`*).

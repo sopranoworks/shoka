@@ -97,12 +97,12 @@ func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, name
 	// (the ReadFileWithETag above is outside it), so a concurrent write that lands
 	// between the two yields a clean conflict rather than a silent overwrite.
 	subject := fmt.Sprintf("Restore %s to content at %s", path, shortHash(commitHash))
-	newEtag, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, subject,
+	out, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, subject,
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 	if werr != nil {
 		return "", false, werr
 	}
-	return newEtag, true, nil
+	return out.ETag, true, nil
 }
 
 // shortHash abbreviates a git commit hash to 12 chars for a commit subject, leaving

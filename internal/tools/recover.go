@@ -14,6 +14,8 @@ import (
 // concrete *storage.FSGitStorage satisfies it; a narrow interface keeps the tool off
 // the broad StorageService surface (the WALInfoProvider/projectResolver pattern).
 type projectRecoverer interface {
+	ProjectExists(namespace, projectName string) bool
+	State(namespace, projectName string) storage.ProjectState
 	ResyncToHead(namespace, projectName string) (storage.ProjectState, error)
 }
 
@@ -26,8 +28,9 @@ type RecoverProjectOutput struct {
 	Namespace string `json:"namespace"`
 	Project   string `json:"project"`
 	State     string `json:"state"`     // resulting state: healthy | corrupted | dangerous
-	Recovered bool   `json:"recovered"` // true iff the project is now healthy and writable
-	Message   string `json:"message"`
+	Recovered bool   `json:"recovered"` // true iff the project was not healthy and now is
+	Message   string `json:"message"`   // set when the answer is "nothing to recover"
+
 }
 
 // RecoverProjectHandler re-syncs a project's write-path baseline to the ACTUAL
@@ -56,30 +59,33 @@ func RecoverProjectHandler(s projectRecoverer) func(context.Context, *mcp.CallTo
 			}, RecoverProjectOutput{}, nil
 		}
 
+		if !s.ProjectExists(input.Namespace, input.ProjectName) {
+			return toolError("recover_project failed: project not found: " + nsProj(input.Namespace, input.ProjectName)), RecoverProjectOutput{}, nil
+		}
+		before := s.State(input.Namespace, input.ProjectName)
 		state, err := s.ResyncToHead(input.Namespace, input.ProjectName)
 		if err != nil {
-			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("recover_project failed: %v", err)}},
-				IsError: true,
-			}, RecoverProjectOutput{}, nil
+			return toolError(fmt.Sprintf("recover_project failed: %v", err)), RecoverProjectOutput{}, nil
 		}
 
-		out := RecoverProjectOutput{
-			Namespace: input.Namespace,
-			Project:   input.ProjectName,
-			State:     string(state),
-			Recovered: state == storage.StateHealthy,
-		}
+		// Three answers. Recovered: the project was not healthy and is now. Nothing to recover: it
+		// was healthy and is. Could not: it is still corrupted or dangerous, which is a refusal with
+		// its reason.
+		np := nsProj(input.Namespace, input.ProjectName)
+		out := RecoverProjectOutput{Namespace: input.Namespace, Project: input.ProjectName, State: string(state)}
 		switch state {
 		case storage.StateHealthy:
-			out.Message = fmt.Sprintf("Project %s/%s re-synced to the on-disk git HEAD and is healthy; writes are enabled.", input.Namespace, input.ProjectName)
+			if before == storage.StateHealthy {
+				out.Message = "nothing to recover: " + np + " is healthy"
+			} else {
+				out.Recovered = true
+			}
+			return nil, out, nil
 		case storage.StateCorrupted:
-			out.Message = fmt.Sprintf("Project %s/%s has GENUINE uncommitted working-tree drift (not a stale baseline); it remains corrupted. Resolve it with the Web UI recover action — 'accept-working-tree' to adopt the changes or 'accept-head' to discard them.", input.Namespace, input.ProjectName)
+			return toolError("could not recover " + np + ": it has genuine uncommitted working-tree drift, not a stale baseline; resolve it from the Web UI recover action (accept-working-tree to adopt the changes, accept-head to discard them)"), out, nil
 		case storage.StateDangerous:
-			out.Message = fmt.Sprintf("Project %s/%s is in a dangerous state (its .git is unreadable or absent); recovery cannot proceed over MCP.", input.Namespace, input.ProjectName)
-		default:
-			out.Message = fmt.Sprintf("Project %s/%s state: %s.", input.Namespace, input.ProjectName, state)
+			return toolError("could not recover " + np + ": its git repository is unreadable or absent; recovery cannot proceed over MCP"), out, nil
 		}
-		return nil, out, nil
+		return toolError("could not recover " + np + ": its state is " + string(state)), out, nil
 	}
 }

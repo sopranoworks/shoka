@@ -35,7 +35,7 @@ func TestMoveProject_HappyPath(t *testing.T) {
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "proj", "a.md", "v1")
-	if err := s.CreateNamespace("dst"); err != nil {
+	if _, err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -114,7 +114,7 @@ func TestMoveProject_Locking(t *testing.T) {
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "proj", "a.md", "x")
-	if err := s.CreateNamespace("dst"); err != nil {
+	if _, err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -158,7 +158,7 @@ func TestMoveProject_AutoRecovery_ForwardOnRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedProject(t, s1, "src", "proj", "a.md", "v1")
-	if err := s1.CreateNamespace("dst"); err != nil {
+	if _, err := s1.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a crash mid-move: journal at dir_moved, the dir already renamed to dst, but
@@ -200,7 +200,7 @@ func TestMoveProject_AutoRecovery_RollbackBeforeRename(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestMoveProject_AutoRecovery_RollbackBeforeRename")()
 	s := newEmptyStorage(t)
 	seedProject(t, s, "src", "proj", "a.md", "v1")
-	if err := s.CreateNamespace("dst"); err != nil {
+	if _, err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a crash BEFORE the rename: journal at started, dir still at src.
@@ -246,7 +246,7 @@ func TestMoveProject_GrantRewrite(t *testing.T) {
 	}
 
 	seedProject(t, s, "src", "proj", "a.md", "x")
-	if err := s.CreateNamespace("dst"); err != nil {
+	if _, err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MoveProject(ctx, "src", "proj", "dst"); err != nil {

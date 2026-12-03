@@ -643,7 +643,7 @@ type projectDeleter interface {
 }
 
 type namespaceManager interface {
-	CreateNamespace(namespace string) error
+	CreateNamespace(namespace string) (created bool, err error)
 	DeleteNamespace(ctx context.Context, namespace string) error
 }
 
@@ -669,10 +669,10 @@ type namespaceHealthReader interface {
 }
 
 type namespaceRecoverer interface {
-	DropMissingNamespace(namespace string) error
-	DropMissingProject(namespace, projectName string) error
-	CleanOrphanedSibling(namespace, name string) error
-	AdoptForeign(namespace, projectName string) error
+	DropMissingNamespace(namespace string) (dropped bool, err error)
+	DropMissingProject(namespace, projectName string) (dropped bool, err error)
+	CleanOrphanedSibling(namespace, name string) (cleaned bool, err error)
+	AdoptForeign(namespace, projectName string) (adopted bool, err error)
 }
 
 // handleGetProjects returns one entry per project across every namespace, each
@@ -723,7 +723,7 @@ func (m *Manager) handleCreateProject(client *uiws.Client, payload json.RawMessa
 	// Sender identity: this connection originated the create, so the resulting
 	// project.create NOTIFY must not be echoed back to it (2026-06-01 directive).
 	ctx := notify.WithSender(context.Background(), client.ID)
-	if err := m.storage.CreateProjectCtx(ctx, p.Namespace, p.ProjectName); err != nil {
+	if _, err := m.storage.CreateProjectCtx(ctx, p.Namespace, p.ProjectName); err != nil {
 		client.SendError(fmt.Sprintf("Failed to create project: %v", err))
 		return
 	}
@@ -768,7 +768,7 @@ func (m *Manager) handleCreateNamespace(client *uiws.Client, payload json.RawMes
 		client.SendError("namespace management is not available on this server")
 		return
 	}
-	if err := nm.CreateNamespace(p.Namespace); err != nil {
+	if _, err := nm.CreateNamespace(p.Namespace); err != nil {
 		client.SendError(fmt.Sprintf("Failed to create namespace: %v", err))
 		return
 	}
@@ -1056,21 +1056,21 @@ func (m *Manager) handleNamespaceRecover(client *uiws.Client, payload json.RawMe
 			return
 		}
 		if nsLevel {
-			err = nr.DropMissingNamespace(p.Namespace)
+			_, err = nr.DropMissingNamespace(p.Namespace)
 		} else {
-			err = nr.DropMissingProject(p.Namespace, p.ProjectName)
+			_, err = nr.DropMissingProject(p.Namespace, p.ProjectName)
 		}
 	case "clean_orphaned":
 		if nsLevel {
 			client.SendError("clean_orphaned requires projectName (the stray's base name)")
 			return
 		}
-		err = nr.CleanOrphanedSibling(p.Namespace, p.ProjectName)
+		_, err = nr.CleanOrphanedSibling(p.Namespace, p.ProjectName)
 	case "adopt":
 		if denyNamespaceLevel() {
 			return
 		}
-		err = nr.AdoptForeign(p.Namespace, p.ProjectName)
+		_, err = nr.AdoptForeign(p.Namespace, p.ProjectName)
 	default:
 		client.SendError("invalid action: must be drop_missing | clean_orphaned | adopt")
 		return
