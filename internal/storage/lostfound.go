@@ -2,9 +2,13 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
-	"path/filepath"
+	"syscall"
 	"time"
+
+	"github.com/sopranoworks/shoka/internal/storage/catalog"
 )
 
 // The lost+found worker (the 2026-06-02 lost+found worker directive).
@@ -158,26 +162,57 @@ func (s *FSGitStorage) sweepProject(namespace, projectName string) {
 	now := time.Now()
 	target := namespace + "/" + projectName
 
+	// The list is what the comparison found; by the time a path on it is reached, a call may
+	// have written it. So each one is looked at again under its own lock, and acted on there.
 	for _, rel := range sum.Added {
 		s.step("lostfound.file", namespace, projectName, rel)
-		if matcher.Match(splitDisposablePath(rel), false) {
-			if rerr := os.Remove(filepath.Join(projectPath, filepath.FromSlash(rel))); rerr != nil {
-				s.log().Error("lost+found sweep: dispose failed",
-					"project", target, "path", rel, "error", rerr)
-				continue
+		if err := s.lookingAt(namespace, projectName, rel, func(cat *catalog.Catalog, full string) error {
+			stray, err := isStray(cat, full, rel)
+			if err != nil || !stray {
+				return err
 			}
-			s.lostFoundDisposed.Add(1)
-			s.notify.NotifyFrom(lostFoundSender, kindLostFoundDisposed, target, rel)
-			continue
+			if matcher.Match(splitDisposablePath(rel), false) {
+				if rerr := os.Remove(full); rerr != nil {
+					return fmt.Errorf("dispose: %w", rerr)
+				}
+				s.lostFoundDisposed.Add(1)
+				s.notify.NotifyFrom(lostFoundSender, kindLostFoundDisposed, target, rel)
+				return nil
+			}
+			if _, merr := s.moveToLostFound(namespace, projectName, rel, now); merr != nil {
+				return merr
+			}
+			s.lostFoundMoved.Add(1)
+			s.notify.NotifyFrom(lostFoundSender, kindLostFoundMoved, target, rel)
+			return nil
+		}); err != nil {
+			if errors.Is(err, ErrProjectMoving) || errors.Is(err, ErrProjectNotFound) {
+				return // the project went from this name; the next pass finds what is where
+			}
+			s.log().Error("lost+found sweep: a stray was not taken",
+				"project", target, "path", rel, "error", err)
 		}
-		if _, merr := s.moveToLostFound(namespace, projectName, rel, now); merr != nil {
-			s.log().Error("lost+found sweep: move to lost+found failed",
-				"project", target, "path", rel, "error", merr)
-			continue
-		}
-		s.lostFoundMoved.Add(1)
-		s.notify.NotifyFrom(lostFoundSender, kindLostFoundMoved, target, rel)
 	}
+}
+
+// isStray says whether a path is, now, a file Shoka does not manage. It is asked under the path's
+// lock, where a write that has made the file has also recorded it. A catalog still being filled
+// cannot say.
+func isStray(cat *catalog.Catalog, full, rel string) (bool, error) {
+	if rebuilding, err := cat.Rebuilding(); err != nil || rebuilding {
+		return false, err
+	}
+	if has, err := cat.HasFile(rel); err != nil || has {
+		return false, err
+	}
+	info, err := os.Lstat(full)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !info.IsDir(), nil
 }
 
 // LostFoundSweeps returns the cumulative number of lost+found sweep passes the
