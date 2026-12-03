@@ -36,7 +36,7 @@ const emptyHybridNotice = "No document contains any of the query's words, and no
 // reads them exactly as it did before. What is not in the Answer is this pair:
 //
 //   - Degraded is true when semantic search was requested but the embedding backend, the
-//     classifier or the chunk index was unavailable — Matches are then the exact and term
+//     embedding or the chunk index was unavailable — Matches are then the exact and term
 //     matches only, with no Similarity attached, so the tool never becomes unusable when
 //     the LLM backend is down.
 //   - Notice is the human-facing reason for that.

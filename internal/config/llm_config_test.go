@@ -75,7 +75,7 @@ librarian:
   enabled: true
   provider: openai
   rerank_provider: openai
-  classifier:
+  embedding:
     enabled: true
     embedding_model: embed-x
 `)
@@ -183,7 +183,7 @@ librarian:
 			"a declared value is used exactly as written")
 	})
 
-	t.Run("the classifier and the librarian are not the same block", func(t *testing.T) {
+	t.Run("the embedding role and the librarian are not the same block", func(t *testing.T) {
 		// A config with NO librarian block at all still resolves the ceiling, because
 		// applyDefaults runs before anything asks whether the librarian is active. This
 		// is asserted so the default cannot quietly become conditional on a block whose

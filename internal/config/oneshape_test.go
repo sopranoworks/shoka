@@ -58,7 +58,7 @@ func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
 		typ  reflect.Type
 	}{
 		{"librarian", reflect.TypeOf(LLMConfig{})},
-		{"librarian.embedding", reflect.TypeOf(ClassifierConfig{})},
+		{"librarian.embedding", reflect.TypeOf(EmbeddingConfig{})},
 	} {
 		for _, k := range yamlKeys(block.typ) {
 			assert.False(t, strings.HasSuffix(k, "_bytes"),
@@ -81,7 +81,7 @@ func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
 func TestOneShape_EachRolesBoundSitsBesideThatRolesModel(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestOneShape_EachRolesBoundSitsBesideThatRolesModel")()
 	llmKeys := yamlKeys(reflect.TypeOf(LLMConfig{}))
-	classifierKeys := yamlKeys(reflect.TypeOf(ClassifierConfig{}))
+	classifierKeys := yamlKeys(reflect.TypeOf(EmbeddingConfig{}))
 
 	for _, c := range []struct {
 		role, bound, model string

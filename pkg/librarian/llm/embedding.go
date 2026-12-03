@@ -33,7 +33,7 @@ import (
 // it is the ONLY place: NewEmbedder returns nothing but a queued embedder, and the
 // provider embedders are unexported, so no path outside this package reaches the endpoint
 // around the pool. And since 2026-09-07 the pool is the PROCESS's, not the embedder's:
-// every embedder NewEmbedder builds — the classifier's, the health probe's, a bench's —
+// every embedder NewEmbedder builds — the embedding role's, the health probe's, a bench's —
 // is a door onto the one embedding pool, so a reload that builds a new embedder while the
 // old one's requests are still in flight does not double what is at the endpoint.
 //
@@ -276,7 +276,7 @@ func (e *queuedEmbedder) StatedInputCapacity(ctx context.Context) InputCapacity 
 // that walks past the door: it holds a slot like every other, so a probe issued while a
 // sweep is running does not add to what is in flight. That it costs a turn at construction
 // is the correct price, and the turn is bounded: the embedder being replaced is retired
-// before the new one probes (internal/libconfig, installClassifier), so what is ahead of
+// before the new one probes (internal/libconfig, installEmbedding), so what is ahead of
 // the probe is at most one request per slot — the retired embedder's queued requests are
 // failed, not sent.
 func (e *queuedEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) InputCapacity {

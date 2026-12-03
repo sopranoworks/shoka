@@ -48,13 +48,13 @@ func TestReadTakesTheLibrarianBlockOutOfAWholeDocument(t *testing.T) {
 	if b.Provider != "openai" || b.Model != "a-model:20b" || b.BaseURL != "http://127.0.0.1:65500/v1" {
 		t.Errorf("backend = %+v", b)
 	}
-	// The classifier's endpoint and provider are omitted in the document and
+	// The embedding role's endpoint and provider are omitted in the document and
 	// resolve to the librarian's own, as they do for the server.
-	if !b.Classifier.Enabled || b.Classifier.Model != "an-embedder" {
-		t.Errorf("classifier = %+v", b.Classifier)
+	if !b.Embedding.Enabled || b.Embedding.Model != "an-embedder" {
+		t.Errorf("embedding = %+v", b.Embedding)
 	}
-	if b.Classifier.Provider != "openai" || b.Classifier.BaseURL != "http://127.0.0.1:65500/v1" {
-		t.Errorf("classifier did not inherit the librarian's endpoint: %+v", b.Classifier)
+	if b.Embedding.Provider != "openai" || b.Embedding.BaseURL != "http://127.0.0.1:65500/v1" {
+		t.Errorf("embedding did not inherit the librarian's endpoint: %+v", b.Embedding)
 	}
 }
 

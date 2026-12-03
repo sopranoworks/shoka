@@ -3,7 +3,7 @@
 // # What it owns
 //
 // ask_the_librarian is semantic search, so what a librarian configuration determines is the
-// search's two model-backed stages: the classifier's embedder and vector index, and the ranking
+// search's two model-backed stages: the embedding role's embedder and vector index, and the ranking
 // judge. (It also determined a chat model's client, step budget and context window until the
 // tool stopped composing answers; the chat block is read now only for the writer of a chat-wire
 // judge.) Before this package those were resolved in three places and installed from four, and
@@ -71,18 +71,18 @@ type State struct {
 	JudgeConfigured bool
 	JudgeProvider   string
 	JudgeModel      string
-	// ClassifierEnabled is whether the vector index has an embedder: switched on AND
+	// EmbeddingEnabled is whether the vector index has an embedder: switched on AND
 	// built. It is what the search path cares about, where "off" and "broken" mean the
 	// same thing — no semantic retrieval.
-	ClassifierEnabled bool
-	// ClassifierDeclared is whether the configuration asks for one at all. It exists
+	EmbeddingEnabled bool
+	// EmbeddingDeclared is whether the configuration asks for one at all. It exists
 	// because one consumer must tell "off" from "broken": an operator alerting on the
 	// subsystem-health metric needs a capability that is switched off to read as
 	// `disabled` and a capability whose embedder would not build to read as
 	// `misconfigured`. Reading it from the config was that consumer's last reason to
 	// hold one.
-	ClassifierDeclared bool
-	ClassifierModel    string
+	EmbeddingDeclared bool
+	EmbeddingModel    string
 	// Failures are what the configuration determined and the owner could not put in
 	// force - a judge or an embedder that would not build - carried as text so the report is a description too. An
 	// application with failures still happened: the destinations it could reach were
@@ -93,7 +93,7 @@ type State struct {
 	// RESOLVED bounds (item CL) - what inFlightOr actually returned, read from the
 	// operator's own key when it named one and from the argued default otherwise. The chat pool
 	// is the one a chat-wire judge's writer queues on; zero for a pool this configuration never
-	// resolves (no chat-wire judge, no judge, no classifier).
+	// resolves (no chat-wire judge, no judge, no embedding).
 	ChatInFlight   int
 	EmbedInFlight  int
 	RerankInFlight int
@@ -144,14 +144,14 @@ type Owner struct {
 	rankHealth     llm.HealthResult
 	rankCheckedAt  time.Time
 
-	// classifier and judge are the clients currently installed, kept so that the next
+	// embedding and judge are the clients currently installed, kept so that the next
 	// installation can RETIRE each. The constructors return doors onto the process's pools
 	// (pkg/librarian/llm/pool.go); closing a door fails what that client still had queued,
 	// sends nothing more through it, and lets what was in flight finish - so a reload never
 	// has the old client's backlog and the new client's requests at the endpoint together.
 	// Under mu, like the installation they belong to.
-	classifier io.Closer
-	judge      io.Closer
+	embedding io.Closer
+	judge     io.Closer
 }
 
 // New builds the owner over the file it reads and the things a configuration is applied to.
@@ -180,9 +180,9 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 	}
 }
 
-// ResolveClassifier is the embedding configuration cfg's classifier block would install.
+// ResolveEmbedding is the embedding configuration cfg's embedding block would install.
 //
-// The classifier inherits the librarian's provider and base URL when it names none of its
+// The embedding role inherits the librarian's provider and base URL when it names none of its
 // own. That inheritance was written twice — here and in the startup capability probe — and
 // the two spellings disagreed about nothing only by luck.
 //
@@ -200,8 +200,8 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // once, rather than in internal/config — which carries no dependency on pkg/librarian and
 // so cannot name the constant — or in each caller of NewEmbedder. Resolve does the same
 // for the chat key and installJudge for the rerank key, through inFlightOr.
-func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
-	cc := cfg.Librarian.Classifier
+func (o *Owner) ResolveEmbedding(cfg *config.Config) llm.LLMConfig {
+	cc := cfg.Librarian.Embedding
 	return llm.LLMConfig{
 		Provider: cc.ResolvedProvider(cfg.Librarian.Provider),
 		BaseURL:  cc.ResolvedBaseURL(o.Resolve(cfg).BaseURL),
@@ -212,7 +212,7 @@ func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
 
 // JudgeConfig is what the ranking role's block resolves to: the provider, and what the
 // provider is built with — the address, the model, the project, the passage bound, the
-// in-flight count and the request ceiling — resolved the way ResolveClassifier resolves
+// in-flight count and the request ceiling — resolved the way ResolveEmbedding resolves
 // the embedder's. It is the ranking role's llm.LLMConfig under this package's names.
 type JudgeConfig struct {
 	// Provider is `librarian.rerank_provider`, and it IS the wire: one of
@@ -345,7 +345,7 @@ func inFlightOr(set, def int) int {
 	return set
 }
 
-// CheckEmbedBackend asks whether the classifier's embedding endpoint answers. It records nothing.
+// CheckEmbedBackend asks whether the embedding role's embedding endpoint answers. It records nothing.
 func (o *Owner) CheckEmbedBackend(ctx context.Context, lc llm.LLMConfig) llm.HealthResult {
 	return llm.CheckEmbedHealth(ctx, lc)
 }
@@ -362,7 +362,7 @@ func (o *Owner) CheckRankBackend(ctx context.Context, jc JudgeConfig) llm.Health
 
 // Apply installs everything cfg's librarian block determines, and is the only way in.
 //
-// The ranking judge; the classifier's embedder and vector index. A caller cannot install a subset,
+// The ranking judge; the embedding role's embedder and vector index. A caller cannot install a subset,
 // because there is no call that installs a subset — which is the whole point, and is why
 // the base-URL change and the file reload can no longer disagree about what a
 // configuration change means.
@@ -382,7 +382,7 @@ func (o *Owner) Apply(ctx context.Context, cfg *config.Config) State {
 	return o.apply(ctx, cfg)
 }
 
-// apply installs the classifier and the judge and records what is in force. It never fails: a
+// apply installs the embedding role and the judge and records what is in force. It never fails: a
 // judge or an embedder that cannot be built from an otherwise valid configuration is recorded in
 // State.Failures and the rest is still installed.
 func (o *Owner) apply(ctx context.Context, cfg *config.Config) State {
@@ -390,12 +390,12 @@ func (o *Owner) apply(ctx context.Context, cfg *config.Config) State {
 	defer o.mu.Unlock()
 
 	next := o.resolved(cfg)
-	// The classifier is installed BEFORE the judge, and the order is load-bearing: a chat-wire
+	// The embedding role is installed BEFORE the judge, and the order is load-bearing: a chat-wire
 	// judge ranks by the cosine between its hypothetical answer and the vectors the index
 	// measured, so it is handed THE EMBEDDER THE INDEX IS BUILT WITH - a cosine between two
 	// models' vectors is not a number. Both are rebuilt on every apply, so the judge never holds a
 	// retired door.
-	emb := o.installClassifier(ctx, cfg, &next)
+	emb := o.installEmbedding(ctx, cfg, &next)
 	o.installJudge(cfg, emb, &next)
 	o.at = next
 	o.cfg = cfg
@@ -413,7 +413,7 @@ func (o *Owner) resolved(cfg *config.Config) State {
 		JudgeConfigured:     cfg.Librarian.JudgeConfigured(),
 		JudgeProvider:       cfg.Librarian.ResolvedRerankProvider(),
 		JudgeModel:          strings.TrimSpace(cfg.Librarian.RerankModel),
-		ClassifierDeclared:  cfg.Librarian.Classifier.Enabled,
+		EmbeddingDeclared:   cfg.Librarian.Embedding.Enabled,
 	}
 	if next.JudgeConfigured && llm.RanksWithOwnModels(next.JudgeProvider) {
 		// The writer of a chat-wire judge queues on the chat pool: the resolved bound, not the
@@ -471,7 +471,7 @@ func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) 
 // candidates. The judge that ranks with the deployment's OWN models (a CHAT wire's name,
 // llm.RanksWithOwnModels) is not a client of anything that
 // ranks — it reads the vectors the candidates already carry — so it is built where the
-// candidates are, out of two tools: a writer over the chat client, and the classifier's
+// candidates are, out of two tools: a writer over the chat client, and the embedding role's
 // embedder.
 //
 // A judge that cannot be built is an error here, before anything is installed, exactly as
@@ -488,11 +488,11 @@ func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, erro
 		return judge, closer, nil
 	}
 	if emb == nil {
-		// Load-time validation refuses this arm without an enabled classifier
+		// Load-time validation refuses this arm without an enabled embedding
 		// (internal/config, validateRerank), so this is the embedder that was
 		// declared and would not build — a failure already in Failures, said again
 		// here because the judge cannot stand without it.
-		return nil, nil, fmt.Errorf("provider %q needs the classifier's embedder, which is not installed", jc.Provider)
+		return nil, nil, fmt.Errorf("provider %q needs the embedding role's embedder, which is not installed", jc.Provider)
 	}
 	writer, err := llm.NewClient(jc.Writer)
 	if err != nil {
@@ -507,31 +507,31 @@ func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, erro
 	}
 	// The writer is what this judge owns and what a reload must retire — a chat request
 	// still queued through it then fails without being sent. The embedder is the
-	// classifier's and is retired by retireClassifier; retiring it here would close a
+	// embedding's and is retired by retireEmbedding; retiring it here would close a
 	// door the vector worker is still using.
 	closer, _ := writer.(io.Closer)
 	return judge, closer, nil
 }
 
-// installClassifier builds the classifier's embedder and installs the vector index it
-// feeds, or deactivates it. A disabled classifier and an embedder that could not be built
+// installEmbedding builds the embedding role's embedder and installs the vector index it
+// feeds, or deactivates it. A disabled embedding and an embedder that could not be built
 // end in the same place, because they mean the same thing to everything downstream.
-func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next *State) llm.Embedder {
+func (o *Owner) installEmbedding(ctx context.Context, cfg *config.Config, next *State) llm.Embedder {
 	if o.store == nil {
 		return nil
 	}
-	cc := cfg.Librarian.Classifier
+	cc := cfg.Librarian.Embedding
 	if !cc.Enabled {
 		o.store.SetVectorConfig(nil)
-		o.retireClassifier(nil)
+		o.retireEmbedding(nil)
 		return nil
 	}
-	ec := o.ResolveClassifier(cfg)
+	ec := o.ResolveEmbedding(cfg)
 	emb, err := llm.NewEmbedder(ec)
 	if err != nil {
-		next.Failures = append(next.Failures, "classifier embedder: "+err.Error())
+		next.Failures = append(next.Failures, "embedding backend: "+err.Error())
 		o.store.SetVectorConfig(nil)
-		o.retireClassifier(nil)
+		o.retireEmbedding(nil)
 		return nil
 	}
 	// The previous embedder is retired BEFORE the store is pointed at the new one, and
@@ -542,7 +542,7 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	// behind its backlog. A sweep embed that arrives in the gap meets a retired door,
 	// fails without being sent, is logged by the worker, and is re-embedded by the next
 	// sweep, exactly as one that was already queued on it.
-	o.retireClassifier(emb)
+	o.retireEmbedding(emb)
 	o.store.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder:       emb,
 		Model:          ec.Model,
@@ -553,8 +553,8 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		ModelIdentity:  cc.ModelIdentity,
 	})
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)
-	next.ClassifierEnabled = true
-	next.ClassifierModel = ec.Model
+	next.EmbeddingEnabled = true
+	next.EmbeddingModel = ec.Model
 	next.EmbedInFlight = ec.InFlight
 	// Returned so the judge can be handed it: the `self` judge scores against the
 	// vectors THIS embedder produced, and there is no second way to reach the one the
@@ -562,16 +562,16 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	return emb
 }
 
-// retireClassifier closes the embedder the store was using and remembers the one it uses
+// retireEmbedding closes the embedder the store was using and remembers the one it uses
 // now, which may be nil. Close retires a door onto the embedding pool: it does not wait
 // for requests in flight, so this holds mu for no longer than the store's own setter
-// does. See installClassifier for why it runs before the store is pointed at the
+// does. See installEmbedding for why it runs before the store is pointed at the
 // replacement.
-func (o *Owner) retireClassifier(now llm.Embedder) {
-	if o.classifier != nil {
-		_ = o.classifier.Close()
+func (o *Owner) retireEmbedding(now llm.Embedder) {
+	if o.embedding != nil {
+		_ = o.embedding.Close()
 	}
-	o.classifier, _ = now.(io.Closer)
+	o.embedding, _ = now.(io.Closer)
 }
 
 // retireJudge is the same for the ranking judge. A nil judge (none configured, or one
@@ -633,7 +633,7 @@ func (o *Owner) report(st State) {
 		slog.Bool("judge_configured", st.JudgeConfigured),
 		slog.String("judge_provider", st.JudgeProvider),
 		slog.String("judge_kind", judgeKind(st)),
-		slog.Bool("embedding_enabled", st.ClassifierEnabled),
+		slog.Bool("embedding_enabled", st.EmbeddingEnabled),
 		slog.Int("chat_in_flight", st.ChatInFlight),
 		slog.Int("embed_in_flight", st.EmbedInFlight),
 		slog.Int("rerank_in_flight", st.RerankInFlight),
@@ -650,7 +650,7 @@ func (o *Owner) report(st State) {
 //
 //   - The file will not load. Nothing is applied - there is no configuration to apply - and
 //     the snapshot says so against what is still in force.
-//   - The file loads. The classifier and the judge are installed from it and the two roles are
+//   - The file loads. The embedding role and the judge are installed from it and the two roles are
 //     probed, once each, independently of one another.
 //
 // # The lock
@@ -681,11 +681,11 @@ func (o *Owner) reload(ctx context.Context) libstatus.Snapshot {
 // already installed: a probe here only records and reports. st is what apply just resolved, so
 // an undeclared role is never asked.
 func (o *Owner) probeRoles(ctx context.Context, cfg *config.Config, st State) {
-	if st.ClassifierDeclared {
-		ec := o.ResolveClassifier(cfg)
+	if st.EmbeddingDeclared {
+		ec := o.ResolveEmbedding(cfg)
 		res := o.CheckEmbedBackend(ctx, ec)
 		o.recordEmbed(res)
-		o.logRoleHealth("classifier", res, ec.Provider, ec.Model)
+		o.logRoleHealth("embedding", res, ec.Provider, ec.Model)
 	} else {
 		o.recordEmbed(llm.HealthResult{})
 	}
@@ -726,10 +726,10 @@ func reloadDetail(st State) string {
 	} else {
 		parts = append(parts, "the ranking judge was removed")
 	}
-	if st.ClassifierEnabled {
-		parts = append(parts, "the classifier was reconfigured ("+st.ClassifierModel+")")
+	if st.EmbeddingEnabled {
+		parts = append(parts, "the embedding role was reconfigured ("+st.EmbeddingModel+")")
 	} else {
-		parts = append(parts, "the classifier is off")
+		parts = append(parts, "the embedding role is off")
 	}
 	return strings.Join(parts, "; ")
 }
@@ -752,7 +752,7 @@ func (o *Owner) RefreshStatus(ctx context.Context) libstatus.Snapshot {
 // SeedStartupHealth records what is already known about the roles at the end of startup,
 // without originating a call for a capability that has just been probed.
 //
-// A DECLARED classifier has passed verifyDeclaredCapabilities before any listener is bound, so
+// A DECLARED embedding has passed verifyDeclaredCapabilities before any listener is bound, so
 // its result is recorded rather than asked for again. The ranking role has no synchronous gate
 // and is probed here, off the startup path.
 func (o *Owner) SeedStartupHealth(ctx context.Context, cfg *config.Config) {
@@ -761,12 +761,12 @@ func (o *Owner) SeedStartupHealth(ctx context.Context, cfg *config.Config) {
 }
 
 // seedEmbedStartupHealth records the embedding role's startup observation without
-// originating a call of its own. A DECLARED classifier has already passed
+// originating a call of its own. A DECLARED embedding has already passed
 // verifyDeclaredCapabilities's synchronous, blocking probe before any listener was bound
-// (cmd/shoka/startup_probe.go, declaredProbes) — unlike the chat role, the classifier has
+// (cmd/shoka/startup_probe.go, declaredProbes) — unlike the chat role, the embedding role has
 // no non-blocking "inferred" leniency, so reaching here at all means it was Ready.
 func (o *Owner) seedEmbedStartupHealth(cfg *config.Config) {
-	if !cfg.Librarian.Classifier.Enabled {
+	if !cfg.Librarian.Embedding.Enabled {
 		o.recordEmbed(llm.HealthResult{})
 		return
 	}
@@ -774,7 +774,7 @@ func (o *Owner) seedEmbedStartupHealth(cfg *config.Config) {
 }
 
 // seedRankStartupHealth probes the ranking role at startup. Unlike chat and the
-// classifier it has no synchronous, blocking gate — verifyDeclaredCapabilities never
+// embedding it has no synchronous, blocking gate — verifyDeclaredCapabilities never
 // named it, and §3 of 2026-09-12-every-role-is-probed keeps it that way: a server that
 // will not start because a ranking service is unreachable is worse than one that says
 // so. So this makes the one request itself, off the startup path, the same non-blocking
@@ -793,7 +793,7 @@ func (o *Owner) seedRankStartupHealth(ctx context.Context, cfg *config.Config) {
 }
 
 // roleObservation is one role's last health check and when it was made, read together
-// under one lock so a snapshot's classifier and ranking sections are never a torn pair of
+// under one lock so a snapshot's embedding and ranking sections are never a torn pair of
 // the two (2026-09-12, every-role-is-probed).
 type roleObservation struct {
 	res llm.HealthResult
@@ -818,7 +818,7 @@ func (o *Owner) recordRank(res llm.HealthResult) {
 }
 
 // record stores the sentence the last operation leaves for the card and answers with the status
-// it makes. The snapshot is built outside the lock: it reads the store for the classifier's live
+// it makes. The snapshot is built outside the lock: it reads the store for the embedding role's live
 // state, and the owner's lock is never held across another component's.
 func (o *Owner) record(detail string) libstatus.Snapshot {
 	o.mu.Lock()
@@ -831,7 +831,7 @@ func (o *Owner) record(detail string) libstatus.Snapshot {
 }
 
 // Status is what the web UI's card shows: the configuration in force, the last observation of
-// each role, and the classifier's live state. One source, so the card cannot describe a
+// each role, and the embedding role's live state. One source, so the card cannot describe a
 // configuration nothing is running on.
 func (o *Owner) Status() libstatus.Snapshot {
 	o.mu.RLock()
@@ -847,26 +847,26 @@ func (o *Owner) snapshot(at State, detail string, embed, rank roleObservation) l
 	return libstatus.Snapshot{
 		Configured: at.LibrarianConfigured,
 		Detail:     detail,
-		Classifier: o.classifierStatus(embed),
+		Embedding:  o.embeddingStatus(embed),
 		Ranking:    rankingStatus(at, rank),
 	}
 }
 
-// classifierStatus reads the LIVE vector config from the store — the one the vector worker
+// embeddingStatus reads the LIVE vector config from the store — the one the vector worker
 // is actually embedding with — rather than the configuration that was last asked for. The
 // panel can then never claim an endpoint the server is not using. embed is the embedding
 // role's own last probe, read under the same lock as everything else in the snapshot it
 // joins (2026-09-12, every-role-is-probed) — it is not read from the store, which holds no
 // health of its own.
-func (o *Owner) classifierStatus(embed roleObservation) *libstatus.ClassifierStatus {
+func (o *Owner) embeddingStatus(embed roleObservation) *libstatus.EmbeddingStatus {
 	if o.store == nil {
 		return nil
 	}
 	vs := o.store.VectorStatus()
 	if !vs.Configured {
-		return &libstatus.ClassifierStatus{Enabled: false}
+		return &libstatus.EmbeddingStatus{Enabled: false}
 	}
-	cs := &libstatus.ClassifierStatus{
+	cs := &libstatus.EmbeddingStatus{
 		Enabled:      true,
 		Provider:     vs.Provider,
 		Model:        vs.Model,
@@ -883,7 +883,7 @@ func (o *Owner) classifierStatus(embed roleObservation) *libstatus.ClassifierSta
 	return cs
 }
 
-// rankingStatus is the ranking judge's own view, on the same terms as classifierStatus's
+// rankingStatus is the ranking judge's own view, on the same terms as embeddingStatus's
 // Enabled: Configured is false for no judge, and Kind/Detail/CheckedAt are only ever set
 // beside Configured:true — a judge that is not there was never asked.
 func rankingStatus(at State, rank roleObservation) *libstatus.RankingStatus {

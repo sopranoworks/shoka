@@ -98,11 +98,11 @@ func CheckHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	return HealthResult{Kind: HealthReady}
 }
 
-// CheckEmbedHealth is the classifier's equivalent of CheckHealth: it makes ONE
+// CheckEmbedHealth is the embedding role's equivalent of CheckHealth: it makes ONE
 // minimal EMBEDDING call to verify the embedder config end to end (provider +
 // embedding model + the env API key + endpoint reachability) and requires a
 // non-empty vector back. It is deliberately cheap — a single one-word input, far
-// less than a chat completion — so a declared classifier can be probed at startup
+// less than a chat completion — so a declared embedding can be probed at startup
 // without meaningful cost. It reuses CheckHealth's error→kind classification, so
 // the same taxonomy (and the same abort table) applies to both capabilities. It
 // never returns the key or any secret.

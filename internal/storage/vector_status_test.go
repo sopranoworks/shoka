@@ -7,7 +7,7 @@ import (
 
 // TestVectorStatus reflects the live vector config: zero value when inactive, and
 // the current provider/model/base URL after SetVectorConfig — the single source of
-// truth the Settings → Classifier panel reads, so it cannot drift from the worker.
+// truth the Settings → Embedding panel reads, so it cannot drift from the worker.
 func TestVectorStatus(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVectorStatus")()
 	s := newTestStorage(t)

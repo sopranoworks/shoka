@@ -25,7 +25,7 @@ func newSubsystemHealthAdapter(owner *libconfig.Owner) *subsystemHealthAdapter {
 //
 // "disabled" is a first-class kind: an operator alerting on "not ready" must be
 // able to tell a capability that is switched off from one that is broken. For the
-// classifier there is no cached probe result to read after startup, so its kind is
+// embedding there is no cached probe result to read after startup, so its kind is
 // derived from whether the vector index is actually live — the same signal the
 // Settings panel uses, read from the same snapshot.
 func (a *subsystemHealthAdapter) SubsystemHealth() map[string]string {
@@ -35,7 +35,7 @@ func (a *subsystemHealthAdapter) SubsystemHealth() map[string]string {
 
 	// ask_the_librarian is semantic search and has no backend of its own to be unwell: it is
 	// switched off, or it is ready. What can be unwell is the two roles it searches with, and
-	// the classifier is reported below.
+	// the embedding role is reported below.
 	if !st.LibrarianConfigured {
 		out["librarian"] = "disabled"
 	} else {
@@ -43,16 +43,16 @@ func (a *subsystemHealthAdapter) SubsystemHealth() map[string]string {
 	}
 
 	switch {
-	case !st.ClassifierDeclared:
-		out["classifier"] = "disabled"
-	case snap.Classifier != nil && snap.Classifier.Enabled:
+	case !st.EmbeddingDeclared:
+		out["embedding"] = "disabled"
+	case snap.Embedding != nil && snap.Embedding.Enabled:
 		// The embedder was built and the vector config is live. For a DECLARED
-		// classifier this also means the startup embed probe passed.
-		out["classifier"] = "ready"
+		// embedding this also means the startup embed probe passed.
+		out["embedding"] = "ready"
 	default:
 		// Enabled in config but no live vector config — the embedder could not be
 		// built (see the startup log); it is misconfigured rather than merely off.
-		out["classifier"] = "misconfigured"
+		out["embedding"] = "misconfigured"
 	}
 	return out
 }

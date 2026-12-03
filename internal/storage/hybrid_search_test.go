@@ -162,7 +162,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md", "notembedded.md", "offtopic.md"}, paths)
 }
 
-// TestSearchFilesHybrid_DegradesWhenNotConfigured: no classifier → exact-only,
+// TestSearchFilesHybrid_DegradesWhenNotConfigured: no embedding → exact-only,
 // Degraded=true, a notice, and no similarity — never an error.
 func TestSearchFilesHybrid_DegradesWhenNotConfigured(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_DegradesWhenNotConfigured")()

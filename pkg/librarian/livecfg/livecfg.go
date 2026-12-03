@@ -121,7 +121,7 @@ type Doc struct {
 		// libbench built its client with no ceiling at all, and every live quality
 		// result on this branch was taken that way.
 		RequestTimeout duration `yaml:"request_timeout"`
-		Classifier     struct {
+		Embedding      struct {
 			Enabled          bool   `yaml:"enabled"`
 			Provider         string `yaml:"provider"`
 			EmbeddingModel   string `yaml:"embedding_model"`
@@ -157,11 +157,11 @@ type Backend struct {
 	// omits the key gets the ceiling it actually runs with rather than none.
 	RequestTimeout time.Duration
 
-	// Classifier is the embedding backend, resolved: an omitted provider or
+	// Embedding is the embedding backend, resolved: an omitted provider or
 	// base_url takes the librarian's own, which is what internal/config's
 	// ResolvedBaseURL does for the server. Zero EmbeddingModel means the
 	// deployment configures no embedding.
-	Classifier Embeddings
+	Embedding Embeddings
 }
 
 // Embeddings is the resolved embedding backend of the configured embedding block.
@@ -215,11 +215,11 @@ func Read(path string) (Backend, error) {
 		// applyDefaults does for the server. A gate must not run unbounded because
 		// the deployment left a key out.
 		RequestTimeout: resolveTimeout(lib.RequestTimeout),
-		Classifier: Embeddings{
-			Enabled:  lib.Classifier.Enabled,
-			Provider: firstNonEmpty(lib.Classifier.Provider, lib.Provider),
-			BaseURL:  firstNonEmpty(lib.Classifier.EmbeddingBaseURL, lib.BaseURL),
-			Model:    lib.Classifier.EmbeddingModel,
+		Embedding: Embeddings{
+			Enabled:  lib.Embedding.Enabled,
+			Provider: firstNonEmpty(lib.Embedding.Provider, lib.Provider),
+			BaseURL:  firstNonEmpty(lib.Embedding.EmbeddingBaseURL, lib.BaseURL),
+			Model:    lib.Embedding.EmbeddingModel,
 		},
 	}
 	return b, nil

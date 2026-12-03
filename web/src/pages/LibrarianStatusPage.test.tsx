@@ -97,34 +97,34 @@ describe('LibrarianStatusPage', () => {
     await waitFor(() => expect(screen.getByTestId('librarian-detail')).toHaveTextContent('config reload failed'))
   })
 
-  it('notes the classifier endpoint is config-only', async () => {
+  it('notes the embedding role endpoint is config-only', async () => {
     librarianStatus.mockResolvedValue({
       configured: true,
-      classifier: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://localhost:11434/v1', projectCount: 2 },
+      embedding: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://localhost:11434/v1', projectCount: 2 },
     })
     render(wrap(<LibrarianStatusPage />))
-    await waitFor(() => expect(screen.getByTestId('classifier-section')).toBeInTheDocument())
-    const note = screen.getByTestId('classifier-config-note')
+    await waitFor(() => expect(screen.getByTestId('embedding-section')).toBeInTheDocument())
+    const note = screen.getByTestId('embedding-config-note')
     expect(note).toHaveTextContent('embedding_base_url')
     expect(note).toHaveTextContent('not editable here')
   })
 
-  it('updates the Classifier panel Base URL after a reload', async () => {
+  it('updates the Embedding panel Base URL after a reload', async () => {
     librarianStatus.mockResolvedValue({
       configured: true,
-      classifier: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://old:11434/v1', projectCount: 1 },
+      embedding: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://old:11434/v1', projectCount: 1 },
     })
     reloadLibrarianConfig.mockResolvedValue({
       configured: true,
-      classifier: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://new:11434/v1', projectCount: 1 },
+      embedding: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://new:11434/v1', projectCount: 1 },
     })
     render(wrap(<LibrarianStatusPage />))
-    await waitFor(() => expect(screen.getByTestId('classifier-section')).toHaveTextContent('http://old:11434/v1'))
+    await waitFor(() => expect(screen.getByTestId('embedding-section')).toHaveTextContent('http://old:11434/v1'))
 
     await userEvent.click(screen.getByTestId('librarian-reload'))
 
-    await waitFor(() => expect(screen.getByTestId('classifier-section')).toHaveTextContent('http://new:11434/v1'))
-    expect(screen.getByTestId('classifier-section')).not.toHaveTextContent('http://old:11434/v1')
+    await waitFor(() => expect(screen.getByTestId('embedding-section')).toHaveTextContent('http://new:11434/v1'))
+    expect(screen.getByTestId('embedding-section')).not.toHaveTextContent('http://old:11434/v1')
   })
 
   it('shows the ranking judge status, provider and model', async () => {

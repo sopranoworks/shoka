@@ -1,7 +1,7 @@
 import { wsClient } from '@shoka/web-core'
 
-// ClassifierStatus is the vector index / embedding classifier health.
-export interface ClassifierStatus {
+// EmbeddingStatus is the vector index / embedding role health.
+export interface EmbeddingStatus {
   enabled: boolean
   provider?: string
   model?: string
@@ -16,7 +16,7 @@ export interface ClassifierStatus {
 }
 
 // RankingStatus is the ranking judge's own health, on the same terms as
-// ClassifierStatus (2026-09-12, every-role-is-probed). provider/model name the WIRE
+// EmbeddingStatus (2026-09-12, every-role-is-probed). provider/model name the WIRE
 // that is configured — a ranking service's own, or a CHAT-wire judge's writer.
 export interface RankingStatus {
   configured: boolean
@@ -37,7 +37,7 @@ export interface LibrarianStatus {
   // detail: a short, secret-free sentence about the last operation (what a reload applied, or
   // why it could not).
   detail?: string
-  classifier?: ClassifierStatus
+  embedding?: EmbeddingStatus
   ranking?: RankingStatus
 }
 
@@ -53,7 +53,7 @@ export function refreshLibrarianStatus(): Promise<LibrarianStatus> {
   return wsClient().request('REFRESH_LIBRARIAN_STATUS', {})
 }
 
-// reloadLibrarianConfig re-reads the server's config FILE and installs the classifier and the
+// reloadLibrarianConfig re-reads the server's config FILE and installs the embedding role and the
 // ranking judge from it WITHOUT a restart - the returned snapshot reflects the new config. Whether
 // ask_the_librarian is registered is decided at startup and is not changed by a reload. Shoka
 // never writes config: persistence is the operator's own edit to the YAML. Super-user only.

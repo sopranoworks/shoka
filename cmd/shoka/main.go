@@ -267,7 +267,7 @@ func main() {
 	uim := ui.NewManager(s, dm, notifyCenter)
 
 	// The owner of the librarian's configuration and of everything derived from it: the
-	// classifier's embedder and vector index and the ranking judge. It takes ONE destination,
+	// embedding's embedder and vector index and the ranking judge. It takes ONE destination,
 	// the store.
 	libOwner := libconfig.New(*configPath, s, logger)
 
@@ -543,18 +543,18 @@ func main() {
 	mcpServer := setupMCPServer(ctx, cfg, s, logger, notifyCenter)
 
 	// The whole configuration is installed, exactly once, through the one call that installs it:
-	// whether a judge or a classifier is configured is the owner's answer, read from the
+	// whether a judge or an embedding is configured is the owner's answer, read from the
 	// configuration it holds.
 	libOwner.Apply(ctx, cfg)
 
-	// What the startup probe already established about the classifier goes to the owner, which is
-	// where "is it usable, and how do we know" is answered: a DECLARED classifier passed the probe
+	// What the startup probe already established about the embedding role goes to the owner, which is
+	// where "is it usable, and how do we know" is answered: a DECLARED embedding passed the probe
 	// above, so nothing is asked twice.
 	libOwner.SeedStartupHealth(ctx, cfg)
 
 	// The web UI's librarian surface: status, refresh and reload from the config file. ONE
 	// collaborator, wired UNCONDITIONALLY, so a server with the tool switched off can still
-	// reconfigure its ranking judge or its classifier from the UI.
+	// reconfigure its ranking judge or its embedding from the UI.
 	uim.SetLibrarian(libOwner)
 
 	// WebUI multi-user login (B-28 stage 1): a server-level user/session store
@@ -849,7 +849,7 @@ func toWebhookConfigs(in []config.WebhookConfig) []webhooks.Config {
 
 // setupMCPServer builds the MCP server and registers its tools. ask_the_librarian is registered
 // here when the librarian is active and cannot be added live: a reload reconfigures the
-// classifier and the ranking judge, never the tool's registration.
+// embedding and the ranking judge, never the tool's registration.
 func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center) *mcp.Server {
 	mcpServer := mcp.NewServer(
 		&mcp.Implementation{
@@ -1078,15 +1078,15 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	// asked in a sentence: the ranked passages come back as the search produces them,
 	// with their markers, and nothing is composed over them. It rides AuthzMiddleware
 	// above (read-level), so the caller still needs the namespace/project scope.
-	// The librarian and the classifier are INDEPENDENT capabilities with their own
-	// gates (2026-07-30 enablement directive). The classifier is no longer nested
+	// The librarian and the embedding role are INDEPENDENT capabilities with their own
+	// gates (2026-07-30 enablement directive). The embedding role is no longer nested
 	// inside the librarian's gate, so semantic search (search_files mode:"hybrid",
 	// the vector worker) can run with ask_the_librarian switched off — the cell that was
 	// previously impossible. All four combinations are expressible:
-	//   librarian on  + classifier on  → ask_the_librarian with vector search
-	//   librarian on  + classifier off → ask_the_librarian over the full-text corpus
-	//   librarian off + classifier on  → semantic search only, no ask_the_librarian
-	//   librarian off + classifier off → neither; hybrid degrades to exact
+	//   librarian on  + embedding on  → ask_the_librarian with vector search
+	//   librarian on  + embedding off → ask_the_librarian over the full-text corpus
+	//   librarian off + embedding on  → semantic search only, no ask_the_librarian
+	//   librarian off + embedding off → neither; hybrid degrades to exact
 	if cfg.Librarian.LibrarianActive() {
 		mcp.AddTool(mcpServer, &mcp.Tool{
 			Name:        "ask_the_librarian",
@@ -1094,7 +1094,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s)))
 	}
 
-	// The classifier's embedder and vector index were installed here, and again in the
+	// The embedding role's embedder and vector index were installed here, and again in the
 	// reload hook, with the two blocks kept in step by hand. Both are
 	// internal/libconfig.Owner.Apply's now.
 

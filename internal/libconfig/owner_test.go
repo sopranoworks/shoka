@@ -125,7 +125,7 @@ func owned(t *testing.T) (*Owner, *storage.FSGitStorage, string) {
 // cfgWith is a librarian block. rerankURL "" is the shipped default: no judge. A given
 // address is a /v1/rerank stub in these tests, so the provider is NAMED `crossencoder`
 // (since 2026-10-19 an address alone is the decision model).
-func cfgWith(model, baseURL, rerankURL string, classifier bool) *config.Config {
+func cfgWith(model, baseURL, rerankURL string, embedding bool) *config.Config {
 	c := &config.Config{}
 	c.Librarian = config.LLMConfig{
 		Provider: "openai", Model: model, BaseURL: baseURL,
@@ -134,8 +134,8 @@ func cfgWith(model, baseURL, rerankURL string, classifier bool) *config.Config {
 	if strings.TrimSpace(rerankURL) != "" {
 		c.Librarian.RerankProvider = llm.RankProviderCrossEncoder
 	}
-	if classifier {
-		c.Librarian.Classifier = config.ClassifierConfig{
+	if embedding {
+		c.Librarian.Embedding = config.EmbeddingConfig{
 			Enabled: true, EmbeddingModel: "embed-x",
 		}
 	}
@@ -159,7 +159,7 @@ server:
 }
 
 // libBlock is the librarian section, spelled the way an operator spells it.
-func libBlock(enabled bool, model, baseURL, rerankURL string, classifier bool) string {
+func libBlock(enabled bool, model, baseURL, rerankURL string, embedding bool) string {
 	b := fmt.Sprintf(`librarian:
   enabled: %t
   provider: "openai"
@@ -176,8 +176,8 @@ func libBlock(enabled bool, model, baseURL, rerankURL string, classifier bool) s
 		// the decision model since 2026-10-19.
 		b += "  rerank_provider: \"crossencoder\"\n"
 	}
-	if classifier {
-		b += `  classifier:
+	if embedding {
+		b += `  embedding:
     enabled: true
     embedding_model: "embed-x"
 `
@@ -209,14 +209,14 @@ func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
 	require.Equal(t, uint64(1), first.Generation)
 	require.True(t, first.LibrarianConfigured)
 	require.False(t, first.JudgeConfigured)
-	require.False(t, first.ClassifierEnabled)
+	require.False(t, first.EmbeddingEnabled)
 
 	o.Apply(ctx, cfgWith("gpt-b", b, "http://rerank:8080/v1/rerank", true))
 	second := o.State()
 	require.Equal(t, uint64(2), second.Generation, `"did the reload take" has to have an answer`)
 	require.True(t, second.JudgeConfigured)
-	require.True(t, second.ClassifierEnabled)
-	require.Equal(t, "embed-x", second.ClassifierModel)
+	require.True(t, second.EmbeddingEnabled)
+	require.Equal(t, "embed-x", second.EmbeddingModel)
 	require.Empty(t, second.Failures)
 }
 
@@ -224,7 +224,7 @@ func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
 //
 // Before 2026-08-28 the judge was installed once, at wiring time, and no reload touched
 // it: an edited rerank_url did not take until the process restarted, while the client, the
-// budget, the window, the fingerprint and the classifier all did.
+// budget, the window, the fingerprint and the embedding role all did.
 //
 // What it asks is the STORE, not a pointer it holds: FSGitStorage.RerankJudgeInstalled
 // answers, and hands nothing out.
@@ -373,9 +373,9 @@ func TestNothingIsHandedOutToNilCheck(t *testing.T) {
 	var (
 		_ uint64   = st.Generation
 		_ bool     = st.LibrarianConfigured
-		_ string   = st.JudgeProvider + st.JudgeModel + st.ClassifierModel
+		_ string   = st.JudgeProvider + st.JudgeModel + st.EmbeddingModel
 		_ int      = st.ChatInFlight + st.EmbedInFlight + st.RerankInFlight
-		_ bool     = st.JudgeConfigured && st.ClassifierEnabled
+		_ bool     = st.JudgeConfigured && st.EmbeddingEnabled
 		_ []string = st.Failures
 	)
 	require.True(t, st.JudgeConfigured)
@@ -397,13 +397,13 @@ func TestTheStatusIsTheOwnersOwnAnswer(t *testing.T) {
 
 	before := o.Status()
 	require.True(t, before.Configured)
-	require.NotNil(t, before.Classifier, "the card is one thing; the classifier is part of it")
-	require.Empty(t, before.Classifier.Kind, "nothing has been probed")
+	require.NotNil(t, before.Embedding, "the card is one thing; the embedding role is part of it")
+	require.Empty(t, before.Embedding.Kind, "nothing has been probed")
 	require.Equal(t, int64(0), calls.Load(), "reading the card originates no call, and no chat backend is asked at all")
 
 	after := o.RefreshStatus(ctx)
-	require.NotEmpty(t, after.Classifier.Kind, "the refresh probed the embedding role")
-	require.NotEmpty(t, after.Classifier.CheckedAt)
+	require.NotEmpty(t, after.Embedding.Kind, "the refresh probed the embedding role")
+	require.NotEmpty(t, after.Embedding.CheckedAt)
 	require.Equal(t, int64(0), calls.Load(), "no chat completion is requested by a refresh")
 }
 
@@ -411,7 +411,7 @@ func TestTheStatusIsTheOwnersOwnAnswer(t *testing.T) {
 //
 // G6: the reload route returned before the owner on a chat-tool-off server — the whole
 // surface was wired inside `if librarianInst != nil` — so the ranking judge and the
-// classifier could not be reconfigured without a restart, though all four combinations of
+// embedding could not be reconfigured without a restart, though all four combinations of
 // the two capabilities are documented as expressible and the code says so everywhere else.
 //
 // BREAK AND RESTORE (2026-08-28 §4): with reload's `if !active` arm returning before apply —
@@ -434,7 +434,7 @@ func TestAReloadWithTheToolOffStillReconfiguresTheJudge(t *testing.T) {
 
 	require.True(t, store.RerankJudgeInstalled(),
 		"the tool being off kept an edited rerank_url from taking")
-	require.True(t, o.State().ClassifierEnabled)
+	require.True(t, o.State().EmbeddingEnabled)
 	require.Equal(t, uint64(2), o.Generation(), "the reload applied the file")
 	require.Equal(t, int64(0), calls.Load(), "no chat backend is asked")
 
@@ -442,7 +442,7 @@ func TestAReloadWithTheToolOffStillReconfiguresTheJudge(t *testing.T) {
 	require.False(t, snap.Configured)
 	require.Contains(t, snap.Detail, "ask_the_librarian is off")
 	require.Contains(t, snap.Detail, "the ranking judge was reconfigured")
-	require.Contains(t, snap.Detail, "the classifier was reconfigured")
+	require.Contains(t, snap.Detail, "the embedding role was reconfigured")
 }
 
 // TestAHangingProbeDoesNotBlockAReader is §3's lock claim.
@@ -541,11 +541,11 @@ func TestResolveCarriesTheGenerationsCeilingToTheSeam(t *testing.T) {
 	})
 }
 
-// TestTheClassifierCardReadsTheLiveIndex moves cmd/shoka's classifier-status pins here with
+// TestTheClassifierCardReadsTheLiveIndex moves cmd/shoka's embedding-status pins here with
 // their subject.
 //
 // The panel used to be fed by a closure built at startup over the startup config, so a
-// "Reload from config file" that changed the classifier's endpoint left the card naming the
+// "Reload from config file" that changed the embedding role's endpoint left the card naming the
 // old one — a card claiming an endpoint the server was not embedding against. It reads the
 // LIVE vector config now, from the same place the worker embeds from, and it is part of the
 // one snapshot the owner answers with rather than a fourth collaborator the manager
@@ -559,34 +559,34 @@ func TestTheClassifierCardReadsTheLiveIndex(t *testing.T) {
 	writeCfg(t, path, libBlock(true, "gpt-a", first, "", true))
 	o.Apply(ctx, mustLoad(t, path))
 
-	card := o.Status().Classifier
+	card := o.Status().Embedding
 	require.NotNil(t, card)
 	require.True(t, card.Enabled)
 	require.Equal(t, "embed-x", card.Model)
 	require.Equal(t, first, card.BaseURL)
 
-	// The file now points the classifier at a different endpoint (it inherits the
+	// The file now points the embedding role at a different endpoint (it inherits the
 	// librarian's when it names none of its own).
 	writeCfg(t, path, libBlock(true, "gpt-a", second, "", true))
 	o.Reload(ctx)
 
-	card = o.Status().Classifier
+	card = o.Status().Embedding
 	require.Equal(t, second, card.BaseURL,
 		"the card names the endpoint the vector worker is not embedding against")
 
 	// And switched off, it says so rather than describing what it used to be.
 	writeCfg(t, path, libBlock(true, "gpt-a", second, "", false))
 	o.Reload(ctx)
-	require.False(t, o.Status().Classifier.Enabled)
+	require.False(t, o.Status().Embedding.Enabled)
 }
 
-// TestOffAndBrokenAreDifferentQuestions pins the one distinction State.ClassifierEnabled
+// TestOffAndBrokenAreDifferentQuestions pins the one distinction State.EmbeddingEnabled
 // deliberately conflates, and the reason the owner answers it too.
 //
-// To the search path, a classifier switched off and a classifier whose embedder would not
+// To the search path, an embedding switched off and an embedding whose embedder would not
 // build mean the same thing: no semantic retrieval. To the operator reading
 // shoka_subsystem_health they do not — `disabled` is a capability nobody asked for and
-// `misconfigured` is one that is broken — and reading `classifier.enabled` from a captured
+// `misconfigured` is one that is broken — and reading `embedding.enabled` from a captured
 // config was that consumer's last reason to hold one.
 func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestOffAndBrokenAreDifferentQuestions")()
@@ -596,16 +596,16 @@ func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
 		o, _, _ := owned(t)
 		o.Apply(ctx, cfgWith("gpt", deadEndpoint(t), "", false))
 		st := o.State()
-		require.False(t, st.ClassifierDeclared)
-		require.False(t, st.ClassifierEnabled)
+		require.False(t, st.EmbeddingDeclared)
+		require.False(t, st.EmbeddingEnabled)
 	})
 
 	t.Run("asked for and built", func(t *testing.T) {
 		o, _, _ := owned(t)
 		o.Apply(ctx, cfgWith("gpt", deadEndpoint(t), "", true))
 		st := o.State()
-		require.True(t, st.ClassifierDeclared)
-		require.True(t, st.ClassifierEnabled)
+		require.True(t, st.EmbeddingDeclared)
+		require.True(t, st.EmbeddingEnabled)
 	})
 
 	t.Run("asked for and unbuildable", func(t *testing.T) {
@@ -614,12 +614,12 @@ func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
 		// A provider with no embedding support. config.Validate rejects it at load, so
 		// this is the unreachable-from-a-file case the owner still has to describe
 		// rather than crash on.
-		cfg.Librarian.Classifier.Provider = "anthropic"
+		cfg.Librarian.Embedding.Provider = "anthropic"
 		o.Apply(ctx, cfg)
 
 		st := o.State()
-		require.True(t, st.ClassifierDeclared, "the configuration asked for one")
-		require.False(t, st.ClassifierEnabled, "and it could not be built")
+		require.True(t, st.EmbeddingDeclared, "the configuration asked for one")
+		require.False(t, st.EmbeddingEnabled, "and it could not be built")
 		require.NotEmpty(t, st.Failures)
 		require.False(t, store.VectorStatus().Configured,
 			"nothing half-built is left embedding against the previous endpoint")
@@ -627,7 +627,7 @@ func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
 }
 
 // TestTheClassifierInheritsTheEndpointInForce pins the inheritance both paths agree on: the
-// classifier inherits the librarian block's base URL when it names none of its own, at
+// embedding inherits the librarian block's base URL when it names none of its own, at
 // startup (Apply) and after a reload alike.
 func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheClassifierInheritsTheEndpointInForce")()
@@ -643,30 +643,30 @@ func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
 	writeCfg(t, path, libBlock(true, "gpt-a", other, "", true))
 	o.Reload(ctx)
 	require.Equal(t, other, store.VectorStatus().BaseURL,
-		"a reload moved the classifier to the endpoint the file now names")
+		"a reload moved the embedding role to the endpoint the file now names")
 }
 
-// TestResolveClassifierCarriesTheInFlightCountToTheSeam (2026-08-30, "dispatch the work")
+// TestResolveEmbeddingCarriesTheInFlightCountToTheSeam (2026-08-30, "dispatch the work")
 // is the same hop as the ceiling's, for the number of requests the embedder has at the
 // endpoint at once: a declared `librarian.embedding.in_flight` reaches the seam
 // unchanged, and an absent one reaches it as the client's argued default rather than as
 // the seam's zero — the resolution is the owner's, made once here, because internal/config
 // cannot name pkg/librarian's constant and no caller of NewEmbedder should have to.
-func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestResolveClassifierCarriesTheInFlightCountToTheSeam")()
+func TestResolveEmbeddingCarriesTheInFlightCountToTheSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveEmbeddingCarriesTheInFlightCountToTheSeam")()
 	o, _, _ := owned(t)
 
 	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
 		cfg := &config.Config{}
-		cfg.Librarian.Classifier.InFlight = 5
-		require.Equal(t, 5, o.ResolveClassifier(cfg).InFlight,
-			"ResolveClassifier dropped librarian.embedding.in_flight; NewEmbedder would then "+
+		cfg.Librarian.Embedding.InFlight = 5
+		require.Equal(t, 5, o.ResolveEmbedding(cfg).InFlight,
+			"ResolveEmbedding dropped librarian.embedding.in_flight; NewEmbedder would then "+
 				"start the default number of consumers whatever the operator set")
 	})
 
 	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
 		cfg := &config.Config{}
-		got := o.ResolveClassifier(cfg).InFlight
+		got := o.ResolveEmbedding(cfg).InFlight
 		require.Equal(t, llm.DefaultEmbedInFlight, got,
 			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultEmbedInFlight", got)
 	})
@@ -697,7 +697,7 @@ func TestResolveCarriesTheChatInFlightCountToTheSeam(t *testing.T) {
 	t.Run("the chat key does not move the embedder's", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian.InFlight = 4
-		require.Equal(t, llm.DefaultEmbedInFlight, o.ResolveClassifier(cfg).InFlight,
+		require.Equal(t, llm.DefaultEmbedInFlight, o.ResolveEmbedding(cfg).InFlight,
 			"librarian.in_flight reached the embedding role: the three keys are three bounds")
 	})
 }
@@ -720,7 +720,7 @@ func TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam(t *testing.T) {
 			"ResolveJudge dropped librarian.rerank_in_flight; the judge would then be built at "+
 				"the default whatever the operator set")
 		require.Equal(t, llm.DefaultChatInFlight, o.Resolve(cfg).InFlight, "the rerank key moved the chat seam")
-		require.Equal(t, llm.DefaultEmbedInFlight, o.ResolveClassifier(cfg).InFlight, "the rerank key moved the embedding seam")
+		require.Equal(t, llm.DefaultEmbedInFlight, o.ResolveEmbedding(cfg).InFlight, "the rerank key moved the embedding seam")
 	})
 
 	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
@@ -833,11 +833,11 @@ func TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound")()
 	o, store, _ := owned(t)
 	cfg := cfgWith("gpt", deadEndpoint(t), "", true)
-	cfg.Librarian.Classifier.EmbeddingInputTokens = 4321
+	cfg.Librarian.Embedding.EmbeddingInputTokens = 4321
 	o.Apply(context.Background(), cfg)
 
 	st := store.VectorStatus()
-	require.True(t, st.Configured, "the classifier was declared and no vector configuration was installed")
+	require.True(t, st.Configured, "the embedding role was declared and no vector configuration was installed")
 	require.Equal(t, 4321, st.MaxBytes,
 		"librarian.embedding.embedding_input_tokens did not reach the store as written")
 }
@@ -867,8 +867,8 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 	const bound = 96
 	cfg := cfgWith("gpt", deadEndpoint(t), rr.URL+"/v1/rerank", true)
 	cfg.Librarian.RerankInputTokens = bound
-	cfg.Librarian.Classifier.EmbeddingInputTokens = 4321
-	cfg.Librarian.Classifier.EmbeddingBaseURL = flatEmbedEndpoint(t)
+	cfg.Librarian.Embedding.EmbeddingInputTokens = 4321
+	cfg.Librarian.Embedding.EmbeddingBaseURL = flatEmbedEndpoint(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	o.Apply(ctx, cfg)
@@ -956,7 +956,7 @@ func TestStateCarriesTheThreePoolsResolvedBounds(t *testing.T) {
 		o, _, _ := owned(t)
 		cfg := cfgWith("gpt", deadEndpoint(t), deadEndpoint(t), true)
 		cfg.Librarian.InFlight = 5
-		cfg.Librarian.Classifier.InFlight = 9
+		cfg.Librarian.Embedding.InFlight = 9
 		cfg.Librarian.RerankInFlight = 7
 		st := o.Apply(ctx, cfg)
 		require.Zero(t, st.ChatInFlight)
@@ -1090,12 +1090,12 @@ func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T
 // model I will describe" — an address, a model, and `rerank_chat_provider` naming the chat
 // wire — which, once a name is the wire, is the wire's own name with an address. The
 // JUDGE is untouched, and this test still pins it: it is not built by llm.NewRanker, it
-// takes the classifier's embedder, and the order of installation is load-bearing. What is
+// takes the embedding role's embedder, and the order of installation is load-bearing. What is
 // reached by naming a chat wire that DIFFERS from the chat provider is exactly what `self`
 // reached, so the "no chat value stands in" claim is now the differing-wire case and lives
 // in TestAChatWireNamedIsTheWriter.
 //
-// BREAK AND RESTORE: with `apply` restored to installing the judge before the classifier,
+// BREAK AND RESTORE: with `apply` restored to installing the judge before the embedding role,
 // the embedder is nil at the moment the judge is built —
 //
 //	--- FAIL: TestAChatWireJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder
@@ -1108,8 +1108,8 @@ func TestAChatWireJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *
 	// A chat wire that is NOT the chat provider's, with the writer's own address and
 	// model — the configuration `self` used to spell with three keys and now spells with
 	// the wire's name.
-	wireCfg := func(classifier bool) *config.Config {
-		c := cfgWith("gpt", deadEndpoint(t), "", classifier)
+	wireCfg := func(embedding bool) *config.Config {
+		c := cfgWith("gpt", deadEndpoint(t), "", embedding)
 		c.Librarian.Provider = "openai"
 		c.Librarian.RerankProvider = "anthropic"
 		c.Librarian.RerankURL = "http://writer.invalid/v1"
@@ -1133,7 +1133,7 @@ func TestAChatWireJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *
 		require.Contains(t, err.Error(), "not a ranking service")
 	})
 
-	t.Run("without the classifier's embedder no judge is installed", func(t *testing.T) {
+	t.Run("without the embedding role's embedder no judge is installed", func(t *testing.T) {
 		o, store, _ := owned(t)
 		st := o.Apply(ctx, wireCfg(false))
 		require.False(t, store.RerankJudgeInstalled(),
@@ -1242,10 +1242,10 @@ func TestAChatWireNamedIsTheWriter(t *testing.T) {
 				require.Equal(t, o.ResolveJudge(cfg).Writer.Model, st.JudgeModel,
 					"the model this judge is described by is the WRITER's, which is the only model it names")
 			})
-			t.Run("and it needs the classifier's embedder", func(t *testing.T) {
+			t.Run("and it needs the embedding role's embedder", func(t *testing.T) {
 				o2, store2, _ := owned(t)
 				off := aliased(alias)
-				off.Librarian.Classifier.Enabled = false
+				off.Librarian.Embedding.Enabled = false
 				if alias != "openai" {
 					off.Librarian.RerankModel = "a-small-writer"
 				}
@@ -1333,10 +1333,10 @@ func TestAChatWireNamedIsTheWriter(t *testing.T) {
 // probe the chat and embedding roles already had. These pins are the owner's half: that a
 // reload asks all three roles, that a failing probe never undoes what apply already
 // installed, that the ranking judge's status is visible on the same terms as the
-// classifier's, and that startup seeds an observation for every role — not only chat's.
+// embedding's, and that startup seeds an observation for every role — not only chat's.
 
 // libBlockWithEmbedURL is libBlock with the one key none of its callers needed: the
-// classifier's own embedding_base_url, so a test can point the classifier at a DIFFERENT
+// embedding's own embedding_base_url, so a test can point the embedding role at a DIFFERENT
 // fixture than the chat and ranking roles use.
 func libBlockWithEmbedURL(chatURL, rerankURL, embedURL string) string {
 	return fmt.Sprintf(`librarian:
@@ -1347,7 +1347,7 @@ func libBlockWithEmbedURL(chatURL, rerankURL, embedURL string) string {
   rerank_provider: "crossencoder"
   rerank_url: %q
   rerank_model: "bge-reranker"
-  classifier:
+  embedding:
     enabled: true
     embedding_model: "embed-x"
     embedding_base_url: %q
@@ -1368,11 +1368,11 @@ func TestReloadProbesTheEmbeddingAndRankingRolesAndRecordsReady(t *testing.T) {
 	snap := o.Reload(ctx)
 	require.True(t, snap.Configured, "detail=%q", snap.Detail)
 
-	require.NotNil(t, snap.Classifier)
-	require.Equal(t, string(llm.HealthReady), snap.Classifier.Kind,
+	require.NotNil(t, snap.Embedding)
+	require.Equal(t, string(llm.HealthReady), snap.Embedding.Kind,
 		"the embedding role's own probe result")
-	require.NotEmpty(t, snap.Classifier.CheckedAt)
-	require.Empty(t, snap.Classifier.Error)
+	require.NotEmpty(t, snap.Embedding.CheckedAt)
+	require.Empty(t, snap.Embedding.Error)
 
 	require.NotNil(t, snap.Ranking)
 	require.True(t, snap.Ranking.Configured)
@@ -1397,12 +1397,12 @@ func TestAFailingRoleProbeNeverUndoesWhatApplyInstalled(t *testing.T) {
 
 	// Installed regardless — a probe records and reports, it does not refuse.
 	require.True(t, store.RerankJudgeInstalled())
-	require.True(t, o.State().ClassifierEnabled)
+	require.True(t, o.State().EmbeddingEnabled)
 	require.True(t, store.VectorStatus().Configured)
 
 	// And the failure is what is recorded, not silence.
-	require.NotEqual(t, string(llm.HealthReady), snap.Classifier.Kind)
-	require.NotEmpty(t, snap.Classifier.Error)
+	require.NotEqual(t, string(llm.HealthReady), snap.Embedding.Kind)
+	require.NotEmpty(t, snap.Embedding.Error)
 	require.NotEqual(t, string(llm.HealthReady), snap.Ranking.Kind)
 	require.NotEmpty(t, snap.Ranking.Detail)
 
@@ -1444,7 +1444,7 @@ func TestSeedStartupHealthRecordsTheEmbeddingAndRankingRoles(t *testing.T) {
 	// The embedding role's declared probe already ran, synchronously, before any listener
 	// is bound (cmd/shoka's verifyDeclaredCapabilities) — SeedStartupHealth records that
 	// without asking again.
-	require.Equal(t, string(llm.HealthReady), o.Status().Classifier.Kind)
+	require.Equal(t, string(llm.HealthReady), o.Status().Embedding.Kind)
 
 	// The ranking role has no such gate, so SeedStartupHealth makes the call itself, off
 	// the startup path — this is that call landing.

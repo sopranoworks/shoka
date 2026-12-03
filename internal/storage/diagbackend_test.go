@@ -33,7 +33,7 @@ var diagBackendOnce = sync.OnceValue(func() livecfg.Backend {
 
 func diagModel() string  { return diagBackendOnce().Model }
 func diagBase() string   { return diagBackendOnce().BaseURL }
-func diagEmbed() string  { return diagBackendOnce().Classifier.Model }
+func diagEmbed() string  { return diagBackendOnce().Embedding.Model }
 func diagOrigin() string { return livecfg.Origin(diagBackendOnce().BaseURL) }
 
 // diagEmbedUnused keeps the vet-visible set honest if a diagnostic stops using one
