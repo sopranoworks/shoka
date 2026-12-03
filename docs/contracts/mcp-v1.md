@@ -754,8 +754,13 @@ Apply to every tool unless noted:
   reaches the deleted log and `if_match` is not consulted; a stale
   `if_match` (`etag conflict: …`); a project-state refusal (§ 4.00); `failed to delete
   file: …` for anything else.
-- **Side effects:** synchronous file removal + WAL append; a background commit
-  (`Delete <path>`) and a **`file_deleted`** webhook with `commit_hash` follow.
+- **Side effects:** synchronous file removal, then the WAL append; a background commit
+  (`Delete <path>`) and a **`file_deleted`** webhook with `commit_hash` follow. A removal is
+  recorded only once it is made: one the filesystem refuses is an error (`failed to delete
+  file: failed to remove file from disk: …`) and records nothing, and one that cannot be
+  recorded is undone (`… the file was not deleted: …`). A server killed between the two
+  leaves the file gone and not committed: at the next start the project is `corrupted` with
+  the path among the deleted, and the operator accepts the removal or restores the file.
   (Source: `internal/tools/file.go`; `internal/storage/fs_git.go`.)
 
 ### 4.9 `get_history`

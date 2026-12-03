@@ -189,10 +189,17 @@ type FSGitStorage struct {
 	catUpdateFailedWrite   atomic.Int64
 	catUpdateFailedDelete  atomic.Int64
 	catInvariantViolations atomic.Int64
-	catRebuildMissing      atomic.Int64
-	catRebuildCorrupt      atomic.Int64
-	catRebuildSchema       atomic.Int64
-	catRebuildUnreadable   atomic.Int64
+
+	// removeFile is how a delete removes its file; os.Remove outside tests.
+	removeFile func(path string) error
+	// removing is held shared by a delete from its removal until the catalog has been told,
+	// and exclusively by whoever judges a catalog path that has no file: in that span the
+	// difference is a delete under way, not a broken catalog.
+	removing             sync.RWMutex
+	catRebuildMissing    atomic.Int64
+	catRebuildCorrupt    atomic.Int64
+	catRebuildSchema     atomic.Int64
+	catRebuildUnreadable atomic.Int64
 
 	// lazyRescans counts D1 lazy-rescan-on-corrupted-hit invocations: a write that
 	// hit checkWritable's case StateCorrupted and re-ran DetectDrift before deciding
@@ -1076,7 +1083,7 @@ func (s *FSGitStorage) ReadFileWithETag(namespace, projectName, path string) (st
 			// a warning + metric + notify event, but still return not-found to the
 			// caller (§5.4 / design-log §6.1). Never creates a catalog on a read.
 			if c := s.catalogForRead(namespace, projectName); c != nil {
-				if had, herr := c.HasFile(rel); herr == nil && had {
+				if s.claimedWithoutFile(c, rel, fullPath) {
 					s.log().Warn("catalog invariant violation: catalog has path but working tree does not",
 						"namespace", namespace, "project", projectName, "path", rel)
 					s.catInvariantViolations.Add(1)
@@ -1139,6 +1146,80 @@ func (s *FSGitStorage) Delete(ctx context.Context, sessionID, namespace, project
 	return err
 }
 
+// removeAndRecord removes a file and then records the removal; the caller holds the per-file
+// lock. The order is that way round because a record is carried out whatever became of the disk:
+// the background commit, or the next start after a crash, removes the path from the repository.
+// So nothing is recorded until the file is gone. A removal that fails leaves nothing behind; a
+// record that cannot be appended puts the file back.
+//
+// A crash between the removal and the record leaves the file gone, and the repository and the
+// catalog still holding it: at the next start the project is corrupted, with the path listed as
+// deleted, and the operator accepts the removal or restores the file. A crash after the record
+// is finished at the next start: the log is committed and the catalog rebuilt.
+func (s *FSGitStorage) removeAndRecord(ctx context.Context, sessionID, namespace, projectName, rel, fullPath string, content []byte) error {
+	s.removing.RLock()
+	defer s.removing.RUnlock()
+
+	if err := s.remove(fullPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove file from disk: %w", err)
+	}
+	id := identity.Resolve(ctx, s.identityDefaults)
+	if _, err := s.wal.Append(wal.Entry{
+		Namespace:    namespace,
+		Project:      projectName,
+		Path:         rel,
+		Op:           "delete",
+		UserName:     id.UserName,
+		UserEmail:    id.UserEmail,
+		AgentName:    id.AgentName,
+		WorkerID:     id.WorkerID,
+		AuthorIsUser: id.AuthorIsUser,
+	}); err != nil {
+		// Under the directory lock: a reaper may take the emptied parent in between. The file is
+		// owed back whether or not the caller is still waiting, so its cancellation is not heard.
+		if perr := s.locks.WithDirLock(context.WithoutCancel(ctx), sessionID, filepath.Dir(fullPath), func() error {
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+				return err
+			}
+			return atomicWriteFile(fullPath, content)
+		}); perr != nil {
+			return fmt.Errorf("failed to append to WAL: %w; the file was removed and could not be put back: %v", err, perr)
+		}
+		return fmt.Errorf("failed to append to WAL, the file was not deleted: %w", err)
+	}
+	// The catalog, the search index and the vectors let go of the path. Best-effort.
+	s.catalogDelete(namespace, projectName, rel)
+	s.indexDelete(namespace, projectName, rel)
+	s.vectorDelete(namespace, projectName, rel)
+	return nil
+}
+
+func (s *FSGitStorage) remove(path string) error {
+	if s.removeFile != nil {
+		return s.removeFile(path)
+	}
+	return os.Remove(path)
+}
+
+// claimedWithoutFile reports whether the catalog claims a path that has no file while no delete
+// is under way. It never waits: with a delete between its removal and its catalog update the
+// answer is no.
+func (s *FSGitStorage) claimedWithoutFile(c *catalog.Catalog, rel, fullPath string) bool {
+	if had, err := c.HasFile(rel); err != nil || !had {
+		return false
+	}
+	if !s.removing.TryLock() {
+		return false
+	}
+	defer s.removing.Unlock()
+	had, err := c.HasFile(rel)
+	if err != nil || !had {
+		return false
+	}
+	_, serr := os.Lstat(fullPath)
+	return errors.Is(serr, os.ErrNotExist)
+}
+
 func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string) (string, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -1155,7 +1236,7 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
 		// A delete takes a file. A path that is not there, one that runs through a file, and a
 		// directory are refusals, decided inside the per-file lock (so they cannot race a concurrent
-		// create) and before anything is disowned, logged or committed: the WAL record of a delete
+		// create) and before anything is removed or recorded: the WAL record of a delete
 		// removes whatever the repository holds at that path, so it must name a file.
 		fi, serr := os.Lstat(fullPath)
 		switch {
@@ -1166,35 +1247,17 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 		case fi.IsDir():
 			return ErrIsDirectory
 		}
-		current, _ := os.ReadFile(fullPath)
+		// The bytes are held so that a removal that cannot then be recorded can be undone.
+		current, rerr := os.ReadFile(fullPath)
+		if rerr != nil {
+			return fmt.Errorf("failed to read file before delete: %w", rerr)
+		}
 		currentEtag := sha256Hex(current)
 		if ifMatch != nil && *ifMatch != currentEtag {
 			return &VersionConflictError{Expected: *ifMatch, Current: currentEtag}
 		}
-		// Delete ordering (§5.2 / design log §6.2): catalog → WAL → working tree.
-		// Disown before destroying, so the catalog never claims a path the working
-		// tree still lacks. The catalog delete is best-effort.
-		s.catalogDelete(namespace, projectName, rel)
-		// Index update (I1): mirror the catalog delete, best-effort, under the lock.
-		s.indexDelete(namespace, projectName, rel)
-		// Vector index: synchronous delete (no API call, just a bbolt key removal).
-		s.vectorDelete(namespace, projectName, rel)
-		id := identity.Resolve(ctx, s.identityDefaults)
-		if _, err := s.wal.Append(wal.Entry{
-			Namespace:    namespace,
-			Project:      projectName,
-			Path:         rel,
-			Op:           "delete",
-			UserName:     id.UserName,
-			UserEmail:    id.UserEmail,
-			AgentName:    id.AgentName,
-			WorkerID:     id.WorkerID,
-			AuthorIsUser: id.AuthorIsUser,
-		}); err != nil {
-			return fmt.Errorf("failed to append to WAL: %w", err)
-		}
-		if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("failed to remove file from disk: %w", err)
+		if err := s.removeAndRecord(ctx, sessionID, namespace, projectName, rel, fullPath, current); err != nil {
+			return err
 		}
 		// One-level empty-parent reap (B-48): the delete may have emptied the
 		// parent directory; reclaim it on the spot — one level only, rm semantics,
