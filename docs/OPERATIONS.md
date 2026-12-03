@@ -1756,6 +1756,16 @@ them) must change:
   when there was nothing; `list_files` of a path that holds nothing is an error, and an empty
   list is one word (`no files`, `no commits`, `no changes`, `no deleted files`, `no projects`),
   never an empty text.
+- `delete_file` takes a file. A directory is refused (`… is a directory (delete_file takes
+  a file)`), and so is a path that runs through a file (`file not found`). Earlier builds
+  answered such a call with an error, or with `deleted` for an empty directory, and for a
+  non-empty directory or a path under a file **committed the removal of the files from the
+  repository while leaving them on disk**. A project this happened to shows them as
+  untracked in `git status --porcelain` in its directory, and `list_deleted` lists the path
+  that was asked for. To put a file back under version control, write it again with its
+  current content (`read_file`, then `write_file` with the same text): the answer is
+  `unchanged PATH`, because the file on disk does not change, and the commit is made. The
+  earlier history of the file is intact.
 
 The debug log redacts a result by the text form of the tool that made it (see *Protocol-level
 output at `debug`*).

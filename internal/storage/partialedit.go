@@ -49,6 +49,10 @@ var (
 	// absent path is a typed error that creates nothing — closing the second
 	// creation path that would otherwise bypass the allowlist (2026-06-22 fix).
 	ErrFileNotFound = errors.New("file not found")
+
+	// ErrIsDirectory means delete_file targeted a directory; it deletes files only.
+	ErrIsDirectory = errors.New("path is a directory")
+
 	// ErrEmptyOldString means patch_file was called with an empty old_string.
 	// An empty needle has no well-defined single match, so it is rejected.
 	ErrEmptyOldString = errors.New("old_string must not be empty")
