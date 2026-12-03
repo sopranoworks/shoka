@@ -109,6 +109,7 @@ func (s *FSGitStorage) walkDeletedNetState(namespace, projectName string) ([]del
 			return storer.ErrStop
 		}
 		n++
+		s.step("deletedlog.commit", namespace, projectName, c.Hash.String())
 
 		added, removed, modified, derr := commitTreeChanges(r, c)
 		if derr != nil {

@@ -140,6 +140,7 @@ func (s *FSGitStorage) sweepProject(namespace, projectName string) {
 	// its subdirs are gone; the project root and derivative dirs are never
 	// candidates (reapableDir guards, and the walk never records them).
 	for _, dir := range sum.EmptyDirs {
+		s.step("lostfound.dir", namespace, projectName, dir)
 		s.reapEmptyDir(context.Background(), "", projectPath, dir)
 	}
 
@@ -158,6 +159,7 @@ func (s *FSGitStorage) sweepProject(namespace, projectName string) {
 	target := namespace + "/" + projectName
 
 	for _, rel := range sum.Added {
+		s.step("lostfound.file", namespace, projectName, rel)
 		if matcher.Match(splitDisposablePath(rel), false) {
 			if rerr := os.Remove(filepath.Join(projectPath, filepath.FromSlash(rel))); rerr != nil {
 				s.log().Error("lost+found sweep: dispose failed",

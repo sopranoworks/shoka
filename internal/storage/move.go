@@ -257,6 +257,7 @@ func (s *FSGitStorage) discoverReferrers(projectPath, srcRel, dstRel string) ([]
 		if rel == srcRel || rel == dstRel {
 			return nil // never rewrite the moved file or the overwrite target
 		}
+		s.step("fixlinks.scan", "", "", rel)
 		data, readErr := os.ReadFile(p)
 		if readErr != nil {
 			return nil

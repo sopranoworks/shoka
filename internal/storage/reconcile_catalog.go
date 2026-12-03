@@ -245,6 +245,7 @@ func (s *FSGitStorage) adoptCommitted(head *headFiles, namespace, projectName st
 		return err
 	}
 	for _, rel := range paths {
+		s.step("drift.adopt", namespace, projectName, rel)
 		if has, err := cat.HasFile(rel); err != nil {
 			return err
 		} else if has {
@@ -299,6 +300,7 @@ func (s *FSGitStorage) fillCatalog(head *headFiles, namespace, projectName strin
 	}
 	sort.Strings(paths)
 	for _, rel := range paths {
+		s.step("catalog.rebuild", namespace, projectName, rel)
 		if err := s.lookingAt(namespace, projectName, rel, func(cat *catalog.Catalog, full string) error {
 			_, inHead, err := head.etag(rel)
 			if err != nil {

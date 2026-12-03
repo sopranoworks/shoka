@@ -401,6 +401,7 @@ func (s *FSGitStorage) AdoptForeign(namespace, projectName string) (adopted bool
 		return false, err
 	}
 	for _, name := range unmanaged {
+		s.step("adopt.project", namespace, name, name)
 		if aerr := s.nsReg.AddProject(namespace, name); aerr != nil {
 			return false, aerr
 		}
