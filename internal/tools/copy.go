@@ -78,6 +78,9 @@ func CopyFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 		// Read source file.
 		content, _, err := s.ReadFileWithETag(input.SourceNamespace, input.SourceProjectName, input.SourcePath)
 		if err != nil {
+			if text, ok := notAFile(err, "copy", input.SourceNamespace, input.SourceProjectName, input.SourcePath, "copy_file takes a file"); ok {
+				return toolError(text), CopyFileOutput{}, nil
+			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to read source file: %v", err)}},
 				IsError: true,
@@ -95,7 +98,11 @@ func CopyFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 		// on the slow path). The authoritative guard is the ifMatch=etagAbsent
 		// passed to Write below, which atomically asserts absence inside the
 		// per-file lock, closing the TOCTOU window.
-		if _, _, rerr := s.ReadFileWithETag(input.Namespace, input.ProjectName, destPath); rerr == nil {
+		_, _, rerr := s.ReadFileWithETag(input.Namespace, input.ProjectName, destPath)
+		if text, ok := notAFile(rerr, "copy", input.Namespace, input.ProjectName, destPath, "copy_file takes a file path as its destination"); ok {
+			return toolError(text), CopyFileOutput{}, nil
+		}
+		if rerr == nil {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("destination file already exists: %s", destPath)}},
 				IsError: true,
@@ -121,6 +128,9 @@ func CopyFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("destination file already exists: %s", destPath)}},
 					IsError: true,
 				}, CopyFileOutput{}, nil
+			}
+			if text, ok := notAFile(err, "copy", input.Namespace, input.ProjectName, destPath, "copy_file takes a file path as its destination"); ok {
+				return toolError(text), CopyFileOutput{}, nil
 			}
 			if text, _, reason, ok := classifyWriteErr(err); ok {
 				return &mcp.CallToolResult{
