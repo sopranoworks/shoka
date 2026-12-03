@@ -343,7 +343,6 @@ func restoreRecovery(f *passFixture) func() {
 const (
 	openSettle        = "settling a repaired index holds its write transaction over every document"
 	openBackfillLock  = "an index repair holds a document's lock across a walk of the whole history"
-	openStrayMove     = "a lost+found sweep moves away a file written after it listed the strays"
 	openDeletedRepair = "a deleted-log repair writes over a delete recorded while it walked"
 )
 
@@ -366,7 +365,7 @@ func passCases() []passCase {
 				noCommitTimes(f)
 				return func() { _, _ = f.s.LastCommitTimes("ns", "big", []string{"f00.md"}) }
 			}},
-		{name: "lost+found sweep, every file a stray", open: openStrayMove, stage: "lostfound.file", arrange: strays,
+		{name: "lost+found sweep, every file a stray", stage: "lostfound.file", arrange: strays,
 			more: []passCall{writing("write over a stray the sweep has listed", "s60.md", "claimed\n")}},
 		{name: "lost+found sweep, empty directories", stage: "lostfound.dir", arrange: emptyDirs,
 			more: []passCall{writing("write into a directory about to be reaped", "d60/new.md", "kept\n")}},
