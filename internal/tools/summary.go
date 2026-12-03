@@ -48,6 +48,9 @@ func ReadSummaryHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 
 		content, etag, err := s.ReadFileWithETag(input.Namespace, input.ProjectName, input.Path)
 		if err != nil {
+			if text, ok := notAFile(err, "read", input.Namespace, input.ProjectName, input.Path, "read_summary takes a file"); ok {
+				return toolError(text), ReadSummaryOutput{}, nil
+			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to read file: %v", err)}},
 				IsError: true,

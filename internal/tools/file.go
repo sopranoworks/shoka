@@ -107,6 +107,9 @@ func ReadFileHandler(s storage.StorageService) func(context.Context, *mcp.CallTo
 
 		content, etag, err := s.ReadFileWithETag(input.Namespace, input.ProjectName, input.Path)
 		if err != nil {
+			if text, ok := notAFile(err, "read", input.Namespace, input.ProjectName, input.Path, "read_file takes a file"); ok {
+				return toolError(text), ReadFileOutput{}, nil
+			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to read file: %v", err)}},
 				IsError: true,
