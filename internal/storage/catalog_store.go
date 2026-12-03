@@ -57,16 +57,55 @@ func (s *FSGitStorage) migrateLegacySiblings(namespace, projectName string) {
 	}
 }
 
-// registerCatalog records an already-open catalog handle. Used by the startup
-// gate and rebuild. Any handle previously registered for the key is closed.
-func (s *FSGitStorage) registerCatalog(namespace, projectName string, c *catalog.Catalog) {
-	key := projectKey(namespace, projectName)
+// A project's catalog is opened, replaced and closed under that project's own opening lock
+// (catOpen). catMu guards only the map and is never held across any of the three: an open can
+// wait on a file lock, and a close on the transactions still reading.
+
+// cachedCatalog is the open catalog of a project, if there is one.
+func (s *FSGitStorage) cachedCatalog(key string) *catalog.Catalog {
 	s.catMu.Lock()
-	if old, ok := s.catalogs[key]; ok && old != nil && old != c {
-		_ = old.Close()
-	}
+	defer s.catMu.Unlock()
+	return s.catalogs[key]
+}
+
+func (s *FSGitStorage) cacheCatalog(key string, c *catalog.Catalog) {
+	s.catMu.Lock()
+	defer s.catMu.Unlock()
 	s.catalogs[key] = c
-	s.catMu.Unlock()
+}
+
+// takeCatalog removes a project's catalog from the map and returns it, to be closed by the
+// caller, which holds the project's opening lock.
+func (s *FSGitStorage) takeCatalog(key string) *catalog.Catalog {
+	s.catMu.Lock()
+	defer s.catMu.Unlock()
+	c := s.catalogs[key]
+	delete(s.catalogs, key)
+	return c
+}
+
+// openedCatalog returns a project's catalog, opening the one on disk if none is open. Where that
+// open fails, otherwise says what to do instead.
+func (s *FSGitStorage) openedCatalog(namespace, projectName string, otherwise func(path string, err error) (*catalog.Catalog, error)) (*catalog.Catalog, error) {
+	key := projectKey(namespace, projectName)
+	if c := s.cachedCatalog(key); c != nil {
+		return c, nil
+	}
+	unlock := s.catOpen.lock(key)
+	defer unlock()
+	if c := s.cachedCatalog(key); c != nil {
+		return c, nil
+	}
+	p := s.catalogPath(namespace, projectName)
+	s.step("catalog.open", namespace, projectName, p)
+	c, err := catalog.Open(p)
+	if err != nil {
+		if c, err = otherwise(p, err); err != nil {
+			return nil, err
+		}
+	}
+	s.cacheCatalog(key, c)
+	return c, nil
 }
 
 // catalogFor returns the open catalog for a project, opening it (or creating an
@@ -76,22 +115,12 @@ func (s *FSGitStorage) registerCatalog(namespace, projectName string, c *catalog
 // startup gate is responsible for rebuilds from git); callers on the mutation
 // path treat the error as best-effort and never fail the operation on it.
 func (s *FSGitStorage) catalogFor(namespace, projectName string) (*catalog.Catalog, error) {
-	key := projectKey(namespace, projectName)
-	s.catMu.Lock()
-	defer s.catMu.Unlock()
-	if c, ok := s.catalogs[key]; ok && c != nil {
-		return c, nil
-	}
-	p := s.catalogPath(namespace, projectName)
-	c, err := catalog.Open(p)
-	if errors.Is(err, catalog.ErrNotFound) {
-		c, err = s.newCatalog(p, namespace, projectName)
-	}
-	if err != nil {
+	return s.openedCatalog(namespace, projectName, func(p string, err error) (*catalog.Catalog, error) {
+		if errors.Is(err, catalog.ErrNotFound) {
+			return s.newCatalog(p, namespace, projectName)
+		}
 		return nil, err
-	}
-	s.catalogs[key] = c
-	return c, nil
+	})
 }
 
 // catalogForRead returns the open catalog for a project without ever creating
@@ -99,18 +128,23 @@ func (s *FSGitStorage) catalogFor(namespace, projectName string) (*catalog.Catal
 // writes an @<project>.project.db file. Returns nil if no catalog is registered and none can be
 // opened.
 func (s *FSGitStorage) catalogForRead(namespace, projectName string) *catalog.Catalog {
-	key := projectKey(namespace, projectName)
-	s.catMu.Lock()
-	defer s.catMu.Unlock()
-	if c, ok := s.catalogs[key]; ok && c != nil {
-		return c
-	}
-	c, err := catalog.Open(s.catalogPath(namespace, projectName))
+	c, err := s.openedCatalog(namespace, projectName, func(_ string, err error) (*catalog.Catalog, error) { return nil, err })
 	if err != nil {
 		return nil
 	}
-	s.catalogs[key] = c
 	return c
+}
+
+// closeCatalog closes a project's catalog, if one is open.
+func (s *FSGitStorage) closeCatalog(namespace, projectName string) {
+	key := projectKey(namespace, projectName)
+	unlock := s.catOpen.lock(key)
+	defer unlock()
+	if c := s.takeCatalog(key); c != nil {
+		if err := c.Close(); err != nil {
+			s.log().Warn("catalog close failed", "project", key, "err", err)
+		}
+	}
 }
 
 // catalogPut records a successful write in the catalog. Best-effort: a failure

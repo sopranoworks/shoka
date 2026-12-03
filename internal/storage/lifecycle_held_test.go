@@ -151,6 +151,12 @@ func heldChanges() []heldChange {
 				adopt := unmanagedNamespace(f)
 				return func() error { adopt(); return nil }
 			}},
+		{name: "opening a catalog", stage: "catalog.open", calls: theCalls(),
+			arrange: func(f *passFixture) func() error {
+				f.s.evictProjectHandles("ns", "big")
+				f.s.evictProjectHandles("other", "small")
+				return func() error { _, err := f.s.catalogFor("ns", "big"); return err }
+			}},
 	}
 }
 

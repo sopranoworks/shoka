@@ -38,14 +38,13 @@ func (s *FSGitStorage) openCatalog(namespace, projectName string) (*catalog.Cata
 	}
 	defer done()
 	key := projectKey(namespace, projectName)
-	s.catMu.Lock()
-	defer s.catMu.Unlock()
-	if c := s.catalogs[key]; c != nil {
+	unlock := s.catOpen.lock(key)
+	defer unlock()
+	if c := s.cachedCatalog(key); c != nil {
 		if _, err := c.Meta(catalog.MetaSchemaVersion); err == nil {
 			return c, nil
 		}
-		_ = c.Close()
-		delete(s.catalogs, key)
+		_ = s.takeCatalog(key).Close()
 	}
 	p := s.catalogPath(namespace, projectName)
 	c, err := catalog.Open(p)
@@ -57,7 +56,7 @@ func (s *FSGitStorage) openCatalog(namespace, projectName string) (*catalog.Cata
 			return nil, err
 		}
 	}
-	s.catalogs[key] = c
+	s.cacheCatalog(key, c)
 	return c, nil
 }
 
