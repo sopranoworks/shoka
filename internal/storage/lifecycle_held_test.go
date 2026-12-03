@@ -151,6 +151,21 @@ func heldChanges() []heldChange {
 				adopt := unmanagedNamespace(f)
 				return func() error { adopt(); return nil }
 			}},
+		{name: "discarding the vector stores", stage: "vector.discard",
+			calls: []passCall{{name: "open another project's vector store", run: func(s *FSGitStorage, ns, proj string) error {
+				s.VectorUnindexed(ns, proj)
+				_, err := s.vectorFor(ns, proj)
+				return err
+			}}},
+			arrange: func(f *passFixture) func() error {
+				vectorsOn(f, "one")
+				for _, key := range []string{"ns/big", "ns/beside", "other/small"} {
+					ns, proj, _ := strings.Cut(key, "/")
+					_, err := f.s.vectorFor(ns, proj)
+					require.NoError(f.t, err)
+				}
+				return func() error { f.s.discardAllVectorStores(); return nil }
+			}},
 		{name: "opening a catalog", stage: "catalog.open", calls: theCalls(),
 			arrange: func(f *passFixture) func() error {
 				f.s.evictProjectHandles("ns", "big")

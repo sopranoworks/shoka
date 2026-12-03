@@ -219,6 +219,12 @@ type FSGitStorage struct {
 	// rebuilt by the vector sweep when missing/stale/model-changed.
 	vecStoreMu sync.Mutex
 	vecStores  map[string]*vectorindex.Store
+	// vecOpen is each project's opening lock; vecClosing, the stores a discard has taken out
+	// of the map and not yet closed; vecDiscards, how many discards there have been. The last
+	// two are under vecStoreMu. See vector_store.go.
+	vecOpen     keyedMutex
+	vecClosing  map[string]chan struct{}
+	vecDiscards int
 
 	// vecConfig is the injected embedder configuration (nil = vector index disabled).
 	// vecMu guards the config pointer; vecDimOnce + vecResolvedDims handle lazy
@@ -687,6 +693,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		deletedLogs:      make(map[string]*deletedlog.Store),
 		dlRebuilds:       make(map[string]map[*deletedChanges]bool),
 		vecStores:        make(map[string]*vectorindex.Store),
+		vecClosing:       make(map[string]chan struct{}),
 		vecPass:          make(map[string]vecPassResult),
 		vecVerdict:       make(map[string]map[string]string),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
