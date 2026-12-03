@@ -190,7 +190,7 @@ func frontmatterLines(fm map[string]any) []string {
 // ---- project and namespace tools --------------------------------------------------------------
 
 func RenderListProjects(_ ListProjectsInput, o ListProjectsOutput) string {
-	return strings.Join(o.Projects, "\n")
+	return orWord(strings.Join(o.Projects, "\n"), "no projects")
 }
 
 func RenderServerInfo(_ GetServerInfoInput, o GetServerInfoOutput) string {
@@ -249,7 +249,10 @@ func RenderNamespaceHealth(_ NamespaceHealthInput, o NamespaceHealthOutput) stri
 	return strings.Join(b, "\n")
 }
 
-func RenderCreateProject(in CreateProjectInput, _ CreateProjectOutput) string {
+func RenderCreateProject(in CreateProjectInput, o CreateProjectOutput) string {
+	if o.Existed {
+		return nsProj(in.Namespace, in.ProjectName) + " already exists"
+	}
 	return "created " + nsProj(in.Namespace, in.ProjectName)
 }
 
@@ -257,7 +260,10 @@ func RenderDeleteProject(in DeleteProjectInput, _ DeleteProjectOutput) string {
 	return "deleted " + nsProj(in.Namespace, in.ProjectName)
 }
 
-func RenderCreateNamespace(in CreateNamespaceInput, _ CreateNamespaceOutput) string {
+func RenderCreateNamespace(in CreateNamespaceInput, o CreateNamespaceOutput) string {
+	if o.Existed {
+		return "namespace " + in.Namespace + " already exists"
+	}
 	return "created namespace " + in.Namespace
 }
 
@@ -281,11 +287,19 @@ func RenderNamespaceRecover(_ NamespaceRecoverInput, o NamespaceRecoverOutput) s
 	return o.Message
 }
 
-func RenderRecoverProject(in RecoverProjectInput, o RecoverProjectOutput) string {
-	if o.Recovered {
-		return "recovered " + nsProj(o.Namespace, o.Project)
+func RenderRecoverProject(_ RecoverProjectInput, o RecoverProjectOutput) string {
+	if o.Message != "" {
+		return o.Message // nothing to recover
 	}
-	return "not recovered " + nsProj(o.Namespace, o.Project) + ": " + o.State + cond(o.Message != "", " (") + o.Message + cond(o.Message != "", ")")
+	return "recovered " + nsProj(o.Namespace, o.Project)
+}
+
+// orWord is s, or word when s is empty: a result is never an empty text, which says nothing.
+func orWord(s, word string) string {
+	if s == "" {
+		return word
+	}
+	return s
 }
 
 func nsProj(ns, p string) string {
@@ -321,7 +335,10 @@ func RenderReadSummary(_ ReadSummaryInput, o ReadSummaryOutput) string {
 
 func RenderWriteFile(in WriteFileInput, o WriteFileOutput) string {
 	verb := "written"
-	if o.Replaced {
+	switch {
+	case o.Unchanged:
+		verb = "unchanged"
+	case o.Replaced:
 		verb = "replaced"
 	}
 	return verb + " " + in.Path + "\netag " + o.ETag
@@ -336,7 +353,11 @@ func RenderAppendToFile(in AppendToFileInput, o AppendToFileOutput) string {
 }
 
 func RenderPatchFile(in PatchFileInput, o PatchFileOutput) string {
-	return "patched " + in.Path + "\netag " + o.ETag
+	verb := "patched"
+	if o.Unchanged {
+		verb = "unchanged"
+	}
+	return verb + " " + in.Path + "\netag " + o.ETag
 }
 
 func RenderMoveFile(in MoveFileInput, o MoveFileOutput) string {
@@ -364,7 +385,7 @@ func RenderListFiles(in ListFilesInput, o ListFilesOutput) string {
 			}
 		}
 	}
-	return strings.Join(b, "\n")
+	return orWord(strings.Join(b, "\n"), "no files")
 }
 
 // ---- history tools ----------------------------------------------------------------------------
@@ -382,7 +403,7 @@ func RenderGetHistory(_ GetHistoryInput, o GetHistoryOutput) string {
 		subject := strings.SplitN(c.Message, "\n", 2)[0]
 		b = append(b, hash12(c.Hash)+" "+c.Date.Format(time.RFC3339)+" "+op+" "+quoteIfSpace(c.Author)+" | "+subject)
 	}
-	return strings.Join(b, "\n")
+	return orWord(strings.Join(b, "\n"), "no commits")
 }
 
 func quoteIfSpace(s string) string {
@@ -427,7 +448,7 @@ func RenderListFilesSince(_ ListFilesSinceInput, o ListFilesSinceOutput) string 
 	for _, c := range o.Changes {
 		b = append(b, c.Kind+" "+hash12(c.Hash)+" "+c.Path)
 	}
-	return strings.Join(b, "\n")
+	return orWord(strings.Join(b, "\n"), "no changes")
 }
 
 func RenderListDeleted(_ ListDeletedInput, o ListDeletedOutput) string {
@@ -435,7 +456,7 @@ func RenderListDeleted(_ ListDeletedInput, o ListDeletedOutput) string {
 	for _, d := range o.Deleted {
 		b = append(b, d.Path+" "+utcSecond(d.DeletedAt)+" "+hash12(d.DeletionCommit))
 	}
-	return strings.Join(b, "\n")
+	return orWord(strings.Join(b, "\n"), "no deleted files")
 }
 
 func RenderReviveFile(in ReviveFileInput, o ReviveFileOutput) string {
@@ -542,14 +563,17 @@ func RenderSubscribe(_ SubscribeInput, o SubscribeOutput) string {
 }
 
 func RenderUnsubscribe(in UnsubscribeInput, o UnsubscribeOutput) string {
-	head := "unsubscribed " + in.Pattern
 	switch {
 	case o.Cleared:
-		head = "cleared"
+		var b []string
+		for _, p := range o.Removed {
+			b = append(b, "unsubscribed "+p)
+		}
+		return lines(strings.Join(b, "\n"), patternLines(o.Patterns))
 	case !o.Unsubscribed:
-		head = "not subscribed " + in.Pattern
+		return lines("not subscribed "+in.Pattern, patternLines(o.Patterns))
 	}
-	return lines(head, patternLines(o.Patterns))
+	return lines("unsubscribed "+in.Pattern, patternLines(o.Patterns))
 }
 
 func patternLines(ps []string) string {

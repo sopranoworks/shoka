@@ -73,7 +73,7 @@ func TestListNamespaces_ManagedOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An explicitly-created EMPTY managed namespace IS listed.
-	if err := s.CreateNamespace("emptyns"); err != nil {
+	if _, err := s.CreateNamespace("emptyns"); err != nil {
 		t.Fatal(err)
 	}
 	// A raw, unmanaged directory dropped into base_dir is NOT listed.

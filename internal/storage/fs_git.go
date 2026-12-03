@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -348,6 +349,10 @@ type FSGitStorage struct {
 	// userstore/oauthstore) because ListNamespaces / CreateNamespace / DeleteNamespace /
 	// Create-/DeleteProject all maintain it.
 	nsReg *nsregistry.Registry
+
+	// life serialises the creates, deletes and recovery actions on projects and namespaces
+	// (decided.go): what such a call reports is decided and acted on under it.
+	life lifecycle
 
 	// moveMu serializes project moves. A move is a SPECIAL op for which coarse locking is
 	// acceptable for safety, so only one move runs at a time — no move-vs-move interleaving
@@ -794,21 +799,51 @@ func sha256Hex(b []byte) string {
 // subscriber. The write-path handlers (web/MCP) use CreateProjectCtx to carry a
 // sender so the creator is not notified of its own project.create.
 func (s *FSGitStorage) CreateProject(namespace, projectName string) error {
-	return s.CreateProjectCtx(context.Background(), namespace, projectName)
+	_, err := s.CreateProjectCtx(context.Background(), namespace, projectName)
+	return err
 }
 
 // CreateProjectCtx is CreateProject carrying a context so a sender identity (the
 // originating /ws/ui connection or MCP session) flows to the project.create
 // notification, excluding the originator from its own event. A context with no
 // sender (the CreateProject wrapper) dispatches to all subscribers, preserving
-// prior behaviour.
-func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectName string) error {
+// prior behaviour. created is true when this call made the project and false
+// when it found it there.
+func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectName string) (created bool, err error) {
 	// Normalize the namespace-omitted entry point to the default namespace up front, so the
 	// path, catalog, managed registry, and notification all agree on "default" (the registry
 	// key must be non-empty; getProjectPath already normalizes the path the same way).
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
+	created, err = s.createProjectLocked(namespace, projectName)
+	if err != nil || !created {
+		// Re-creating an existing project is not a user-visible mutation: nothing is published.
+		return false, err
+	}
+	// Notification center: a genuine new project was created. The ctx-borne sender excludes the
+	// creator from its own project.create. Published outside the lifecycle lock.
+	s.notify.NotifyFrom(notify.SenderFrom(ctx), "project.create", namespace+"/"+projectName, "")
+	s.emit(ChangeEvent{
+		Event:     "project_created",
+		Namespace: namespace,
+		Project:   projectName,
+		Timestamp: time.Now(),
+	})
+	return true, nil
+}
+
+// createProjectLocked decides under the lifecycle lock whether the project is there, and makes it if not.
+func (s *FSGitStorage) createProjectLocked(namespace, projectName string) (bool, error) {
+	defer s.lockLifecycle()()
+	projectPath, err := s.getProjectPath(namespace, projectName) // validates names
+	if err != nil {
+		return false, err
+	}
+	// The decision is this look, taken under the lock. git's own refusal of a second init is not
+	// one: PlainInit reads HEAD and writes it in two steps, so two creates inside it can both win.
+	existed := reposcaffold.HasGitRepo(projectPath)
+	s.decided("create_project", namespace+"/"+projectName)
 	// Directory creation + git init are the shared reposcaffold primitive.
 	// Options{} ⇒ non-bare, go-git's default HEAD, no
 	// extra config, 0o755 — the same as a plain MkdirAll+PlainInit.
@@ -817,13 +852,16 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 	// receive.denyCurrentBranch option.
 	res, err := reposcaffold.Create(s.baseDir, namespace, projectName, reposcaffold.Options{})
 	if err != nil {
-		return err
+		return false, err
+	}
+	if res.AlreadyExisted && !existed {
+		// Nothing that creates under the lock can have done this, so say neither word.
+		return false, fmt.Errorf("a repository appeared at %s/%s while it was being created; retry", namespace, projectName)
 	}
 	if res.AlreadyExisted {
-		// Re-creating an existing project is not a user-visible mutation, but the
-		// managed record must still be consistent: ensure the project (and its
-		// parent namespace) are registered as managed even on this path.
-		return s.registerManagedProject(namespace, projectName)
+		// The managed record must still be consistent: ensure the project (and its parent
+		// namespace) are registered as managed even on this path.
+		return false, s.registerManagedProject(namespace, projectName)
 	}
 	s.setState(namespace, projectName, StateHealthy)
 	// Catalog: the new project gets a catalog DB. catalogFor opens it if a stale DB
@@ -833,7 +871,7 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 	if _, cerr := s.catalogFor(namespace, projectName); cerr != nil {
 		s.log().Error("catalog create failed for new project",
 			"namespace", namespace, "project", projectName, "err", cerr)
-		return fmt.Errorf("create catalog: %w", cerr)
+		return false, fmt.Errorf("create catalog: %w", cerr)
 	}
 	// Managed registry: record the project under its namespace, auto-registering the parent
 	// namespace if absent (the safety-net path; the primary route is explicit CreateNamespace
@@ -841,20 +879,9 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 	// under management, so a failure fails the create (the project would otherwise exist on
 	// disk but not in the managed set).
 	if rerr := s.registerManagedProject(namespace, projectName); rerr != nil {
-		return rerr
+		return false, rerr
 	}
-	// Notification center: a genuine new project was created. The early
-	// ErrRepositoryAlreadyExists return above is intentionally NOT published —
-	// re-creating an existing project is not a user-visible mutation. The
-	// ctx-borne sender excludes the creator from its own project.create.
-	s.notify.NotifyFrom(notify.SenderFrom(ctx), "project.create", namespace+"/"+projectName, "")
-	s.emit(ChangeEvent{
-		Event:     "project_created",
-		Namespace: namespace,
-		Project:   projectName,
-		Timestamp: time.Now(),
-	})
-	return nil
+	return !existed, nil
 }
 
 // WriteFile writes content with no optimistic-concurrency check.
@@ -876,6 +903,13 @@ func (s *FSGitStorage) Write(ctx context.Context, sessionID, namespace, projectN
 	return s.write(ctx, sessionID, namespace, projectName, path, content, ifMatch)
 }
 
+// WriteReporting is Write returning what it did: whether the path held a file, and whether that
+// file already held these bytes, both read under the per-file lock the write is made under.
+func (s *FSGitStorage) WriteReporting(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (WriteOutcome, error) {
+	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, "",
+		func(_ []byte) ([]byte, error) { return []byte(content), nil })
+}
+
 func ifMatchPtr(expected string) *string {
 	if expected == "" {
 		return nil
@@ -886,8 +920,8 @@ func ifMatchPtr(expected string) *string {
 func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (string, error) {
 	// A plain whole-file write is the identity transform: the new bytes are the
 	// caller's content, regardless of the file's current bytes.
-	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, "",
-		func(_ []byte) ([]byte, error) { return []byte(content), nil })
+	out, err := s.WriteReporting(ctx, sessionID, namespace, projectName, path, content, ifMatch)
+	return out.ETag, err
 }
 
 // writeTransformed is the shared read-modify-write critical section behind write()
@@ -900,20 +934,21 @@ func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectN
 // the SERVER's bytes, so for a partial edit the only LLM-mediated bytes are whatever it
 // splices in. No new lock, WAL op, commit branch, or NOTIFY kind: append/patch are, to
 // every observer, just file writes.
-func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting bool, subject string, transform func(current []byte) ([]byte, error)) (string, error) {
+func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting bool, subject string, transform func(current []byte) ([]byte, error)) (WriteOutcome, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
-		return "", err
+		return WriteOutcome{}, err
 	}
 	fullPath, rel, err := relWithin(projectPath, path)
 	if err != nil {
-		return "", err
+		return WriteOutcome{}, err
 	}
 	if err := s.checkWritable(namespace, projectName); err != nil {
-		return "", err
+		return WriteOutcome{}, err
 	}
 
 	var newEtag string
+	var out WriteOutcome
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
 		current, readErr := os.ReadFile(fullPath) // current is empty if absent
 		// requireExisting (append_to_file): an edit op must not bring a file into
@@ -931,6 +966,12 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		if terr != nil {
 			return terr
 		}
+		// What this write is going to have done, from the bytes read under this lock. A write of
+		// the bytes already there is still made: its commit is what brings a file git does not
+		// hold back under it.
+		out.Existed = readErr == nil
+		out.Unchanged = out.Existed && bytes.Equal(current, newContent)
+		s.decided("write", namespace+"/"+projectName+"/"+rel)
 		// Parent-create + atomic write run under the directory-scoped lock: it
 		// serialises this MkdirAll+create against a concurrent empty-dir reaper on
 		// the same parent, closing the MkdirAll→CreateTemp window so the reaper
@@ -978,7 +1019,7 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		return nil
 	})
 	if lockErr != nil {
-		return "", lockErr
+		return WriteOutcome{}, lockErr
 	}
 	s.pool.Notify()
 	// Notification center: publish only on success, after the write is durable
@@ -987,7 +1028,8 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	// originating /ws/ui connection or MCP session) is passed so the center does not
 	// echo this write back to its originator.
 	s.notify.NotifyFrom(notify.SenderFrom(ctx), "file.write", namespace+"/"+projectName, rel)
-	return newEtag, nil
+	out.ETag = newEtag
+	return out, nil
 }
 
 // ReadFile reads the content of a file from a project. No lock, no git access.

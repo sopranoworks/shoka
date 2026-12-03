@@ -152,10 +152,11 @@ type WriteFileOutput struct {
 	// allowlist | "invalid_encoding" when content_encoding or the base64 content
 	// is malformed).
 	Reason string `json:"reason,omitempty"`
-	// Replaced is true when the path held a file when the call was made, so that the
-	// result can say "replaced" and an overwrite is never silent. It is read just before
-	// the write, so a file created by another writer in between is reported as "written".
+	// Replaced is true when the write found a file at the path, so that the result can say
+	// "replaced" and an overwrite is never silent.
 	Replaced bool `json:"replaced,omitempty"`
+	// Unchanged is true when that file already held exactly this content.
+	Unchanged bool `json:"unchanged,omitempty"`
 }
 
 func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, WriteFileInput) (*mcp.CallToolResult, WriteFileOutput, error) {
@@ -187,8 +188,7 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 
 		ctx = withWriteIdentity(ctx, req)
 		ctx = notify.WithSender(ctx, mcpSender(req))
-		prev, _ := s.GetCurrentVersion(input.Namespace, input.ProjectName, input.Path)
-		etag, err := s.Write(ctx, "", input.Namespace, input.ProjectName, input.Path, content, input.IfMatch)
+		done, err := s.WriteReporting(ctx, "", input.Namespace, input.ProjectName, input.Path, content, input.IfMatch)
 		if err != nil {
 			if text, conflict, reason, ok := classifyWriteErr(err); ok {
 				return &mcp.CallToolResult{
@@ -206,7 +206,7 @@ func WriteFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 			}, WriteFileOutput{}, nil
 		}
 
-		return nil, WriteFileOutput{Message: fmt.Sprintf("File %s written successfully", input.Path), ETag: etag, Replaced: prev != ""}, nil
+		return nil, WriteFileOutput{Message: fmt.Sprintf("File %s written successfully", input.Path), ETag: done.ETag, Replaced: done.Existed, Unchanged: done.Unchanged}, nil
 	}
 }
 
@@ -280,6 +280,9 @@ func DeleteFileHandler(s storage.StorageService) func(context.Context, *mcp.Call
 						CurrentETag: conflict,
 						Reason:      reason,
 					}, nil
+			}
+			if errors.Is(err, storage.ErrFileNotFound) {
+				return toolError(fmt.Sprintf("failed to delete file: file not found: %s/%s/%s (list_files shows what exists)", input.Namespace, input.ProjectName, input.Path)), DeleteFileOutput{}, nil
 			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to delete file: %v", err)}},

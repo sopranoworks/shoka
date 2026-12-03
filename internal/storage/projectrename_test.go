@@ -201,7 +201,7 @@ func TestRename_CollisionProtectionValidity(t *testing.T) {
 	ctx := context.Background()
 	seedProject(t, s, "src", "old", "a.md", "x")
 	seedProject(t, s, "src", "taken", "b.md", "y")
-	if err := s.CreateNamespace("dst"); err != nil {
+	if _, err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -388,7 +388,7 @@ func TestRename_LockingAndAutoRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedProject(t, s1, "src", "proj", "a.md", "v1")
-		if err := s1.CreateNamespace("dst"); err != nil {
+		if _, err := s1.CreateNamespace("dst"); err != nil {
 			t.Fatal(err)
 		}
 		// A LEGACY journal: Op=="" with only the old `project` field set (no OldProject/NewProject).

@@ -118,6 +118,8 @@ type PatchFileOutput struct {
 	Conflict    bool   `json:"conflict,omitempty"`
 	CurrentETag string `json:"current_etag,omitempty"`
 	Reason      string `json:"reason,omitempty"`
+	// Unchanged is true when the replacement left the file as it was.
+	Unchanged bool `json:"unchanged,omitempty"`
 }
 
 func PatchFileHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, PatchFileInput) (*mcp.CallToolResult, PatchFileOutput, error) {
@@ -135,7 +137,7 @@ func PatchFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 
 		ctx = identity.WithAgent(ctx, agentFromMCP(req))
 		ctx = notify.WithSender(ctx, mcpSender(req))
-		etag, err := s.PatchFile(ctx, "", input.Namespace, input.ProjectName, input.Path, input.OldString, input.NewString, input.IfMatch)
+		done, err := s.PatchFile(ctx, "", input.Namespace, input.ProjectName, input.Path, input.OldString, input.NewString, input.IfMatch)
 		if err != nil {
 			if text, ok := classifyPartialEditErr(err); ok {
 				return errResult(&PatchFileOutput{}, text)
@@ -152,7 +154,7 @@ func PatchFileHandler(s storage.StorageService) func(context.Context, *mcp.CallT
 			}
 			return errResult(&PatchFileOutput{}, fmt.Sprintf("failed to patch file: %v", err))
 		}
-		return nil, PatchFileOutput{Message: fmt.Sprintf("Patched %s", input.Path), ETag: etag}, nil
+		return nil, PatchFileOutput{Message: fmt.Sprintf("Patched %s", input.Path), ETag: done.ETag, Unchanged: done.Unchanged}, nil
 	}
 }
 

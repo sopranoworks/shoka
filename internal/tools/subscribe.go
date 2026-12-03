@@ -345,9 +345,9 @@ func (m *SubscriptionManager) removePattern(sessionID, raw string) (remaining []
 	return remaining, removed
 }
 
-// clearSession removes all of a session's patterns and tears it down. Returns
-// whether the session had any subscription.
-func (m *SubscriptionManager) clearSession(sessionID string) bool {
+// clearSession removes all of a session's patterns and tears it down. Returns the patterns it
+// removed (sorted), none when the session had no subscription.
+func (m *SubscriptionManager) clearSession(sessionID string) []string {
 	m.mu.Lock()
 	sub := m.sessions[sessionID]
 	if sub != nil {
@@ -356,10 +356,13 @@ func (m *SubscriptionManager) clearSession(sessionID string) bool {
 	m.mu.Unlock()
 
 	if sub == nil {
-		return false
+		return nil
 	}
+	sub.mu.Lock()
+	removed := patternList(sub.patterns)
+	sub.mu.Unlock()
 	sub.teardown()
-	return true
+	return removed
 }
 
 // ReapOnce drops subscriptions whose MCP session is no longer live. It is exported
@@ -440,6 +443,7 @@ type UnsubscribeInput struct {
 type UnsubscribeOutput struct {
 	Unsubscribed bool     `json:"unsubscribed"`
 	Cleared      bool     `json:"cleared"`
+	Removed      []string `json:"removed,omitempty"` // what a clear removed; empty when nothing was subscribed
 	Patterns     []string `json:"patterns"`
 }
 
@@ -477,8 +481,8 @@ func (m *SubscriptionManager) UnsubscribeHandler() mcp.ToolHandlerFor[Unsubscrib
 			return toolError("unsubscribe requires an MCP session"), UnsubscribeOutput{}, nil
 		}
 		if in.Pattern == "" {
-			cleared := m.clearSession(req.Session.ID())
-			return nil, UnsubscribeOutput{Unsubscribed: cleared, Cleared: true}, nil
+			removed := m.clearSession(req.Session.ID())
+			return nil, UnsubscribeOutput{Unsubscribed: len(removed) > 0, Cleared: true, Removed: removed}, nil
 		}
 		remaining, removed := m.removePattern(req.Session.ID(), in.Pattern)
 		return nil, UnsubscribeOutput{Unsubscribed: removed, Patterns: remaining}, nil

@@ -181,7 +181,8 @@ func TestVecReadyTransferOnRelocation(t *testing.T) {
 
 	t.Run("move_project", func(t *testing.T) {
 		s := build(t)
-		require.NoError(t, s.CreateNamespace("ns2"))
+		_, nerr := s.CreateNamespace("ns2")
+		require.NoError(t, nerr)
 		require.NoError(t, s.MoveProject(context.Background(), "ns1", "old", "ns2"))
 		assert.True(t, s.vectorProjectReady("ns2", "old"), "readiness transfers to the moved key")
 		oldKeyGone(t, s)

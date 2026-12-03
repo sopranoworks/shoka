@@ -107,7 +107,7 @@ func TestBugfix_DeleteProjectRemovesDeletedLog(t *testing.T) {
 func TestBugfix_MoveRelocatesDeletedLog(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestBugfix_MoveRelocatesDeletedLog")()
 	s := newEmptyStorage(t)
-	if err := s.CreateNamespace("dst"); err != nil {
+	if _, err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CreateProject("src", "p"); err != nil {
@@ -189,19 +189,19 @@ func TestBugfix_CleanRefusesLiveSiblingButCleansStray(t *testing.T) {
 		t.Fatalf("precondition: live deleted-log should exist: %v", err)
 	}
 	// The pre-fix data-loss path: cleaning "maintenance.deleted" must be REFUSED.
-	if err := s.CleanOrphanedSibling("ns", "maintenance.deleted"); err == nil {
+	if _, err := s.CleanOrphanedSibling("ns", "maintenance.deleted"); err == nil {
 		t.Fatal("CleanOrphanedSibling must refuse a live project's deleted-log sibling")
 	}
 	if _, err := os.Stat(dl); err != nil {
 		t.Fatalf("DATA LOSS: live deleted-log deleted despite refusal: %v", err)
 	}
 	// Likewise the .index sibling of a live project.
-	if err := s.CleanOrphanedSibling("ns", "maintenance.index"); err == nil {
+	if _, err := s.CleanOrphanedSibling("ns", "maintenance.index"); err == nil {
 		t.Fatal("CleanOrphanedSibling must refuse a live project's index sibling")
 	}
 	// Likewise the .vector sibling of a live project.
 	bfTouch(t, s.vectorPath("ns", "maintenance"))
-	if err := s.CleanOrphanedSibling("ns", "maintenance.vector"); err == nil {
+	if _, err := s.CleanOrphanedSibling("ns", "maintenance.vector"); err == nil {
 		t.Fatal("CleanOrphanedSibling must refuse a live project's vector sibling")
 	}
 
@@ -210,7 +210,7 @@ func TestBugfix_CleanRefusesLiveSiblingButCleansStray(t *testing.T) {
 	bfTouch(t, s.indexPath("ns", "stray"))
 	bfTouch(t, s.deletedLogPath("ns", "stray"))
 	bfTouch(t, s.vectorPath("ns", "stray"))
-	if err := s.CleanOrphanedSibling("ns", "stray"); err != nil {
+	if _, err := s.CleanOrphanedSibling("ns", "stray"); err != nil {
 		t.Fatalf("cleaning a genuine stray failed: %v", err)
 	}
 	for _, p := range s.siblingDBPaths("ns", "stray") {

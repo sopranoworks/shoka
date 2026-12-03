@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
@@ -15,6 +16,11 @@ type fakeRecoverer struct {
 	err   error
 	gotNS string
 	gotPr string
+}
+
+func (f *fakeRecoverer) ProjectExists(string, string) bool { return true }
+func (f *fakeRecoverer) State(string, string) storage.ProjectState {
+	return storage.StateCorrupted // a recovery is from a state that was not healthy
 }
 
 func (f *fakeRecoverer) ResyncToHead(namespace, projectName string) (storage.ProjectState, error) {
@@ -51,15 +57,19 @@ func TestRecoverProjectHandler_DefaultsNamespace(t *testing.T) {
 func TestRecoverProjectHandler_GenuineDriftStaysCorrupted(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRecoverProjectHandler_GenuineDriftStaysCorrupted")()
 	f := &fakeRecoverer{state: storage.StateCorrupted}
-	_, out, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{Namespace: "ns", ProjectName: "proj"})
+	res, out, err := RecoverProjectHandler(f)(context.Background(), nil, RecoverProjectInput{Namespace: "ns", ProjectName: "proj"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if res == nil || !res.IsError {
+		t.Fatal("a project that stays corrupted is a refusal, not a result")
 	}
 	if out.Recovered {
 		t.Fatal("a genuinely-corrupted project must not report recovered")
 	}
-	if out.State != "corrupted" || !strings.Contains(out.Message, "accept-head") {
-		t.Fatalf("expected corrupted + destructive-mode guidance, got state=%q msg=%q", out.State, out.Message)
+	text := res.Content[0].(*mcp.TextContent).Text
+	if out.State != "corrupted" || !strings.Contains(text, "accept-head") {
+		t.Fatalf("expected corrupted + destructive-mode guidance, got state=%q text=%q", out.State, text)
 	}
 }
 

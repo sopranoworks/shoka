@@ -48,7 +48,7 @@ func TestRegistry_LifecycleThroughStorage(t *testing.T) {
 	}
 
 	// CreateNamespace registers an empty managed namespace; DeleteNamespace deregisters.
-	if err := s.CreateNamespace("bar"); err != nil {
+	if _, err := s.CreateNamespace("bar"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.ListNamespaces(); !contains(got, "bar") {
