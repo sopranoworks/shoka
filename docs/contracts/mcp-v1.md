@@ -730,7 +730,8 @@ Apply to every tool unless noted:
   outside the ingest allowlist — the closed set `.md`/`.markdown`/`.json`/`.yaml`/
   `.yml` (case-insensitive; an extensionless path is rejected) — which reads
   `unsupported file format for ingest: "PATH"; allowed formats are .md, .markdown,
-  .json, .yaml, .yml`. A bad encoding reads `unsupported content_encoding "X"; use
+  .json, .yaml, .yml`. A path that is a directory reads `failed to write file:
+  NS/PROJECT/PATH is a directory (write_file takes a file)`. A bad encoding reads `unsupported content_encoding "X"; use
   "utf8" or "base64"`, and bad base64 reads `invalid base64 content: …`. Anything else
   reads `failed to write file: …`. (Source: `internal/ingest` (`DecodeContent`).)
 - **Side effects:** synchronous atomic file write + WAL append; a background
@@ -1231,7 +1232,9 @@ Apply to every tool unless noted:
   never silently overwrites) with the `etag conflict:` text, whose `file is now at`
   is the **target's** etag and which has no `(you sent if_match …)` part. A stale `if_match`
   names the relevant file's current etag (the target's when the target exists, the
-  source's otherwise; see § 5). A project-state refusal (§ 4.00). Anything else:
+  source's otherwise; see § 5). A target that is a directory, `failed to move file:
+  NS/PROJECT/TARGET is a directory (move_file takes a file path as its target)`. A
+  project-state refusal (§ 4.00). Anything else:
   `failed to move file: …`.
 - **Side effects:** one synchronous atomic operation (write destination, remove
   source) + a single WAL `move` entry; one background git commit
@@ -1280,8 +1283,9 @@ Apply to every tool unless noted:
   not exist, `file not found: append_to_file and patch_file edit an existing file; use write_file
   to create it`. These are **not** conflicts: a client tells them from a conflict by
   the text, which does not begin `etag conflict:`. A stale `if_match` reads
-  `etag conflict: …`; a project-state refusal is as § 4.00. Anything else: `failed
-  to append to file: …`.
+  `etag conflict: …`; a project-state refusal is as § 4.00. A path that is a directory:
+  `failed to append to file: NS/PROJECT/PATH is a directory (append_to_file takes a
+  file)`. Anything else: `failed to append to file: …`.
 - **Side effects:** identical to `write_file` — synchronous atomic file write +
   WAL append; a background git commit (`Update <path>`) and a **`file_written`**
   webhook with `commit_hash` follow; a `file.write` NOTIFY is dispatched to other
@@ -1320,8 +1324,9 @@ Apply to every tool unless noted:
   unique`; for a path that does not exist the same text `append_to_file` gives
   (`file not found: append_to_file and patch_file edit an existing file; use write_file
   to create it`). None of these is a conflict. A
-  stale `if_match` reads `etag conflict: …`; a project-state refusal is as § 4.00.
-  Anything else: `failed to patch file: …`.
+  stale `if_match` reads `etag conflict: …`; a project-state refusal is as § 4.00. A path
+  that is a directory: `failed to patch file: NS/PROJECT/PATH is a directory (patch_file
+  takes a file)`. Anything else: `failed to patch file: …`.
 - **Side effects:** identical to `write_file` (see § 4.14 side effects — same WAL
   entry, background `Update <path>` commit, `file_written` webhook, `file.write`
   NOTIFY). (Source: `internal/tools/partialedit.go`;
