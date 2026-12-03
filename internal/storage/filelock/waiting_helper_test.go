@@ -15,6 +15,6 @@ func awaitWaiting(t *testing.T, m *Manager, n int64) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d acquisition(s) blocked, want %d", m.Waiting(), n)
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // DERIVED: paces the looking; nothing is decided by it
 	}
 }

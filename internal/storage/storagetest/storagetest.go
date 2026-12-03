@@ -18,7 +18,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 )
 
-// joinCeiling is a HANG bound, not a budget: after the context is cancelled the worker's loop returns as soon
+// DERIVED: joinCeiling is a hang bound, not a budget: after the context is cancelled the worker's loop returns as soon
 // as it observes it, which in every recorded run is well inside a second. Past it the test is told, not left
 // to hang.
 const joinCeiling = 30 * time.Second
