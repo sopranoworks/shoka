@@ -302,7 +302,7 @@ func (st *Store) Count() (int, error) {
 // stale entries cannot survive, then the capped record set is written — all or
 // nothing. A set so written is one built from deletions, and carries the origin
 // marker saying so.
-func (st *Store) ReplaceAll(records []DeletedRecord, maxEntries int) error {
+func (st *Store) ReplaceAll(records []DeletedRecord, maxEntries int, step ...func(path string)) error {
 	kept := capNewest(records, maxEntries)
 	return st.db.Update(func(tx *bolt.Tx) error {
 		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
@@ -327,6 +327,9 @@ func (st *Store) ReplaceAll(records []DeletedRecord, maxEntries int) error {
 				continue
 			}
 			rec.Path = np
+			for _, f := range step { // a test seam, empty when serving
+				f(np)
+			}
 			val, merr := json.Marshal(rec)
 			if merr != nil {
 				return fmt.Errorf("deletedlog: encode record %q: %w", rec.Path, merr)

@@ -45,6 +45,7 @@ func (s *FSGitStorage) deletedLogFor(namespace, projectName string) (*deletedlog
 		return st, nil
 	}
 	p := s.deletedLogPath(namespace, projectName)
+	s.step("deletedlog.open", namespace, projectName, p)
 	st, err := deletedlog.Open(p)
 	if errors.Is(err, deletedlog.ErrNotFound) {
 		st, err = deletedlog.Create(p, namespace, projectName)

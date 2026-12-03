@@ -54,7 +54,8 @@ func (s *FSGitStorage) rebuildDeletedLog(namespace, projectName string) error {
 			return fmt.Errorf("deleted-log rebuild create/open: %w", err)
 		}
 	}
-	if rerr := st.ReplaceAll(since.over(walked), s.deletedLogMaxEntries); rerr != nil {
+	if rerr := st.ReplaceAll(since.over(walked), s.deletedLogMaxEntries,
+		s.stepper("deletedlog.replace", namespace, projectName)); rerr != nil {
 		return fmt.Errorf("deleted-log rebuild replace: %w", rerr)
 	}
 	return nil
