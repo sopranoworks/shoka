@@ -92,8 +92,12 @@ type FSGitStorage struct {
 	// repair rebuilds it when absent. dlMu guards only the map; the bbolt handles are
 	// concurrency-safe. dlUpdateFailed counts best-effort hook failures (the I1
 	// idxUpdateFailed precedent): a failure never fails the commit; repair is the net.
-	dlMu           sync.Mutex
-	deletedLogs    map[string]*deletedlog.Store
+	dlMu        sync.Mutex
+	deletedLogs map[string]*deletedlog.Store
+	// dlLocks is each project's deleted-log lock: held for one change to it, or for the one
+	// replacement a rebuild ends with. dlRebuilds, under dlMu, is the rebuilds walking.
+	dlLocks        keyedMutex
+	dlRebuilds     map[string]map[*deletedChanges]bool
 	dlUpdateFailed atomic.Int64
 
 	// Commit-times record (the 2026-08-15 record-the-commit-time directive):
@@ -680,6 +684,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		catalogs:         make(map[string]*catalog.Catalog),
 		indexes:          make(map[string]*index.Index),
 		deletedLogs:      make(map[string]*deletedlog.Store),
+		dlRebuilds:       make(map[string]map[*deletedChanges]bool),
 		vecStores:        make(map[string]*vectorindex.Store),
 		vecPass:          make(map[string]vecPassResult),
 		vecVerdict:       make(map[string]map[string]string),

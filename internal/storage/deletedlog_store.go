@@ -33,18 +33,6 @@ func (s *FSGitStorage) deletedLogPath(namespace, projectName string) string {
 	return filepath.Join(s.baseDir, namespace, "@"+projectName+".deleted.db")
 }
 
-// registerDeletedLog records an already-open handle, closing any prior handle for
-// the key. Used by the repair walk after a rebuild.
-func (s *FSGitStorage) registerDeletedLog(namespace, projectName string, st *deletedlog.Store) {
-	key := projectKey(namespace, projectName)
-	s.dlMu.Lock()
-	if old, ok := s.deletedLogs[key]; ok && old != nil && old != st {
-		_ = old.Close()
-	}
-	s.deletedLogs[key] = st
-	s.dlMu.Unlock()
-}
-
 // deletedLogFor returns the open store for a project, opening it (or creating an
 // empty one if the DB file does not yet exist) on demand. It is the mutating
 // (hook) path's accessor, mirroring indexFor. The write-path caller treats any
@@ -165,6 +153,20 @@ func (s *FSGitStorage) deletedLogApply(e wal.Entry, commitHash string, ts time.T
 	if !s.deletedLogEnabled {
 		return
 	}
+	// The log's lock, which a rebuild takes to replace the set: this change and that
+	// replacement are one after the other, and a rebuild still walking is told of it.
+	unlock := s.dlLocks.lock(projectKey(e.Namespace, e.Project))
+	defer unlock()
+	switch e.Op {
+	case "delete":
+		s.noteDeletedChange(e.Namespace, e.Project, e.Path,
+			&deletedlog.DeletedRecord{Path: e.Path, DeletionCommit: commitHash, DeletedAt: ts})
+	case "move":
+		s.noteDeletedChange(e.Namespace, e.Project, e.MoveFrom, nil)
+		s.noteDeletedChange(e.Namespace, e.Project, e.Path, nil)
+	default:
+		s.noteDeletedChange(e.Namespace, e.Project, e.Path, nil)
+	}
 	var st *deletedlog.Store
 	if e.Op == "delete" {
 		var err error
@@ -243,8 +245,7 @@ func (s *FSGitStorage) ListDeleted(namespace, projectName string) ([]DeletedFile
 	}
 	st := s.deletedLogForRead(namespace, projectName)
 	if st == nil {
-		// Corrupt despite existing: discard and rebuild once.
-		s.removeDeletedLogFile(namespace, projectName)
+		// Corrupt despite existing: rebuild once, which discards it.
 		if rerr := s.rebuildDeletedLog(namespace, projectName); rerr != nil {
 			return nil, rerr
 		}

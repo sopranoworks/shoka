@@ -10,40 +10,114 @@ import (
 	"github.com/go-git/go-git/v5/utils/merkletrie"
 	"github.com/sopranoworks/shoka/internal/storage/deletedlog"
 	"github.com/sopranoworks/shoka/internal/storage/opmeta"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // rebuildDeletedLog reconstructs a project's deleted-file log from a BOUNDED
-// recent-commit walk and replaces the store wholesale. It is the action behind the
+// recent-commit walk and replaces the set the store holds. It is the action behind the
 // two repair triggers (never a sweep, never on-read scanning):
 //   - trigger (a): the store file is absent → build it (ListDeleted calls this).
 //   - trigger (b): a revival found its recorded deletion commit gone from git →
 //     refresh (ReviveFile calls this after returning the divergence error).
+//
+// The walk holds nothing, so deletes, writes and moves land while it runs, and what it read
+// is older than they are. What they did to the log is noted for every rebuild open at the
+// time (changeDeletedLog), and the replacement is merged with those notes under the log's
+// own lock — the one each change takes — so nothing that landed during the walk is written
+// over.
 //
 // The walk reproduces the SAME net deleted set the live commit-land hook maintains
 // (see walkDeletedNetState), so the hook and the walk agree by construction. It
 // never exceeds deletedLogRepairDepth commits — the unbounded full walk the cost
 // report killed is not used here.
 func (s *FSGitStorage) rebuildDeletedLog(namespace, projectName string) error {
-	recs, err := s.walkDeletedNetState(namespace, projectName)
+	// Opened before the walk reads HEAD: a commit that lands from here on is noted, and one
+	// that landed before is in what the walk reads.
+	since := s.openDeletedRebuild(namespace, projectName)
+	defer s.closeDeletedRebuild(namespace, projectName, since)
+	walked, err := s.walkDeletedNetState(namespace, projectName)
 	if err != nil {
 		return err
 	}
-	s.removeDeletedLogFile(namespace, projectName)
-	p := s.deletedLogPath(namespace, projectName)
-	st, err := deletedlog.Create(p, namespace, projectName)
+	done, err := s.examine(namespace, projectName)
 	if err != nil {
-		// A concurrent rebuild may have created it; adopt the existing store.
-		st, err = deletedlog.Open(p)
-		if err != nil {
+		return err
+	}
+	defer done()
+	unlock := s.dlLocks.lock(projectKey(namespace, projectName))
+	defer unlock()
+	st, err := s.deletedLogFor(namespace, projectName)
+	if err != nil {
+		// It is there and cannot be read: nothing in it to keep.
+		s.removeDeletedLogFile(namespace, projectName)
+		if st, err = s.deletedLogFor(namespace, projectName); err != nil {
 			return fmt.Errorf("deleted-log rebuild create/open: %w", err)
 		}
 	}
-	if rerr := st.ReplaceAll(recs, s.deletedLogMaxEntries); rerr != nil {
-		_ = st.Close()
+	if rerr := st.ReplaceAll(since.over(walked), s.deletedLogMaxEntries); rerr != nil {
 		return fmt.Errorf("deleted-log rebuild replace: %w", rerr)
 	}
-	s.registerDeletedLog(namespace, projectName, st)
 	return nil
+}
+
+// deletedChanges is what has happened to a project's deleted-file log since a rebuild of it
+// began: for each path changed, the record it now has, or nil where it now has none.
+type deletedChanges struct {
+	paths map[string]*deletedlog.DeletedRecord
+}
+
+// over is the walked set as those changes leave it.
+func (c *deletedChanges) over(walked []deletedlog.DeletedRecord) []deletedlog.DeletedRecord {
+	out := make([]deletedlog.DeletedRecord, 0, len(walked)+len(c.paths))
+	for _, r := range walked {
+		if _, changed := c.paths[document.NormalizePath(r.Path)]; !changed {
+			out = append(out, r)
+		}
+	}
+	for _, r := range c.paths {
+		if r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out
+}
+
+func (s *FSGitStorage) openDeletedRebuild(namespace, projectName string) *deletedChanges {
+	key := projectKey(namespace, projectName)
+	unlock := s.dlLocks.lock(key)
+	defer unlock()
+	c := &deletedChanges{paths: map[string]*deletedlog.DeletedRecord{}}
+	s.dlMu.Lock()
+	defer s.dlMu.Unlock()
+	if s.dlRebuilds[key] == nil {
+		s.dlRebuilds[key] = map[*deletedChanges]bool{}
+	}
+	s.dlRebuilds[key][c] = true
+	return c
+}
+
+func (s *FSGitStorage) closeDeletedRebuild(namespace, projectName string, c *deletedChanges) {
+	key := projectKey(namespace, projectName)
+	s.dlMu.Lock()
+	defer s.dlMu.Unlock()
+	delete(s.dlRebuilds[key], c)
+	if len(s.dlRebuilds[key]) == 0 {
+		delete(s.dlRebuilds, key)
+	}
+}
+
+// noteDeletedChange records, for every rebuild of the log that is open, what a change left at
+// a path. The caller holds the log's lock.
+func (s *FSGitStorage) noteDeletedChange(namespace, projectName, p string, rec *deletedlog.DeletedRecord) {
+	np := document.NormalizePath(p)
+	if np == "" {
+		return
+	}
+	s.dlMu.Lock()
+	defer s.dlMu.Unlock()
+	for c := range s.dlRebuilds[projectKey(namespace, projectName)] {
+		c.paths[np] = rec
+	}
 }
 
 // walkDeletedNetState computes the currently-deleted set by a bounded, newest->
