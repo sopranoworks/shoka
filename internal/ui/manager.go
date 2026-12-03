@@ -98,7 +98,7 @@ const (
 	// admin-only (they expose config validity, never the API key).
 	MsgLibrarianStatus        MessageType = "LIBRARIAN_STATUS"
 	MsgRefreshLibrarianStatus MessageType = "REFRESH_LIBRARIAN_STATUS"
-	// MsgReloadLibrarianConfig re-reads the config FILE and installs the classifier and the
+	// MsgReloadLibrarianConfig re-reads the config FILE and installs the embedding role and the
 	// ranking judge from it without a restart - the operator's edit to the authoritative YAML
 	// is the persistence (Shoka never WRITES config). It mutates server-global runtime state,
 	// so it is super-user-gated (stricter than the admin reads above). Returns a
@@ -279,7 +279,7 @@ type Manager struct {
 	notify  *notify.Center
 	// librarian is the librarian's configuration and its health, asked rather than
 	// assembled. It is ONE collaborator because the librarian is one subsystem: it was
-	// four (a status checker, a reload closure, a base-URL closure, a classifier-status
+	// four (a status checker, a reload closure, a base-URL closure, an embedding-status
 	// closure) plus a step-budget getter/setter, each nil-checked at its own handler,
 	// which is a subsystem that can be half-wired — three set and one nil — and a status
 	// card assembled from three sources that could disagree.
@@ -899,7 +899,7 @@ func (m *Manager) handleNamespaceHealth(client *uiws.Client) {
 // neither derives one nor decides anything about it.
 //
 // Every method answers with a whole snapshot - the configuration in force, the last
-// observation of each role and the classifier's live state - because the card is one thing.
+// observation of each role and the embedding role's live state - because the card is one thing.
 type Librarian interface {
 	// Status is the cached view: no call is originated.
 	Status() libstatus.Snapshot

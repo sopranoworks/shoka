@@ -39,9 +39,9 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	if cerr != nil {
 		t.Skipf("no configured librarian backend: %v", cerr)
 	}
-	emb := backend.Classifier
+	emb := backend.Embedding
 	if emb.Model == "" || emb.BaseURL == "" {
-		t.Skipf("%s configures no classifier embedding model/endpoint", backend.Source)
+		t.Skipf("%s configures no embedding model/endpoint", backend.Source)
 	}
 	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
 		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))

@@ -501,7 +501,7 @@ type LLMConfig struct {
 	// distinguishable from an explicit false, which is what the warn-then-require migration
 	// turns on:
 	//   - true    → DECLARED. ask_the_librarian is registered.
-	//   - false   → declared off. Not registered. The classifier and the ranking judge may
+	//   - false   → declared off. Not registered. The embedding role and the ranking judge may
 	//               still run (they are independent).
 	//   - absent  → legacy inference: a block naming a provider and a model is active, but a
 	//               deprecation warning is emitted.
@@ -509,7 +509,7 @@ type LLMConfig struct {
 	// directly.
 	Enabled *bool `yaml:"enabled"`
 	// Provider, BaseURL and Model are the CHAT endpoint's, read only by the writer of a chat-wire
-	// ranking judge (see the type comment) and by the classifier, which inherits the provider and
+	// ranking judge (see the type comment) and by the embedding role, which inherits the provider and
 	// base URL when it names none of its own.
 	Provider string `yaml:"provider"`
 	BaseURL  string `yaml:"base_url"`
@@ -519,7 +519,7 @@ type LLMConfig struct {
 	// up after a host reboot is waited for, a permanently-down one aborts startup. Only
 	// "unreachable" is retried - model_not_found / auth_failed / misconfigured abort immediately,
 	// since they never self-heal. 0/unset resolves to defaultStartupProbeTimeout (90s). It
-	// applies to the classifier, the one declared capability that has a backend.
+	// applies to the embedding role, the one declared capability that has a backend.
 	StartupProbeTimeout Duration `yaml:"startup_probe_timeout"`
 	// RequestTimeout is the CEILING on ONE request to a model behind this block: the writer of a
 	// chat-wire judge, and the ranking service's request. It is a CEILING, not a budget: a caller
@@ -534,7 +534,7 @@ type LLMConfig struct {
 	// count of the chat role's pool (pkg/librarian/llm, pool.go, chat.go), which the writer of a
 	// chat-wire judge queues on. It is a property of the ENDPOINT, which is why it sits beside
 	// the endpoint's address and model; the rerank role's is `rerank_in_flight` beside
-	// `rerank_model`, and the embedder's is `classifier.in_flight` beside `embedding_model`.
+	// `rerank_model`, and the embedder's is `embedding.in_flight` beside `embedding_model`.
 	//
 	// Absent or zero resolves to the client's argued default (llm.DefaultChatInFlight, 2); the
 	// resolution is the configuration owner's (internal/libconfig). Negative is rejected at load.
@@ -693,15 +693,15 @@ type LLMConfig struct {
 	// Refused at load for a CHAT wire (open.md items DE/ES): that judge sends no ranking
 	// request at all — llm.NewRanker is never called on that arm — so there is no
 	// ranking-role pool for this key to size. See validateRerank.
-	RerankInFlight int              `yaml:"rerank_in_flight"`
-	Classifier     ClassifierConfig `yaml:"embedding"`
+	RerankInFlight int             `yaml:"rerank_in_flight"`
+	Embedding      EmbeddingConfig `yaml:"embedding"`
 }
 
-// ClassifierConfig configures the optional classifier (vector embedding +
+// EmbeddingConfig configures the optional embedding (vector embedding +
 // similarity search). When Enabled is false or the section is absent, the
-// librarian exposes no classifier. Provider and BaseURL default to the parent
+// librarian exposes no embedding. Provider and BaseURL default to the parent
 // librarian's values when omitted.
-type ClassifierConfig struct {
+type EmbeddingConfig struct {
 	Enabled          bool   `yaml:"enabled"`
 	Provider         string `yaml:"provider"`
 	EmbeddingModel   string `yaml:"embedding_model"`
@@ -779,7 +779,7 @@ func (c LLMConfig) LibrarianDeclared() bool { return c.Enabled != nil }
 // LibrarianActive reports whether ask_the_librarian should be registered at all:
 // the explicit declaration when present, else the legacy presence-implies-enabled
 // inference. This is the single gate for registering ask_the_librarian; the
-// classifier has its own independent gate (Classifier.Enabled), so all four
+// embedding has its own independent gate (Embedding.Enabled), so all four
 // combinations of the two are expressible.
 func (c LLMConfig) LibrarianActive() bool {
 	if c.Enabled != nil {
@@ -795,7 +795,7 @@ func (c LLMConfig) LibrarianInferred() bool { return c.Enabled == nil && c.IsCon
 
 // librarianFieldsSet reports whether any librarian CONNECTION/behaviour field is
 // filled in, ignoring the enablement declaration, the probe budget and the
-// classifier sub-block. It distinguishes an untouched block from a
+// embedding sub-block. It distinguishes an untouched block from a
 // half-configured one so the latter can still be rejected.
 func (c LLMConfig) librarianFieldsSet() bool {
 	return c.Provider != "" || c.BaseURL != "" || c.Model != "" || c.Temperature != 0
@@ -828,8 +828,8 @@ func (c LLMConfig) Validate() error {
 	if err := c.validateRerank(); err != nil {
 		return err
 	}
-	if c.Classifier.Enabled {
-		if err := c.Classifier.validate(c.Provider); err != nil {
+	if c.Embedding.Enabled {
+		if err := c.Embedding.validate(c.Provider); err != nil {
 			return err
 		}
 	}
@@ -866,7 +866,7 @@ func (c LLMConfig) ResolvedRerankProvider() string {
 //	    it ranks with the deployment's own models — a chat model writes the answer the
 //	    question would have and the candidates are ordered by the cosine against the
 //	    vectors the index measured. No ranking request is sent.
-//	    classifier.enabled false → error   (that is where the vectors are)
+//	    embedding.enabled false → error   (that is where the vectors are)
 //	    rerank_model empty and the wire is not librarian.provider → error
 //	    rerank_url   empty → that vendor's own documented endpoint
 //	    each empty key with the wire EQUAL to librarian.provider → the chat block's
@@ -942,7 +942,7 @@ func (c LLMConfig) validateRerank() error {
 		// nothing for it to compare against. That is a configuration fact, known
 		// here, and refusing it at load is better than a judge that degrades every
 		// search.
-		if !c.Classifier.Enabled {
+		if !c.Embedding.Enabled {
 			return fmt.Errorf("librarian.embedding.enabled must be true for rerank_provider %q: "+
 				"it is a chat wire, so it ranks by the vectors the index measured, and without an embedder there are none", prov)
 		}
@@ -1030,7 +1030,7 @@ func isChatProvider(name string) bool {
 	return name == llmProviderAnthropic || name == llmProviderOpenAI || name == llmProviderGemini
 }
 
-func (c ClassifierConfig) validate(parentProvider string) error {
+func (c EmbeddingConfig) validate(parentProvider string) error {
 	if c.EmbeddingModel == "" {
 		return fmt.Errorf("librarian.embedding.embedding_model is required when embedding is enabled")
 	}
@@ -1053,18 +1053,18 @@ func (c ClassifierConfig) validate(parentProvider string) error {
 	return nil
 }
 
-// ResolvedProvider returns the classifier's provider, falling back to the
+// ResolvedProvider returns the embedding role's provider, falling back to the
 // parent librarian's provider when omitted.
-func (c ClassifierConfig) ResolvedProvider(parentProvider string) string {
+func (c EmbeddingConfig) ResolvedProvider(parentProvider string) string {
 	if c.Provider != "" {
 		return c.Provider
 	}
 	return parentProvider
 }
 
-// ResolvedBaseURL returns the classifier's embedding base URL, falling back
+// ResolvedBaseURL returns the embedding role's embedding base URL, falling back
 // to the parent librarian's base URL when omitted.
-func (c ClassifierConfig) ResolvedBaseURL(parentBaseURL string) string {
+func (c EmbeddingConfig) ResolvedBaseURL(parentBaseURL string) string {
 	if c.EmbeddingBaseURL != "" {
 		return c.EmbeddingBaseURL
 	}
@@ -1424,26 +1424,26 @@ func (c *Config) Validate() error {
 	if c.Storage.Backup.RetentionDays < 0 {
 		return errors.New("storage.backup.retention_days must be non-negative (0 = off)")
 	}
-	// ask_the_librarian + classifier: the two capabilities are INDEPENDENT, so
-	// validate whichever is active rather than assuming the classifier rides on a
+	// ask_the_librarian + embedding: the two capabilities are INDEPENDENT, so
+	// validate whichever is active rather than assuming the embedding role rides on a
 	// configured librarian.
 	//   - librarian active  → the full block must cohere (known provider + model),
 	//                         and LLMConfig.Validate also validates an enabled
-	//                         classifier underneath it.
-	//   - librarian off but classifier on → validate the classifier ALONE: it must
+	//                         embedding underneath it.
+	//   - librarian off but embedding on → validate the embedding role ALONE: it must
 	//                         still resolve a provider (its own or the block's) and
 	//                         name an embedding model, but no librarian `model` is
 	//                         required. This makes the semantic-search-only cell
 	//                         statically checkable by --config-check instead of
 	//                         failing later at startup.
-	// An entirely-empty block with no classifier is "not configured" and skipped.
+	// An entirely-empty block with no embedding is "not configured" and skipped.
 	switch {
 	case c.Librarian.LibrarianActive():
 		if err := c.Librarian.Validate(); err != nil {
 			return err
 		}
-	case c.Librarian.Classifier.Enabled:
-		if err := c.Librarian.Classifier.validate(c.Librarian.Provider); err != nil {
+	case c.Librarian.Embedding.Enabled:
+		if err := c.Librarian.Embedding.validate(c.Librarian.Provider); err != nil {
 			return err
 		}
 		if err := c.Librarian.validateRerank(); err != nil {
@@ -1459,9 +1459,9 @@ func (c *Config) Validate() error {
 			return err
 		}
 	default:
-		// ask_the_librarian is off and there is no classifier. The ranking judge is still
+		// ask_the_librarian is off and there is no embedding. The ranking judge is still
 		// independent of both — it applies to every search — so its keys are checked
-		// on their own, the way the classifier's are in the cell above.
+		// on their own, the way the embedding role's are in the cell above.
 		if err := c.Librarian.validateRerank(); err != nil {
 			return err
 		}

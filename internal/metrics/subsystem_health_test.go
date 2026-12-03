@@ -85,14 +85,14 @@ func TestVectorNoEmbedCases_AreDistinguishable(t *testing.T) {
 func TestSubsystemHealth_GeneralFamily(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSubsystemHealth_GeneralFamily")()
 	body := scrape(t, fakeSource{}, fakeSubsystemHealth{kinds: map[string]string{
-		"librarian":  "unreachable",
-		"classifier": "disabled",
+		"librarian": "unreachable",
+		"embedding": "disabled",
 	}})
 	mustContain(t, body,
 		`shoka_subsystem_health{kind="unreachable",subsystem="librarian"} 1`,
 		`shoka_subsystem_health{kind="ready",subsystem="librarian"} 0`,
-		`shoka_subsystem_health{kind="disabled",subsystem="classifier"} 1`,
-		`shoka_subsystem_health{kind="ready",subsystem="classifier"} 0`,
+		`shoka_subsystem_health{kind="disabled",subsystem="embedding"} 1`,
+		`shoka_subsystem_health{kind="ready",subsystem="embedding"} 0`,
 	)
 
 	// No health extra ⇒ the family is simply not emitted.

@@ -90,9 +90,9 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 	if !ok {
 		t.Fatal("the server's librarian config has no \"embedding\" sub-block")
 	}
-	gateClsField, ok := docLibrarian.Type.FieldByName("Classifier")
+	gateClsField, ok := docLibrarian.Type.FieldByName("Embedding")
 	if !ok {
-		t.Fatal("livecfg.Doc's librarian block has no Classifier field")
+		t.Fatal("livecfg.Doc's librarian block has no Embedding field")
 	}
 	serverClsKeys := yamlKeys(serverCls)
 	for key, gateType := range yamlKeys(gateClsField.Type) {

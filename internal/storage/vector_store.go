@@ -86,7 +86,7 @@ func (s *FSGitStorage) VectorIndexPath(namespace, projectName string) string {
 }
 
 // SetVectorConfig injects or swaps the embedder configuration. This is called
-// at startup and on config live-reload. When cfg is nil (classifier not
+// at startup and on config live-reload. When cfg is nil (embedding not
 // configured or deactivated), the vector index is disabled but existing stores
 // are left on disk (they'll be valid if the same model is re-enabled later).
 // When the model changes, all in-memory stores are discarded so the next write
@@ -625,7 +625,7 @@ func (s *FSGitStorage) VectorConfigured() bool {
 }
 
 // VectorStatusInfo is a read-only view of the LIVE vector-index configuration for
-// status surfaces (Settings → Classifier). It reflects the config the vector
+// status surfaces (Settings → Embedding). It reflects the config the vector
 // worker is actually using — set at startup and swapped on config reload — so a
 // status panel sourced from it can never drift from the running embedder.
 type VectorStatusInfo struct {
@@ -653,7 +653,7 @@ type VectorStatusInfo struct {
 }
 
 // VectorStatus returns the live vector-index configuration view under the lock.
-// When the index is inactive (nil config: classifier disabled or an embedder
+// When the index is inactive (nil config: embedding disabled or an embedder
 // build failed) it returns the zero value (Configured=false).
 func (s *FSGitStorage) VectorStatus() VectorStatusInfo {
 	s.vecMu.Lock()

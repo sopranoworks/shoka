@@ -20,9 +20,9 @@ package tests
 
 // Live proof of the four enablement cells (§2.2 of the design / §6.4 of the
 // implementation directive), against the REAL Shoka binary. The librarian and the
-// classifier are now INDEPENDENT capabilities, so all four combinations must start
+// embedding are now INDEPENDENT capabilities, so all four combinations must start
 // correctly and expose exactly the right surface — including the cell that was
-// previously impossible: librarian OFF + classifier ON (semantic search without
+// previously impossible: librarian OFF + embedding ON (semantic search without
 // ask_the_librarian).
 //
 // A local stub serves the OpenAI-compatible embedding endpoint, so a DECLARED
@@ -83,9 +83,9 @@ func writeMatrixConfig(t *testing.T, baseDir string, httpPort, mcpPort int, back
 	if librarianOn {
 		librarianModel = "  model: \"stub-chat\"\n"
 	}
-	classifier := ""
+	embedding := ""
 	if classifierOn {
-		classifier = "  embedding:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
+		embedding = "  embedding:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
 	}
 	httpPort, mcpPort = listenPort(httpPort), listenPort(mcpPort)
 	cfg := fmt.Sprintf(`server:
@@ -105,7 +105,7 @@ librarian:
   enabled: %t
   provider: "openai"
   base_url: %q
-%s%s`, httpPort, mcpPort, baseDir, librarianOn, backend+"/v1", librarianModel, classifier)
+%s%s`, httpPort, mcpPort, baseDir, librarianOn, backend+"/v1", librarianModel, embedding)
 	path := filepath.Join(t.TempDir(), "shoka.yaml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatalf("writeMatrixConfig: %v", err)
@@ -201,7 +201,7 @@ func TestEnablementMatrix_AllFourCells(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "stub-key") // present so probes reach the stub
 	backend := stubBackend(t)
 
-	t.Run("librarian on + classifier on", func(t *testing.T) {
+	t.Run("librarian on + embedding on", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, true, true)
 		defer cleanup()
 		testspan.Measure(t, testspan.Assert, "the cell registers ask_the_librarian and semantic search is active", func() {
@@ -211,12 +211,12 @@ func TestEnablementMatrix_AllFourCells(t *testing.T) {
 				t.Fatal("ask_the_librarian must be registered when the librarian is enabled")
 			}
 			if n := hybridNotice(t, ctx, sess); strings.Contains(n, "not configured") {
-				t.Fatalf("semantic search must be ACTIVE when the classifier is enabled; notice=%q", n)
+				t.Fatalf("semantic search must be ACTIVE when the embedding role is enabled; notice=%q", n)
 			}
 		})
 	})
 
-	t.Run("librarian on + classifier off", func(t *testing.T) {
+	t.Run("librarian on + embedding off", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, true, false)
 		defer cleanup()
 		testspan.Measure(t, testspan.Assert, "the cell registers ask_the_librarian and reports semantic search unconfigured", func() {
@@ -226,13 +226,13 @@ func TestEnablementMatrix_AllFourCells(t *testing.T) {
 				t.Fatal("ask_the_librarian must be registered")
 			}
 			if n := hybridNotice(t, ctx, sess); !strings.Contains(n, "not configured") {
-				t.Fatalf("hybrid must report semantic search unconfigured when the classifier is off; notice=%q", n)
+				t.Fatalf("hybrid must report semantic search unconfigured when the embedding role is off; notice=%q", n)
 			}
 		})
 	})
 
 	// THE NEWLY-POSSIBLE CELL: semantic search without ask_the_librarian.
-	t.Run("librarian off + classifier on", func(t *testing.T) {
+	t.Run("librarian off + embedding on", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, false, true)
 		defer cleanup()
 		testspan.Measure(t, testspan.Assert, "the cell omits ask_the_librarian and semantic search is active", func() {
@@ -251,7 +251,7 @@ func TestEnablementMatrix_AllFourCells(t *testing.T) {
 		})
 	})
 
-	t.Run("librarian off + classifier off", func(t *testing.T) {
+	t.Run("librarian off + embedding off", func(t *testing.T) {
 		url, cleanup := startMatrixServer(t, backend.URL, false, false)
 		defer cleanup()
 		testspan.Measure(t, testspan.Assert, "the cell omits ask_the_librarian and reports semantic search unconfigured", func() {

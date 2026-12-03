@@ -54,7 +54,7 @@ const probeInterval = 5 * time.Second
 
 // capabilityProbe is one declared capability to verify before serving.
 type capabilityProbe struct {
-	name  string        // "classifier" - named in every log line and in the abort
+	name  string        // "embedding" - named in every log line and in the abort
 	cfg   llm.LLMConfig // provider/model/base_url actually probed (never a secret)
 	check func(context.Context, llm.LLMConfig) llm.HealthResult
 }
@@ -213,10 +213,10 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // gates a start.
 func declaredProbes(cfg *config.Config, owner *libconfig.Owner) []capabilityProbe {
 	var probes []capabilityProbe
-	if cfg.Librarian.Classifier.Enabled {
+	if cfg.Librarian.Embedding.Enabled {
 		probes = append(probes, capabilityProbe{
-			name:  "classifier",
-			cfg:   owner.ResolveClassifier(cfg),
+			name:  "embedding",
+			cfg:   owner.ResolveEmbedding(cfg),
 			check: owner.CheckEmbedBackend,
 		})
 	}

@@ -143,7 +143,7 @@ func TestVerify_ReadyStartsImmediately(t *testing.T) {
 }
 
 // TestVerify_NoDeclaredCapabilities: nothing declared ⇒ no work and no noise, so
-// a server with no librarian/classifier starts exactly as before.
+// a server with no librarian/embedding starts exactly as before.
 func TestVerify_NoDeclaredCapabilities(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVerify_NoDeclaredCapabilities")()
 	logger, buf := capture()
@@ -156,7 +156,7 @@ func TestVerify_NoDeclaredCapabilities(t *testing.T) {
 }
 
 // TestDeclaredProbes covers which capabilities fail-fast: only EXPLICIT
-// declarations that have a backend of their own - the classifier. The librarian has none.
+// declarations that have a backend of their own - the embedding role. The librarian has none.
 func TestDeclaredProbes(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestDeclaredProbes")()
 	yes, no := true, false
@@ -177,26 +177,26 @@ func TestDeclaredProbes(t *testing.T) {
 		}
 	})
 
-	t.Run("librarian off + classifier on probes only the classifier", func(t *testing.T) {
+	t.Run("librarian off + embedding on probes only the embedding role", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &no, Provider: "openai"}
-		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
+		cfg.Librarian.Embedding = config.EmbeddingConfig{Enabled: true, EmbeddingModel: "embed-x"}
 		got := declaredProbes(cfg, libconfig.New("", nil, nil))
-		if len(got) != 1 || got[0].name != "classifier" {
-			t.Fatalf("want only a classifier probe, got %+v", got)
+		if len(got) != 1 || got[0].name != "embedding" {
+			t.Fatalf("want only an embedding probe, got %+v", got)
 		}
 		if got[0].cfg.Model != "embed-x" || got[0].cfg.Provider != "openai" {
-			t.Fatalf("classifier probe must use the resolved embedder config, got %+v", got[0].cfg)
+			t.Fatalf("embedding probe must use the resolved embedder config, got %+v", got[0].cfg)
 		}
 	})
 
-	t.Run("librarian on + classifier on probes only the classifier", func(t *testing.T) {
+	t.Run("librarian on + embedding on probes only the embedding role", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
-		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
+		cfg.Librarian.Embedding = config.EmbeddingConfig{Enabled: true, EmbeddingModel: "embed-x"}
 		got := declaredProbes(cfg, libconfig.New("", nil, nil))
-		if len(got) != 1 || got[0].name != "classifier" {
-			t.Fatalf("want only the classifier probe, got %+v", got)
+		if len(got) != 1 || got[0].name != "embedding" {
+			t.Fatalf("want only the embedding role probe, got %+v", got)
 		}
 	})
 }

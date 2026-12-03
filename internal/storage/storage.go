@@ -223,6 +223,6 @@ type StorageService interface {
 
 	// SearchFilesHybrid augments SearchFiles with semantically similar files from
 	// the vector index (see the method doc). It degrades to exact-only (never
-	// errors) when the embedding backend / classifier is unavailable.
+	// errors) when the embedding backend / embedding is unavailable.
 	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error)
 }

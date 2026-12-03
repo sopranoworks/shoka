@@ -50,7 +50,7 @@ librarian:
   rerank_url: "http://127.0.0.1:8090/v1/rerank"
   rerank_model: bge-reranker
   rerank_input_tokens: 2222
-  classifier:
+  embedding:
     enabled: true
     embedding_model: nomic-embed-text
     embedding_input_tokens: 3333
@@ -59,7 +59,7 @@ librarian:
 
 	assert.Equal(t, 2222, cfg.Librarian.RerankInputTokens,
 		"the rerank passage bound is the rerank role's")
-	assert.Equal(t, 3333, cfg.Librarian.Classifier.EmbeddingInputTokens,
+	assert.Equal(t, 3333, cfg.Librarian.Embedding.EmbeddingInputTokens,
 		"the embedder's input bound is the embedder's")
 }
 
@@ -73,13 +73,13 @@ func TestABoundPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 		role, key string
 		read      func(*Config) (int, int)
 	}{
-		{"embedder", "  classifier:\n    enabled: true\n    embedding_model: m\n    embedding_input_tokens: 4444",
+		{"embedder", "  embedding:\n    enabled: true\n    embedding_model: m\n    embedding_input_tokens: 4444",
 			func(c *Config) (int, int) {
-				return c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.RerankInputTokens
+				return c.Librarian.Embedding.EmbeddingInputTokens, c.Librarian.RerankInputTokens
 			}},
 		{"rerank", "  rerank_url: \"http://127.0.0.1:8090/v1/rerank\"\n  rerank_model: bge-reranker\n  rerank_input_tokens: 4444",
 			func(c *Config) (int, int) {
-				return c.Librarian.RerankInputTokens, c.Librarian.Classifier.EmbeddingInputTokens
+				return c.Librarian.RerankInputTokens, c.Librarian.Embedding.EmbeddingInputTokens
 			}},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
@@ -110,7 +110,7 @@ librarian:
   enabled: true
   provider: openai
   model: gpt-4o
-  classifier:
+  embedding:
     enabled: true
     embedding_model: nomic-embed-text
     max_input_tokens: 2048
@@ -124,7 +124,7 @@ librarian:
 func TestABoundPerRole_ANegativeBoundIsRejected(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_ANegativeBoundIsRejected")()
 	t.Run("embedder", func(t *testing.T) {
-		c := LLMConfig{Provider: "openai", Model: "m", Classifier: ClassifierConfig{
+		c := LLMConfig{Provider: "openai", Model: "m", Embedding: EmbeddingConfig{
 			Enabled: true, EmbeddingModel: "e", EmbeddingInputTokens: -1}}
 		err := c.Validate()
 		require.Error(t, err)
@@ -154,7 +154,7 @@ librarian:
   rerank_url: "http://127.0.0.1:8090/v1/rerank"
   rerank_model: bge-reranker
   rerank_in_flight: 6
-  classifier:
+  embedding:
     enabled: true
     embedding_model: nomic-embed-text
     in_flight: 7
@@ -162,7 +162,7 @@ librarian:
 	require.NoError(t, err)
 	assert.Equal(t, 5, cfg.Librarian.InFlight, "the chat count is the chat role's")
 	assert.Equal(t, 6, cfg.Librarian.RerankInFlight, "the ranking count is the rerank role's")
-	assert.Equal(t, 7, cfg.Librarian.Classifier.InFlight, "the embedding count is the embedder's")
+	assert.Equal(t, 7, cfg.Librarian.Embedding.InFlight, "the embedding count is the embedder's")
 }
 
 func TestInFlightPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
@@ -173,15 +173,15 @@ func TestInFlightPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 	}{
 		{"chat", "  in_flight: 4",
 			func(c *Config) (int, int, int) {
-				return c.Librarian.InFlight, c.Librarian.RerankInFlight, c.Librarian.Classifier.InFlight
+				return c.Librarian.InFlight, c.Librarian.RerankInFlight, c.Librarian.Embedding.InFlight
 			}},
 		{"rerank", "  rerank_url: \"http://127.0.0.1:8090/v1/rerank\"\n  rerank_model: bge-reranker\n  rerank_in_flight: 4",
 			func(c *Config) (int, int, int) {
-				return c.Librarian.RerankInFlight, c.Librarian.InFlight, c.Librarian.Classifier.InFlight
+				return c.Librarian.RerankInFlight, c.Librarian.InFlight, c.Librarian.Embedding.InFlight
 			}},
-		{"embedder", "  classifier:\n    enabled: true\n    embedding_model: m\n    in_flight: 4",
+		{"embedder", "  embedding:\n    enabled: true\n    embedding_model: m\n    in_flight: 4",
 			func(c *Config) (int, int, int) {
-				return c.Librarian.Classifier.InFlight, c.Librarian.InFlight, c.Librarian.RerankInFlight
+				return c.Librarian.Embedding.InFlight, c.Librarian.InFlight, c.Librarian.RerankInFlight
 			}},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
@@ -403,10 +403,10 @@ func TestRerank_TheCloudRankingApiIsAWireAndInheritsNothing(t *testing.T) {
 		// The two spellings are different words in disjoint sets, which is what keeps
 		// either from quietly becoming the other.
 		c := LLMConfig{Provider: "gemini", Model: "gemini-2.5-flash", RerankProvider: "gemini",
-			Classifier: ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}}
+			Embedding: EmbeddingConfig{Enabled: true, EmbeddingModel: "embed-m"}}
 		require.NoError(t, c.Validate(), "the chat wire's own name needs no ranking key")
 		require.Error(t, LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "gemini",
-			RerankProject: "p", Classifier: ClassifierConfig{Enabled: true, EmbeddingModel: "e"}}.Validate(),
+			RerankProject: "p", Embedding: EmbeddingConfig{Enabled: true, EmbeddingModel: "e"}}.Validate(),
 			"rerank_project reached a name that sends no ranking request")
 	})
 }
@@ -421,13 +421,13 @@ func TestRerank_TheCloudRankingApiIsAWireAndInheritsNothing(t *testing.T) {
 // decode rather than by this rule — see TestRerank_TheRetiredKeysAreRejectedAtLoad.
 func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerank_AChatWireNamedRanksWithThatWiresModel")()
-	// The classifier names its own provider: it inherits the chat one otherwise, and
+	// The embedding role names its own provider: it inherits the chat one otherwise, and
 	// anthropic has no embeddings, which is a fact about that block and not about this
 	// rule.
-	on := ClassifierConfig{Enabled: true, Provider: "openai", EmbeddingModel: "embed-m"}
+	on := EmbeddingConfig{Enabled: true, Provider: "openai", EmbeddingModel: "embed-m"}
 	for _, wire := range []string{"anthropic", "openai", "gemini"} {
 		t.Run(wire+": the same wire as the chat block needs no key at all", func(t *testing.T) {
-			c := LLMConfig{Provider: wire, Model: "chat-m", RerankProvider: wire, Classifier: on}
+			c := LLMConfig{Provider: wire, Model: "chat-m", RerankProvider: wire, Embedding: on}
 			require.NoError(t, c.Validate())
 			assert.True(t, c.JudgeConfigured(), "a wire named is a judge")
 		})
@@ -436,7 +436,7 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 			if wire == "openai" {
 				chat = "gemini"
 			}
-			c := LLMConfig{Provider: chat, Model: "chat-m", RerankProvider: wire, Classifier: on}
+			c := LLMConfig{Provider: chat, Model: "chat-m", RerankProvider: wire, Embedding: on}
 			err := c.Validate()
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "librarian.rerank_model")
@@ -446,7 +446,7 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 			require.NoError(t, c.Validate(),
 				"the ADDRESS stays optional: absent is that wire's own documented endpoint")
 		})
-		t.Run(wire+": without the classifier it is refused", func(t *testing.T) {
+		t.Run(wire+": without the embedding role it is refused", func(t *testing.T) {
 			c := LLMConfig{Provider: wire, Model: "chat-m", RerankProvider: wire}
 			err := c.Validate()
 			require.Error(t, err)
@@ -457,7 +457,7 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 			// what bare `self` used to be written as, and it is now the only way
 			// to write it. Nothing infers the deployment from the address.
 			c := LLMConfig{Provider: "openai", Model: "chat-m", RerankProvider: wire,
-				RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-model", Classifier: on}
+				RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-model", Embedding: on}
 			require.NoError(t, c.Validate())
 		})
 	}
@@ -468,7 +468,7 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 // it pinned.
 //
 // **What that test used to assert**: that `rerank_provider: self` was a value — a judge
-// needing `classifier.enabled`, `rerank_url`, `rerank_model` and its own
+// needing `embedding.enabled`, `rerank_url`, `rerank_model` and its own
 // `rerank_chat_provider` naming the chat wire the address spoke.
 //
 // **Why that is no longer right**: with the name being the wire, "an address, a model, and
@@ -479,11 +479,11 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 // (pkg/search, Hypothetical), and it is still reached by naming a chat wire.
 func TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead")()
-	on := ClassifierConfig{Enabled: true, Provider: "openai", EmbeddingModel: "embed-m"}
+	on := EmbeddingConfig{Enabled: true, Provider: "openai", EmbeddingModel: "embed-m"}
 
 	t.Run("it is refused however completely it is written", func(t *testing.T) {
 		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self",
-			RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-local-model", Classifier: on}
+			RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-local-model", Embedding: on}
 		err := c.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "librarian.rerank_provider")
@@ -491,7 +491,7 @@ func TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead(t *testing.T) {
 	})
 
 	t.Run("and the refusal names the wire to write instead", func(t *testing.T) {
-		err := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self", Classifier: on}.Validate()
+		err := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self", Embedding: on}.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "openai",
 			"an OpenAI-shaped local server is what self addressed, and that is what to write")
@@ -503,7 +503,7 @@ func TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead(t *testing.T) {
 		// The exact configuration the old `self` + `rerank_chat_provider: openai`
 		// pair described: a local chat server writing the hypothetical answer.
 		c := LLMConfig{Provider: "anthropic", Model: "claude-x", RerankProvider: "openai",
-			RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-local-model", Classifier: on}
+			RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-local-model", Embedding: on}
 		require.NoError(t, c.Validate())
 		assert.True(t, c.JudgeConfigured())
 		assert.Equal(t, "openai", c.ResolvedRerankProvider())
@@ -513,7 +513,7 @@ func TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead(t *testing.T) {
 // TestRerank_TheRetiredKeysAreRejectedAtLoad (2026-09-08). `rerank_wire` and
 // `rerank_chat_provider` are gone from LLMConfig, so the strict KnownFields decode refuses
 // a configuration carrying either, naming the key and its line — the same mechanism that
-// refuses `librarian.rerank` and `classifier.min_similarity`. Neither key ever shipped:
+// refuses `librarian.rerank` and `embedding.min_similarity`. Neither key ever shipped:
 // both existed on one unmerged branch, which is why neither has a *Removed keys* entry and
 // why the remedy is a troubleshooting row instead.
 func TestRerank_TheRetiredKeysAreRejectedAtLoad(t *testing.T) {
@@ -579,7 +579,7 @@ func TestRerank_TheNameIsTheWireSoAServerOfTheOperatorsNeedsNoOtherWord(t *testi
 	t.Run("a chat server of your own is a chat wire name and your address", func(t *testing.T) {
 		c := LLMConfig{Provider: "anthropic", Model: "claude-x", RerankProvider: "openai",
 			RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-local-model",
-			Classifier: ClassifierConfig{Enabled: true, Provider: "openai", EmbeddingModel: "e"}}
+			Embedding: EmbeddingConfig{Enabled: true, Provider: "openai", EmbeddingModel: "e"}}
 		require.NoError(t, c.Validate())
 	})
 	t.Run("a name that is no wire is not refused at load", func(t *testing.T) {
@@ -633,10 +633,10 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 	// ranks with a chat model of that shape. The four-name list was a closed list of the
 	// world and is gone with it.
 	t.Run("the chat wire names rank with a chat model of that shape", func(t *testing.T) {
-		on := ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}
+		on := EmbeddingConfig{Enabled: true, EmbeddingModel: "embed-m"}
 		for _, p := range []string{"anthropic", "openai", "gemini"} {
 			c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: p,
-				RerankModel: "a-writer", Classifier: on}
+				RerankModel: "a-writer", Embedding: on}
 			require.NoError(t, c.Validate(), "rerank_provider %q", p)
 			assert.True(t, c.JudgeConfigured())
 			assert.Equal(t, p, c.ResolvedRerankProvider())
@@ -657,10 +657,10 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 // non-google wire (TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad above).
 func TestRerankInFlight_IsRefusedForAChatWire(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerankInFlight_IsRefusedForAChatWire")()
-	on := ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}
+	on := EmbeddingConfig{Enabled: true, EmbeddingModel: "embed-m"}
 
 	c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "openai",
-		RerankModel: "a-writer", Classifier: on, RerankInFlight: 3}
+		RerankModel: "a-writer", Embedding: on, RerankInFlight: 3}
 	err := c.Validate()
 	require.Error(t, err, "rerank_in_flight must be refused for a chat-wire judge")
 	assert.Contains(t, err.Error(), "rerank_in_flight")
@@ -677,8 +677,8 @@ func TestRerankInFlight_IsRefusedForAChatWire(t *testing.T) {
 }
 
 // TestRerankProvider_IsValidatedWhateverTheChatToolIs: the judge applies to every search,
-// with the librarian off and no classifier included, so its keys are checked in that cell
-// too — the way the classifier's are checked alone in its own.
+// with the librarian off and no embedding included, so its keys are checked in that cell
+// too — the way the embedding role's are checked alone in its own.
 func TestRerankProvider_IsValidatedWhateverTheChatToolIs(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_IsValidatedWhateverTheChatToolIs")()
 	off := false

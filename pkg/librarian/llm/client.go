@@ -348,7 +348,7 @@ type LLMConfig struct {
 // context.WithTimeout is what makes the ceiling a ceiling: it derives from the
 // parent, so a caller whose own deadline is sooner keeps it.
 //
-// CONFIGURED. There is no number here: d is `librarian.request_timeout` (or the classifier's
+// CONFIGURED. There is no number here: d is `librarian.request_timeout` (or the embedding role's
 // own), and internal/config's defaultLibrarianRequestTimeout argues the default it resolves
 // to and names what it is derived from — the caller's own patience, not the model's speed.
 func requestBound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {

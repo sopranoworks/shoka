@@ -553,7 +553,7 @@ func TestVector_InitialSweep_VectorizesPreExistingFiles(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
-	// Write files BEFORE classifier is configured
+	// Write files BEFORE embedding is configured
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "doc1.md", "first document", nil)
 	require.NoError(t, err)
 	_, err = s.Write(context.Background(), "sess", "ns", "proj", "doc2.md", "second document", nil)

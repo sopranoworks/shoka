@@ -492,7 +492,7 @@ func (s *FSGitStorage) warnSilentTruncation(maxBytes int) {
 	s.log().Warn("vector index: the embedder appears to silently truncate an over-long input "+
 		"instead of refusing it — the index may hold vectors of TRUNCATED documents past the "+
 		"adopted bound with nothing else able to detect it; see docs/OPERATIONS.md's key "+
-		"librarian.classifier.embedding_input_tokens for the documented remedy",
+		"librarian.embedding.embedding_input_tokens for the documented remedy",
 		"max_bytes", maxBytes)
 }
 

@@ -32,8 +32,8 @@ func TestTheServerConfigIsOneTheServerAccepts(t *testing.T) {
 	cfg, err := config.Load(path) // strict: an unknown or misplaced key is an error
 	require.NoError(t, err)
 	assert.Equal(t, "chat-model", cfg.Librarian.Model)
-	assert.Equal(t, "embed-model", cfg.Librarian.Classifier.EmbeddingModel)
-	assert.True(t, cfg.Librarian.Classifier.Enabled)
+	assert.Equal(t, "embed-model", cfg.Librarian.Embedding.EmbeddingModel)
+	assert.True(t, cfg.Librarian.Embedding.Enabled)
 	assert.Equal(t, "judge-model", cfg.Librarian.RerankModel)
 	assert.Equal(t, "/data", cfg.Storage.BaseDir)
 }

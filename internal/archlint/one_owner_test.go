@@ -6,7 +6,7 @@ package archlint
 // The 2026-08-28 inventory found the librarian's configuration installed from four places,
 // no two of them installing the same set: the ranking judge was installed once, at wiring
 // time, and no reload touched it; the web UI's base-URL change (since removed) swapped a client
-// and left the loop's fingerprint naming the previous endpoint and the classifier's embedder
+// and left the loop's fingerprint naming the previous endpoint and the embedding role's embedder
 // pointed at it; and "was a judge configured" was answered by a caller looking at whether a
 // constructor had returned nil. The last of those is what made the first two hard to find:
 // a flag whose truth is traced through its writers is a flag with no owner.
@@ -140,7 +140,7 @@ func inOwner(rel string) bool {
 // The judge was one of eight. `llm.NewClient` and `llm.NewEmbedder` build the other two
 // derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` installed what
 // described the backend the loop talked to (the loop and its setters are gone; the names
-// stay in configInstallers); `SetVectorConfig` installs the classifier's
+// stay in configInstallers); `SetVectorConfig` installs the embedding role's
 // index. Every gap the 2026-08-28 inventory found was a caller having called SOME of them,
 // so the rule is over the set: outside the owner, none of them is called at all.
 func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
@@ -276,7 +276,7 @@ func calleeName(fun ast.Expr) string {
 // TestTheUIHasOneLibrarianCollaborator is the 2026-08-28 §5 answer, pinned on the source.
 //
 // internal/ui.Manager carried FIVE: a status checker, a reload closure, a base-URL closure,
-// a classifier-status closure and a step-budget getter/setter, each nil-checked at its own
+// an embedding-status closure and a step-budget getter/setter, each nil-checked at its own
 // handler and each wired separately at cmd/shoka. That is a subsystem that can be
 // half-wired — three set and two nil — and a status card assembled from three sources that
 // could describe different configurations. Two of the five were wired only when a chat loop
@@ -334,7 +334,7 @@ func TestTheUIHasOneLibrarianCollaborator(t *testing.T) {
 // name, or by carrying one of libstatus's view types.
 func aboutTheLibrarian(name string, typ ast.Expr) bool {
 	lower := strings.ToLower(name)
-	for _, s := range []string{"librarian", "classifier", "maxsteps"} {
+	for _, s := range []string{"librarian", "embedding", "maxsteps"} {
 		if strings.Contains(lower, s) {
 			return true
 		}

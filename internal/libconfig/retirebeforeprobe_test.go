@@ -1,20 +1,20 @@
 package libconfig
 
-// TestRetireClassifierRunsBeforeTheNewProbe is open.md item CJ: installClassifier retires
+// TestRetireClassifierRunsBeforeTheNewProbe is open.md item CJ: installEmbedding retires
 // the OLD embedder (failing its queued-but-undispatched work) BEFORE pointing the store at
-// the new one — o.retireClassifier(emb), then o.store.SetVectorConfig(...), which is what
+// the new one — o.retireEmbedding(emb), then o.store.SetVectorConfig(...), which is what
 // SetVectorConfig's own probe (deriveInputBound -> ProbeInputCapacity) runs inside. That
 // order is the whole of what keeps a reload's probe from queueing behind whatever a
 // running sweep had backed up on the retired door: retiring first fails the queued
 // backlog outright (llm.TestPool_ARetiredClientsQueuedWorkFailsAndItsReplacementIsSent
 // pins the pool's OWN side of that), so the probe that follows meets an empty queue.
 //
-// The pool-level mechanism was pinned; that installClassifier actually CALLS retire
+// The pool-level mechanism was pinned; that installEmbedding actually CALLS retire
 // before the probe was asserted only by reading the source in review, with nothing here
 // that would fail if the two lines swapped back — this is that pin, read the same way
 // TestNoTimerRemainsInThePool (pkg/librarian/llm) already reads pool.go for a property of
 // the SOURCE rather than a property a timing race could assert flakily: the line that
-// calls SetVectorConfig has to depend on retireClassifier already having been called,
+// calls SetVectorConfig has to depend on retireEmbedding already having been called,
 // through Go's own evaluation order, or a caller's every reload risks racing the two.
 
 import (
@@ -31,25 +31,25 @@ func TestRetireClassifierRunsBeforeTheNewProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := functionBody(t, string(src), "func (o *Owner) installClassifier(")
+	body := functionBody(t, string(src), "func (o *Owner) installEmbedding(")
 
-	// The exact calls of the SUCCESS path — installClassifier also calls both of these
-	// with nil in its two early-return branches (classifier disabled; embedder would not
+	// The exact calls of the SUCCESS path — installEmbedding also calls both of these
+	// with nil in its two early-return branches (embedding disabled; embedder would not
 	// build), in the OTHER order, which is correct there (there is no new embedder to
 	// probe) and irrelevant to this item. Matching the literal argument is what tells
 	// the success-path pair from those two.
-	const retireCall = "o.retireClassifier(emb)"
+	const retireCall = "o.retireEmbedding(emb)"
 	const probeCall = "o.store.SetVectorConfig(&storage.VectorIndexConfig{"
 	retireAt := strings.Index(body, retireCall)
 	probeAt := strings.Index(body, probeCall)
 	if retireAt < 0 {
-		t.Fatalf("installClassifier no longer calls %q — this pin has nothing to check the order of", retireCall)
+		t.Fatalf("installEmbedding no longer calls %q — this pin has nothing to check the order of", retireCall)
 	}
 	if probeAt < 0 {
-		t.Fatalf("installClassifier no longer calls %q — this pin has nothing to check the order of", probeCall)
+		t.Fatalf("installEmbedding no longer calls %q — this pin has nothing to check the order of", probeCall)
 	}
 	if retireAt >= probeAt {
-		t.Fatalf("o.retireClassifier is called AFTER o.store.SetVectorConfig in installClassifier "+
+		t.Fatalf("o.retireEmbedding is called AFTER o.store.SetVectorConfig in installEmbedding "+
 			"(retire at byte %d, SetVectorConfig at byte %d of the function body): the new embedder's "+
 			"input-bound probe would queue behind whatever the retired embedder's door still had queued, "+
 			"instead of meeting an already-failed, empty queue", retireAt, probeAt)

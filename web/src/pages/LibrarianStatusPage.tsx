@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { librarianStatus, refreshLibrarianStatus, reloadLibrarianConfig } from '../lib/librarianStatus'
 import styles from './LibrarianStatusPage.module.css'
 
-// Human labels for the server's health kinds, for the classifier and the ranking judge. Never
+// Human labels for the server's health kinds, for the embedding role and the ranking judge. Never
 // shows the API key.
 const KIND_LABEL: Record<string, string> = {
   ready: 'Ready',
@@ -16,7 +16,7 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 // LibrarianStatusPage shows whether ask_the_librarian is on and the health of the two roles it
-// searches with (the embedding classifier and the ranking judge), and a manual Refresh that
+// searches with (the embedding role and the ranking judge), and a manual Refresh that
 // re-probes them on demand. The page reads the CACHED snapshot on load - only Refresh makes a real
 // call.
 export function LibrarianStatusPage() {
@@ -54,7 +54,7 @@ export function LibrarianStatusPage() {
       <p className={styles.intro}>
         ask_the_librarian is semantic search: it returns the passages the search ranks for a question,
         and no model writes an answer over them. It needs no chat model of its own; what it searches
-        with is the classifier&apos;s embedding model and the ranking judge below. API keys are read
+        with is the embedding model and the ranking judge below. API keys are read
         from the server environment and are never shown here.
       </p>
 
@@ -77,58 +77,58 @@ export function LibrarianStatusPage() {
         </div>
       )}
 
-      {s?.classifier && (
+      {s?.embedding && (
         <>
-          <h2 className={styles.title} style={{ marginTop: '1.5rem' }}>Classifier</h2>
-          <div className={styles.card} data-testid="classifier-section">
+          <h2 className={styles.title} style={{ marginTop: '1.5rem' }}>Embedding</h2>
+          <div className={styles.card} data-testid="embedding-section">
             <div className={styles.row}>
               <span className={styles.label}>Status</span>
-              <span className={s.classifier.enabled ? styles.ok : styles.bad} data-testid="classifier-status">
-                {s.classifier.enabled
-                  ? (s.classifier.error ? 'Error ✗' : 'Active ✓')
+              <span className={s.embedding.enabled ? styles.ok : styles.bad} data-testid="embedding-status">
+                {s.embedding.enabled
+                  ? (s.embedding.error ? 'Error ✗' : 'Active ✓')
                   : 'Not configured'}
               </span>
             </div>
-            {s.classifier.enabled && s.classifier.provider && (
+            {s.embedding.enabled && s.embedding.provider && (
               <div className={styles.row}>
                 <span className={styles.label}>Provider</span>
-                <span>{s.classifier.provider}</span>
+                <span>{s.embedding.provider}</span>
               </div>
             )}
-            {s.classifier.enabled && s.classifier.model && (
+            {s.embedding.enabled && s.embedding.model && (
               <div className={styles.row}>
                 <span className={styles.label}>Embedding Model</span>
-                <span data-testid="classifier-model">{s.classifier.model}</span>
+                <span data-testid="embedding-model">{s.embedding.model}</span>
               </div>
             )}
-            {s.classifier.enabled && s.classifier.baseUrl && (
+            {s.embedding.enabled && s.embedding.baseUrl && (
               <div className={styles.row}>
                 <span className={styles.label}>Base URL</span>
-                <span>{s.classifier.baseUrl}</span>
+                <span>{s.embedding.baseUrl}</span>
               </div>
             )}
-            {s.classifier.enabled && !s.classifier.error && (
+            {s.embedding.enabled && !s.embedding.error && (
               <div className={styles.row}>
                 <span className={styles.label}>Vector Indices</span>
-                <span>{s.classifier.projectCount} project{s.classifier.projectCount !== 1 ? 's' : ''} indexed</span>
+                <span>{s.embedding.projectCount} project{s.embedding.projectCount !== 1 ? 's' : ''} indexed</span>
               </div>
             )}
-            {s.classifier.error && (
+            {s.embedding.error && (
               <div className={styles.row}>
                 <span className={styles.label}>Error</span>
-                <span className={styles.bad}>{s.classifier.error}</span>
+                <span className={styles.bad}>{s.embedding.error}</span>
               </div>
             )}
-            {s.classifier.enabled && s.classifier.checkedAt && (
+            {s.embedding.enabled && s.embedding.checkedAt && (
               <div className={styles.row}>
                 <span className={styles.label}>Last checked</span>
-                <span>{s.classifier.checkedAt}</span>
+                <span>{s.embedding.checkedAt}</span>
               </div>
             )}
           </div>
-          <p className={styles.intro} data-testid="classifier-config-note">
-            The classifier's embedding endpoint is set in the server config file
-            (<code>librarian.classifier.embedding_base_url</code>) and applied by
+          <p className={styles.intro} data-testid="embedding-config-note">
+            The embedding endpoint is set in the server config file
+            (<code>librarian.embedding.embedding_base_url</code>) and applied by
             &ldquo;Reload from config file&rdquo; below — it is not editable here.
           </p>
         </>
@@ -199,7 +199,7 @@ export function LibrarianStatusPage() {
         </button>
       </div>
       <p className={styles.intro}>
-        To change the classifier&apos;s embedding endpoint or the ranking judge without restarting Shoka,
+        To change the embedding endpoint or the ranking judge without restarting Shoka,
         edit the server&apos;s config file (the <code>librarian</code> block), then Reload. Shoka re-reads
         the file and probes each role once; the change takes effect immediately and persists because it
         lives in the file you edited (Shoka never writes the config). A role that does not answer is

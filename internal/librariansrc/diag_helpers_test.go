@@ -47,7 +47,7 @@ func defaultBenchConfig(t *testing.T) libbench.Config {
 
 func diagBase() string { return diagBackendOnce().BaseURL }
 
-func diagEmbed() string { return diagBackendOnce().Classifier.Model }
+func diagEmbed() string { return diagBackendOnce().Embedding.Model }
 
 // diagKey supplies the bearer token a diagnostic's SDK client needs.
 //

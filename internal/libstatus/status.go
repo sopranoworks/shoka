@@ -29,17 +29,17 @@ type Snapshot struct {
 	// load the file, or what a reload applied. Empty when there is nothing to say.
 	Detail string `json:"detail,omitempty"`
 
-	// Classifier fields - populated when the classifier is wired.
-	Classifier *ClassifierStatus `json:"classifier,omitempty"`
+	// Embedding fields - populated when the embedding role is wired.
+	Embedding *EmbeddingStatus `json:"embedding,omitempty"`
 
-	// Ranking is the ranking judge's own health, alongside the classifier role: nil answers "is
-	// a judge configured" the way Classifier==nil never does for the classifier, because an
+	// Ranking is the ranking judge's own health, alongside the embedding role role: nil answers "is
+	// a judge configured" the way Embedding==nil never does for the embedding role, because an
 	// absent judge is absent - not a role reporting "unconfigured" about itself.
 	Ranking *RankingStatus `json:"ranking,omitempty"`
 }
 
-// ClassifierStatus is the JSON-safe view of classifier health for the WebUI.
-type ClassifierStatus struct {
+// EmbeddingStatus is the JSON-safe view of embedding health for the WebUI.
+type EmbeddingStatus struct {
 	Enabled      bool   `json:"enabled"`
 	Provider     string `json:"provider,omitempty"`
 	Model        string `json:"model,omitempty"`
@@ -53,7 +53,7 @@ type ClassifierStatus struct {
 }
 
 // RankingStatus is the JSON-safe view of the ranking judge's health for the WebUI, on the
-// same terms as ClassifierStatus. Provider/Model name the WIRE that is configured — a
+// same terms as EmbeddingStatus. Provider/Model name the WIRE that is configured — a
 // ranking service's own, or (for a CHAT-wire judge) the writer's — never a request body
 // or a project id.
 type RankingStatus struct {

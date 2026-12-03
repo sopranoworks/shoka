@@ -59,12 +59,12 @@ type Source interface {
 	VectorSweepRuns() int64
 	VectorSweepAborts() int64
 	VectorEmbedSkippedGone() int64
-	VectorConfigured() bool // false ⇒ the worker is not running (classifier disabled)
+	VectorConfigured() bool // false ⇒ the worker is not running (embedding disabled)
 }
 
 // SubsystemHealthSource is the bridge capability for per-subsystem health kinds
 // (the 2026-07-30 directive). It is deliberately GENERAL: the map is
-// subsystem-name → health kind, so the librarian, the classifier and any future
+// subsystem-name → health kind, so the librarian, the embedding role and any future
 // subsystem travel the same metric family rather than each growing a bespoke
 // counter. cmd/shoka supplies an adapter over the cached status snapshot — reading
 // it originates NO probe, so scraping never triggers an LLM call.
@@ -73,7 +73,7 @@ type Source interface {
 // never a base_url, token, or any secret — so no secret can reach a metric label
 // by construction.
 type SubsystemHealthSource interface {
-	SubsystemHealth() map[string]string // "librarian"|"classifier"|… -> "ready"|"unreachable"|"disabled"|…
+	SubsystemHealth() map[string]string // "librarian"|"embedding"|… -> "ready"|"unreachable"|"disabled"|…
 }
 
 // NotifyDropSource is the bridge capability for the UI manager's slow-subscriber
@@ -227,7 +227,7 @@ func newCollector(src Source, extras ...any) *collector {
 			"Anomalies by subsystem and kind — the general error route (not specific to any one subsystem).",
 			[]string{"subsystem", "kind"}, nil),
 		vectorWorkerStat: prometheus.NewDesc("shoka_vector_worker_state",
-			"1 for the vector worker's current state, 0 otherwise: running (classifier active) or disabled.",
+			"1 for the vector worker's current state, 0 otherwise: running (embedding active) or disabled.",
 			[]string{"state"}, nil),
 		vectorEmbeds: prometheus.NewDesc("shoka_vector_embeds_total",
 			"Successful file embeds. Flat while errors climb ⇒ the embedding backend is failing; flat with no errors ⇒ simply nothing to embed.", nil, nil),
