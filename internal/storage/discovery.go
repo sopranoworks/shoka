@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"iter"
@@ -71,13 +72,18 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 		timeMode  bool
 	)
 	if since != "" {
-		h := plumbing.NewHash(since)
-		if _, e := r.CommitObject(h); e == nil {
-			sinceHash, hashMode = h, true
-		} else if t, e2 := time.Parse(time.RFC3339, since); e2 == nil {
+		if t, e2 := time.Parse(time.RFC3339, since); e2 == nil {
 			sinceTime, timeMode = t, true
+		} else if full, e := resolveRef(r, since); e == nil {
+			h := plumbing.NewHash(full)
+			if _, e := r.CommitObject(h); e != nil {
+				return nil, fmt.Errorf("invalid 'since': no commit %s", full[:MinCommitRefLen])
+			}
+			sinceHash, hashMode = h, true
+		} else if errors.Is(e, ErrCommitRefAmbiguous) || errors.Is(e, ErrCommitRefUnknown) || errors.Is(e, ErrCommitRefTooShort) {
+			return nil, fmt.Errorf("invalid 'since': %w", e)
 		} else {
-			return nil, fmt.Errorf("invalid 'since': must be a commit hash or RFC3339 timestamp")
+			return nil, fmt.Errorf("invalid 'since': must be an RFC3339 timestamp or a commit hash (at least %d characters)", MinCommitRefLen)
 		}
 	}
 
