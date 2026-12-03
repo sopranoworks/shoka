@@ -52,11 +52,12 @@ func (f *fakeNSRecoverer) DropMissingProject(ns, proj string) (bool, error) {
 	return true, nil
 }
 func (f *fakeNSRecoverer) CleanOrphanedSibling(ns, name string) (bool, error) { return true, nil }
-func (f *fakeNSRecoverer) AdoptForeign(ns, proj string) (bool, error) {
+func (f *fakeNSRecoverer) AdoptForeign(ns, proj string) ([]string, error) {
 	if proj == "" {
 		f.adoptedNamespace = ns
+		return []string{ns + "/p"}, nil
 	}
-	return true, nil
+	return []string{ns + "/" + proj}, nil
 }
 
 // #6 (MCP handler) — whole-namespace recovery actions (empty project) are SUPER-USER only;
