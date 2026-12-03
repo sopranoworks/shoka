@@ -33,7 +33,8 @@ type respRecorder struct {
 	connID    string
 	sessionID string
 	mode      int
-	acc       []byte // event-stream: bytes until "\n\n"; json: the whole body
+	calls     map[string]string // request id -> the tool its tools/call named
+	acc       []byte            // event-stream: bytes until "\n\n"; json: the whole body
 }
 
 // Write forwards the original bytes to the client first and unchanged, then
@@ -109,7 +110,7 @@ func (w *respRecorder) logFrame(frame []byte) {
 // returns false (logging nothing) if data is not a parseable JSON-RPC response,
 // so callers can fall back to a content-safe alternative.
 func (w *respRecorder) logMessage(data []byte) bool {
-	id, redacted, ok := redactedResponse(data)
+	id, redacted, ok := redactedResponse(data, w.calls)
 	if !ok {
 		return false
 	}

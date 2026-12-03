@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // redactedPlaceholder is the §4 replacement for a withheld string: the value is
@@ -51,9 +52,11 @@ func redactedRequest(body []byte) (method, id, params string, ok bool) {
 
 // redactedResponse parses a JSON-RPC response (the data payload of an SSE
 // "message" event) and returns its id and the whole envelope re-serialized with
-// §4 read-content redaction applied. ok is false if data is not a parseable
-// JSON-RPC response (result or error present).
-func redactedResponse(data []byte) (id, redacted string, ok bool) {
+// §4 read-content redaction applied. calls maps a request id (compact JSON) to the
+// tool its tools/call named, so the redaction knows which text form it is reading;
+// an id it does not hold is treated as a tool it does not know. ok is false if data
+// is not a parseable JSON-RPC response (result or error present).
+func redactedResponse(data []byte, calls map[string]string) (id, redacted string, ok bool) {
 	var resp rpcResponse
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return "", "", false
@@ -61,12 +64,29 @@ func redactedResponse(data []byte) (id, redacted string, ok bool) {
 	if len(resp.Result) == 0 && len(resp.Error) == 0 {
 		return "", "", false
 	}
-	resp.Result = redactResult(resp.Result)
+	id = compactID(resp.ID)
+	resp.Result = redactResult(resp.Result, calls[id])
 	out, err := marshalNoEscape(resp)
 	if err != nil {
 		return "", "", false
 	}
-	return compactID(resp.ID), string(out), true
+	return id, string(out), true
+}
+
+// toolCallName returns the tool a tools/call request body names, and the request's id, so the
+// response that answers it can be redacted by the form that tool returns.
+func toolCallName(body []byte) (id, tool string, ok bool) {
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || req.Method != "tools/call" {
+		return "", "", false
+	}
+	return compactID(req.ID), req.Params.Name, true
 }
 
 // redactParams redacts the write_file content argument (§4). Only tools/call
@@ -94,37 +114,37 @@ func redactParams(raw json.RawMessage) string {
 	return string(out)
 }
 
-// redactResult redacts read-tool file content (§4) from a tools/call result. The
-// SDK mirrors structured output into BOTH result.structuredContent AND
-// result.content[].text (a JSON string), so we redact the TOP-LEVEL content/
-// excerpt keys in both places. Only read_file/read_file_at_version (content) and
-// read_summary (excerpt) expose those top-level keys, so this targets exactly the
-// read tools; error-message text (not JSON) and search/list nested fields stay
-// verbatim. Anything unparseable is replaced with a content-safe marker — never
-// returned raw — because the no-leak invariant (§4) outranks completeness.
-func redactResult(raw json.RawMessage) json.RawMessage {
+// redactResult redacts document text from a tools/call result. Every tool returns text only
+// (docs/contracts/mcp-v1.md, "Result forms"), so the text of each content block is redacted by
+// the form of the tool that made it (redactToolText); a tool this package does not know is
+// redacted whole. An error result carries no document text and stays verbatim. Nothing sends
+// structuredContent any more; if a result carries it, it is replaced whole. A result that is not a
+// tools/call result (it has no content blocks) is left as it is. Anything unparseable is replaced
+// with a content-safe marker - never returned raw - because the no-leak invariant (§4) outranks
+// completeness.
+func redactResult(raw json.RawMessage, tool string) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
 	m, err := decodeObject(raw)
 	if err != nil {
 		// Result is valid JSON (the envelope parsed) but not an object; never
-		// echo it raw — defensively assume it could carry a body.
+		// echo it raw - defensively assume it could carry a body.
 		return unredactableMarker(len(raw))
 	}
-	if sc, ok := m["structuredContent"].(map[string]any); ok {
-		redactBodyFields(sc)
+	if sc, ok := m["structuredContent"]; ok {
+		b, _ := marshalNoEscape(sc)
+		m["structuredContent"] = redactedPlaceholder(len(b))
 	}
-	if items, ok := m["content"].([]any); ok {
+	isErr, _ := m["isError"].(bool)
+	if items, ok := m["content"].([]any); ok && !isErr {
 		for _, it := range items {
 			cm, ok := it.(map[string]any)
 			if !ok {
 				continue
 			}
 			if txt, ok := cm["text"].(string); ok {
-				if red, changed := redactEmbeddedJSON(txt); changed {
-					cm["text"] = red
-				}
+				cm["text"] = redactToolText(tool, txt)
 			}
 		}
 	}
@@ -135,6 +155,89 @@ func redactResult(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
+// metadataTools are the tools whose text holds names, hashes, times and counts and no text of a
+// document. A tool not named here (or here and below) is redacted whole.
+var metadataTools = map[string]bool{
+	"list_projects": true, "get_server_info": true, "namespace_health": true, "create_project": true,
+	"write_file": true, "delete_file": true, "append_to_file": true, "patch_file": true, "move_file": true,
+	"copy_file": true, "list_files": true, "get_history": true, "list_files_since": true, "list_deleted": true,
+	"revive_file": true, "restore_file_at_version": true, "recover_project": true, "delete_project": true,
+	"create_namespace": true, "delete_namespace": true, "namespace_recover": true, "move_project": true,
+	"rename_project": true, "rename_namespace": true, "subscribe": true, "unsubscribe": true,
+}
+
+// redactToolText replaces the document text in one tool's result text, keeping the lines that
+// say what the result is (an etag, a path, a hunk header) so the log still shows what happened.
+//
+//	read_file             "etag H", blank line, BODY            -> the body is replaced
+//	read_file_at_version  BODY                                  -> all of it
+//	read_summary          labelled lines, then "excerpt TEXT"   -> the excerpt
+//	search_files, ask_the_librarian
+//	                      rows, snippet/passage lines indented  -> each run of indented lines
+//	get_diff              header, "@@" lines, +/-/space lines   -> each run of diff lines
+func redactToolText(tool, text string) string {
+	// A reading tool's text never begins with a JSON object; one that does is not in the form this
+	// redaction knows (a build that still sent JSON), so it is redacted whole.
+	if strings.HasPrefix(strings.TrimLeft(text, " \n"), "{") && !metadataTools[tool] {
+		return redactedPlaceholder(len(text))
+	}
+	switch {
+	case tool == "read_file":
+		if i := strings.Index(text, "\n\n"); i >= 0 {
+			return text[:i+2] + redactedPlaceholder(len(text)-i-2)
+		}
+		return redactedPlaceholder(len(text))
+	case tool == "read_summary":
+		if strings.HasPrefix(text, "excerpt ") {
+			return "excerpt " + redactedPlaceholder(len(text)-len("excerpt "))
+		}
+		if i := strings.Index(text, "\nexcerpt "); i >= 0 {
+			return text[:i+len("\nexcerpt ")] + redactedPlaceholder(len(text)-i-len("\nexcerpt "))
+		}
+		return text
+	case tool == "search_files" || tool == "ask_the_librarian":
+		return redactRuns(text, func(l string) bool { return strings.HasPrefix(l, "  ") })
+	case tool == "get_diff":
+		return redactRuns(text, func(l string) bool {
+			return l != "" && (l[0] == ' ' || l[0] == '+' || l[0] == '-')
+		})
+	case metadataTools[tool]:
+		return text
+	default: // read_file_at_version, and any tool this package does not know
+		return redactedPlaceholder(len(text))
+	}
+}
+
+// redactRuns replaces each run of consecutive lines for which body is true with one placeholder
+// line (indented as the run was, so the shape of the result survives).
+func redactRuns(text string, body func(string) bool) string {
+	var out []string
+	run := 0
+	var lead string
+	flush := func() {
+		if run > 0 {
+			out = append(out, lead+redactedPlaceholder(run))
+			run = 0
+		}
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if body(l) {
+			if run == 0 {
+				lead = ""
+				if strings.HasPrefix(l, "  ") {
+					lead = "  "
+				}
+			}
+			run += len(l) + 1
+			continue
+		}
+		flush()
+		out = append(out, l)
+	}
+	flush()
+	return strings.Join(out, "\n")
+}
+
 // unredactableMarker is the content-safe JSON value substituted when a result
 // cannot be parsed or re-marshalled for redaction. It echoes only the byte
 // length, never the raw bytes (which could contain file content).
@@ -142,41 +245,6 @@ func unredactableMarker(byteLen int) json.RawMessage {
 	// marshalNoEscape of a string never fails, so the error is unreachable here.
 	out, _ := marshalNoEscape(fmt.Sprintf("<unredactable result %d bytes>", byteLen))
 	return json.RawMessage(out)
-}
-
-// redactBodyFields redacts the top-level file-body fields of a read result in place.
-func redactBodyFields(obj map[string]any) {
-	for _, key := range []string{"content", "excerpt"} {
-		if v, ok := obj[key].(string); ok {
-			obj[key] = redactedPlaceholder(len(v))
-		}
-	}
-}
-
-// redactEmbeddedJSON redacts top-level content/excerpt fields inside a JSON object
-// encoded as a string (the SDK's text mirror of structured output). It returns
-// (input, false) when the text is not a JSON object or has no such field — which
-// leaves error-message strings and non-read results untouched.
-func redactEmbeddedJSON(text string) (string, bool) {
-	m, err := decodeObject(json.RawMessage(text))
-	if err != nil {
-		return text, false
-	}
-	changed := false
-	for _, key := range []string{"content", "excerpt"} {
-		if v, ok := m[key].(string); ok {
-			m[key] = redactedPlaceholder(len(v))
-			changed = true
-		}
-	}
-	if !changed {
-		return text, false
-	}
-	out, err := marshalNoEscape(m)
-	if err != nil {
-		return text, false
-	}
-	return string(out), true
 }
 
 // decodeObject unmarshals a JSON object into a map, preserving numbers exactly so

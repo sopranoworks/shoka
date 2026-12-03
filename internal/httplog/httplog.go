@@ -99,7 +99,9 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 						slog.String("request_id", connID), slog.String("remote", r.RemoteAddr))
 				}
 				if debug {
-					logRequest(r, logger, sessionID, connID)
+					if calls := logRequest(r, logger, sessionID, connID); rec != nil {
+						rec.calls = calls
+					}
 				}
 				next.ServeHTTP(rw, r)
 				if rec != nil {
@@ -135,10 +137,10 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 // redaction. Best-effort: a panic here never reaches the handler, and the body is
 // always restored even on a read error. Only called when DEBUG is enabled, so the
 // full-body read never happens at production INFO level.
-func logRequest(r *http.Request, logger *slog.Logger, sessionID, connID string) {
+func logRequest(r *http.Request, logger *slog.Logger, sessionID, connID string) (calls map[string]string) {
 	defer func() { _ = recover() }()
 	if r.Body == nil {
-		return
+		return nil
 	}
 	body, _ := io.ReadAll(r.Body)
 	// Restore the exact bytes (plus any unread remainder) for the handler.
@@ -152,7 +154,10 @@ func logRequest(r *http.Request, logger *slog.Logger, sessionID, connID string) 
 			slog.String("session_id", sessionID),
 			slog.Int("body_bytes", len(body)),
 			slog.String("remote", r.RemoteAddr))
-		return
+		return nil
+	}
+	if id, tool, ok := toolCallName(body); ok {
+		calls = map[string]string{id: tool}
 	}
 	attrs := []slog.Attr{
 		slog.String("rpc_method", method),
@@ -167,6 +172,7 @@ func logRequest(r *http.Request, logger *slog.Logger, sessionID, connID string) 
 		attrs = append(attrs, slog.String("rpc_params", params))
 	}
 	logger.LogAttrs(r.Context(), slog.LevelDebug, "mcp message received", attrs...)
+	return calls
 }
 
 type restoredBody struct {

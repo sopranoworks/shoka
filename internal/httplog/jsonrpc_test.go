@@ -75,94 +75,129 @@ func TestRedactedRequest_Malformed(t *testing.T) {
 	}
 }
 
-func TestRedactedResponse_ReadFileContentRedactedBothPlaces(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_ReadFileContentRedactedBothPlaces")()
-	const body = "FULL-FILE-BODY-THAT-IS-SECRET-xyz"
-	mirror, _ := json.Marshal(map[string]any{"content": body, "version": "v1hash"})
-	resp := map[string]any{
-		"jsonrpc": "2.0", "id": 9,
-		"result": map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(mirror)}},
-			"structuredContent": map[string]any{"content": body, "version": "v1hash"},
-		},
+// result builds a tools/call response whose one text block is text.
+func result(id int, isError bool, text string) []byte {
+	r := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}
+	if isError {
+		r["isError"] = true
 	}
-	data, _ := json.Marshal(resp)
-
-	id, redacted, ok := redactedResponse(data)
-	if !ok {
-		t.Fatal("expected ok=true")
-	}
-	if id != "9" {
-		t.Errorf("id = %q, want 9", id)
-	}
-	if strings.Contains(redacted, body) {
-		t.Fatalf("file body leaked: %s", redacted)
-	}
-	if !strings.Contains(redacted, "v1hash") {
-		t.Errorf("version must remain verbatim: %s", redacted)
-	}
-	if c := strings.Count(redacted, redactedPlaceholder(len(body))); c < 2 {
-		t.Errorf("body must be redacted in BOTH structuredContent and the text mirror (got %d): %s", c, redacted)
-	}
+	data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": r})
+	return data
 }
 
-func TestRedactedResponse_ReadSummaryExcerptRedacted(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_ReadSummaryExcerptRedacted")()
-	const excerpt = "leading paragraph of the document body"
-	mirror, _ := json.Marshal(map[string]any{"heading": "Title", "excerpt": excerpt, "size": 4096, "version": "v2"})
-	resp := map[string]any{
-		"jsonrpc": "2.0", "id": 3,
-		"result": map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(mirror)}},
-			"structuredContent": map[string]any{"heading": "Title", "excerpt": excerpt, "size": 4096, "version": "v2"},
-		},
+// Every tool that returns text of a document is redacted by the form of the tool, and the lines
+// that say what the result is stay. The bodies below are the ones a leak would show.
+func TestRedactedResponse_TheBodyOfEveryReadingToolNeverReachesTheLog(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_TheBodyOfEveryReadingToolNeverReachesTheLog")()
+	const secret = "SECRET-DOCUMENT-TEXT-91x"
+	cases := []struct {
+		tool, text string
+		keep       []string // lines that must survive
+	}{
+		{"read_file", "etag abc123\n\n# Title\n" + secret + "\nmore\n", []string{"etag abc123"}},
+		{"read_file", secret, nil}, // no blank line: nothing can be kept, all of it goes
+		{"read_file_at_version", "# Old\n" + secret + "\n", nil},
+		{"read_summary", "etag e1\nsize 40\nmodified 2026-12-01T00:00:00Z\nheading Title\nstatus: active\nexcerpt " + secret + "\n  second line " + secret, []string{"etag e1", "size 40", "heading Title", "status: active"}},
+		{"search_files", "docs/a.md:3 exact sim 0.81\n  line one " + secret + "\n  line two\ndocs/b.md\nspread 0.20", []string{"docs/a.md:3 exact sim 0.81", "docs/b.md", "spread 0.20"}},
+		{"ask_the_librarian", "[[ref:1]] docs/a.md (read)\n  passage " + secret + "\n[[ref:2]] docs/b.md (listed)\n  " + secret + " again\nunindexed 2", []string{"[[ref:1]] docs/a.md (read)", "[[ref:2]] docs/b.md (listed)", "unindexed 2"}},
+		{"get_diff", "modified a.md\n@@ -1,2 +1,3 @@\n # " + secret + "\n-old " + secret + "\n+new " + secret, []string{"modified a.md", "@@ -1,2 +1,3 @@"}},
+		{"a_tool_added_later", "anything " + secret, nil}, // fail closed: a tool not named is redacted whole
 	}
-	data, _ := json.Marshal(resp)
-
-	_, redacted, ok := redactedResponse(data)
-	if !ok {
-		t.Fatal("expected ok=true")
-	}
-	if strings.Contains(redacted, excerpt) {
-		t.Fatalf("excerpt leaked: %s", redacted)
-	}
-	for _, verbatim := range []string{`"heading":"Title"`, "v2", `"size":4096`} {
-		if !strings.Contains(redacted, verbatim) {
-			t.Errorf("metadata must remain verbatim (%s): %s", verbatim, redacted)
+	for _, c := range cases {
+		_, redacted, ok := redactedResponse(result(5, false, c.text), map[string]string{"5": c.tool})
+		if !ok {
+			t.Fatalf("%s: not ok", c.tool)
+		}
+		if strings.Contains(redacted, secret) {
+			t.Errorf("%s: document text leaked: %s", c.tool, redacted)
+		}
+		if !strings.Contains(redacted, "<redacted") {
+			t.Errorf("%s: nothing was redacted: %s", c.tool, redacted)
+		}
+		for _, k := range c.keep {
+			if !strings.Contains(redacted, strings.ReplaceAll(k, "\n", `\n`)) {
+				t.Errorf("%s: %q must stay verbatim: %s", c.tool, k, redacted)
+			}
 		}
 	}
 }
 
-func TestRedactedResponse_NestedContentNotRedacted(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_NestedContentNotRedacted")()
-	const snippet = "matched snippet text"
-	sc := map[string]any{"matches": []any{map[string]any{"path": "a.md", "content": snippet}}}
-	mirror, _ := json.Marshal(sc)
-	resp := map[string]any{
-		"jsonrpc": "2.0", "id": 5,
-		"result": map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(mirror)}},
-			"structuredContent": sc,
-		},
+// A response whose request the logger did not see (an unparseable body, a batch) names no tool, so
+// its text is redacted whole.
+func TestRedactedResponse_AnUnknownRequestRedactsTheWholeText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_AnUnknownRequestRedactsTheWholeText")()
+	const secret = "SECRET-NOBODY-KNOWS-WHO-ASKED"
+	_, redacted, ok := redactedResponse(result(8, false, "etag e\n\n"+secret), nil)
+	if !ok || strings.Contains(redacted, secret) {
+		t.Fatalf("leaked or not ok (%v): %s", ok, redacted)
 	}
-	data, _ := json.Marshal(resp)
+}
 
-	_, redacted, ok := redactedResponse(data)
-	if !ok {
-		t.Fatal("expected ok=true")
+// A result still in JSON (an older build) is not in a form the redaction knows: whole.
+func TestRedactedResponse_AJSONBodyIsRedactedWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_AJSONBodyIsRedactedWhole")()
+	const secret = "SECRET-IN-JSON"
+	for _, tool := range []string{"read_file", "read_summary", "search_files", "ask_the_librarian", "get_diff", "read_file_at_version"} {
+		_, redacted, _ := redactedResponse(result(1, false, `{"content":"`+secret+`","excerpt":"`+secret+`"}`), map[string]string{"1": tool})
+		if strings.Contains(redacted, secret) {
+			t.Errorf("%s: leaked: %s", tool, redacted)
+		}
 	}
-	if !strings.Contains(redacted, snippet) {
-		t.Errorf("nested snippet must remain verbatim: %s", redacted)
+}
+
+// Tools that return names, hashes and times keep them in the log, which is what the log is for.
+func TestRedactedResponse_MetadataToolsStayVerbatim(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_MetadataToolsStayVerbatim")()
+	text := "8bcd163b2736 2026-12-03T08:57:54+09:00 delete agent | Delete plans/q1.md"
+	_, redacted, _ := redactedResponse(result(2, false, text), map[string]string{"2": "get_history"})
+	if !strings.Contains(redacted, text) || strings.Contains(redacted, "<redacted") {
+		t.Errorf("get_history must stay verbatim: %s", redacted)
 	}
+	_, redacted, _ = redactedResponse(result(3, false, "written a.md\netag 12ab"), map[string]string{"3": "write_file"})
 	if strings.Contains(redacted, "<redacted") {
-		t.Errorf("nothing should be redacted in a search result: %s", redacted)
+		t.Errorf("write_file must stay verbatim: %s", redacted)
+	}
+}
+
+// Nothing sends structuredContent now; a result that carries it never reaches the log as it is.
+func TestRedactedResponse_StructuredContentIsRedactedWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_StructuredContentIsRedactedWhole")()
+	const secret = "SECRET-STRUCTURED-BODY"
+	data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 6, "result": map[string]any{
+		"content":           []any{map[string]any{"type": "text", "text": "written a.md"}},
+		"structuredContent": map[string]any{"content": secret},
+	}})
+	_, redacted, _ := redactedResponse(data, map[string]string{"6": "write_file"})
+	if strings.Contains(redacted, secret) {
+		t.Fatalf("structuredContent leaked: %s", redacted)
+	}
+}
+
+// A result that is not a tools/call result (tools/list, initialize) has no content blocks and passes.
+func TestRedactedResponse_NonToolResultsPass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_NonToolResultsPass")()
+	data := []byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read_file"}]}}`)
+	_, redacted, _ := redactedResponse(data, nil)
+	if !strings.Contains(redacted, `"name":"read_file"`) || strings.Contains(redacted, "<redacted") {
+		t.Errorf("tools/list must pass: %s", redacted)
+	}
+}
+
+func TestToolCallName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallName")()
+	id, tool, ok := toolCallName([]byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"read_file","arguments":{}}}`))
+	if !ok || id != "7" || tool != "read_file" {
+		t.Errorf("got %q %q %v", id, tool, ok)
+	}
+	if _, _, ok := toolCallName([]byte(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`)); ok {
+		t.Error("tools/list is not a tool call")
 	}
 }
 
 func TestRedactedResponse_ErrorEnvelopeVerbatim(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_ErrorEnvelopeVerbatim")()
 	data := []byte(`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"method \"tools/call\" is invalid during session initialization"}}`)
-	id, redacted, ok := redactedResponse(data)
+	id, redacted, ok := redactedResponse(data, nil)
 	if !ok {
 		t.Fatal("error envelope should parse")
 	}
@@ -184,37 +219,12 @@ func TestRedactedResponse_ErrorResultTextVerbatim(t *testing.T) {
 		},
 	}
 	data, _ := json.Marshal(resp)
-	_, redacted, ok := redactedResponse(data)
+	_, redacted, ok := redactedResponse(data, nil)
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
 	if !strings.Contains(redacted, "version conflict: file is now at deadbeef") {
 		t.Errorf("error-result text must be verbatim: %s", redacted)
-	}
-}
-
-func TestRedactedResponse_ReadFileAtVersionContentRedacted(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestRedactedResponse_ReadFileAtVersionContentRedacted")()
-	// read_file_at_version returns {content}. Named explicitly per §4.
-	const body = "VERSIONED-FILE-BODY-secret-7g8h"
-	mirror, _ := json.Marshal(map[string]any{"content": body})
-	resp := map[string]any{
-		"jsonrpc": "2.0", "id": 11,
-		"result": map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(mirror)}},
-			"structuredContent": map[string]any{"content": body},
-		},
-	}
-	data, _ := json.Marshal(resp)
-	_, redacted, ok := redactedResponse(data)
-	if !ok {
-		t.Fatal("expected ok=true")
-	}
-	if strings.Contains(redacted, body) {
-		t.Fatalf("file body leaked: %s", redacted)
-	}
-	if c := strings.Count(redacted, redactedPlaceholder(len(body))); c < 2 {
-		t.Errorf("body must be redacted in both places (got %d): %s", c, redacted)
 	}
 }
 
@@ -242,7 +252,7 @@ func TestRedactResult_NonObjectResultNotEchoedRaw(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRedactResult_NonObjectResultNotEchoedRaw")()
 	const fakeBody = "PRETEND-FILE-BODY-as-a-bare-json-string-5z"
 	raw, _ := json.Marshal(fakeBody) // a valid JSON string, not an object
-	out := redactResult(raw)
+	out := redactResult(raw, "")
 	if strings.Contains(string(out), fakeBody) {
 		t.Fatalf("non-object result must not be echoed raw: %s", out)
 	}
