@@ -190,8 +190,10 @@ type FSGitStorage struct {
 	catUpdateFailedDelete  atomic.Int64
 	catInvariantViolations atomic.Int64
 
-	// removeFile is how a delete removes its file; os.Remove outside tests.
+	// removeFile is how a delete or a move removes a file; os.Remove outside tests.
 	removeFile func(path string) error
+	// appendRecord is how a mutation appends its record; s.wal.Append outside tests.
+	appendRecord func(wal.Entry) (uint64, error)
 	// removing is held shared by a delete from its removal until the catalog has been told,
 	// and exclusively by whoever judges a catalog path that has no file: in that span the
 	// difference is a delete under way, not a broken catalog.
@@ -988,6 +990,10 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		if requireExisting && os.IsNotExist(readErr) {
 			return ErrFileNotFound
 		}
+		// What cannot be read cannot be put back.
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return fmt.Errorf("failed to read file before write: %w", readErr)
+		}
 		currentEtag := sha256Hex(current)
 		if ifMatch != nil && *ifMatch != currentEtag {
 			return &VersionConflictError{Expected: *ifMatch, Current: currentEtag}
@@ -1008,7 +1014,9 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		// can never delete the directory between its creation and the file landing
 		// in it. The dir-lock is INNER to the per-file lock already held here
 		// (file-outer, dir-inner — the deadlock-free order; see WithDirLock).
+		var held before
 		if werr := s.locks.WithDirLock(ctx, sessionID, filepath.Dir(fullPath), func() error {
+			held = heldBefore(projectPath, fullPath, rel, current, out.Existed)
 			if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 				return fmt.Errorf("failed to create directories for file: %w", err)
 			}
@@ -1021,7 +1029,7 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		}
 		newEtag = sha256Hex(newContent)
 		id := identity.Resolve(ctx, s.identityDefaults)
-		if _, err := s.wal.Append(wal.Entry{
+		if _, err := s.record(wal.Entry{
 			Namespace:    namespace,
 			Project:      projectName,
 			Path:         rel,
@@ -1034,7 +1042,7 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 			AuthorIsUser: id.AuthorIsUser,
 			Subject:      subject,
 		}); err != nil {
-			return fmt.Errorf("failed to append to WAL: %w", err)
+			return s.undone(ctx, sessionID, "failed to append to WAL", "the file was not written", err, held)
 		}
 		// Catalog update (working tree → WAL → catalog, §5.1). Best-effort: it
 		// never fails the write, since the working tree and WAL already succeeded.
@@ -1173,7 +1181,7 @@ func (s *FSGitStorage) removeAndRecord(ctx context.Context, sessionID, namespace
 		return fmt.Errorf("failed to remove file from disk: %w", err)
 	}
 	id := identity.Resolve(ctx, s.identityDefaults)
-	if _, err := s.wal.Append(wal.Entry{
+	if _, err := s.record(wal.Entry{
 		Namespace:    namespace,
 		Project:      projectName,
 		Path:         rel,
@@ -1184,23 +1192,21 @@ func (s *FSGitStorage) removeAndRecord(ctx context.Context, sessionID, namespace
 		WorkerID:     id.WorkerID,
 		AuthorIsUser: id.AuthorIsUser,
 	}); err != nil {
-		// Under the directory lock: a reaper may take the emptied parent in between. The file is
-		// owed back whether or not the caller is still waiting, so its cancellation is not heard.
-		if perr := s.locks.WithDirLock(context.WithoutCancel(ctx), sessionID, filepath.Dir(fullPath), func() error {
-			if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
-				return err
-			}
-			return atomicWriteFile(fullPath, content)
-		}); perr != nil {
-			return fmt.Errorf("failed to append to WAL: %w; the file was removed and could not be put back: %v", err, perr)
-		}
-		return fmt.Errorf("failed to append to WAL, the file was not deleted: %w", err)
+		return s.undone(ctx, sessionID, "failed to append to WAL", "the file was not deleted", err,
+			before{full: fullPath, rel: rel, existed: true, content: content})
 	}
 	// The catalog, the search index and the vectors let go of the path. Best-effort.
 	s.catalogDelete(namespace, projectName, rel)
 	s.indexDelete(namespace, projectName, rel)
 	s.vectorDelete(namespace, projectName, rel)
 	return nil
+}
+
+func (s *FSGitStorage) record(e wal.Entry) (uint64, error) {
+	if s.appendRecord != nil {
+		return s.appendRecord(e)
+	}
+	return s.wal.Append(e)
 }
 
 func (s *FSGitStorage) remove(path string) error {

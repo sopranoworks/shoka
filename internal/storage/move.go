@@ -85,6 +85,10 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		}
 		dstExisting, dstErr := os.ReadFile(dstFull)
 		dstExists := dstErr == nil
+		// What cannot be read cannot be put back.
+		if dstErr != nil && !os.IsNotExist(dstErr) {
+			return fmt.Errorf("move: read target: %w", dstErr)
+		}
 		if dstExists {
 			dstEtag := sha256Hex(dstExisting)
 			if ifMatch == nil {
@@ -106,13 +110,17 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		// Working tree mutations (layer 1, ground truth). Order: write destination,
 		// then remove the source last — so a crash mid-operation never leaves the
 		// content unreachable from both paths. No referrer files are touched (a move
-		// is a pure rename).
+		// is a pure rename). The record follows, and a step that fails undoes the ones
+		// before it.
+		source := before{full: srcFull, rel: srcRel, existed: true, content: src}
 		// Destination parent-create + atomic write under the directory-scoped lock
 		// (B-48), exactly as writeTransformed: serialises against a concurrent
 		// empty-dir reaper on the destination parent, closing the
 		// MkdirAll→CreateTemp window. Dir-lock is INNER to the per-file locks
 		// (src+dst) already held here.
+		var target before
 		if werr := s.locks.WithDirLock(ctx, sessionID, filepath.Dir(dstFull), func() error {
+			target = heldBefore(projectPath, dstFull, dstRel, dstExisting, dstExists)
 			if err := os.MkdirAll(filepath.Dir(dstFull), 0o755); err != nil {
 				return fmt.Errorf("move: create target dir: %w", err)
 			}
@@ -123,8 +131,25 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		}); werr != nil {
 			return werr
 		}
-		if err := os.Remove(srcFull); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("move: remove source: %w", err)
+		if err := s.remove(srcFull); err != nil && !os.IsNotExist(err) {
+			return s.undone(ctx, sessionID, "move: remove source", "the file was not moved", err, target)
+		}
+		// One WAL entry → one atomic git commit (the rename only; no Aux).
+		id := identity.Resolve(ctx, s.identityDefaults)
+		if _, err := s.record(wal.Entry{
+			Namespace:    namespace,
+			Project:      projectName,
+			Path:         dstRel,
+			MoveFrom:     srcRel,
+			Op:           "move",
+			Content:      movedContent,
+			UserName:     id.UserName,
+			UserEmail:    id.UserEmail,
+			AgentName:    id.AgentName,
+			WorkerID:     id.WorkerID,
+			AuthorIsUser: id.AuthorIsUser,
+		}); err != nil {
+			return s.undone(ctx, sessionID, "move: append to WAL", "the file was not moved", err, source, target)
 		}
 		// One-level empty-parent reap of the SOURCE's directory (B-48): the move
 		// just emptied it, so reclaim it on the spot — one level, rm semantics,
@@ -145,23 +170,6 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		s.vectorDelete(namespace, projectName, srcRel)
 		s.vectorEnqueue(namespace, projectName, dstRel, movedContent)
 
-		// One WAL entry → one atomic git commit (the rename only; no Aux).
-		id := identity.Resolve(ctx, s.identityDefaults)
-		if _, err := s.wal.Append(wal.Entry{
-			Namespace:    namespace,
-			Project:      projectName,
-			Path:         dstRel,
-			MoveFrom:     srcRel,
-			Op:           "move",
-			Content:      movedContent,
-			UserName:     id.UserName,
-			UserEmail:    id.UserEmail,
-			AgentName:    id.AgentName,
-			WorkerID:     id.WorkerID,
-			AuthorIsUser: id.AuthorIsUser,
-		}); err != nil {
-			return fmt.Errorf("move: append to WAL: %w", err)
-		}
 		return nil
 	})
 	if lockErr != nil {
