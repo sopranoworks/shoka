@@ -194,11 +194,28 @@ directly, and an OAuth listener behind a forwarding proxy.
 `shoka-cli file add` puts local files into a project, byte for byte:
 
 ```sh
-shoka-cli file add notes.md docs/notes.md             # one file; the second argument is its path in the project
-shoka-cli file add ./docs /ns/proj/imported            # a directory: its tree, same relative paths under the destination
-shoka-cli file add a.md b.yaml /ns/proj/inbox          # several files, each under its own name in the destination directory
-shoka-cli file add --overwrite notes.md docs/notes.md  # replace a file that is already there
+shoka-cli file add notes.md /acme/handbook/inbox/notes.md              # one file; the destination is its full address
+shoka-cli file add notes.md /acme/handbook/inbox/                      # a destination ending in "/" is a directory: the file keeps its name
+shoka-cli file add ./docs /acme/handbook/imported                      # a directory: its tree, same relative paths under the destination
+shoka-cli file add a.md b.yaml /acme/handbook/inbox                    # several files, each under its own name in the destination directory
+shoka-cli file add --overwrite notes.md /acme/handbook/inbox/notes.md  # replace a file that is already there
 ```
+
+The destination is always `/<namespace>/<project>/<path>`; `shoka-cli projects` lists the
+`namespace/project` pairs a token can see. What `<path>` is depends on what is added, by one
+rule: for one local file it is the file's path in the project (ending in `/` it is a directory
+and the file goes in it under its own name); for a directory, or for more than one local
+argument, it is a destination directory (`/<namespace>/<project>` alone is the project's root).
+A directory is not looked up on the server first; it exists once files are in it. A destination
+that does not start with `/` is refused before anything is sent, and the error shows the form
+with your own arguments filled in.
+
+**Upgrade note (2026-12-03).** `file add` no longer has `--namespace` or `--project`, and a
+relative destination (`notes/a.md`) is an error; scripts that used either must write the full
+`/<namespace>/<project>/<path>`. The client config's `default_namespace` / `default_project`
+(set by `shoka-cli auth --default-namespace/--default-project`) are no longer read by any
+command — `file add` was the only one that read them. They are still accepted and stored, and
+are not removed here.
 
 Each file that went in prints one line, `added` (or `replaced` under `--overwrite`), where it
 landed and its size; a refusal goes to stderr as `not added: <local> -> <ns>/<proj>/<path>: <why>`:
@@ -212,12 +229,10 @@ replaced acme/handbook/inbox/notes.md (1,204 bytes)
 
 Every command prints plain text, never JSON (a list is one item per line, a record is
 `label value` lines, nothing is printed for an empty result): `shoka-cli projects` prints
-`acme/handbook` one per line. `shoka-cli help` gives the rules for choosing the target
-namespace/project; `shoka-cli help <command>` or `<command> -h` gives each command's usage
+`acme/handbook` one per line. `shoka-cli help` states the destination form once; `shoka-cli help <command>` or `<command> -h` gives each command's usage
 with examples, and `cmd/shoka-cli/usage_examples_test.go` runs every one of those examples.
 
-A destination is a path in the project (using `--namespace`/`--project`, or the defaults
-`shoka-cli auth` stored) or a full `/namespace/project/path`. It accepts `.md`,
+The server accepts `.md`,
 `.markdown`, `.json`, `.yaml` and `.yml` files; the server refuses anything else, and
 refuses an existing name unless `--overwrite` is given (the Web UI asks before replacing,
 and this is the same check). Files go one at a time, one commit each; a refused file does

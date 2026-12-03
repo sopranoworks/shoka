@@ -53,13 +53,12 @@ asks the user, rather than assuming a default.
 | Layer | What it holds | Scope | Where |
 |-------|---------------|-------|-------|
 | **Connection** | endpoint + token | user-level, per-environment | `os.UserConfigDir()/shoka/<env>/config.yaml` (`internal/clientconfig`) |
-| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | same `config.yaml` — defaults for `shoka-cli file add`'s relative destinations |
+| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | same `config.yaml` — stored, but no `shoka-cli` command reads them (`file add` takes `/<namespace>/<project>/<path>`) |
 | **Agent assignment** | `namespace` / `project` (+ optional `environment`) | **per-working-dir** | the **workspace JSON** in the runtime convention dir |
 
 The workspace JSON is the new, separate **assignment** layer. It is not a reuse
 of the CLI client config's connection fields, nor of its `default_namespace`/
-`default_project` ergonomics (those answer "where does the *human operator's
-CLI* write by default", a different question from "which ns/project is *this
+`default_project` ergonomics (a different question from "which ns/project is *this
 agent in this working dir* responsible for").
 
 There is **no Go reader** of the workspace JSON in this step — the **agent** is

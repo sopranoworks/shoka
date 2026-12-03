@@ -122,7 +122,7 @@ full table is in `skills/README.md`):
 | Layer | What it holds | Scope | Set by |
 |-------|---------------|-------|--------|
 | **Connection** | endpoint + token | user-level, per-environment | `shoka-cli auth` (the clientconfig `config.yaml`) |
-| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | `shoka-cli` config (the human operator's CLI defaults) |
+| **CLI ergonomics** | `default_namespace` / `default_project` | user-level, per-environment | `shoka-cli` config (stored; no command reads them) |
 | **Agent assignment** | `namespace` / `project` (+ optional `environment`) | **per-working-dir** | **this skill** — the workspace JSON |
 
 "Tell, don't do": this skill may *tell* the user the connection is

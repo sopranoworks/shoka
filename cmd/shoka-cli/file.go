@@ -51,19 +51,17 @@ type uploadResult struct {
 // from disk; nothing is encoded. It carries NO Shoka judgement: the format allowlist and
 // the refusal to overwrite are the server's.
 //
-// Forms (<dest> is a Shoka address, see resolveDest / resolveDestDir):
+// Forms (the destination is always absolute, see resolveDest / resolveDestDir):
 //
-//	file add <file> <dest>            one file, <dest> is its path (today's form)
-//	file add <dir>  <dest-dir>        the directory's tree, to the same relative paths under <dest-dir>
-//	file add <file-or-dir>... <dest-dir>   more than two arguments: the last is the directory
+//	file add <file> /ns/proj/path          one file, the path is where it goes (a trailing "/" makes it a directory)
+//	file add <dir>  /ns/proj[/dir]         the directory's tree, to the same relative paths under the destination
+//	file add <file-or-dir>... /ns/proj[/dir]   more than two arguments: the last is the directory
 //
 // An existing name is refused unless --overwrite is given, as the Web UI asks before
 // replacing; with it the file is resent with the current etag as If-Match.
 func cmdFileAdd(args []string) error {
 	fs := flagSetFor("file add")
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
-	ns := fs.String("namespace", "", "namespace for a relative destination (overrides the config default)")
-	proj := fs.String("project", "", "project for a relative destination (overrides the config default)")
 	overwrite := fs.Bool("overwrite", false, "replace a file that already exists at the destination (default: refuse, as the Web UI does until confirmed)")
 	if err := fs.Parse(args); err != nil {
 		if isHelp(err) {
@@ -98,7 +96,7 @@ func cmdFileAdd(args []string) error {
 	var rNS, rProj, rPath string
 	var ups []upload
 	if oneFile {
-		rNS, rProj, rPath, err = resolveDest(dest, *ns, *proj, cfg.DefaultNamespace, cfg.DefaultProject)
+		rNS, rProj, rPath, err = resolveDest(dest, locals)
 		if err != nil {
 			return err
 		}
@@ -108,7 +106,7 @@ func cmdFileAdd(args []string) error {
 		}
 		ups = []upload{{local: locals[0], path: rPath, size: st.Size()}}
 	} else {
-		rNS, rProj, rPath, err = resolveDestDir(dest, *ns, *proj, cfg.DefaultNamespace, cfg.DefaultProject)
+		rNS, rProj, rPath, err = resolveDestDir(dest, locals)
 		if err != nil {
 			return err
 		}
@@ -294,75 +292,77 @@ func putOnce(client *http.Client, target, token, local, ifMatch string) (putResu
 	return out, nil
 }
 
-// resolveDest applies the B-47 address grammar to a destination, filling the
-// upload route's namespace, project and path.
+// The destination of `file add` is written one way: /NAMESPACE/PROJECT/PATH. There is no
+// flag and no config default that stands in for the namespace or the project.
 //
-//   - An ABSOLUTE dest (leading "/") is /namespace/project/path: the first two
-//     root-anchored segments are namespace and project, the remainder is the
-//     in-project path. It carries ns/project itself, so the flags are not
-//     consulted — a flag that CONFLICTS with the absolute dest is an error
-//     (ambiguous addressing is never silently resolved; B-37/B-47).
-//   - A RELATIVE dest (no leading "/") is an in-project path; ns/project come from
-//     the flags, else the config defaults. If neither supplies them it is an
-//     explicit error — never a silent "default" normalisation (B-37/B-47).
-func resolveDest(dest, flagNS, flagProj, defNS, defProj string) (ns, proj, path string, err error) {
-	if strings.HasPrefix(dest, "/") {
-		segs := strings.SplitN(strings.TrimPrefix(dest, "/"), "/", 3)
-		if len(segs) < 3 || segs[0] == "" || segs[1] == "" || segs[2] == "" {
-			return "", "", "", fmt.Errorf("absolute destination must be /namespace/project/path, got %q", dest)
-		}
-		ns, proj, path = segs[0], segs[1], segs[2]
-		if flagNS != "" && flagNS != ns {
-			return "", "", "", fmt.Errorf("conflicting namespace: absolute destination names %q but --namespace is %q", ns, flagNS)
-		}
-		if flagProj != "" && flagProj != proj {
-			return "", "", "", fmt.Errorf("conflicting project: absolute destination names %q but --project is %q", proj, flagProj)
-		}
-		return ns, proj, path, nil
-	}
+// What PATH is depends on what is being added, and the code applies this rule, once:
+//
+//   - ONE local file: PATH is the file's path in the project. If the destination ends with
+//     "/" it is a directory instead, and the file goes to <dir>/<its name>.
+//   - A local DIRECTORY, or MORE THAN ONE local argument: PATH is a destination directory
+//     (it may be empty: /NAMESPACE/PROJECT is the project's root). A directory is not
+//     looked up on the server first; it is created by the files that go into it.
+//
+// A destination that does not begin with "/" is an error that shows the form with the
+// user's own arguments filled in (relativeDestError).
 
-	ns = firstNonEmpty(flagNS, defNS)
-	proj = firstNonEmpty(flagProj, defProj)
-	if ns == "" || proj == "" {
-		return "", "", "", fmt.Errorf("relative destination %q needs a namespace and project: pass --namespace/--project or set default_namespace/default_project in the client config (no silent \"default\")", dest)
+// splitAbsolute splits /NAMESPACE/PROJECT[/PATH] into its three parts; ok is false when the
+// destination is not absolute or lacks a namespace or project segment.
+func splitAbsolute(dest string) (ns, proj, rest string, ok bool) {
+	if !strings.HasPrefix(dest, "/") {
+		return "", "", "", false
 	}
-	return ns, proj, dest, nil
+	segs := strings.SplitN(strings.TrimPrefix(dest, "/"), "/", 3)
+	if len(segs) < 2 || segs[0] == "" || segs[1] == "" {
+		return "", "", "", false
+	}
+	if len(segs) == 3 {
+		rest = segs[2]
+	}
+	return segs[0], segs[1], rest, true
 }
 
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
+// relativeDestError is the error for a destination that is not /NAMESPACE/PROJECT/PATH. It
+// shows the command the user typed with the destination rewritten into the right form;
+// the namespace and project are the only parts it cannot know, so they stay as
+// placeholders, and `shoka-cli projects` lists the real ones.
+func relativeDestError(dest string, locals []string, dirDest bool) error {
+	tail := strings.TrimLeft(dest, "/")
+	if tail == "." {
+		tail = ""
 	}
-	return b
+	if dirDest && tail != "" && !strings.HasSuffix(tail, "/") {
+		tail += "/"
+	}
+	cmd := "shoka-cli file add " + strings.Join(locals, " ") + " /<namespace>/<project>/" + tail
+	return fmt.Errorf("the destination must be /<namespace>/<project>/<path>, e.g. %s (got %q; \"shoka-cli projects\" lists the namespace/project pairs you can use)", cmd, dest)
 }
 
-// resolveDestDir is resolveDest for a destination that is a DIRECTORY (a directory or
-// several files are being added): an absolute /namespace/project[/dir] or a relative
-// in-project directory, with "." or "" meaning the project root. The returned path is ""
-// at the project root.
-func resolveDestDir(dest, flagNS, flagProj, defNS, defProj string) (ns, proj, dir string, err error) {
-	if strings.HasPrefix(dest, "/") {
-		segs := strings.SplitN(strings.TrimPrefix(dest, "/"), "/", 3)
-		if len(segs) < 2 || segs[0] == "" || segs[1] == "" {
-			return "", "", "", fmt.Errorf("absolute destination must be /namespace/project[/dir], got %q", dest)
+// resolveDest resolves the destination of ONE local file: /NAMESPACE/PROJECT/PATH, or
+// /NAMESPACE/PROJECT/DIR/ (trailing "/") to put the file in DIR under its own name.
+func resolveDest(dest string, locals []string) (ns, proj, path string, err error) {
+	ns, proj, rest, ok := splitAbsolute(dest)
+	if !ok {
+		return "", "", "", relativeDestError(dest, locals, false)
+	}
+	if strings.HasSuffix(rest, "/") || rest == "" {
+		if len(locals) != 1 {
+			return "", "", "", fmt.Errorf("the destination %q names no file path", dest)
 		}
-		ns, proj = segs[0], segs[1]
-		if flagNS != "" && flagNS != ns {
-			return "", "", "", fmt.Errorf("conflicting namespace: absolute destination names %q but --namespace is %q", ns, flagNS)
-		}
-		if flagProj != "" && flagProj != proj {
-			return "", "", "", fmt.Errorf("conflicting project: absolute destination names %q but --project is %q", proj, flagProj)
-		}
-		if len(segs) == 3 {
-			dir = path.Clean(segs[2])
-		}
-	} else {
-		ns = firstNonEmpty(flagNS, defNS)
-		proj = firstNonEmpty(flagProj, defProj)
-		if ns == "" || proj == "" {
-			return "", "", "", fmt.Errorf("relative destination %q needs a namespace and project: pass --namespace/--project or set default_namespace/default_project in the client config (no silent \"default\")", dest)
-		}
-		dir = path.Clean(dest)
+		return ns, proj, joinDest(strings.Trim(rest, "/"), filepath.Base(locals[0])), nil
+	}
+	return ns, proj, rest, nil
+}
+
+// resolveDestDir resolves a destination DIRECTORY (a directory or several files are being
+// added): /NAMESPACE/PROJECT[/DIR]. The returned dir is "" at the project root.
+func resolveDestDir(dest string, locals []string) (ns, proj, dir string, err error) {
+	ns, proj, rest, ok := splitAbsolute(dest)
+	if !ok {
+		return "", "", "", relativeDestError(dest, locals, true)
+	}
+	if rest != "" {
+		dir = path.Clean(rest)
 	}
 	if dir == "." || dir == "/" {
 		dir = ""
