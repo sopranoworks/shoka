@@ -105,6 +105,7 @@ func (s *FSGitStorage) indexFor(namespace, projectName string) (*index.Index, er
 		return ix, nil
 	}
 	p := s.indexPath(namespace, projectName)
+	s.step("index.open", namespace, projectName, p)
 	ix, err := index.Open(p, recency.KeyLen)
 	if errors.Is(err, index.ErrNotFound) {
 		ix, err = index.Create(p, namespace, projectName, recency.KeyLen)

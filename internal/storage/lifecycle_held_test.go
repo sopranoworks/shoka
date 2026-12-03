@@ -47,6 +47,9 @@ type heldChange struct {
 	arrange func(f *passFixture) (change func() error)
 	worked  string // the project the seam names; "" means ns/big
 	calls   []passCall
+	// prepare, where set, is run before arrange and gives the calls.
+	prepare func(f *passFixture) []passCall
+	asked   string // the project the calls are made on; "" means other/small
 }
 
 // of is a change that needs nothing arranged beyond the fixture.
@@ -186,6 +189,13 @@ func holdChange(t *testing.T, c heldChange) {
 	f := newPassFixture(t)
 	s := f.s
 	elsewhere(f)
+	calls, asked := c.calls, c.asked
+	if c.prepare != nil {
+		calls = c.prepare(f)
+	}
+	if asked == "" {
+		asked = "other/small"
+	}
 	change := c.arrange(f)
 	worked := c.worked
 	if worked == "" {
@@ -221,7 +231,7 @@ func holdChange(t *testing.T, c heldChange) {
 		go func() { <-release; close(gate) }()
 	}
 
-	answers := f.ask("other/small", c.calls)
+	answers := f.ask(asked, calls)
 	if anyWaiting(answers) {
 		t.Logf("where the unanswered calls are:\n%s", waitingStacks())
 	}
