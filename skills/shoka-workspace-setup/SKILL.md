@@ -63,8 +63,8 @@ You choose two things and pass them to that command:
 
 3. **Discover the available namespaces/projects.** Call the **`list_projects`**
    MCP tool — a read; it makes no changes. With no `namespace` argument it
-   returns every project across all namespaces as `"<namespace>/<project>"`
-   entries; pass a `namespace` to scope to one. Present the real choices to the
+   answers with every project across all namespaces, one
+   `<namespace>/<project>` per line (plain text); pass a `namespace` to scope to one. Present the real choices to the
    user. Do **not** guess or hard-code — the choices come from this call.
 
 4. **Lead the user to choose the assignment.** Ask the user which

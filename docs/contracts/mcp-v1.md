@@ -51,7 +51,7 @@ flagged inline.
 - **Stable** (changing them is a breaking change requiring a v2 contract):
   - tool names,
   - argument field names and their required/optional status,
-  - response field names,
+  - the result forms of § 4.00 (the labels of a result's lines and the order of the fields in a row),
   - webhook event type strings.
 - **Non-breaking**: adding a new optional argument field, a new response field, or
   a new tool.
@@ -306,7 +306,8 @@ of being handed a static one.
 
 v1 exposes **32 tools**: 31 always registered, plus `ask_the_librarian`, which is
 registered **only when the librarian is configured** (§ 4.33). (Source:
-`cmd/shoka/main.go`.)
+`cmd/shoka/main.go`.) **Every tool returns text only** — no `outputSchema`, no
+`structuredContent`; the forms are in § 4.00.
 
 ```
 get_server_info  list_projects  create_project  list_files  read_file
@@ -328,6 +329,144 @@ behind registration again. The former conditional `translate_file` tool was
 `subscribe` / `unsubscribe` register scoped file-change notifications delivered as
 `notifications/message` (the B-45b subscription tools; § 4.23–4.24).
 
+### 4.00 Result forms
+<a id="clause-result-forms"></a>
+
+**Every tool returns text only.** A result is one `text` content block. **No tool
+declares an `outputSchema` and no result carries `structuredContent`**: nothing
+structured is sent, so a client reads the text and never parses an object. Where
+this contract used to name an output field, it now names the line or the position
+in a row that carries the same fact, and says what its absence means. (Source:
+`internal/tools/forms.go` (`TextOnly`, `ErrorScrubber`); the renderers are the
+`Render…` functions of that file, and `internal/tools/forms_test.go`
+(`TestForms_OneSamplePerTool`) holds one sample per tool — the samples below are
+those.)
+
+The rules, stated once; each tool's section below gives only what is particular to it.
+
+1. **Plain text.** No wrapper object, no markup, no trailing summary.
+2. **A list is one item per line.** An empty list is an empty text, with two
+   exceptions where silence would be ambiguous: `search_files` prints `no matches`
+   and `ask_the_librarian` prints `searched and found nothing`.
+3. **A row is its fields on one line, space-separated, in a fixed order** — the order
+   this contract states for the tool (the tool's own description in `tools/list`
+   repeats it). Free text goes last, or on the following lines indented **two
+   spaces**; a path that holds a space is therefore unambiguous only because it is
+   last in its row.
+4. **A label is kept where a bare value would be ambiguous** (`etag`, `size`,
+   `modified`, `heading`, `excerpt`, `sim`, `bm25`, `chunk`, `window`,
+   `resembles`, `spread`, `unindexed`, …).
+5. **An empty or default field is not printed.** A line or field that is absent
+   means *empty, zero, false or not measured*, as each tool's section states —
+   never an error, and never a field the server forgot.
+6. **A document body is printed raw** — byte for byte, with no escaping — **after a
+   header ended by a blank line, and nothing after it** (`read_file`:
+   `etag HASH`, a blank line, the body). `read_file_at_version` has no header: its
+   whole text is the body.
+7. **Timestamps are UTC to the second**, `2006-01-02T15:04:05Z`, **except a commit's
+   own date** (`get_history`), which keeps the offset it was authored in
+   (`2026-12-02T00:31:06+09:00`).
+8. **Numbers keep the precision a reader uses**: `sim` and `resembles` and `spread`
+   2 decimals, `bm25` 1 decimal, `wal_oldest_entry_age_s` whole seconds, counts and
+   sizes as integers.
+9. **An error is one line**, with no server filesystem path, saying what was wrong
+   and what to do. `isError: true` stays on the result; the text is the whole error
+   (see [Errors and refusals](#clause-errors)).
+
+A mutating tool answers with a **verb and the path** (`written`, `replaced`,
+`appended`, `patched`, `moved A -> B`, `copied A -> B`, `deleted`, `revived`,
+`restored`), then the new `etag` where the file exists afterwards.
+
+#### Errors and refusals
+<a id="clause-errors"></a>
+
+An error is a **tool-level result** with `isError: true` and one line of text; it is
+not a JSON-RPC protocol error. Nothing in it is structured: the conflict and the
+project-state refusals that used to carry `conflict`, `current_etag` and `reason`
+fields are now recognised **by `isError` and the text alone**. The text is made by
+`ErrorScrubber`, which (a) removes the server's data directory from a message
+(the project-relative path, which the caller knows, stays), (b) turns the operating
+system's `open …: no such file or directory` into
+`file not found: PATH (list_files shows what exists)`, (c) collapses a prefix that two
+layers each added (`a: a: b` → `a: b`), and (d) joins lines with a space. A JSON-RPC
+protocol error is passed through unchanged.
+
+The texts a client may need to recognise (`…` is variable):
+
+| situation | text (begins with) | tools |
+|---|---|---|
+| stale `if_match` | `etag conflict: file is now at CURRENT (you sent if_match SENT); re-read the file and retry with the current etag` (without the parenthesis when the call sent no `if_match`) | `write_file`, `delete_file`, `move_file`, `append_to_file`, `patch_file`, `restore_file_at_version`, `revive_file` |
+| project `corrupted` | `project is in a corrupted state (uncommitted working-tree drift); recover it before writing` | the writers, `copy_file`, `restore_file_at_version` |
+| project `dangerous` | `project is in a dangerous state (git repository unreadable); recover it before writing` | the same |
+| write-ahead log full | `writes are temporarily disabled (write-ahead log is full); retry once it drains` | the same |
+| missing argument | `project_name and path are required` (the tool's required names are listed) | every tool |
+| bad name | `invalid namespace or project_name: only alphanumeric, hyphen, and underscore are allowed` | every tool taking them (variants below) |
+| scope too narrow | `unauthorized: …` | every tool |
+| argument the schema rejects | `validating "arguments": …` (the SDK's text, e.g. an unknown property or a missing required one) | every tool |
+
+- **A conflict** is recognised by `isError` and the text beginning
+  `etag conflict:`; the etag to retry with is the one after `file is now at `, up to
+  ` (you sent`. It is the current etag of the file the check was made against; an
+  absent file's etag is the empty-content etag. Recovery is in § 5.
+- **A project-state refusal** is recognised by the three texts above, which name the
+  state. They are tied to § 7 and cleared by `recover_project` (§ 4.16) for
+  `corrupted`, by waiting for the log to drain for `writes are temporarily disabled`.
+  A `dangerous` project also refuses reads, with the storage's own text.
+- **Other failures** read `failed to DO THING: REASON` (`failed to write file: …`,
+  `failed to read file: …`, `failed to list changes: …`, `search failed: …`) — the
+  reason is the storage's, with the path scrubbed as above.
+- The `unauthorized:` line comes from the authorization middleware and is not
+  rewritten by `ErrorScrubber`; copy_file's source check (`unauthorized: insufficient
+  read access on source project`) and the namespace tools' super-user check
+  (`unauthorized: namespace management requires a super-user`) have their own texts.
+
+#### Commit hashes
+<a id="clause-commit-hashes"></a>
+
+- **Inputs.** Wherever a tool takes a commit hash it accepts **a full 40-character
+  hash or a unique prefix of at least 12 characters** (hexadecimal, case-insensitive).
+  A full hash is used as given; a prefix is expanded against the project's own
+  repository. The arguments:
+
+  | tool | argument |
+  |---|---|
+  | `read_file_at_version` | `commit_hash` |
+  | `get_diff` | `from_hash`, `to_hash` |
+  | `restore_file_at_version` | `commit_hash` |
+  | `revive_file` | `from_commit` |
+  | `get_history` | `since` |
+  | `list_files_since` | `since` |
+
+  For the two `since` arguments **a timestamp is tried first**: a value that parses
+  as RFC3339 is a time, anything else is a commit reference.
+- **Outputs print 12.** Every hash a result prints is its first 12 characters
+  (`MinCommitRefLen`): `get_history`, `list_files_since`, `list_deleted`,
+  `restore_file_at_version`. Twelve characters is what every input accepts, so a
+  printed hash can always be passed back.
+- **Three refusals**, each one line (the tool's prefix, e.g.
+  `failed to read file at version: `, `invalid 'since': `, `commit_hash: `,
+  `from_commit: `, may come before it):
+  - too short: `commit reference too short: give at least 12 characters of the hash (got N)`
+  - not a hash (not hexadecimal, or longer than 40): `commit reference is not a commit hash: "VALUE"`
+  - **ambiguous**: `commit reference is ambiguous: N commits start with PREFIX; give more characters`
+    — names how many commits match and asks for more characters;
+  - **unknown**: `no commit matches the reference: no commit starts with PREFIX`.
+    A full 40-character hash that is not a commit of the project reads the same
+    (`no commit starts with` the first 12 characters). `list_files_since` words a value
+    that is neither a timestamp nor hexadecimal `invalid 'since': must be an RFC3339
+    timestamp or a commit hash (at least 12 characters)`.
+- **Where full hashes remain.** Nothing stores a prefix; whatever is stored or sent
+  to a program is the full 40-character hash. That is: the webhook payload's
+  `commit_hash` (§ 6; `internal/webhooks/webhooks.go` (`Event`)); the per-project
+  deleted-file log's `deletion_commit` (`internal/storage/deletedlog_store.go`
+  (`DeletedFile`)), which is what `list_deleted` abbreviates on its way out; and the
+  Web UI's `/ws/ui` history and diff frames (`hash`, `fromHash`, `toHash` in
+  `internal/ui/history.go`), which carry the commit's whole hash. The write-ahead log
+  records a content `version` (the etag) and no commit hash. The Web UI's file-at-version
+  and diff requests resolve through the same storage lookup, so a 12-character prefix
+  works there too.
+  (Source: `internal/storage/commitref.go` (`ResolveCommit`, `MinCommitRefLen`).)
+
 ### 4.0 Common argument conventions
 
 Apply to every tool unless noted:
@@ -337,20 +476,21 @@ Apply to every tool unless noted:
   (`ReadFileHandler`); storage resolves the path at
   `internal/storage/fs_git.go` (`getProjectPath`).)
 - **`namespace` / `project_name` validation** — must match `^[A-Za-z0-9_-]+$`
-  (alphanumeric, hyphen, underscore). Invalid names return a tool error. (Source:
-  `internal/utils` (`IsValidName`), called by every handler.)
+  (alphanumeric, hyphen, underscore). An invalid name returns a tool error
+  (§ 4.00, [Errors and refusals](#clause-errors)). (Source: `internal/utils`
+  (`IsValidName`), called by every handler.)
 - **`if_match`** (`write_file`/`delete_file`/`append_to_file`/`patch_file`/
-  `move_file`) — optional; when omitted, the optimistic-concurrency check is
-  skipped. When present, the file's current `etag` must equal it or the call is
-  rejected with a conflict. See § 5. It is the **only** integrity argument: there
-  is deliberately no `sha256` argument on the partial-edit tools (see § 4.14/4.15).
+  `move_file`/`restore_file_at_version`/`revive_file`) — optional; when omitted,
+  the optimistic-concurrency check is skipped. When present, the file's current
+  `etag` must equal it or the call is rejected with an `etag conflict:` error. See
+  § 5. It is the **only** integrity argument: there is deliberately no `sha256`
+  argument on the partial-edit tools (see § 4.14/4.15).
 - **`path`** — project-relative. Absolute paths and `..` traversal are rejected.
   (Source: `internal/storage/fs_git.go` `relWithin` and parallel checks.)
-- **Errors** surface as a **tool-level result with `isError: true`** and a
-  human-readable `content[0].text`; they are not JSON-RPC protocol errors. The
-  structured errors are the etag conflict (§ 5) and the project-state refusals
-  (`reason: "corrupted" | "dangerous" | "write_disabled"`; see § 7). (Source:
-  handlers in `internal/tools/*.go`.)
+- **Errors** surface as a **tool-level result with `isError: true`** and one line of
+  text; they are not JSON-RPC protocol errors. The texts are listed in § 4.00
+  ([Errors and refusals](#clause-errors)). (Source: handlers in `internal/tools/*.go`;
+  `internal/tools/forms.go` (`TextOnly`).)
 
 > **ETag values are opaque to clients.** Use an `etag` only as `if_match` on the
 > immediately-following `write_file`/`delete_file`. It is the SHA-256 of the
@@ -362,87 +502,145 @@ Apply to every tool unless noted:
   tools commit and emit a webhook (§ 6). Listed per tool below.
 
 ### 4.1 `get_server_info`
-- **Purpose:** report the server's configured public URLs and storage location.
+- **Purpose:** report the server's configured public URLs, storage location and
+  write-path health.
 - **Input:** none. (Source: `internal/tools/info.go` (`GetServerInfoInput`).)
-- **Output:** `external_url`, `http_listen`, `mcp_listen`, `storage_base_dir`
-  (all strings), plus the write-ahead-log status: `wal_pending` (int — entries
-  awaiting a background git commit), `wal_write_disabled` (bool — true when the
-  WAL has backed up past its threshold and writes are refused), and
-  `wal_oldest_entry_age_seconds` (number). These mirror the metrics endpoint
-  (§ 7) so operators without Prometheus can observe write-path health over MCP.
-  (Source: `internal/tools/info.go`.)
+- **Result:** lines, in this order — `http ADDR`, `mcp ADDR`, `storage DIR`, then
+  **only when set** `external_url URL`, `wal_pending N`, `wal_oldest_entry_age_s N`,
+  `wal_write_disabled`.
+  - `external_url` absent: no external URL is configured.
+  - `wal_pending` absent: no entry awaits its background git commit (otherwise N
+    entries do). `wal_oldest_entry_age_s` absent: nothing is waiting; otherwise the
+    age of the oldest waiting entry, whole seconds.
+  - `wal_write_disabled` present: the WAL has backed up past its threshold and
+    writes are refused (§ 7); absent: writes are accepted.
+  These mirror the metrics endpoint (§ 7.1) so an operator without Prometheus can
+  observe write-path health over MCP. `storage DIR` is the server's data directory,
+  the one place a server path is printed on purpose. (Source:
+  `internal/tools/info.go`; `internal/tools/forms.go` (`RenderServerInfo`).)
+  ```text
+  http :8080
+  mcp :8081
+  storage /d
+  external_url https://s.example
+  wal_pending 3
+  wal_oldest_entry_age_s 12
+  wal_write_disabled
+  ```
 - **Errors:** none expected. **Side effects:** none.
 
 ### 4.2 `list_projects`
 - **Purpose:** list projects, across all namespaces or scoped to one.
 - **Input:** `namespace` (string, **optional**). When omitted, projects from
   **all** namespaces are returned; when given, only that namespace's projects.
-- **Output:** `projects` (array of strings; empty array if there are no matching
-  projects). Each entry is a `"<namespace>/<name>"` string — the namespace prefix
-  is present in **both** modes. Sorted ascending (namespace, then name).
-  - `list_projects()` → e.g. `["rohrpost/rohrpost-dev", "shoka/maintenance"]`
-  - `list_projects(namespace="shoka")` → e.g. `["shoka/maintenance"]`
+- **Result:** one `namespace/project` per line, sorted ascending (namespace, then
+  name); the prefix is present in **both** modes. An **empty text** means no project
+  matched *that the caller may read* — see below.
+  ```text
+  docs/notes
+  lab/big
+  ```
+  - `list_projects()` → e.g. the two lines above;
+    `list_projects(namespace="lab")` → `lab/big`.
 - **Filtered to the caller's read scope.** A project the caller has no `LevelRead`
-  grant for is not listed. An empty array therefore means "no project you may read",
+  grant for is not listed. An empty result therefore means "no project you may read",
   which is not the same as "no project exists" — see § 8 on per-namespace ACLs.
   (Source: `internal/tools/project.go` (`ListProjectsHandler`).)
+- **Errors:** `invalid namespace: only alphanumeric, hyphen, and underscore are
+  allowed`; `failed to list projects: …`.
 - **Side effects:** none. Read-only: no lock, no git access.
 
   > **Shape note (2026-05-30, B-22 / B-13):** entries are the prefixed
   > `"<namespace>/<name>"` form in both the unscoped and scoped cases — one shape,
-  > merely filtered when a namespace is given. This restores the shape B-13
-  > originally documented. An omitted `namespace` means **all namespaces**, not
-  > the `"default"` namespace. (Source: `internal/tools/project.go`;
-  > `internal/storage/namespace.go`.)
+  > merely filtered when a namespace is given. An omitted `namespace` means **all
+  > namespaces**, not the `"default"` namespace. (Source:
+  > `internal/tools/project.go`; `internal/storage/namespace.go`.)
 
 ### 4.3 `create_project`
 - **Purpose:** create a project and initialize its Git repository.
 - **Input:** `namespace` (optional, default `"default"`), `project_name` (string,
   **required**).
-- **Output:** `message` (string).
+- **Result:** `created NAMESPACE/PROJECT` (the namespace is printed as `default`
+  when it was omitted).
+  ```text
+  created docs/notes
+  ```
+- **Errors:** `project_name is required`; the bad-name error; `failed to create
+  project: …`.
 - **Side effects:** `git init` the project directory (no commit is produced);
   emits a **`project_created`** webhook (no `commit_hash`). Creating an existing
-  project is a no-op success. (Source: `internal/tools/project.go`
-  (`CreateProjectHandler`); `internal/storage/fs_git.go` (`CreateProject`).)
+  project is a no-op success with the same answer. (Source:
+  `internal/tools/project.go` (`CreateProjectHandler`);
+  `internal/storage/fs_git.go` (`CreateProject`).)
 
 ### 4.4 `list_files`
 - **Purpose:** list files (non-recursive) in a project path, optionally with
   summaries.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path` (opt,
   default project root), `include_summaries` (bool, opt, default `false`).
-- **Output:** `files` (array; directories carry a trailing `/`); `modified_at`
-  (object: entry → RFC3339 timestamp; **always present**, keyed by every entry in
-  `files`, directories included); `summaries` (object: file →
-  `{frontmatter, heading, etag, modified_at}`) present only when
-  `include_summaries`. `.git`, `.drafts` and `.shoka` are never listed — **not**
-  by a name filter, but because the listing is served from the **catalog** of
-  managed files, so nothing outside the managed set can appear at all. **No status
-  filtering** — every file is returned regardless of frontmatter `status`.
-  (Source: `internal/tools/project.go` (`ListFilesHandler`);
-  `internal/storage/fs_git.go` (`ListFiles`).)
-  > `modified_at` is the **file-system mtime** (`os.Stat().ModTime()`) in RFC3339
-  > **nanosecond** precision, UTC. It reflects the **working tree**, not the git
-  > audit log, so it is available immediately after a write. It shares its source,
-  > format, and timing with `read_summary`'s `modified_at` **by design** — for any
-  > path that exists, `read_summary.modified_at`, `list_files.modified_at[<path>]`,
-  > and (when `include_summaries` is set) `summaries[<path>].modified_at` return the
-  > **same string** at the same moment. (`get_history` still returns git commit
-  > times, which is the correct semantic for a history listing.) Directory mtimes
-  > are included for consistency but typically change only when entries are added or
-  > removed, not when a child's contents change.
-  > Removed in the storage redesign: the `include_versions` argument and the
-  > `versions` output map. Callers that want an etag pass `include_summaries`
-  > (each summary carries `etag`) or call `read_file`.
+- **Result:** one row per entry, in the order the listing returns them:
+  `NAME  MODIFIED` — the name, **two spaces**, the modification time. A directory's
+  name ends in `/`. `MODIFIED` is the **working-tree modification time**
+  (`os.Stat().ModTime()`), **UTC to the second**; a row whose time is unknown prints
+  the name alone. An empty directory is an empty text.
+  ```text
+  README.md  2026-12-01T15:30:16Z
+  plans/  2026-12-01T15:30:17Z
+  ```
+  With `include_summaries`, each **file** (not a directory) is followed by its summary
+  lines, indented two spaces: `  heading TEXT` (absent: the file has no heading), then
+  one `  KEY: VALUE` per frontmatter key, sorted by key (none: no frontmatter, or it
+  is malformed). A value is printed as it is when it is a scalar (`null` for null),
+  as one line of compact JSON when it is a list or a map, with newlines turned to
+  spaces. **There is no etag per row**; `read_file` or `read_summary` gives one. A
+  file whose summary could not be read has no summary lines.
+  ```text
+  README.md  2026-12-01T15:30:16Z
+    heading Notes
+    status: active
+    title: Notes
+  plans/  2026-12-01T15:30:17Z
+  ```
+  `.git`, `.drafts` and `.shoka` are never listed — **not** by a name filter, but
+  because the listing is served from the **catalog** of managed files, so nothing
+  outside the managed set can appear at all. **No status filtering** — every file is
+  returned regardless of frontmatter `status`. (Source: `internal/tools/project.go`
+  (`ListFilesHandler`); `internal/storage/fs_git.go` (`ListFiles`);
+  `internal/tools/forms.go` (`RenderListFiles`).)
+  > `MODIFIED` reflects the **working tree**, not the git audit log, so it is
+  > available immediately after a write. It shares its source with `read_summary`'s
+  > `modified` **by design** — for any path that exists the two name the same
+  > moment (this one cut to the second). (`get_history` returns git commit times,
+  > which is the correct semantic for a history listing.) Directory mtimes
+  > typically change only when entries are added or removed, not when a child's
+  > contents change.
+  > Removed in the storage redesign: the `include_versions` argument. Callers that
+  > want an etag call `read_file` or `read_summary`.
+- **Errors:** `project_name is required`; the bad-name error; `failed to list
+  files: …`.
 - **Side effects:** none.
 
 ### 4.5 `read_file`
 - **Purpose:** read a file's full content plus its current etag.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**).
-- **Output:** `content` (string), `etag` (string — opaque; SHA-256 of the
-  content). Pass `etag` as `if_match` on a later write/delete. (Source:
-  `internal/tools/file.go`; `internal/storage/fs_git.go` `ReadFileWithETag`.)
-- **Errors:** missing file, or project in `dangerous` state → `isError: true`.
+- **Result:** `etag HASH`, a **blank line**, then the file's text **raw** with nothing
+  after it (a file that ends in a newline ends the text with it). `HASH` is opaque
+  (SHA-256 of the content); pass it as `if_match` on a later write/delete.
+  ```text
+  etag 05e761cc
+
+  ---
+  title: Q1
+  ---
+  # Q1
+  Ship "it" <now>.
+  ```
+  (Source: `internal/tools/file.go`; `internal/storage/fs_git.go`
+  `ReadFileWithETag`; `internal/tools/forms.go` (`RenderReadFile`).)
+- **Errors:** `project_name and path are required`; the bad-name error; a missing
+  file reads `failed to read file: file not found: NAMESPACE/PROJECT/PATH (list_files
+  shows what exists)`; a project in `dangerous` state refuses with the storage's text.
   **Side effects:** none.
 
 ### 4.6 `read_file_at_version`
@@ -450,11 +648,19 @@ Apply to every tool unless noted:
   deleted or superseded version). This is the "past access" API and is git-backed.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `commit_hash` (string, **required** — a **git commit hash** from
-  `get_history`; *not* an `etag`).
-- **Output:** `content` (string).
-- **Errors:** unknown hash or path-not-in-that-commit → `isError: true`.
-  **Side effects:** none. (Source: `internal/tools/file.go`;
-  `internal/storage/fs_git.go` `ReadFileAtVersion`.)
+  `get_history`, full or a unique prefix of at least 12 characters, see
+  [Commit hashes](#clause-commit-hashes); *not* an `etag`).
+- **Result:** the file's text as it was, **raw, with no header** — the whole text is
+  the body.
+  ```text
+  # Old
+  ```
+- **Errors:** `project_name, path, and commit_hash are required`; the bad-name error;
+  `failed to read file at version: …` followed by the reason — one of the commit-reference
+  refusals (an unknown full hash is one of them), or the storage's own text for a path that
+  is not in that commit
+  (`failed to get file from tree: …`). **Side effects:** none. (Source:
+  `internal/tools/file.go`; `internal/storage/fs_git.go` `ReadFileAtVersion`.)
 
 ### 4.7 `write_file`
 - **Purpose:** create a new file **or overwrite an existing one** — writing to a
@@ -478,19 +684,23 @@ Apply to every tool unless noted:
   written as the file's text. To put a local file into a project, run
   `shoka-cli file add` where a shell is available; it uploads over the upload route
   (§ 2), not through this tool, so the file is not bounded by the MCP request cap.
-- **Output (success):** `message` (string), `etag` (string — the new content
-  etag).
-- **Output (conflict):** `isError: true`; structured `conflict: true`,
-  `current_etag: <etag>` (see § 5).
-- **Output (project-state refusal):** `isError: true`; structured
-  `reason: "corrupted" | "dangerous" | "write_disabled"` (no etag; see § 7).
-- **Output (ingest refusal, `content_encoding: "base64"` only):** `isError: true`;
-  structured `reason: "format_rejected"` when `path` is outside the ingest
-  allowlist — the closed set `.md`/`.markdown`/`.json`/`.yaml`/`.yml`
-  (case-insensitive; an extensionless path is rejected) — or
-  `reason: "invalid_encoding"` when `content_encoding` is unrecognised or
-  `content` is not valid base64. The allowlist is enforced **only** on the base64
-  ingest path; a plain (`utf8`) write is unrestricted.
+- **Result:** `written PATH` or `replaced PATH`, then `etag HASH` (the new content
+  etag). `replaced` means the path held a file when the call was made; it is read just
+  before the write, so a file another writer created in between is still reported
+  `written`. An overwrite is therefore never silent.
+  ```text
+  replaced README.md
+  etag a77b
+  ```
+- **Refusals** (all `isError`, text per § 4.00): a stale `if_match` (`etag conflict:
+  …`); a project-state refusal (`project is in a corrupted state …`, `… dangerous
+  state …`, `writes are temporarily disabled …`); and, **for both encodings**, a path
+  outside the ingest allowlist — the closed set `.md`/`.markdown`/`.json`/`.yaml`/
+  `.yml` (case-insensitive; an extensionless path is rejected) — which reads
+  `unsupported file format for ingest: "PATH"; allowed formats are .md, .markdown,
+  .json, .yaml, .yml`. A bad encoding reads `unsupported content_encoding "X"; use
+  "utf8" or "base64"`, and bad base64 reads `invalid base64 content: …`. Anything else
+  reads `failed to write file: …`. (Source: `internal/ingest` (`DecodeContent`).)
 - **Side effects:** synchronous atomic file write + WAL append; a background
   git commit (`Update <path>`) and a **`file_written`** webhook with `commit_hash`
   follow asynchronously. (Source: `internal/tools/file.go`;
@@ -501,10 +711,12 @@ Apply to every tool unless noted:
   the background. History is preserved — content remains recoverable (§ 7).
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `if_match` (string, optional — omit to skip the check).
-- **Output (success):** `message` (no etag — the file is gone).
-- **Output (conflict):** `isError: true`; `conflict: true`, `current_etag`
-  (see § 5).
-- **Output (project-state refusal):** `isError: true`; `reason` (see § 7).
+- **Result:** `deleted PATH` — no etag, the file is gone.
+  ```text
+  deleted a.md
+  ```
+- **Refusals:** a stale `if_match` (`etag conflict: …`); a project-state refusal
+  (§ 4.00); `failed to delete file: …` for anything else.
 - **Side effects:** synchronous file removal + WAL append; a background commit
   (`Delete <path>`) and a **`file_deleted`** webhook with `commit_hash` follow.
   (Source: `internal/tools/file.go`; `internal/storage/fs_git.go`.)
@@ -513,20 +725,32 @@ Apply to every tool unless noted:
 - **Purpose:** commit history for a project or a single file.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path` (opt — empty
   = whole-project history), `limit` (int, opt, default `10`), `since` (string,
-  opt — an RFC3339 timestamp or a commit hash; **exclusive**).
-- **Output:** `history` — array of
-  `{hash, author, date, message, committer, commitDate}` (`date` and `commitDate`
-  are RFC3339). `author`/`date` are the authorship pair and `committer`/`commitDate`
-  the commit pair; for a commit Shoka itself made they are the same, and they differ
-  for history written by any other means. When `since` is set, results are filtered
-  to commits after that point then truncated to `limit`.
-  > **Key style:** `commitDate` is camelCase where most of the MCP surface is
-  > snake_case (`current_etag`, `links_rewritten`, `modified_at`); `get_diff`'s
-  > `fromHash`/`toHash`/`oldStart` share the camelCase style. It is documented as
-  > it is emitted, not as it ought to be spelled — renaming it is a breaking change
-  > under § 1 and is not made here.
-  (Source: `internal/storage/storage.go` (`CommitInfo`) — the emitted struct;
-  `internal/tools/file.go` (`GetHistoryHandler`).)
+  opt — an RFC3339 timestamp or a commit hash, full or at least 12 characters;
+  **exclusive**; a timestamp is tried first, see
+  [Commit hashes](#clause-commit-hashes)).
+- **Result:** one commit per line, newest first:
+  `HASH12 DATE OP AUTHOR | SUBJECT`.
+  - `HASH12` — the commit's first 12 characters.
+  - `DATE` — the commit's **author date**, RFC3339 **with the offset it was authored
+    in** (the one timestamp that is not cut to UTC).
+  - `OP` — `write`, `delete` or `move`, read from the commit's `Shoka-Op` trailer;
+    **`-`** means the commit carries none (a commit not made by Shoka, or an initial
+    commit).
+  - `AUTHOR` — the git author (for a commit Shoka made, the self-declared agent);
+    **quoted** (Go quoting) when it holds a space, a tab or a quote, and `""` when empty.
+  - `SUBJECT` — the commit message's first line, after ` | `. The rest of the message
+    (the trailers) and the committer pair are not in the text.
+  ```text
+  4071539be926 2026-12-02T00:31:06+09:00 write inv | Update plans/q2.md
+  e073baf1ddc9 2026-12-02T00:31:06+09:00 delete "Test Operator" | Update plans/q1.md
+  e073baf1ddc9 2026-12-02T00:31:06+09:00 - inv | Initial commit
+  ```
+  When `since` is set, results are filtered to commits after that point and then
+  truncated to `limit`. An empty text means no such commit. (Source:
+  `internal/storage/storage.go` (`CommitInfo`); `internal/tools/file.go`
+  (`GetHistoryHandler`); `internal/tools/forms.go` (`RenderGetHistory`).)
+- **Errors:** `project_name is required`; the bad-name error; `invalid 'since': …`
+  followed by a commit-reference refusal; `failed to get history: …`.
 - **Side effects:** none.
 
 ### 4.10 `read_summary`
@@ -534,25 +758,54 @@ Apply to every tool unless noted:
   full body**.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**).
-- **Output:** `frontmatter` (object; empty if absent/malformed), `heading`
-  (first heading), `excerpt` (first paragraph, capped at **200 runes**), `size`
-  (int, bytes), `etag` (opaque content SHA-256), `modified_at` (working-tree
-  filesystem mtime, `os.Stat().ModTime()`, RFC3339 **nanosecond** precision, UTC).
-  `modified_at` shares its semantics with `list_files.modified_at` **by design** —
-  the same path returns the **same string** in both (and in `list_files`
-  summaries) at the same moment, available immediately after a write without
-  waiting for the background git commit. (Source: `internal/tools/summary.go`;
-  `docs/conventions/frontmatter.md`.)
+- **Result:** lines, in this order — `etag HASH`, `size BYTES`, `modified TIME`,
+  `heading TEXT`, one `KEY: VALUE` per frontmatter key (sorted by key; values printed
+  as in `list_files`), `excerpt TEXT`.
+  - `size` is always printed; `etag` and `modified` are printed when known (always, for
+    a file that exists). `modified` is the working-tree mtime, UTC to the second.
+  - `heading` absent: the file has no heading.
+  - frontmatter lines absent: no frontmatter, or it is malformed.
+  - `excerpt` absent: the file has no first paragraph. The excerpt is the first
+    paragraph, capped at **200 runes**; a continuation line is indented two spaces.
+  ```text
+  etag 05e761cc
+  size 74
+  modified 2026-12-01T15:30:16Z
+  heading Q1
+  summary: Quarter one plan
+  tags: ["a","b"]
+  title: Q1 plan
+  excerpt Ship the librarian.
+    Then rest.
+  ```
+  (Source: `internal/tools/summary.go`; `internal/tools/forms.go`
+  (`RenderReadSummary`); `docs/conventions/frontmatter.md`.)
+- **Errors:** `project_name and path are required`; the bad-name error; `failed to
+  read file: …` (as `read_file`).
 - **Side effects:** none.
 
 ### 4.11 `list_files_since`
 - **Purpose:** list files changed after a point in time/history, with the kind of
   change.
 - **Input:** `namespace` (opt), `project_name` (**required**), `since` (string,
-  **required** — RFC3339 timestamp or commit hash, exclusive).
-- **Output:** `changes` — array of `{path, hash, kind}` where `kind` is one of
-  `added`, `modified`, `deleted`. (Source: `internal/tools/discovery.go`
-  (`ListFilesSinceHandler`); `internal/storage/discovery.go` (`FileChange`).)
+  **required** — RFC3339 timestamp or commit hash, exclusive; a hash is full or at
+  least 12 characters; a timestamp is tried first, see
+  [Commit hashes](#clause-commit-hashes)).
+- **Result:** one row per changed path, newest change first: `KIND HASH12 PATH` —
+  `KIND` is `added`, `modified` or `deleted`, `HASH12` is the commit that made that
+  change, `PATH` is last (so a path with a space is unambiguous). An empty text means
+  nothing changed after `since`.
+  ```text
+  modified 4071539be926 plans/q2.md
+  added e073baf1ddc9 my notes.md
+  ```
+  (Source: `internal/tools/discovery.go` (`ListFilesSinceHandler`);
+  `internal/storage/discovery.go` (`FileChange`); `internal/tools/forms.go`
+  (`RenderListFilesSince`).)
+- **Errors:** `project_name and since are required`; the bad-name error;
+  `failed to list changes: invalid 'since': …` followed by a commit-reference
+  refusal, or by `must be an RFC3339 timestamp or a commit hash (at least 12
+  characters)`.
 - **Side effects:** none.
 
 ### 4.12 `search_files`
@@ -567,7 +820,7 @@ Apply to every tool unless noted:
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
   never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
-  **There is no `band`** — a request naming one is refused, and the reason is under
+  **There is no `band`** — a request naming one is refused (the schema rejects the unknown argument, § 4.00), and the reason is under
   [`ask_the_librarian`](#clause-ask-band), which is the tool that carries it.
 
 - **`from` / `to` — the date range.** They narrow the search to the documents whose
@@ -596,70 +849,105 @@ Apply to every tool unless noted:
     never read (`exact`) and their postings are never decoded (`hybrid`).
 <a id="clause-search-exact-output"></a>
 
-- **Output (`mode: "exact"`):** `matches` — array of `{path, snippet, offset}`:
-  - `path` — always present.
-  - `snippet` — omitted for a **filename-only** match: the query's words are in the
-    name and not in the text, so there is no excerpt and no position. Content
-    snippets are bounded, ≤100 runes/side.
-  - `offset` — the 0-based line the snippet starts at, omitted when `0` (which is
-    also what a filename-only match carries).
+- **Result form (both modes).** One row per match, best first:
 
-  The response may additionally carry `truncated` (when the answer stopped short —
-  see below) and `notice` (when the answer is **empty** and an embedding backend is
-  configured, hinting at `mode:"hybrid"`). **This mode still makes no embedding
+  ```text
+  PATH[:LINE] [MATCH] [sim S] [bm25 B] [chunk N] [window N] [resembles S PATH]
+    SNIPPET, each line indented two spaces
+  ```
+
+  then, each **only when set**, the answer's own lines `spread S`, `degraded`,
+  `notice TEXT`, `truncated`, `unindexed N`. An answer with **no row** prints
+  `no matches` first (the lines that still apply follow it). The fields after the
+  position appear only in `hybrid`, and only where they apply (below).
+  (Source: `internal/tools/forms.go` (`RenderSearchFiles`).)
+
+- **Result (`mode: "exact"`):** `PATH` or `PATH:LINE`, and the snippet on the lines
+  after it:
+  - `PATH` — always. **A row that is the bare path is a filename-only match**: the
+    query's words are in the name and not in the text, so there is no snippet and no
+    position.
+  - `:LINE` — the 0-based line the snippet starts at. It is printed whenever the row
+    carries a snippet (a match on the first line prints `:0`) and absent for a
+    filename-only row.
+  - the snippet — content snippets are bounded, ≤100 runes/side; each of its lines is
+    on its own line indented two spaces, a blank line of the snippet included.
+  - **no `MATCH` word and no score**: this mode makes no embedding call and carries
+    no provenance.
+
+  The result may additionally carry a `truncated` line (when the answer stopped short
+  — see below) and a `notice` line (when the answer is **empty** and an embedding
+  backend is configured: `No exact matches. Retry with mode:"hybrid" to include
+  semantically related (non-substring) files.`). **This mode still makes no embedding
   call**, `notice` included: whether a backend is configured is a configuration
   check, not a network call.
 
-  **What is unchanged since v1** is the substring **semantics** and the **walk
-  order** — the same walk, bounded by the same ceiling, in both modes. The wire
-  bytes are not. This mode has gained `offset` (2026-06-21), `notice` (2026-07-26)
-  and `truncated` (2026-08-19) since this contract was written, so `truncated` is
-  the **third** field added to it, not the first, and a complete answer does not
-  serialize exactly as it did at v1.
+  ```text
+  beacon-log.md
+  notes.md:2
+    the beacon burns here
+    trailing
+  ```
 
-  **`match` is omitted in this mode, and only in this mode.** The derivation's rows
+  **What is unchanged since v1** is the substring **semantics** and the **walk
+  order** — the same walk, bounded by the same ceiling, in both modes. The form is
+  not v1's: it is the text above (the `offset` is now the `:LINE` after the path;
+  `notice` and `truncated` are lines).
+
+  **`MATCH` is omitted in this mode, and only in this mode.** The derivation's rows
   carry provenance; `internal/storage/discovery.go` (`ExactRows`) drops it at the
-  boundary, and `internal/tools/exact_json_test.go`
-  (`TestExactModeJSONIsUnchanged`) compares the bytes.
+  boundary, so an exact row never names how it matched.
   > **Standing of this clause (recorded 2026-08-20).** Nothing reads the absence.
-  > The one client that parses the shape ignores unknown properties; `ExactRows`
-  > exists only to keep this clause and has no other caller; its guard exists only
-  > to guard it. The clause's only dependants are its own mechanism and its own
-  > test. The guard's golden was authored on **2026-08-19** from the behaviour of
-  > that day: it detects change from that date forward and is **not** a record of
-  > the v1 wire bytes. The clause is kept and stated with its standing rather than
-  > removed, and the guard stands.
-- **Output (`mode: "hybrid"`):** the same `matches` rows, each additionally
-  carrying provenance (`match`), up to two orthogonal scores (`similarity`,
-  `lexical`), a second position (`chunk_offset`) and where within that part the
-  passage that scored it begins (`window_offset`), plus the answer-level
-  `degraded` and `notice` — and, when the semantic index does not hold every
-  document of the project, `unindexed`:
-  - `match` — provenance: `"exact"` (contained the query as a substring),
-    `"semantic"` (surfaced by vector similarity), `"lexical"` (surfaced by term
-    overlap alone), or `"both"` (substring **and** a top semantic hit).
+  > `ExactRows` exists only to keep this clause and has no other caller. The
+  > clause is kept and stated with its standing rather than removed.
+- **Result (`mode: "hybrid"`):** the same rows, each additionally carrying
+  provenance (`MATCH`), up to two orthogonal scores (`sim`, `bm25`), a second
+  position (`chunk`) and where within that part the passage that scored it begins
+  (`window`), plus the answer-level `spread`, `degraded` and `notice` lines — and,
+  when the semantic index does not hold every document of the project, `unindexed`.
+  The clauses below keep the names of the quantities — `similarity`, `lexical`,
+  `chunk_offset`, `window_offset`, `resembles`, `offset` — and a row prints them as
+  `sim S`, `bm25 B`, `chunk N`, `window N`, `resembles S PATH` and `:LINE`; a quantity
+  that is absent is **not printed**. `sim`, `resembles` and `spread` carry 2
+  decimals, `bm25` 1.
+
+  ```text
+  docs/note-00.md:7 exact sim 0.81 bm25 9.9
+    ...under load.
+
+    Paragraph 0.
+  docs/note-05.md semantic sim 0.55 chunk 12 window 40 resembles 0.93 docs/note-00.md
+  spread 0.21
+  unindexed 3
+  ```
+
+  - `match` — provenance, the word after the position: `exact` (contained the
+    query as a substring), `semantic` (surfaced by vector similarity), `lexical`
+    (surfaced by term overlap alone), or `both` (substring **and** a top semantic
+    hit).
   - <a id="clause-search-similarity"></a>
-    `similarity` — the file's real cosine to the query, in ~0..1, computed for
-    **every** result including substring matches. Never a fake `1.0`. Absent
-    (null) when the file has no stored vector, which is not the same as `0.0`.
-  - `chunk_offset` — the 0-based start line of the file's **best part** against the
-    query: the same part whose cosine is reported in `similarity`. For a `semantic`
-    or `lexical` hit it equals `offset`; only an `exact` hit makes the two differ,
-    because there `offset` is the literal substring's own line and the best part was
-    never consulted. Absent when no part position was determined (nothing embedded,
-    or the store was unreadable) — which is **not** the same as line `0`, an
-    ordinary and common part start.
+    `similarity` (`sim S`) — the file's real cosine to the query, in ~0..1, computed
+    for **every** result including substring matches. Never a fake `1.0`. Not
+    printed when the file has no stored vector, which is not the same as `0.0`.
+  - `chunk_offset` (`chunk N`) — the 0-based start line of the file's **best part**
+    against the query: the same part whose cosine is reported in `similarity`. For a
+    `semantic` or `lexical` hit it equals the row's line; only an `exact` hit makes
+    the two differ, because there the line is the literal substring's own and the best
+    part was never consulted. **`chunk` is printed only when it differs from the
+    row's line**, so its absence means *the best part starts where the row does* **or**
+    *no part position was determined* (nothing embedded, or the store was
+    unreadable); the text does not tell the two apart.
   - <a id="clause-search-window-offset"></a>
-    `window_offset` — where, **within the best part**, the passage that produced
+    `window_offset` (`window N`) — where, **within the best part**, the passage that produced
     `similarity` begins: a 0-based **byte** offset from the part's own start. A part
     the embedder takes whole is embedded as one window and carries `0`. A part the
     embedder would not take whole is embedded as **overlapping windows** of its text
     — the chunk stays one row, one `chunk_offset`, one `similarity` — and its
     `similarity` is the **best** of its windows; this names the window that won. It
     is decided where the question meets the chunk and carried, never re-derived by a
-    consumer. **Present exactly when `chunk_offset` is**, and absent — not `0` —
-    when no part was measured. Its scale is bytes of the document's own text, the
-    same unit `read_file` returns. **The `snippet` of a `semantic` or `lexical` row
+    consumer. **`window` is printed only when it is non-zero**: a row without it
+    either was embedded whole (`0`) or had no part measured. Its scale is bytes of the
+    document's own text, the same unit `read_file` returns. **The `snippet` of a `semantic` or `lexical` row
     begins here** (since 2026-09-06): it is the passage that scored, grown one
     index at a time toward whichever neighbouring index scored higher against the
     query — across chunk boundaries for Markdown, never past the ends of a chunk
@@ -670,16 +958,16 @@ Apply to every tool unless noted:
     `pkg/document/excerpt.go` (`Excerpt`);
     `pkg/search/answer.go` (`rows`).)
   - <a id="clause-search-lexical"></a>
-    `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so
-    comparable only against other `lexical` values for the same query. Absent when
-    no query term occurs in the file. This is what makes a multi-word query work:
+    `lexical` (`bm25 B`) — the file's BM25 score for the query's **terms**. Unbounded,
+    so comparable only against other `lexical` values for the same query. Not printed
+    when no query term occurs in the file. This is what makes a multi-word query work:
     substring search asks whether the file contains the query as one literal
     phrase, which for a multi-word query is almost always false.
   - <a id="clause-search-resembles"></a>
-    `resembles` — how alike this row is to an **earlier row of the same answer**:
-    `{path, similarity}`, where `similarity` is the largest cosine between this
-    row's best passage and the best passage of any row **above** it, and `path`
-    names the row that cosine was measured against. The passages compared are the
+    `resembles` (`resembles S PATH`) — how alike this row is to an **earlier row of
+    the same answer**: `S` is the largest cosine between this row's best passage and
+    the best passage of any row **above** it, and `PATH` names the row that cosine
+    was measured against. The passages compared are the
     ones whose cosines the rows already report in `similarity`, so the value is a
     statement about what a reader would actually be shown — and about **this
     answer's rows only**, never about the corpus. Twenty rows that are twenty
@@ -693,13 +981,13 @@ Apply to every tool unless noted:
       against the same answer's other rows — never against an absolute bar.
       What survives a change of embedder is exactly that reading: which rows
       restate which. The named `path` is scale-free.
-    - **Absent** when no earlier row could be measured against this one: the
+    - **Not printed** when no earlier row could be measured against this one: the
       **first row** of every answer, **every row of a degraded answer** (that
       route computes no cosines), and any row whose document has **no stored
       vector**. Absence means "not measured", which is **not** a resemblance of
       `0.0` — that would be a measurement.
     - `mode:"exact"` never carries it (that mode never embeds, so nothing is
-      measurable), which keeps the exact-mode output shape unchanged.
+      measurable).
     - The web UI's search (the `SEARCH_RESULT` frame) carries the same rows;
       today that frame is `mode:"exact"`-only, so the field is absent there, and
       the web client does **not** render it — stated plainly rather than left as
@@ -733,8 +1021,8 @@ Apply to every tool unless noted:
     > a client may rely on, half of which is held by a single condition, is a
     > promise and is worded as one; the guard is
     > `TestTheLimitDoesNotBoundTheSubstringHalf`.
-  - `degraded: true` + `notice`. There are **four** causes, each with its own
-    notice text:
+  - a `degraded` line + a `notice` line. There are **four** causes, each with its own
+    notice text (printed as `notice TEXT`):
 
     | cause | `notice` |
     |---|---|
@@ -751,9 +1039,9 @@ Apply to every tool unless noted:
     (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`).)
 <a id="clause-search-empty-hybrid"></a>
 
-  - `notice` is also present when `matches` is **empty** and the answer is not
+  - a `notice` line is also present when **no row** is returned and the answer is not
     `degraded`, stating that no document contains any of the query's words and none
-    resembled it — `degraded` stays `false`, because both derivations ran.
+    resembled it — there is no `degraded` line, because both derivations ran.
 
     | cause | `notice` |
     |---|---|
@@ -766,15 +1054,15 @@ Apply to every tool unless noted:
     `emptyHybridNotice`).)
 <a id="clause-search-unindexed"></a>
 
-- **`unindexed` (hybrid only).** How many of the project's documents the **semantic
+- **`unindexed` (hybrid only; the line `unindexed N`).** How many of the project's documents the **semantic
   index does not hold**, as of the index build that last finished. It is a fact about
   the CORPUS the search ran over, not about the answer: the rows are what they always
   were, ranked over the documents the index has.
-  - **Absent** means one of two things, and they are distinguishable: the index holds
-    every document of the project, or **its first build has not finished** — and that
-    second case is already `degraded: true` with the *still building* notice. A client
-    reading `unindexed` absent together with `degraded` absent is being told the index
-    is whole.
+  - **No `unindexed` line** means one of two things, and they are distinguishable: the
+    index holds every document of the project, or **its first build has not finished**
+    — and that second case is already a `degraded` line with the *still building*
+    notice. A client reading no `unindexed` line together with no `degraded` line is
+    being told the index is whole.
   - **It is not `degraded`, deliberately.** `degraded` means a **derivation did not
     run**, and the notices say so — every one of them ends *"returning exact and term
     matches only"*, which is false of an answer whose term and meaning halves both ran
@@ -797,7 +1085,7 @@ Apply to every tool unless noted:
   `internal/tools/discovery.go` (`SearchFilesHandler`).)
 <a id="clause-search-spread"></a>
 
-- **`spread` (hybrid only).** One figure for the whole answer: the **standard
+- **`spread` (hybrid only; the line `spread S`).** One figure for the whole answer: the **standard
   deviation of the `resembles` values its rows carry**, over this one answer.
   Standard deviation rather than variance, deliberately: it reads on the values'
   own scale — the same scale `similarity` and `resembles.similarity` report —
@@ -822,23 +1110,23 @@ Apply to every tool unless noted:
     summarizes, so it is not comparable across embedders or deployments; a
     caller reads it beside the same answer's rows and against its own
     deployment's answers, which is where a calibration can be honest.
-  - **Absent** when the answer carries no `resembles` values at all — a
+  - **No `spread` line** when the answer carries no `resembles` values at all — a
     **one-row answer**, **every degraded answer**, an answer whose rows have
     **no stored vectors**. Absence means "not measured", with exactly the
     meaning `resembles` absence has — it is **not** a spread of `0.0`, which
     would be a measurement (of an answer whose carried values are all alike).
   - `mode:"exact"` never carries it (that mode never embeds, so no row carries
-    a value to measure), which keeps the exact-mode output shape unchanged.
-  - The web UI's `SEARCH_RESULT` frame carries the field structurally; that
-    frame's route is `mode:"exact"`-only today, so it is absent there, and the
-    web client does **not** render it — stated plainly rather than left as a
-    wired field nobody shows.
+    a value to measure).
+  - The web UI's `SEARCH_RESULT` frame carries the field structurally (that frame is
+    not an MCP result and keeps its own shape); its route is `mode:"exact"`-only
+    today, so it is absent there, and the web client does **not** render it — stated
+    plainly rather than left as a wired field nobody shows.
   (Source: `pkg/search/spread.go` (`spreadOf`);
   `pkg/search/answer.go` (`MakeResult`);
   `internal/tools/discovery.go` (`SearchFilesHandler`).)
 <a id="clause-search-truncated"></a>
 
-- **`truncated` (both modes).** A boolean, **absent when false**. `true` means a
+- **`truncated` (both modes).** A line, `truncated`, **printed only when true**. It means a
   candidate **ranked outside** and did not get a seat: the search **stopped** rather
   than **ended**, there was more out of reach of this answer, and narrowing the
   question brings it within reach.
@@ -852,11 +1140,11 @@ Apply to every tool unless noted:
   - **Filling is not overflowing.** Seats that are exactly full refused nobody, and
     that is not the mark. The mark is written where a candidate arrives and finds them
     taken.
-  - It is deliberately a boolean and not a count. Counting what was passed over means
+  - It is deliberately a flag and not a count. Counting what was passed over means
     walking exactly what the ceiling exists to avoid walking, so the field carries the
     one fact that costs nothing to know.
-  - Absent/`false` is the strong statement: nothing ranked outside anything, so the
-    answer holds **every** match there is.
+  - No `truncated` line is the strong statement: nothing ranked outside anything, so
+    the answer holds **every** match there is.
   - Read it beside `spread`. Rows that are alike **and** an overflow means the seats
     may have gone to restatements of one thing and what was wanted never got near
     them; rows alike with no overflow means the corpus holds no more; rows that
@@ -869,6 +1157,10 @@ Apply to every tool unless noted:
   `internal/storage/hybrid_search.go` (`SearchFilesHybrid`);
   `pkg/search/candidates.go` (`C.admit`, `C.Then`);
   `pkg/search/rrf.go` (`C.RRF`).)
+- **Errors** (all `isError`): `project_name and query are required`; the bad-name
+  error; `invalid mode: must be 'exact' or 'hybrid'`; `search failed: …` — which is
+  also how a malformed date reads (`search failed: search: from/to must be
+  YYYY-MM-DD, with from no later than to`).
 - **Side effects:** none. `hybrid` embeds the query **once**; `exact` never
   embeds.
 
@@ -877,23 +1169,28 @@ Apply to every tool unless noted:
   history-preserving git commit — a **pure path change**. Same-namespace,
   same-project only; cross-project move is not supported.
   > **Inbound-link rewriting is currently DISABLED** (2026-06-03). A move no longer
-  > updates internal Markdown links that point at the moved file; `links_rewritten`
-  > is **always `0`**. The field is retained in the response shape so re-enabling
-  > link auto-update later (once a reverse-link index exists) is additive, not a
-  > breaking change. See backlog B-33.
+  > updates internal Markdown links that point at the moved file, so the
+  > `links_rewritten` line is **never printed today**. It is retained so re-enabling
+  > link auto-update later (once a reverse-link index exists) is additive. See
+  > backlog B-33.
 - **Input:** `namespace` (opt), `project_name` (**required**), `source_path`
   (**required**), `target_path` (**required**), `if_match` (string, optional —
   dual semantic: validates the **target's** etag when the target already exists
   (explicit overwrite), otherwise the **source's** etag).
-- **Output (success):** `new_etag` (string — the destination's content etag),
-  `links_rewritten` (int — **always `0`**: link auto-update on move is disabled,
-  see Purpose; field retained for forward compatibility), `message`.
-- **Output (conflict):** `isError: true`; structured `conflict: true`,
-  `current_etag: <etag>`. A target that already exists with **no** `if_match` is
-  refused (a move never silently overwrites); the conflict carries the target's
-  etag. A stale `if_match` carries the relevant file's current etag (see § 5).
-- **Output (project-state refusal):** `isError: true`; structured
-  `reason: "corrupted" | "dangerous" | "write_disabled"` (see § 7).
+- **Result:** `moved SOURCE -> TARGET`, then `etag HASH` (the destination's content
+  etag — the bytes are unchanged, so it equals the source's), then, **only when
+  greater than zero**, `links_rewritten N` (the number of Markdown links updated to
+  point at the new path; absent means none were).
+  ```text
+  moved a.md -> b/a.md
+  etag e3
+  ```
+- **Refusals:** a target that already exists with **no** `if_match` is refused (a move
+  never silently overwrites) with the `etag conflict:` text, whose `file is now at`
+  is the **target's** etag and which has no `(you sent if_match …)` part. A stale `if_match`
+  names the relevant file's current etag (the target's when the target exists, the
+  source's otherwise; see § 5). A project-state refusal (§ 4.00). Anything else:
+  `failed to move file: …`.
 - **Side effects:** one synchronous atomic operation (write destination, remove
   source) + a single WAL `move` entry; one background git commit
   (`Move <source> -> <target>`, history-preserving via blob identity) and a
@@ -926,15 +1223,23 @@ Apply to every tool unless noted:
   end-append concatenates it at EOF; `before`/`after` insert it immediately
   before/after the anchor occurrence. No separator is injected; if you want a
   trailing newline, include it in `content`.
-- **Output (success):** `message` (string), `etag` (string — the new content etag
-  of the **whole** file).
-- **Output (anchor/argument error):** `isError: true`; human-readable `text`
-  (anchor not-found / ambiguous; missing-anchor-for-before/after;
-  anchor-with-end). These are **not** conflicts and carry no `current_etag`.
-- **Output (conflict):** `isError: true`; structured `conflict: true`,
-  `current_etag: <etag>` (stale `if_match`; see § 5).
-- **Output (project-state refusal):** `isError: true`; structured
-  `reason: "corrupted" | "dangerous" | "write_disabled"` (see § 7).
+- **Result:** `appended PATH`, then `etag HASH` (the new content etag of the
+  **whole** file).
+  ```text
+  appended j.md
+  etag e1
+  ```
+- **Refusals** (all `isError`): `project_name, path, and content are required`; the
+  bad-name error; the anchor/argument errors, each the whole line —
+  `anchor not found in file`, `anchor is ambiguous: N matches; include more
+  surrounding context to make it unique`, `anchor is required when position is
+  'before' or 'after'`, `anchor must not be set when position is 'end'`,
+  `invalid position: must be 'end', 'before', or 'after'`, and, for a path that does
+  not exist, `file not found: append_to_file and patch_file edit an existing file; use write_file
+  to create it`. These are **not** conflicts: a client tells them from a conflict by
+  the text, which does not begin `etag conflict:`. A stale `if_match` reads
+  `etag conflict: …`; a project-state refusal is as § 4.00. Anything else: `failed
+  to append to file: …`.
 - **Side effects:** identical to `write_file` — synchronous atomic file write +
   WAL append; a background git commit (`Update <path>`) and a **`file_written`**
   webhook with `commit_hash` follow; a `file.write` NOTIFY is dispatched to other
@@ -960,14 +1265,20 @@ Apply to every tool unless noted:
   it unique`). The server **never guesses**. The required exact match of
   `old_string` is itself a positional integrity check — the patch applies only if
   the expected text is actually there.
-- **Output (success):** `message` (string), `etag` (string — the new content etag
-  of the **whole** file).
-- **Output (match/argument error):** `isError: true`; human-readable `text`
-  (`old_string` not-found / ambiguous / empty). Not a conflict; no `current_etag`.
-- **Output (conflict):** `isError: true`; structured `conflict: true`,
-  `current_etag: <etag>` (stale `if_match`; see § 5).
-- **Output (project-state refusal):** `isError: true`; structured
-  `reason: "corrupted" | "dangerous" | "write_disabled"` (see § 7).
+- **Result:** `patched PATH`, then `etag HASH` (the new content etag of the
+  **whole** file).
+  ```text
+  patched j.md
+  etag e2
+  ```
+- **Refusals** (all `isError`): `project_name, path, and old_string are required`; the
+  bad-name error; `old_string must not be empty`; `old_string not found in file`;
+  `old_string is ambiguous: N matches; include more surrounding context to make it
+  unique`; for a path that does not exist the same text `append_to_file` gives
+  (`file not found: append_to_file and patch_file edit an existing file; use write_file
+  to create it`). None of these is a conflict. A
+  stale `if_match` reads `etag conflict: …`; a project-state refusal is as § 4.00.
+  Anything else: `failed to patch file: …`.
 - **Side effects:** identical to `write_file` (see § 4.14 side effects — same WAL
   entry, background `Update <path>` commit, `file_written` webhook, `file.write`
   NOTIFY). (Source: `internal/tools/partialedit.go`;
@@ -994,13 +1305,26 @@ Apply to every tool unless noted:
   unwritable even though the working tree is clean. **Non-destructive:** it neither
   commits nor discards working-tree content.
 - **Input:** `namespace` (opt), `project_name` (**required**).
-- **Output:** `namespace`, `project`, `state` (`healthy` | `corrupted` |
-  `dangerous`), `recovered` (bool — true iff now healthy/writable), `message`.
+- **Result:** one line.
+  - recovered (the project is now `healthy`, writes are enabled):
+    `recovered NAMESPACE/PROJECT`;
+  - not recovered: `not recovered NAMESPACE/PROJECT: STATE (MESSAGE)`, where `STATE` is
+    `corrupted` or `dangerous` and `MESSAGE` says why and what to do (the parenthesis is
+    absent when there is no message).
+  ```text
+  recovered docs/notes
+  ```
+  ```text
+  not recovered docs/notes: dangerous (git repository unreadable)
+  ```
+  Not recovering is **not** an error result (`isError` is not set): the answer is the
+  project's state.
 - **Behaviour:** a clean-on-disk project is restored to `healthy` and writes are
-  re-enabled. A project with **genuine** uncommitted drift stays `corrupted`
-  (`recovered:false`) and the message directs the operator to the Web UI recover
-  action's destructive modes (`accept-working-tree` to adopt, `accept-head` to
-  discard). A `dangerous` project (unreadable `.git`) is not recoverable over MCP.
+  re-enabled. A project with **genuine** uncommitted drift stays `corrupted` and the
+  message directs the operator to the Web UI recover action's destructive modes
+  (`accept-working-tree` to adopt, `accept-head` to discard). A `dangerous` project
+  (unreadable `.git`) is not recoverable over MCP.
+- **Errors:** `project_name is required`; the bad-name error; `recover_project failed: …`.
 - **Side effects:** no commit and no webhook; it may rebuild the project's disposable
   catalog from HEAD. (Source: `internal/tools/recover.go`;
   `internal/storage/recovery.go` `ResyncToHead`; `internal/storage/drift.go`
@@ -1031,7 +1355,14 @@ Apply to every tool unless noted:
   - `path` (opt) — the destination file path; defaults to the source filename
     at the destination project root. Can include directory path (e.g.
     `reports/copied.md`).
-- **Output:** `message`, `etag` (the destination file's etag after the write).
+- **Result:** `copied SRC_NAMESPACE/SRC_PROJECT/SRC_PATH -> NAMESPACE/PROJECT/PATH`,
+  then `etag HASH` (the destination file's etag). `PATH` is where the copy landed
+  (the source's file name at the project root when no `path` was given). There is no
+  `if_match` argument.
+  ```text
+  copied docs/notes/a.md -> lab/big/a.md
+  etag e4
+  ```
 - **Behaviour:** reads the source file, then writes it to the destination. The
   write uses an `ifMatch=etagAbsent` guard (the SHA-256 of nil bytes) inside
   the per-file lock, so the copy **fails** if the destination path already
@@ -1039,6 +1370,13 @@ Apply to every tool unless noted:
   authorization middleware checks the caller's write access on the destination
   (namespace/project_name); the handler additionally verifies read access on
   the source.
+- **Refusals:** `source_namespace, source_project_name, source_path, namespace, and
+  project_name are required`; `invalid source namespace or project_name: …` and
+  `invalid destination namespace or project_name: …` (the bad-name text, with the
+  side named); `unauthorized: insufficient read access on source project`;
+  `failed to read source file: …`; **`destination file already exists: PATH`** (also
+  when another writer created it between the check and the write — **not** an `etag
+  conflict:`); a project-state refusal (§ 4.00); `failed to write destination file: …`.
 - **Side effects:** identical to `write_file` — WAL entry, git commit,
   webhook. (Source: `internal/tools/copy.go`; `cmd/shoka/main.go`.)
 
@@ -1052,31 +1390,40 @@ Apply to every tool unless noted:
   where it last existed un-deletes it forward-only).
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `commit_hash` (string, **required** — a **git commit hash** from
-  `get_history`, the same convention as `read_file_at_version`; *not* an `etag`),
+  `get_history`, full or a unique prefix of at least 12 characters, the same
+  convention as `read_file_at_version` — see
+  [Commit hashes](#clause-commit-hashes); *not* an `etag`),
   `if_match` (string, **optional** — an **etag** from `read_file` asserting the
   file's current state; when set and stale the restore is rejected with a conflict
   instead of overwriting; omit for a blind restore, last-write-wins; see § 5).
-- **Output (restored):** `restored: true`, `no_change: false`, `etag` (the new
-  content etag), `path`, `message`.
-- **Output (idempotent no-op):** when the requested version's content **already
-  equals the current content**, nothing is written and **no commit is created**;
-  the call still succeeds with `no_change: true`, `restored: false`, `etag` (the
-  unchanged current etag), `path`, `message`. Callers distinguish the two outcomes
-  by `restored` vs `no_change` (exactly one is true on success). **`if_match` is
-  ignored on this no-op path:** if the content already equals the requested version
-  the call succeeds as a no-op even when `if_match` is stale — `if_match` guards the
-  *overwrite*, and no overwrite occurs (a deliberate decision — the file is already
-  at the requested state).
-- **Output (conflict):** when `if_match` is supplied, is stale, **and** a write
-  would occur (content differs), the restore is rejected: `isError: true`,
-  structured `conflict: true`, `current_etag: <etag>`, and **no commit is made** —
-  identical shape to `write_file` (§ 5).
-- **Errors:** `isError: true` with a human-readable message — **commit not found**
-  (`commit not found: <hash>`) when `commit_hash` is not in the repository, and
-  **path absent at that commit** (`"<path>" did not exist at commit <hash>; nothing
-  to restore`) when the path was not a file at that commit. A write refusal
-  (`reason: "corrupted" | "dangerous" | "write_disabled"`, § 7) surfaces as for
-  `write_file`.
+- **Result (restored):** `restored PATH to HASH12`, then `etag HASH` (the new content
+  etag). `HASH12` is the commit restored from.
+  ```text
+  restored a.md to 4071539be926
+  etag e5
+  ```
+- **Result (idempotent no-op):** when the requested version's content **already
+  equals the current content**, nothing is written and **no commit is created**; the
+  call still succeeds, with `unchanged PATH: already matches HASH12`, then `etag HASH`
+  (the unchanged current etag). Callers tell the two outcomes apart by the first word,
+  `restored` or `unchanged` (exactly one appears on success). **`if_match` is ignored
+  on this no-op path:** if the content already equals the requested version the call
+  succeeds as a no-op even when `if_match` is stale — `if_match` guards the
+  *overwrite*, and no overwrite occurs (a deliberate decision — the file is already at
+  the requested state).
+  ```text
+  unchanged a.md: already matches 4071539be926
+  etag e5
+  ```
+- **Refusals** (all `isError`): `project_name, path, and commit_hash are required`; the
+  bad-name error; a bad reference reads `commit_hash: ` followed by the too-short,
+  not-a-hash, ambiguous or unknown text ([Commit hashes](#clause-commit-hashes)) — an
+  unknown prefix and a full hash that is not in the repository both read as unknown; **path absent at
+  that commit** — `"PATH" did not exist at commit HASH; nothing to restore` (HASH is
+  the full hash) — when the path was not a file at that commit; when `if_match` is
+  supplied, stale, **and** a write would occur (content differs), the `etag conflict:
+  …` text, and **no commit is made**; a project-state refusal (§ 4.00) as for
+  `write_file`; `failed to restore file: …` for anything else.
 - **Permission:** **write** (`LevelWrite`) — a forward write, not deleted-file
   recovery (contrast `revive_file`, § 4.20, which is admin).
 - **Side effects:** on a real restore, identical to `write_file` — WAL entry,
@@ -1094,23 +1441,29 @@ Apply to every tool unless noted:
   commit.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required** — the within-project path of the deleted file, from `list_deleted`),
-  `from_commit` (string, opt — **the deletion commit** to use; when omitted, the
-  recorded deletion commit from the deleted-log is used, falling back to a
-  name-specified history lookup). Note `from_commit` names the *deletion* commit,
+  `from_commit` (string, opt — **the deletion commit** to use, full or a unique prefix
+  of at least 12 characters, see [Commit hashes](#clause-commit-hashes); when
+  omitted, the recorded deletion commit from the deleted-log is used, falling back to
+  a name-specified history lookup). Note `from_commit` names the *deletion* commit,
   **not** the version to restore — this is the key contrast with
   `restore_file_at_version` (§ 4.19). `if_match` (string, **optional**) makes the
   re-create conditional: since the target is a deleted file, its current etag is the
   **empty-content etag** (the SHA-256 of no bytes), so pass **that** to assert the
   file is *still deleted*; a concurrent re-creation then yields a conflict instead of
-  a silent overwrite. Omit for a blind revive (today's behavior).
-- **Output:** `revived: true`, `path`.
-- **Output (conflict):** when `if_match` is supplied and stale: `isError: true`,
-  `conflict: true`, `current_etag: <etag>`, no commit — same shape as `write_file`
-  (§ 5).
-- **Errors:** `isError: true` when the deletion can no longer be resolved — git no
-  longer has the deletion commit (FIFO cap eviction of the deleted-log entry, or an
-  external history rewrite). The message is explicit that the deletion record is out
-  of sync with git.
+  a silent overwrite. Omit for a blind revive.
+- **Result:** `revived PATH` — no etag.
+  ```text
+  revived plans/q1.md
+  ```
+- **Refusals** (all `isError`): `project_name and path are required`; the bad-name
+  error; a bad `from_commit` reads `from_commit: ` followed by the commit-reference
+  text; when `if_match` is supplied and stale, the `etag conflict: …` text, no commit;
+  when the deletion can no longer be resolved — git no longer has the deletion commit
+  (FIFO cap eviction of the deleted-log entry, or an external history rewrite) —
+  `failed to revive file: deleted file can no longer be restored: the deletion record
+  is out of sync with git history…` (the message is explicit that the record is out of
+  sync with git); a project-state refusal, were one raised, would come as `failed to
+  revive file: ` followed by the storage's own state text, not as the § 4.00 line.
 - **Permission:** **admin** (`LevelAdmin`) on the target namespace — it is a
   privileged recovery op and is structurally tied to the per-project deleted-file
   log.
@@ -1129,7 +1482,7 @@ Apply to every tool unless noted:
 > | content restored | the blob **at** that commit | the blob at that commit's **parent** (last content before deletion) |
 > | applies to | live **or** deleted files | deleted files only (needs a deletion commit + the deleted-log) |
 > | permission | write | admin |
-> | idempotent no-op | yes (`no_change:true` when already matching) | n/a |
+> | idempotent no-op | yes (answers `unchanged …` when already matching) | n/a |
 >
 > **Reach for `revive_file`** to bring back a file someone deleted (you do not need
 > to know any commit — `list_deleted` gives you the path). **Reach for
@@ -1140,36 +1493,63 @@ Apply to every tool unless noted:
 - **Purpose:** list a project's **currently-deleted** files — a cheap read of the
   per-project deleted-file log (no git walk). Pair it with `revive_file` (§ 4.20).
 - **Input:** `namespace` (opt), `project_name` (**required**).
-- **Output:** `deleted` — array of `{path, deletion_commit, deleted_at}`
-  (`deleted_at` is RFC3339, UTC).
+- **Result:** one row per deleted file: `PATH DELETED_AT HASH12` — the path, the
+  deletion time (UTC to the second), and the first 12 characters of the **deleting
+  commit** (the one `revive_file`'s `from_commit` names). An empty text means no
+  file is currently deleted. The deleted-log itself stores the full hash
+  ([Commit hashes](#clause-commit-hashes)).
+  ```text
+  plans/q1-moved.md 2026-12-01T15:30:16Z 25b1d8e1646c
+  ```
+- **Errors:** `project_name is required`; the bad-name error; `failed to list deleted
+  files: …`.
 - **Permission:** **admin** (`LevelAdmin`) on the target namespace.
 - **Side effects:** none (read-only). (Source: `internal/tools/deleted.go`;
   `cmd/shoka/main.go`.)
 
 ### 4.22 `get_diff`
-- **Purpose:** the structured diff of **one file** between two explicit commits.
-  Shoka commits **one file per commit** (§ 7), so this is deliberately a
-  single-file diff, not a commit-wide changeset.
+- **Purpose:** the diff of **one file** between two explicit commits. Shoka commits
+  **one file per commit** (§ 7), so this is deliberately a single-file diff, not a
+  commit-wide changeset.
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `from_hash` (**required**), `to_hash` (**required**) — both are
-  **git commit hashes** from `get_history` (not etags).
-- **Output:** `diff` — a `FileDiff`: `path`, `fromHash`, `toHash`, `status`
-  (`"modified" | "added" | "deleted"`), `binary` (bool), `suppressed`
-  (`"" | "binary" | "too_large" | "timeout"`), `hunks` (array of
-  `{oldStart, oldLines, newStart, newLines, lines:[{op:"equal"|"add"|"delete",
-  text}]}`; 1-based line numbers, unified-diff semantics).
-- **Behaviour / edge cases:** `status` is `"added"` when the file did not exist at
-  `from_hash`, `"deleted"` when it does not exist at `to_hash`, else `"modified"`.
+  **git commit hashes** from `get_history` (not etags), each a full hash or a unique
+  prefix of at least 12 characters ([Commit hashes](#clause-commit-hashes)).
+- **Result:** the first line is `STATUS PATH`, where `STATUS` is `modified`, `added`
+  or `deleted`. Then, **only when they apply**:
+  - `binary` — the file is binary; no hunks follow;
+  - `suppressed REASON` — the diff was **not made** (`too_large`, `timeout`; a
+    binary file prints `binary` alone); no hunks follow;
+  - each hunk: `@@ -OLDSTART,OLDLINES +NEWSTART,NEWLINES @@` (1-based, unified-diff
+    semantics), then its lines, each prefixed with a space (unchanged), `-`
+    (removed) or `+` (added).
+  ```text
+  modified plans/q2.md
+  @@ -1,2 +1,3 @@
+   # Q2
+  -Stabilise.
+  +Stabilise search.
+  +More text.
+  ```
+  ```text
+  modified big.md
+  suppressed too_large
+  ```
+- **Behaviour / edge cases:** `STATUS` is `added` when the file did not exist at
+  `from_hash`, `deleted` when it does not exist at `to_hash`, else `modified`.
   Because commits are per-file, **comparing two commits in which the named file's
-  content is unchanged returns `status:"modified"` with an empty `hunks` and empty
-  `suppressed`** — the two commits differ (they changed other files) but this file
-  has nothing to show. That is distinct from a **cap hit**, where `hunks` is empty
-  **and** `suppressed` is set (`binary`/`too_large`/`timeout`) — content is never
+  content is unchanged answers `modified PATH` alone, with no hunk and no
+  `suppressed` line** — the two commits differ (they changed other files) but this
+  file has nothing to show. That is distinct from a **cap hit**, where there is no
+  hunk **and** a `suppressed` (or `binary`) line says why — content is never
   silently truncated to look like "no change".
+- **Errors:** `project_name, path, from_hash, and to_hash are required`; the bad-name
+  error; `failed to diff versions: ` followed by `'from' commit: ` or `'to' commit: `
+  and the commit-reference text, or the storage's own.
 - **Permission:** **read** (`LevelRead`).
 - **Side effects:** none (read-only; lock-free git read). (Source:
   `internal/tools/file.go` `GetDiffHandler`; `internal/storage/diff.go`
-  `DiffVersions`.)
+  `DiffVersions`; `internal/tools/forms.go` (`RenderGetDiff`).)
 
 ### 4.23 `subscribe`
 - **Purpose:** register scoped file-change notifications for the current MCP
@@ -1180,12 +1560,26 @@ Apply to every tool unless noted:
   **prefix** (e.g. `directives/`) or a **single-segment** `path.Match` glob (e.g.
   `directives/2026-*`). Recursive `**` is not supported. Additive — call again to
   add more patterns (Redis-`SUBSCRIBE` semantics).
-- **Output:** `subscribed` (bool), `pattern` (the one just added), `patterns` (the
-  session's full set after the call).
+- **Result:** `subscribed PATTERN` (the one just added), then the session's whole set
+  after the call as `subscriptions:` and one pattern per line indented two spaces
+  (sorted).
+  ```text
+  subscribed docs/notes/plans/
+  subscriptions:
+    docs/notes/plans/
+    lab/big/x
+  ```
 - **Behaviour:** the session receives a `notifications/message` for each external
   `file.write` / `file.move` / `file.delete` under a matching pattern — **never for
   its own writes**. The client must issue `logging/setLevel` to receive the
   messages.
+- **Errors:** `subscribe requires an MCP session`; the pattern refusals —
+  `pattern must be '<namespace>/<project>[/<path>]' with a non-empty namespace and
+  project`, `namespace and project must be literal (no wildcards): there is no
+  all-projects subscription`, `recursive '**' glob is not supported; use a path prefix
+  (e.g. 'src/') or a single-segment glob (e.g. 'src/*.md')`; and a project that does
+  not exist, `project "P" does not exist in namespace "N"` (or `namespace "N" does not
+  resolve: …`).
 - **Permission:** **read** (`LevelRead`).
 - **Side effects:** none on storage; mutates only this session's subscription set.
   (Source: `internal/tools/subscribe.go`.)
@@ -1195,8 +1589,23 @@ Apply to every tool unless noted:
   the session's subscriptions.
 - **Input:** `pattern` (opt) — the pattern to remove; **omit to clear ALL** of this
   session's subscriptions (Redis-`UNSUBSCRIBE` semantics).
-- **Output:** `unsubscribed` (bool), `cleared` (bool — true when all were cleared),
-  `patterns` (the remaining set).
+- **Result:** the first line says what happened, the second line the remaining set.
+  - `unsubscribed PATTERN` — the pattern was removed;
+  - `not subscribed PATTERN` — the session held no such pattern (nothing changed);
+  - `cleared` — no pattern was given, so every subscription was dropped (printed
+    whether or not there were any).
+  Then `no subscriptions` when none remain, otherwise `subscriptions:` and one
+  pattern per line indented two spaces.
+  ```text
+  unsubscribed docs/notes/plans/
+  subscriptions:
+    lab/big/x
+  ```
+  ```text
+  cleared
+  no subscriptions
+  ```
+- **Errors:** `unsubscribe requires an MCP session`.
 - **Permission:** **read** (`LevelRead`).
 - **Side effects:** none on storage; mutates only this session's subscription set.
   (Source: `internal/tools/subscribe.go`.)
@@ -1206,7 +1615,12 @@ Apply to every tool unless noted:
   history, and every derivative sibling DB — distinct from `delete_file` (§ 4.8),
   which removes one file. **Destructive and irreversible.**
 - **Input:** `namespace` (opt), `project_name` (**required**).
-- **Output:** `message`.
+- **Result:** `deleted NAMESPACE/PROJECT`.
+  ```text
+  deleted docs/notes
+  ```
+- **Errors:** `failed to delete project: …` (e.g. `cannot delete project N/P: a write
+  is in progress`); the missing-argument and bad-name errors.
 - **Permission:** **admin** (`LevelAdmin`) on the target namespace.
 - **Side effects:** removes the project directory (working tree + `.git`) and its
   sibling `@<proj>.*.db` files (catalog, index, deleted-log, vector), evicts the
@@ -1218,7 +1632,12 @@ Apply to every tool unless noted:
 - **Purpose:** create an explicit, empty namespace that is listed even with zero
   projects and survives deleting its last project.
 - **Input:** `namespace` (**required**).
-- **Output:** `message`.
+- **Result:** `created namespace NAME`.
+  ```text
+  created namespace lab
+  ```
+- **Errors:** `unauthorized: namespace management requires a super-user`;
+  `failed to create namespace: …`; the bad-name error.
 - **Permission:** **super-user** — the handler enforces `authz.IsSuperUser` beyond
   the middleware's namespace-targeted admin (see § 4.0 / `requireSuperUser`).
 - **Side effects:** registers the namespace in the managed set. (Source:
@@ -1227,14 +1646,18 @@ Apply to every tool unless noted:
 ### 4.27 `delete_namespace`
 - **Purpose:** permanently delete a namespace. **Destructive and irreversible.**
 - **Input:** `namespace` (**required**).
-- **Output:** `message`.
+- **Result:** `deleted namespace NAME`.
+  ```text
+  deleted namespace lab
+  ```
+- **Errors:** `unauthorized: namespace management requires a super-user`;
+  `failed to delete namespace: ` followed by the refusal — `namespace N is not empty
+  (K project(s)); delete its projects first`, or `the "default" namespace cannot be
+  deleted (it is the default entry point)`.
 - **Permission:** **super-user** (enforced in the handler).
 - **Behaviour:** the operation is **empty-only** — it **refuses a namespace that
   still has projects** (delete each project first, one at a time). The `default`
-  namespace is delete-protected. *(Note: the input schema hint says "removes ALL its
-  projects", which overstates it — the implementation refuses a non-empty namespace.
-  Reported as a description-accuracy nit, § 5 of the completion report; behaviour
-  documented here is the code's.)*
+  namespace is delete-protected.
 - **Side effects:** removes the (empty) namespace directory and cascade-cleans any
   namespace-wide grants. (Source: `internal/tools/lifecycle.go`;
   `internal/storage/projectlifecycle.go` `DeleteNamespace`.)
@@ -1244,7 +1667,15 @@ Apply to every tool unless noted:
   **name is preserved** (a move is not a rename).
 - **Input:** `namespace` (opt — the **source**), `project_name` (**required**),
   `new_namespace` (**required** — the **target**, which must already exist).
-- **Output:** `message`.
+- **Result:** `moved NAMESPACE/PROJECT -> NEW_NAMESPACE/PROJECT`.
+  ```text
+  moved lab/big -> docs/big
+  ```
+- **Errors:** `unauthorized: namespace management requires a super-user`;
+  `failed to move project: ` followed by the refusal — `target namespace "N" does not
+  exist (create it first)`, `a project named "P" already exists in namespace "N"`,
+  `cannot move project N/P onto the same namespace`, `cannot move project N/P: a write
+  is in progress`.
 - **Permission:** **super-user** (enforced in the handler; a future relaxation is
   admin-on-both-namespaces).
 - **Behaviour / side effects:** refuses if the target namespace does not exist or
@@ -1258,7 +1689,13 @@ Apply to every tool unless noted:
 - **Purpose:** rename a project **within its namespace**.
 - **Input:** `namespace` (opt), `project_name` (**required** — current name),
   `new_project_name` (**required** — must be free in the namespace).
-- **Output:** `message`.
+- **Result:** `renamed NAMESPACE/OLD -> NAMESPACE/NEW`.
+  ```text
+  renamed lab/big -> lab/huge
+  ```
+- **Errors:** `failed to rename project: ` followed by the refusal — `a project named
+  "P" already exists in namespace "N"`, `cannot rename project N/P onto the same name`,
+  `cannot rename project N/P: a write is in progress`.
 - **Permission:** **admin** on the namespace (the project does not leave its
   namespace, so — unlike `move_project` — it is **not** tightened to super-user).
 - **Behaviour / side effects:** refuses if the new name is taken; relocates the dir
@@ -1269,7 +1706,13 @@ Apply to every tool unless noted:
 - **Purpose:** relabel an entire namespace (all its projects travel with it).
 - **Input:** `namespace` (**required** — current name), `new_namespace`
   (**required** — must be free).
-- **Output:** `message`.
+- **Result:** `renamed namespace OLD -> NEW`.
+  ```text
+  renamed namespace lab -> lab2
+  ```
+- **Errors:** `unauthorized: namespace management requires a super-user`;
+  `failed to rename namespace: …` (the new name is taken, or the namespace is
+  `default`).
 - **Permission:** **super-user** (enforced in the handler). The `default` namespace
   is rename-protected (refused in storage).
 - **Behaviour / side effects:** one atomic whole-directory rename carries every
@@ -1282,12 +1725,35 @@ Apply to every tool unless noted:
 - **Purpose:** report the managed-namespace health picture (registry-vs-disk drift:
   missing targets, orphaned sibling DBs, unmanaged/foreign namespaces).
 - **Input:** none.
-- **Output:** `report` — a `HealthReport`, **filtered to the caller's admin scope**:
-  a super-user sees every namespace plus base-level foreign namespaces; a
+- **Result:** one block per namespace, **filtered to the caller's admin scope**: a
+  super-user sees every namespace plus base-level foreign namespaces; a
   namespace-admin sees only the namespaces it administers (and no foreign listing).
+  - the namespace's name on its own line, followed by `missing` (the registry names it
+    but it is not on disk) or `unhealthy` (present, not healthy) when it is; a healthy,
+    present namespace is the bare name;
+  - under it, two-space-indented lines: `PROJECT STATE` (`healthy`, `corrupted`,
+    `dangerous`, `missing`, …), `NAME foreign` or `NAME foreign adoptable` (an
+    untracked directory), `BASE orphaned (FILE, FILE…)` (a stray
+    catalog/index database set with no project directory, with the file names it
+    left; `BASE` is the
+    name `namespace_recover`'s `clean_orphaned` takes as `project_name`);
+  - then, one per line with no indent, `NAME foreign [adoptable]` for each foreign
+    **namespace** at the base level (super-user only).
+  A namespace that is absent on disk, healthy and empty (the `default` placeholder) is
+  not listed. An empty text means there is nothing to report in the caller's scope.
+  ```text
+  docs
+    notes healthy
+  lab unhealthy
+    big corrupted
+    stray foreign adoptable
+  other foreign adoptable
+  ```
+  `adoptable` means `namespace_recover` with `adopt` can bring it under management.
 - **Permission:** **admin** somewhere (`LevelAdmin`, global target — the handler
   filters the result to the principal's admin namespaces).
-- **Side effects:** none (read-only). (Source: `internal/tools/nshealth.go`.)
+- **Side effects:** none (read-only). (Source: `internal/tools/nshealth.go`;
+  `internal/tools/forms.go` (`RenderNamespaceHealth`).)
 
 ### 4.32 `namespace_recover`
 - **Purpose:** apply **one explicit** recovery action to reconcile a drift that
@@ -1297,7 +1763,18 @@ Apply to every tool unless noted:
   catalog/index/… `.db` with no project dir — requires `project_name`), `adopt`
   (bring a valid untracked namespace/project under management); `namespace` (opt);
   `project_name` (opt — **empty targets the whole namespace**).
-- **Output:** `message`.
+- **Result:** one line saying what was done: `Dropped missing namespace N from the
+  managed set`, `Dropped missing project N/P from the managed set`, `Cleaned orphaned
+  siblings for N/P`, or `Adopted TARGET into the managed set`.
+  ```text
+  Adopted docs/stray into the managed set
+  ```
+- **Errors:** `invalid action: must be drop_missing | clean_orphaned | adopt`;
+  `clean_orphaned requires project_name (the stray's base name)`; the bad-name errors
+  (`invalid namespace: …`, `invalid project_name: …`); `unauthorized: namespace
+  management requires a super-user` for a whole-namespace action; and the action's own
+  failure, prefixed by the action (`drop_missing project: …`, `clean_orphaned: …`,
+  `adopt: …`).
 - **Permission:** project-level actions need **admin** on the target namespace;
   **namespace-level** actions (empty `project_name`) are tightened to **super-user**
   in the handler.
@@ -1333,8 +1810,8 @@ Apply to every tool unless noted:
   - **It bounds GATHERING.** What it changes is which documents reach the judge and,
     through it, the rows — never how a row is written or how `unindexed` is computed. A
     narrower band can leave the corpus without the material a question needs, and the
-    honest outcome of that is `searched_and_not_found`, not a worse result presented as a
-    good one.
+    honest outcome of that is `searched and found nothing`, not a worse result presented
+    as a good one.
   - **Why this tool carries it and `search_files` does not.** `search_files` returns
     rows with each row's score and provenance, so its caller sees them and decides for
     itself what to open; a floor there only removes material that caller could have
@@ -1355,48 +1832,74 @@ Apply to every tool unless noted:
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)
-- **Output:** three fields, all `omitempty`, present only when they apply:
-  - `passages` (array of `{marker, path, status, text}`) — **what the search returned for
-    the question.** Each entry is one row of the search, in rank order, as the search path
-    produces it (retrieval, the bonus ranking, the read cut):
-    - `marker` — `[[ref:N]]`, N the digits of a number with no leading zero, assigned the
-      first time the search hands the document over. A document's own text that has the form
-      is rewritten on its way out — `[[ref:` becomes `[[ ref:` (one space) in every piece of
-      document-derived text (a body, a snippet) — so nothing in the text is mistaken for a
-      marker the server attached.
-    - `path` — the document.
-    - `status` — `read` when `text` is the excerpt found in the document (the rows of the
-      read cut: the top rows the ranking promoted, read at the match and bounded), `listed`
-      when `text` is only the snippet the row matched with.
-    - `text` — the excerpt or the snippet.
-    - **Nothing in a row was written by a model**, and the order is the search's: a consumer
-      does not re-sort it.
-  - `searched_and_not_found` (bool) — `true` when the search returned no row for the
-    question. It is not a failure and not a verdict about the corpus's contents: it says the
-    search returned nothing to show. Absent otherwise.
+- **Result:** one block per passage, in rank order, then the answer's own lines:
+
+  ```text
+  [[ref:N]] PATH (STATUS)
+    TEXT, each line indented two spaces
+  ```
+
+  - the head line is **what the search returned for the question.** Each passage is
+    one row of the search, in rank order, as the search path produces it (retrieval,
+    the bonus ranking, the read cut):
+    - `[[ref:N]]` — the marker, N the digits of a number with no leading zero, assigned
+      the first time the search hands the document over. A document's own text that
+      has the form is rewritten on its way out — `[[ref:` becomes `[[ ref:` (one
+      space) in every piece of document-derived text (a body, a snippet) — so nothing
+      in the text is mistaken for a marker the server attached.
+    - `PATH` — the document.
+    - `(STATUS)` — `(read)` when the text is the excerpt found in the document (the
+      rows of the read cut: the top rows the ranking promoted, read at the match and
+      bounded), `(listed)` when the text is only the snippet the row matched with.
+    - the text lines — the excerpt or the snippet; no lines follow when it is empty.
+    - **Nothing in a row was written by a model**, and the order is the search's: a
+      consumer does not re-sort it.
+  - `searched and found nothing` — printed when the search returned no row for the
+    question. It is not a failure and not a verdict about the corpus's contents: it
+    says the search returned nothing to show. Not printed otherwise.
 <a id="clause-ask-unindexed"></a>
 
-  - `unindexed` (int, omitted when zero) — **how many of the project's documents the
-    semantic index did not hold** when this search ran. It is the same count
-    `search_files` reports as [`unindexed`](#clause-search-unindexed), read from the search
-    this tool ran and carried out; nothing here recounts it.
-    - **It is a fact about the CORPUS the rows were drawn from**: the search chose from the
-      documents the meaning half held, which is fewer than the project has.
-    - **Absent means nothing to report**, and the cases are not distinguished: the index
-      holds every document, or no build has concluded, or the deployment has no semantic
-      half. Absent is never a statement that the index is whole.
-    - **It does not weaken `searched_and_not_found`, and is not folded into it**; the two
-      are reported side by side for a caller to read both. An `unindexed` result can be
-      re-asked of the term half through `search_files` in `exact` mode.
+  - `unindexed N` — printed only when N is greater than zero: **how many of the
+    project's documents the semantic index did not hold** when this search ran. It
+    is the same count `search_files` reports as
+    [`unindexed`](#clause-search-unindexed), read from the search this tool ran and
+    carried out; nothing here recounts it.
+    - **It is a fact about the CORPUS the rows were drawn from**: the search chose from
+      the documents the meaning half held, which is fewer than the project has.
+    - **No `unindexed` line means nothing to report**, and the cases are not
+      distinguished: the index holds every document, or no build has concluded, or the
+      deployment has no semantic half. Its absence is never a statement that the index
+      is whole.
+    - **It does not weaken `searched and found nothing`, and is not folded into it**;
+      the two are reported side by side for a caller to read both. An `unindexed`
+      result can be re-asked of the term half through `search_files` in `exact` mode.
     - **Which documents are missing is not in the result**, for the reason
-      [`unindexed`](#clause-search-unindexed) gives: a search is not where that is known.
-      It is the embedding backend refusing a document, reported where an operator reads
-      (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
+      [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
+      known. It is the embedding backend refusing a document, reported where an
+      operator reads (`docs/OPERATIONS.md`, the embedding block's
+      `embedding_input_tokens`).
 
-  A request that fails before the search — a missing `project_name` or `question`, an
-  invalid name, a `band` that is none of the three — is an error result with a message; the
-  search itself has no backend whose failure could be classified.
+  ```text
+  [[ref:1]] docs/a.md (read)
+    First.
+    Second.
+  [[ref:6]] docs/b.md (listed)
+    a snippet
+  unindexed 2
+  ```
+
+  ```text
+  searched and found nothing
+  ```
+
+  A request that fails before the search — a missing `project_name` or `question`
+  (`project_name and question are required`), an invalid name (`invalid namespace or
+  project_name: …`, `invalid project: …`), a `band` that is none of the three
+  (`invalid band: search: band must be one of strong, normal or loose: "X"`) — is an
+  error result with that one line; a failure of the search itself reads
+  `search failed: …`.
   (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`);
+  `internal/tools/forms.go` (`RenderAsk`);
   `pkg/librarian/passages.go` (`Search`, `Passage`); `pkg/librarian/references.go`
   (`MarkerOf`, `EscapeMarkers`); `pkg/librarian/corpus.go` (`IndexShortfall`);
   `internal/librariansrc/corpus.go` (`Corpus.UnindexedOfLastSearch`).)
@@ -1425,25 +1928,23 @@ Apply to every tool unless noted:
   write) to `write_file`/`delete_file`. If it does not equal the file's current
   etag, the call is rejected with a conflict and **no change is made**.
 - **To skip the check:** omit `if_match` (a blind write).
-- **Conflict response shape:**
+- **Conflict response.** A tool-level error (`isError: true`, **not** a JSON-RPC
+  error) whose one line of text is
 
-  ```json
-  {
-    "content": [
-      { "type": "text", "text": "etag conflict: file is now at <current_etag> (you sent if_match <your_etag>); re-read the file and retry with the current etag" }
-    ],
-    "structuredContent": {
-      "conflict": true,
-      "current_etag": "<current_etag>"
-    },
-    "isError": true
-  }
+  ```text
+  etag conflict: file is now at CURRENT (you sent if_match SENT); re-read the file and retry with the current etag
   ```
 
-  - It is a **tool-level error** (`isError: true`), **not** a JSON-RPC error.
+  Nothing else is sent: the current etag is the word after `file is now at `, and the
+  call is recognised as a conflict by `isError` together with the text beginning
+  `etag conflict:` (§ 4.00, [Errors and refusals](#clause-errors)). `SENT` is empty
+  when no `if_match` was sent (a `move_file` onto an existing target). `CURRENT` is the
+  file's current etag; an absent file's is the empty-content etag.
+  (Source: `internal/tools/file.go` (`classifyWriteErr`).)
+
 - **Recovery procedure:** on conflict, call `read_file` to get the current
-  `etag`, reconcile your change against the current content, then retry the write
-  with the new `if_match`.
+  `etag` (or take it from the error text), reconcile your change against the current
+  content, then retry the write with the new `if_match`.
 
 ---
 
@@ -1472,6 +1973,8 @@ delivered body.)
     ```json
     {"event":"file_written","namespace":"…","project":"…","path":"…","commit_hash":"…","timestamp":"<RFC3339Nano>"}
     ```
+    `commit_hash` is the commit's **full 40-character hash**; only MCP results print
+    12 (§ 4.00, [Commit hashes](#clause-commit-hashes)).
   - Project lifecycle (**no `path`, no `commit_hash`**):
     ```json
     {"event":"project_created","namespace":"…","project":"…","timestamp":"<RFC3339Nano>"}
@@ -1535,12 +2038,13 @@ storage redesign).
   only after its commit lands (typically within milliseconds; observable via
   `get_server_info`'s `wal_pending`).
 - **Write-disabled mode:** if the WAL backs up past its configured threshold,
-  `write_file`/`delete_file` are refused with `reason: "write_disabled"` until it
+  `write_file`/`delete_file` (and every other writer) are refused with `writes are
+  temporarily disabled (write-ahead log is full); retry once it drains` until it
   drains. Reads are unaffected.
 - **Per-project state:** a project is `healthy`, `corrupted` (working tree drifted
   from git HEAD outside the write path), or `dangerous` (`.git` unreadable).
-  `corrupted`/`dangerous` projects refuse writes (`reason: "corrupted" |
-  "dangerous"`); `dangerous` also refuses reads. **Recovery is available over MCP**:
+  `corrupted`/`dangerous` projects refuse writes (`project is in a corrupted state
+  …` / `project is in a dangerous state …`, § 4.00); `dangerous` also refuses reads. **Recovery is available over MCP**:
   `recover_project` (§ 4.16) for a project and `namespace_recover` (§ 4.32) for a
   namespace, both non-destructive. The Web UI offers the same operation. There is
   no `shoka project recover` CLI command — `shoka-cli` dispatches `auth`,

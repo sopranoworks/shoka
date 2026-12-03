@@ -1383,9 +1383,13 @@ protocol-level traces to stderr to make wire-level faults diagnosable:
   everything else is verbatim.
 - `mcp response sent` — each outbound JSON-RPC response (the POST response, whether
   the SDK answers with `application/json` or a `text/event-stream` frame): `rpc_id`
-  and the full response `event_data`. `read_file` / `read_file_at_version`
-  `content` and `read_summary` `excerpt` are replaced with `<redacted N bytes>`;
-  everything else (including etags, commit hashes, and error messages) is verbatim.
+  and the full response `event_data`. A result is text only, and it is redacted by the
+  text form of the tool that made it: the body of `read_file` (after its `etag` line and
+  blank line), the whole text of `read_file_at_version`, the `excerpt` of `read_summary`,
+  each run of snippet/passage lines of `search_files` and `ask_the_librarian`, and each run
+  of diff lines of `get_diff` are replaced with `<redacted N bytes>`; a result of a tool
+  the logger does not know is redacted whole. Everything else (etags, paths, commit hashes,
+  error messages) is verbatim.
 - `mcp session established` — logged when the `initialize` response assigns a
   Streamable HTTP `Mcp-Session-Id`; carries that `session_id` for correlation.
 - `mcp stream opened` / `mcp stream closed` — the optional standalone server→client
@@ -1709,6 +1713,39 @@ new optional argument, response field, or tool is **non-breaking**. Removing or
 renaming a tool/field, or making an optional argument required, is **breaking** and
 requires a new contract version. Treat the contract's stability rules as the
 upgrade compatibility policy.
+
+**Upgrade note (2026-12-03): MCP results are text only.** Every MCP tool now returns
+one text block and nothing else. A program that parses MCP results (not an agent reading
+them) must change:
+
+- There is no `structuredContent` and no `outputSchema` on any tool; `tools/list` carries
+  no output schema. The form of each tool's text is stated in `docs/contracts/mcp-v1.md`
+  (*Result forms*) and in the tool's description.
+- `list_files` prints one row per entry, `NAME  MODIFIED`, the time UTC to the second
+  (it was a `modified_at` map with fractional seconds). With `include_summaries` a
+  summary's heading and frontmatter follow its row, indented; a summary row no longer
+  carries an etag.
+- `get_history` prints one commit per line, `HASH12 DATE OP AUTHOR | SUBJECT`; DATE keeps
+  the offset the commit was authored in.
+- A commit hash prints as 12 characters everywhere. Every argument that takes one
+  (`read_file_at_version.commit_hash`, `get_diff.from_hash` / `to_hash`,
+  `restore_file_at_version.commit_hash`, `revive_file.from_commit`, `get_history.since`,
+  `list_files_since.since`) accepts a full hash or a unique prefix of at least 12
+  characters; a shorter, ambiguous or unknown prefix is an error asking for more
+  characters.
+- A write conflict (a stale `if_match`) is an error whose text carries the current etag
+  (`etag conflict: file is now at <etag> (you sent if_match <etag>); …`); there is no
+  `conflict` or `current_etag` field any more. An error is one line and names no server
+  filesystem path.
+- `write_file` answers `replaced PATH` when it overwrote an existing file and `written
+  PATH` when it created one, then `etag HASH`. The other writers answer `appended`,
+  `patched`, `moved A -> B`, `copied A -> B`; `restore_file_at_version` answers `restored
+  PATH to HASH12` or, when nothing needed writing, `unchanged PATH: already matches
+  HASH12` (it was `restored` / `no_change`).
+- `read_file` answers `etag HASH`, a blank line, then the file's text unchanged.
+
+The debug log redacts a result by the text form of the tool that made it (see *Protocol-level
+output at `debug`*).
 
 ## Troubleshooting
 
