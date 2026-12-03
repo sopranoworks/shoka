@@ -162,9 +162,6 @@ type passCase struct {
 	halted error
 	// more are calls on the worked project that this pass's own shape calls for.
 	more []passCall
-	// open names the open defect a case fails on today. It is logged beside the failure; the
-	// case is run and judged like any other.
-	open string
 	// backlog says arrange leaves the write-ahead log full of work for the pass.
 	backlog bool
 }
@@ -340,10 +337,6 @@ func restoreRecovery(f *passFixture) func() {
 	return func() { _ = f.s.RestoreToLatest(context.Background(), "ns", "big") }
 }
 
-const (
-	openSettle = "settling a repaired index holds its write transaction over every document"
-)
-
 func passCases() []passCase {
 	sweptDocument := []passCall{writing("write the document being repaired", "f00.md", "rewritten\n")}
 	return []passCase{
@@ -354,7 +347,7 @@ func passCases() []passCase {
 		{name: "namespace health, every catalog entry stale", stage: "drift.verify",
 			arrange: func(f *passFixture) func() { staleCatalog(f); return func() { f.s.CheckNamespaceHealth("ns") } }},
 		{name: "index sweep, index absent: documents", stage: "index.document", arrange: absentIndex},
-		{name: "index sweep, index absent: settling", open: openSettle, stage: "index.settle", arrange: absentIndex},
+		{name: "index sweep, index absent: settling", stage: "index.settle", arrange: absentIndex},
 		{name: "index sweep, index full of files that are gone", stage: "index.removal", arrange: indexOfGoneFiles},
 		{name: "index sweep, no record of when anything landed", stage: "committimes.commit", more: sweptDocument,
 			arrange: func(f *passFixture) func() { noCommitTimes(f); return absentIndex(f) }},
@@ -609,9 +602,6 @@ func holdPass(t *testing.T, c passCase) {
 		}
 	}
 
-	if c.open != "" {
-		t.Logf("open item: %s", c.open)
-	}
 	t.Logf("held at %s, arrival %d (%q); the pass's own work, the hold left out, took %v", c.stage, at, item, work)
 	for _, a := range answers {
 		refused := c.halted != nil && a.key == worked && errors.Is(a.err, c.halted)

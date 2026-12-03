@@ -1,10 +1,12 @@
 package index
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	bolt "go.etcd.io/bbolt"
@@ -58,47 +60,155 @@ func (idx *Index) Inventory() (map[string]Stored, error) {
 	return out, err
 }
 
-// Settle ends a reconcile: in one short transaction it brings the corpus counters to what
-// the documents hold, drops the dead file_lines bucket a schema-3 store may carry, and
-// records commit as the HEAD the index reflects.
+// recountPerTurn is how many documents a recount reads in one turn at the index: what a write
+// can wait behind.
+const recountPerTurn = 256
+
+// recount is a count of the corpus in progress: what the documents up to cursor hold. A write
+// to one of those moves it by what it moved; a write beyond it is read when the count gets
+// there.
+type recount struct {
+	cursor   []byte // the last path counted; nil before the first
+	n, total int
+}
+
+// countChange is what one write did to the corpus counters, and at which path.
+type countChange struct {
+	path     []byte
+	n, total int
+}
+
+// changed tells the recounts under way what a committed write did. The caller has the turn.
+func (idx *Index) changed(c countChange) {
+	if c.path == nil {
+		return
+	}
+	for r := range idx.recounts {
+		if r.cursor != nil && bytes.Compare(c.path, r.cursor) <= 0 {
+			r.n += c.n
+			r.total += c.total
+		}
+	}
+}
+
+// next reads the lengths of up to recountPerTurn documents after the cursor into the count,
+// and says how many it read and whether any are left.
+func (r *recount) next(tx *bolt.Tx) (read int, more bool) {
+	docs := tx.Bucket([]byte(lexDocsBucket))
+	if docs == nil {
+		return 0, false
+	}
+	cur := docs.Cursor()
+	k, v := cur.First()
+	if r.cursor != nil {
+		if k, v = cur.Seek(r.cursor); k != nil && bytes.Equal(k, r.cursor) {
+			k, v = cur.Next()
+		}
+	}
+	for ; k != nil && read < recountPerTurn; k, v = cur.Next() {
+		dl, w := binary.Uvarint(v)
+		if w <= 0 {
+			dl = 0
+		}
+		r.n++
+		r.total += int(dl)
+		r.cursor = append(r.cursor[:0], k...)
+		read++
+	}
+	return read, k != nil
+}
+
+// errMoreToCount abandons the closing transaction of a recount that found more than one
+// turn's worth still to read.
+var errMoreToCount = errors.New("index: documents left to count")
+
+// Settle ends a reconcile: it brings the corpus counters to what the documents hold, drops
+// the dead file_lines bucket a schema-3 store may carry, and records commit as the HEAD the
+// index reflects.
 //
 // The counters are RECOUNTED from lex_docs and not adjusted, which is what ReplaceAll does
 // for the same reason: an adjusted counter can carry a divergence forward, a recounted one
-// cannot. The recount reads each document's length and nothing else, so the transaction is
-// as long as the number of documents is, with no tokenising in it.
+// cannot. The recount reads each document's length and nothing else, recountPerTurn of them
+// to a turn at the index, and writes run between the turns; the count is told what they did
+// to the part it has read. Until the closing transaction, which reads what is left and writes
+// the result, a reader sees the counters as the writes keep them: what it saw before the
+// recount began, moved by every write since. step is called once for each document counted,
+// between turns.
 func (idx *Index) Settle(commit string, step ...func()) error {
-	return idx.update("index.settle", func(tx *bolt.Tx) error {
-		n, total := 0, 0
-		if docs := tx.Bucket([]byte(lexDocsBucket)); docs != nil {
-			if err := docs.ForEach(func(_, v []byte) error {
-				dl, w := binary.Uvarint(v)
-				if w <= 0 {
-					dl = 0
-				}
-				for _, f := range step {
-					f()
-				}
-				n++
-				total += int(dl)
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		if err := setLexCorpus(tx, n, total); err != nil {
+	r := &recount{}
+	release, err := idx.take("index.settle")
+	if err != nil {
+		return err
+	}
+	if idx.recounts == nil {
+		idx.recounts = map[*recount]bool{}
+	}
+	idx.recounts[r] = true
+	release()
+	defer func() {
+		// Taken without the owner's bound: the count must not stay registered.
+		g := &idx.gate
+		g.turn <- struct{}{}
+		delete(idx.recounts, r)
+		<-g.turn
+	}()
+	for more := true; more; {
+		var read int
+		release, err := idx.take("index.settle.count")
+		if err != nil {
 			return err
 		}
-		if tx.Bucket([]byte(deadLinesBucket)) != nil {
-			if err := tx.DeleteBucket([]byte(deadLinesBucket)); err != nil {
-				return err
+		err = idx.db.View(func(tx *bolt.Tx) error {
+			read, more = r.next(tx)
+			return nil
+		})
+		release()
+		if err != nil {
+			return err
+		}
+		for range read {
+			for _, f := range step {
+				f()
 			}
 		}
-		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
-		if err != nil {
-			return fmt.Errorf("index: settle: %w", err)
+	}
+	for {
+		err := idx.update("index.settle", func(tx *bolt.Tx) error {
+			// Counted into a copy: this transaction may be abandoned.
+			last := recount{cursor: append([]byte(nil), r.cursor...), n: r.n, total: r.total}
+			if _, more := last.next(tx); more {
+				return errMoreToCount
+			}
+			if err := setLexCorpus(tx, last.n, last.total); err != nil {
+				return err
+			}
+			if tx.Bucket([]byte(deadLinesBucket)) != nil {
+				if err := tx.DeleteBucket([]byte(deadLinesBucket)); err != nil {
+					return err
+				}
+			}
+			meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
+			if err != nil {
+				return fmt.Errorf("index: settle: %w", err)
+			}
+			return meta.Put([]byte(MetaLastIndexedCommit), []byte(commit))
+		})
+		if !errors.Is(err, errMoreToCount) {
+			return err
 		}
-		return meta.Put([]byte(MetaLastIndexedCommit), []byte(commit))
-	})
+		release, err := idx.take("index.settle.count")
+		if err != nil {
+			return err
+		}
+		err = idx.db.View(func(tx *bolt.Tx) error {
+			r.next(tx)
+			return nil
+		})
+		release()
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // Fingerprint is a digest of everything the index holds, bucket by bucket and key by key,
