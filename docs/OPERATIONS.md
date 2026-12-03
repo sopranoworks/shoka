@@ -1756,6 +1756,10 @@ them) must change:
   when there was nothing; `list_files` of a path that holds nothing is an error, and an empty
   list is one word (`no files`, `no commits`, `no changes`, `no deleted files`, `no projects`),
   never an empty text.
+- A write or a move whose record cannot be appended (a full disk under `.shoka/wal`, for
+  one) now puts the disk back and is an error. Earlier builds left the new content or the
+  moved file on disk, unrecorded; a project this happened to is `corrupted`, or after a move
+  shows the files in `git status --porcelain`.
 - A delete is recorded after the file is removed, not before. Earlier builds appended the
   record first, so a removal the filesystem refused answered with an error and was committed
   anyway, leaving the file untracked on disk (repair as in the next item). Now such a call

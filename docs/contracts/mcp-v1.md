@@ -734,6 +734,14 @@ Apply to every tool unless noted:
   NS/PROJECT/PATH is a directory (write_file takes a file)`. A bad encoding reads `unsupported content_encoding "X"; use
   "utf8" or "base64"`, and bad base64 reads `invalid base64 content: …`. Anything else
   reads `failed to write file: …`. (Source: `internal/ingest` (`DecodeContent`).)
+- **A write that cannot be recorded is not left behind** (this holds for every tool that
+  writes a file: `write_file`, `append_to_file`, `patch_file`, `restore_file_at_version`,
+  `revive_file`, `copy_file`, and `move_file`). When the WAL append fails after the disk was
+  changed, the disk is put back and the call is an error, `failed to append to WAL, the file
+  was not written: …`. Where it cannot be put back the error says what is on disk and what
+  was there: `failed to append to WAL: …; the disk could not be put back: PATH is now … and
+  was …; the repository records no change`. A server killed between the change and the
+  record starts with the project `corrupted` and the path listed.
 - **Side effects:** synchronous atomic file write + WAL append; a background
   git commit (`Update <path>`) and a **`file_written`** webhook with `commit_hash`
   follow asynchronously. (Source: `internal/tools/file.go`;
@@ -1236,6 +1244,9 @@ Apply to every tool unless noted:
   NS/PROJECT/TARGET is a directory (move_file takes a file path as its target)`. A
   project-state refusal (§ 4.00). Anything else:
   `failed to move file: …`.
+- **A move that cannot be completed or recorded is undone** (§ 4.7): a source that cannot
+  be removed gives `move: remove source, the file was not moved: …`, and an append that
+  fails `move: append to WAL, the file was not moved: …`, both after the target is put back.
 - **Side effects:** one synchronous atomic operation (write destination, remove
   source) + a single WAL `move` entry; one background git commit
   (`Move <source> -> <target>`, history-preserving via blob identity) and a
