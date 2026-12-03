@@ -71,7 +71,7 @@ func (s *FSGitStorage) SnapshotProject(ctx context.Context, namespace, projectNa
 		if err != nil {
 			return fmt.Errorf("failed to get HEAD tree: %w", err)
 		}
-		if err := archiveTree(ctx, tree, tw); err != nil {
+		if err := archiveTree(ctx, tree, tw, s.stepper("snapshot.entry", namespace, projectName)); err != nil {
 			return err
 		}
 	}
@@ -87,7 +87,7 @@ func (s *FSGitStorage) SnapshotProject(ctx context.Context, namespace, projectNa
 
 // archiveTree walks tree recursively (immutable-object reads only, no lock) and
 // streams every file entry into tw.
-func archiveTree(ctx context.Context, tree *object.Tree, tw *tar.Writer) error {
+func archiveTree(ctx context.Context, tree *object.Tree, tw *tar.Writer, step ...func(string)) error {
 	walker := object.NewTreeWalker(tree, true, nil)
 	defer walker.Close()
 
@@ -110,6 +110,7 @@ func archiveTree(ctx context.Context, tree *object.Tree, tw *tar.Writer) error {
 			continue
 		}
 
+		each(step, name)
 		file, err := tree.TreeEntryFile(&entry)
 		if err != nil {
 			return fmt.Errorf("failed to resolve blob for %q: %w", name, err)

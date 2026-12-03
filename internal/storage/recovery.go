@@ -125,6 +125,7 @@ func (s *FSGitStorage) RepairTrackedChanges(ctx context.Context, namespace, proj
 	// tree. Untracked ('?') entries are skipped — never adopted.
 	newTree := baseTree
 	for path, fileStatus := range st {
+		s.step("recover.adopt", namespace, projectName, path)
 		comps := strings.Split(path, "/")
 		switch fileStatus.Worktree {
 		case git.Modified:
@@ -230,7 +231,7 @@ func (s *FSGitStorage) RestoreToLatest(ctx context.Context, namespace, projectNa
 	}
 
 	// Restore tracked files to HEAD content (overwrite modified, recreate deleted).
-	if rerr := restoreWorktreeToTree(r, projectPath, headTree); rerr != nil {
+	if rerr := restoreWorktreeToTree(r, projectPath, headTree, s.stepper("recover.restore", namespace, projectName)); rerr != nil {
 		return fmt.Errorf("restore working tree: %w", rerr)
 	}
 	// Index = HEAD; any previously-staged addition is now untracked.
@@ -272,7 +273,7 @@ func (s *FSGitStorage) finishRecovery(namespace, projectName, commitHash string)
 // worktree half of a hard reset, done directly so no ref is touched (HEAD stays
 // put). Files present on disk but absent from the tree are left for w.Clean to
 // remove (after the index is reset to the tree, they read as untracked).
-func restoreWorktreeToTree(r *git.Repository, projectPath string, tree *object.Tree) error {
+func restoreWorktreeToTree(r *git.Repository, projectPath string, tree *object.Tree, step ...func(string)) error {
 	walker := object.NewTreeWalker(tree, true, nil)
 	defer walker.Close()
 	for {
@@ -286,6 +287,7 @@ func restoreWorktreeToTree(r *git.Repository, projectPath string, tree *object.T
 		if !entry.Mode.IsFile() {
 			continue // subtrees are materialised by their file entries' paths
 		}
+		each(step, name)
 		blob, berr := r.BlobObject(entry.Hash)
 		if berr != nil {
 			return fmt.Errorf("load blob %q: %w", name, berr)

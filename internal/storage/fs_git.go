@@ -45,6 +45,8 @@ type FSGitStorage struct {
 	// the start of every WAL commit, so a test can hold exactly the window between an
 	// acknowledged write or delete and its commit landing.
 	holdCommit atomic.Pointer[func(wal.Entry)]
+	// passStep is a TEST SEAM (passsteps.go).
+	passStep atomic.Pointer[func(stage, namespace, project, item string)]
 	// commitBarrierBound overrides commitBarrierDefaultBound (tests only; zero = the default).
 	commitBarrierBound time.Duration
 	// closed is set when Close begins: a barrier wait gives up instead of waiting for a pool

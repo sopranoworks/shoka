@@ -437,6 +437,7 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		if ctx.Err() != nil {
 			return
 		}
+		s.step("vector.file", namespace, projectName, rel)
 		delete(unvisited, rel)
 		hash := contentHash(content)
 		if st != nil {
@@ -505,6 +506,7 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		paths, _ := st.FilePaths()
 		for p := range paths {
 			if _, exists := files[p]; !exists {
+				s.step("vector.prune", namespace, projectName, p)
 				_ = st.DeleteFile(p)
 			}
 		}

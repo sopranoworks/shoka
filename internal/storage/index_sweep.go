@@ -226,6 +226,7 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 		relSlash := filepath.ToSlash(rel)
 		seen[relSlash] = struct{}{}
 		docs++
+		s.step("index.document", namespace, projectName, relSlash)
 		switch s.reconcileDocument(namespace, projectName, relSlash, p, ix, inv[relSlash]) {
 		case reconciledPut:
 			put++
@@ -243,6 +244,7 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 		if _, ok := seen[p]; ok {
 			continue
 		}
+		s.step("index.removal", namespace, projectName, p)
 		full := filepath.Join(projectPath, filepath.FromSlash(p))
 		_ = s.locks.WithLock(context.Background(), "", full, func() error {
 			// Re-checked under the lock: a write that created the path after the walk
@@ -266,7 +268,7 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 			"project", key, "failed", failed, "documents", docs, "duration", time.Since(start))
 		return
 	}
-	if serr := ix.Settle(head); serr != nil {
+	if serr := ix.Settle(head, func() { s.step("index.settle", namespace, projectName, "") }); serr != nil {
 		s.log().Error("index reconcile: settle failed", "project", key, "error", serr)
 		return
 	}
