@@ -37,7 +37,9 @@ and write documents; Shoka tracks history. You do not manage Git directly.
    question, with nothing composed over them. When the embedding role is enabled it runs
    **vector similarity search** alongside fulltext — results may include semantically
    related documents even when the query uses different terminology.
-4. Webhook deliveries are asynchronous — a successful write returns immediately and
+4. Every tool returns plain text only (no JSON, no `structuredContent`); the form of each
+   result is stated in the contract's *Result forms* and in `docs/agents/using-shoka.md`.
+5. Webhook deliveries are asynchronous — a successful write returns immediately and
    does not wait for (or fail on) webhook delivery.
 
 ## Getting the Shoka skills (`shoka-cli skill`)

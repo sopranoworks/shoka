@@ -57,7 +57,7 @@ The first paragraph becomes the excerpt...
 
 - **`read_summary`** returns the parsed frontmatter, the first heading, a capped
   excerpt (≤200 runes) of the first paragraph, the file size, the content `etag`
-  (SHA-256), and `modified_at` (the working-tree filesystem mtime) — never the full
+  (SHA-256), and `modified` (the working-tree filesystem mtime, UTC to the second) — never the full
   body, and never a Git commit hash.
 - **`list_files(include_summaries=true)`** returns each file's frontmatter and
   first heading, so an overview can be assembled with a single call.
