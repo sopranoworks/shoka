@@ -677,7 +677,10 @@ Apply to every tool unless noted:
   `ReadFileWithETag`; `internal/tools/forms.go` (`RenderReadFile`).)
 - **Errors:** `project_name and path are required`; the bad-name error; a missing
   file reads `failed to read file: file not found: NAMESPACE/PROJECT/PATH (list_files
-  shows what exists)`; a project in `dangerous` state refuses with the storage's text.
+  shows what exists)`; a directory, `failed to read file: NAMESPACE/PROJECT/PATH is a
+  directory (read_file takes a file)`; a path that runs through a file, as `a.md/b.md`,
+  `failed to read file: file not found: NAMESPACE/PROJECT/PATH (the path runs through a
+  file)`; a project in `dangerous` state refuses with the storage's text.
   **Side effects:** none.
 
 ### 4.6 `read_file_at_version`
@@ -840,7 +843,7 @@ Apply to every tool unless noted:
   (Source: `internal/tools/summary.go`; `internal/tools/forms.go`
   (`RenderReadSummary`); `docs/conventions/frontmatter.md`.)
 - **Errors:** `project_name and path are required`; the bad-name error; `failed to
-  read file: …` (as `read_file`).
+  read file: …` (as `read_file`; the refusal of a directory names `read_summary`).
 - **Side effects:** none.
 
 ### 4.11 `list_files_since`
