@@ -74,9 +74,10 @@ un-deletes it). Write-level, not admin.
 2. `restore_file_at_version(project_name=…, path=…, commit_hash=<that commit>)` —
    reads that commit's content and writes it forward as a new commit. It is
    **idempotent**: if the file's current content already equals that version,
-   nothing is written, **no commit is created**, and the response is
-   `no_change:true` (a normal `restore_file_at_version` restore returns
-   `restored:true`).
+   nothing is written, **no commit is created**, and the answer is
+   `unchanged PATH: already matches HASH12` (a normal restore answers
+   `restored PATH to HASH12`). `commit_hash` is a full hash or a unique prefix of at
+   least 12 characters.
 
 The manual equivalent — `read_file_at_version` then `write_file` — still works if
 you want to inspect the content before restoring.

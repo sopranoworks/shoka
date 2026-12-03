@@ -16,9 +16,12 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
 
 ## Idiomatic patterns
 
-1. **Safe write (read-modify-write):** `read_file` to get its `etag` → make your
-   change → `write_file` with `if_match=<that etag>`. On conflict, re-read and
-   retry (see § 5 of the contract).
+1. **Safe write (read-modify-write):** `read_file` to get its `etag` (the first
+   line of the result, `etag HASH`, then a blank line, then the file's text) → make
+   your change → `write_file` with `if_match=<that etag>`. On conflict the call
+   fails with one line of text, `etag conflict: file is now at <etag> (you sent
+   if_match <etag>); …`; the current etag is in that text only. Re-read and retry
+   (see § 5 of the contract).
 2. **Blind write (create or intentional overwrite):** `write_file` with no
    `if_match`. Use only when you know you are authoritative.
 3. **Cheap overview:** `list_files(include_summaries=true)` to assemble titles +
@@ -29,7 +32,8 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
 5. **Recover lost content / roll back to a past version:** `get_history(path=…)`
    to find the commit you want, then `restore_file_at_version(path=…,
    commit_hash=…)` — one call that reads that version and writes it forward as a
-   new commit (idempotent: `no_change:true` and no commit if it already matches).
+   new commit (idempotent: the answer is `unchanged PATH: already matches HASH12`
+   and no commit is made if it already matches; otherwise `restored PATH to HASH12`).
    The manual equivalent (`read_file_at_version` → `write_file`) still works if you
    want to inspect the content first. To recover a file *someone deleted*, prefer
    `list_deleted` + `revive_file` (see `deprecation-and-deletion.md` for which to
@@ -71,17 +75,37 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
    (`replaced …` under `--overwrite`); `shoka-cli projects` prints `namespace/project`
    one per line. All output is plain text; `shoka-cli help file add` has the full usage.
 
+## What results look like
+
+Every tool answers in **plain text only** — there is no JSON, no `structuredContent` and
+no `outputSchema` to parse. Read the text; each tool's form is in the contract
+(*Result forms*) and in the tool's own description. For example:
+
+```
+write_file       written plans/q1.md          (or `replaced plans/q1.md` when it overwrote)
+                 etag 360f663a…                (the new etag, 64 hex characters)
+read_file        etag c296f212…, a blank line, then the file's text
+list_files       README.md  2026-12-03T08:57:54Z         (NAME  MODIFIED, UTC to the second)
+get_history      8bcd163b2736 2026-12-03T08:57:54Z delete file-add-trial | Delete plans/q1-moved.md
+```
+
+A commit hash always prints as 12 characters, and every argument that takes one
+(`commit_hash`, `from_hash`, `to_hash`, `from_commit`, `since`) accepts a full hash or a
+unique prefix of at least 12 characters; an ambiguous or unknown prefix is an error that
+asks for more characters. An error is one line with no server path.
+
 ## ask_the_librarian — semantic search
 
 `ask_the_librarian` takes a natural-language question and returns the ranked passages that
-bear on it — each with a `[[ref:N]]` marker, its path, a `status` (`read`: the text is the
-document's own; `listed`: only the snippet the row matched with) and the text. **Nothing is
+bear on it — each as a line `[[ref:N]] PATH (status)` (`read`: the text is the
+document's own; `listed`: only the snippet the row matched with) followed by its text,
+indented two spaces. **Nothing is
 composed**: no model writes an answer over them, so read the passages and draw your own
 conclusion; `read_file` a `listed` row when its snippet is not enough. When the optional
 embedding role is enabled (operator configuration) the search runs fulltext **and** vector
 similarity in parallel, so it may return documents related to your query even when they use
 completely different terminology; without it, only fulltext search is used. If nothing
-matched, `searched_and_not_found` is true.
+matched, the answer says `searched and found nothing`.
 
 ## Pitfalls
 
@@ -106,8 +130,8 @@ matched, `searched_and_not_found` is true.
    to `"default"`. Names must be `[A-Za-z0-9_-]+`.
 9. **Treat `etag` as opaque.** It is the SHA-256 of the file's content (returned by
    `read_file`); compare for equality, do not parse it. It is **not** a Git commit
-   hash — the commit hash is a separate token from `get_history`, used only by
-   `read_file_at_version`.
+   hash — the commit hash is a separate token from `get_history` (printed as 12
+   characters), used for the history tools such as `read_file_at_version`.
 10. **`read_summary` never returns the body.** If you need full content, call
     `read_file`.
 
