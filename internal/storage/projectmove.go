@@ -12,12 +12,12 @@ import (
 )
 
 // Project move between namespaces. A move is a SPECIAL op under a coarse lock: it is
-// serialized (moveMu), fences the source against in-flight writes (the lease fence + the
-// moving-set), and journals its intent so an interruption is AUTOMATICALLY resumed or
-// rolled back at startup — a manual move never also needs manual health recovery. The
-// sibling .db's are namespace-informational only (VerifyInvariant is path-relative), so the
-// artefacts RELOCATE AS-IS via os.Rename — no rebuild; git history travels with the
-// self-contained project dir; both namespaces are under base_dir (same fs ⇒ atomic rename).
+// serialized (the lifecycle lock), fences the source against in-flight writes (the lease fence +
+// the moving-set), and journals its intent so an interruption is AUTOMATICALLY resumed or rolled
+// back at startup — a manual move never also needs manual health recovery. The sibling .db's are
+// namespace-informational only (VerifyInvariant is path-relative), so the artefacts RELOCATE
+// AS-IS via os.Rename — no rebuild; git history travels with the self-contained project dir; both
+// namespaces are under base_dir (same fs ⇒ atomic rename).
 
 // Op-journal phases (the journal also records the op + old/new ns/proj). Recovery is driven
 // primarily by ON-DISK reality (where the dir actually is); the phase is a logged hint.
@@ -75,6 +75,8 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	if oldNs == newNs {
 		return fmt.Errorf("cannot move project %s/%s onto the same namespace", oldNs, projectName)
 	}
+	// What is there is decided and acted on under the lifecycle lock.
+	defer s.lockLifecycle()()
 	if !hasGitRepo(oldDir) {
 		return ErrProjectNotFound
 	}
@@ -96,12 +98,11 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 		return fmt.Errorf("a directory for %s/%s already exists on disk", newNs, projectName)
 	}
 
-	// Special-op coarse lock: serialize all moves, then fence the source.
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
+	// Fence the source.
 	if s.projectHasActiveLease(oldDir) {
 		return fmt.Errorf("cannot move project %s/%s: a write is in progress", oldNs, projectName)
 	}
+	s.decided("move_project", oldNs+"/"+projectName)
 	s.markMoving(oldNs, projectName)
 	s.markMoving(newNs, projectName)
 	defer s.unmarkMoving(oldNs, projectName)

@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 )
 
-// A call that creates, deletes, recovers or writes returns what it did, decided under the lock it
+// A call that creates, deletes, moves, recovers or writes returns what it did, decided under the lock it
 // acts under: lifecycleMu for projects and namespaces, the per-file lock for files. A caller that
 // words an answer takes the word from that return, never from a read of its own before the call.
 
@@ -24,7 +24,8 @@ type WriteOutcome struct {
 	Unchanged bool // and that file already held exactly these bytes
 }
 
-// lifecycle serialises the creates, deletes and recovery actions on projects and namespaces, and
+// lifecycle serialises the creates, deletes, moves, renames and recovery actions on projects and
+// namespaces, and
 // carries the test seam of the decisions taken under it and under the per-file locks.
 type lifecycle struct {
 	mu      sync.Mutex
@@ -43,8 +44,8 @@ func (s *FSGitStorage) lockLifecycle() (unlock func()) {
 
 // SetDecidedHook installs a function called by a create, delete, recovery action or write after it
 // has decided what it is going to do and before it does it, with the operation ("create_project",
-// "create_namespace", "delete_project", "delete_namespace", "drop_missing", "clean_orphaned",
-// "adopt", "write") and the name of its target. It is a test seam; production installs none.
+// "create_namespace", "delete_project", "delete_namespace", "move_project", "rename_project",
+// "rename_namespace", "drop_missing", "clean_orphaned", "adopt", "write") and the name of its target. It is a test seam; production installs none.
 // Install it before the calls it is to observe.
 func (s *FSGitStorage) SetDecidedHook(h func(op, name string)) { s.life.decided = h }
 

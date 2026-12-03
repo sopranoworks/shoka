@@ -39,11 +39,10 @@ import (
 const (
 	namespacesBucket = "namespaces"
 	// journalBucket holds the single-entry op-journal: an in-progress special op (move /
-	// rename_project / rename_namespace) records its intent here so an interruption can
-	// be AUTOMATICALLY resumed or rolled back at startup, with no operator action. Only
-	// one special op runs at a time (storage serialises via the op-mutex), so a single
-	// key suffices. The bucket name is kept as "move_journal" so a legacy in-flight
-	// move-journal survives the upgrade.
+	// rename_project / rename_namespace) records its intent here so an interruption can be
+	// AUTOMATICALLY resumed or rolled back at startup, with no operator action. Only one special op
+	// runs at a time (storage serialises them under its lifecycle lock), so a single key suffices. The
+	// bucket name is kept as "move_journal" so a legacy in-flight move-journal survives the upgrade.
 	journalBucket = "move_journal"
 	journalKey    = "current"
 )

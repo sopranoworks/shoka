@@ -82,6 +82,72 @@ func foreign(name string) func(*testing.T, *storage.FSGitStorage, string) {
 	}
 }
 
+const noSuchProject = "refused: failed to delete project: project not found: ns/p"
+
+// purges records the grants the storage took away.
+type purges struct{ names []string }
+
+func (p *purges) PurgeProject(ns, proj string) error {
+	p.names = append(p.names, ns+"/"+proj)
+	return nil
+}
+func (p *purges) PurgeNamespace(ns string) error         { p.names = append(p.names, ns); return nil }
+func (p *purges) RewriteProject(_, _, _, _ string) error { return nil }
+func (p *purges) RewriteNamespace(_, _ string) error     { return nil }
+
+func deleteProject(s *storage.FSGitStorage) string {
+	in := DeleteProjectInput{Namespace: "ns", ProjectName: "p"}
+	res, out, _ := DeleteProjectHandler(s)(superUser, nil, in)
+	return said(res, RenderDeleteProject(in, out))
+}
+
+func renameProject(s *storage.FSGitStorage) string {
+	in := RenameProjectInput{Namespace: "ns", ProjectName: "p", NewProjectName: "q"}
+	res, out, _ := RenameProjectHandler(s)(superUser, nil, in)
+	return said(res, RenderRenameProject(in, out))
+}
+
+func moveProject(s *storage.FSGitStorage) string {
+	in := MoveProjectInput{Namespace: "ns", ProjectName: "p", NewNamespace: "other"}
+	res, out, _ := MoveProjectHandler(s)(superUser, nil, in)
+	return said(res, RenderMoveProject(in, out))
+}
+
+func renameNamespace(from, to string) func(*storage.FSGitStorage) string {
+	return func(s *storage.FSGitStorage) string {
+		in := RenameNamespaceInput{Namespace: from, NewNamespace: to}
+		res, out, _ := RenameNamespaceHandler(s)(superUser, nil, in)
+		return said(res, RenderRenameNamespace(in, out))
+	}
+}
+
+func deleteNamespace(name string) func(*storage.FSGitStorage) string {
+	return func(s *storage.FSGitStorage) string {
+		in := DeleteNamespaceInput{Namespace: name}
+		res, out, _ := DeleteNamespaceHandler(s)(superUser, nil, in)
+		return said(res, RenderDeleteNamespace(in, out))
+	}
+}
+
+// beside is a case of two lifecycle calls on ns/p, with a second, empty namespace "other" there.
+// purged is every grant taken away; survives is the project that must still be on disk.
+func beside(name, op string, held, second func(*storage.FSGitStorage) string, want [2]string, purged, survives []string) decision {
+	record := &purges{}
+	return decision{name: name, op: op, want: want,
+		arrange: func(t *testing.T, s *storage.FSGitStorage, _ string) (func() string, func() string) {
+			_, err := s.CreateNamespace("other")
+			require.NoError(t, err)
+			s.SetScopeCleaner(record)
+			return func() string { return held(s) }, func() string { return second(s) }
+		},
+		after: func(t *testing.T, dir string) {
+			assert.Equal(t, purged, record.names, "grants taken away")
+			for _, p := range survives {
+				assert.DirExists(t, filepath.Join(dir, p, ".git"))
+			}
+		}}
+}
+
 func decisions() []decision {
 	return []decision{
 		{name: "create_project", op: "create_project",
@@ -131,6 +197,39 @@ func decisions() []decision {
 		{name: "namespace_recover adopt namespace", op: "adopt",
 			arrange: twice(recoverNS("adopt", ""), foreign("foreign")),
 			want:    [2]string{"Adopted ns into the managed set", "nothing to adopt: namespace ns and its projects are already managed"}},
+		// A delete beside a move or a rename: one of the two finds the project gone, the
+		// project that survives is never called deleted, and grants go only with what went.
+		beside("rename_project held, delete_project of the old name", "rename_project", renameProject, deleteProject,
+			[2]string{"renamed ns/p -> ns/q", noSuchProject}, nil, []string{"ns/q"}),
+		beside("delete_project held, rename_project", "delete_project", deleteProject, renameProject,
+			[2]string{"deleted ns/p", "refused: failed to rename project: " + storage.ErrProjectNotFound.Error()}, []string{"ns/p"}, nil),
+		beside("move_project held, delete_project of the old name", "move_project", moveProject, deleteProject,
+			[2]string{"moved ns/p -> other/p", noSuchProject}, nil, []string{"other/p"}),
+		beside("delete_project held, move_project", "delete_project", deleteProject, moveProject,
+			[2]string{"deleted ns/p", "refused: failed to move project: " + storage.ErrProjectNotFound.Error()}, []string{"ns/p"}, nil),
+		beside("rename_namespace held, delete_project in the old namespace", "rename_namespace", renameNamespace("ns", "nt"), deleteProject,
+			[2]string{"renamed namespace ns -> nt", noSuchProject}, nil, []string{"nt/p"}),
+		beside("delete_namespace held, rename_namespace", "delete_namespace", deleteNamespace("other"), renameNamespace("other", "else"),
+			[2]string{"deleted namespace other", `refused: failed to rename namespace: namespace "other" is not managed`}, []string{"other"}, nil),
+		{name: "restore_file_at_version", op: "write",
+			arrange: func(t *testing.T, s *storage.FSGitStorage, dir string) (func() string, func() string) {
+				seedA(t, s, dir)
+				require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
+				history, err := s.GetHistory("ns", "p", "a.md", 1)
+				require.NoError(t, err)
+				first := history[0].Hash
+				require.NoError(t, s.WriteFile("ns", "p", "a.md", "two\n"))
+				// The held write puts the old content back; the restore to it then finds it there.
+				return func() string { return writeA(s, "one\n") }, func() string {
+					in := RestoreFileAtVersionInput{Namespace: "ns", ProjectName: "p", Path: "a.md", CommitHash: first}
+					res, out, _ := RestoreFileAtVersionHandler(s)(superUser, nil, in)
+					answer := said(res, RenderRestoreFile(in, out))
+					before, _, _ := strings.Cut(answer, ": already matches")
+					return before
+				}
+			},
+			want:  [2]string{"replaced a.md", "unchanged a.md"},
+			after: fileIs("one\n")},
 		{name: "write_file", op: "write",
 			arrange: func(t *testing.T, s *storage.FSGitStorage, dir string) (func() string, func() string) {
 				seedA(t, s, dir)

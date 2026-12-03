@@ -156,6 +156,29 @@ func (m *Manager) WithLock(ctx context.Context, sessionID, path string, fn func(
 	return fn()
 }
 
+// Look runs fn while holding the lock for path, for a reader that compares or corrects what
+// Shoka keeps about that one file. It takes the same lock as WithLock and records no lease:
+// nothing is being written, so nothing that asks whether a write is in progress should see one.
+func (m *Manager) Look(ctx context.Context, path string, fn func() error) error {
+	mu := m.lockFor(path)
+	if err := m.lockCtx(ctx, mu); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+	return fn()
+}
+
+// TryLook is Look without waiting: it reports false, and does not run fn, where the lock is held.
+func (m *Manager) TryLook(path string, fn func()) bool {
+	mu := m.lockFor(path)
+	if !mu.TryLock() {
+		return false
+	}
+	defer mu.Unlock()
+	fn()
+	return true
+}
+
 // WithLocks runs fn while holding the locks for every path in paths at once —
 // the multi-file primitive an atomic move needs (rename source + destination +
 // each rewritten referrer). It exists because the per-path stripe mutexes are

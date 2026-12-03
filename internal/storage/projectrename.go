@@ -13,7 +13,7 @@ import (
 )
 
 // Namespace/project RENAME. Two SPECIAL ops under the move's coarse lock, REUSING and
-// GENERALISING the move machinery: the op-mutex (moveMu) + the moving-set fence + the lease
+// GENERALISING the move machinery: the lifecycle lock + the moving-set fence + the lease
 // fence, the relocate-as-is .db handling, the atomic registry re-key, the grant
 // cascade-REWRITE, and the on-disk-reality op-journal recovery (see projectmove.go).
 //
@@ -57,10 +57,10 @@ func namespaceDirExists(path string) bool {
 
 // RenameProject renames a project WITHIN its namespace. It mirrors MoveProject with the
 // namespace fixed: it validates (names, old≠new, source has a git repo, no target-name
-// collision, target dir absent), then under the op-mutex fences the source, journals, evicts
-// handles, renames the dir (the atomic pivot, git travels), and completes the idempotent
-// remainder (relocate the .db siblings, re-key the registry, rewrite the project-specific
-// grant, emit project_renamed). admin-on-ns-gated at the call sites.
+// collision, target dir absent), then under the lifecycle lock fences the source, journals,
+// evicts handles, renames the dir (the atomic pivot, git travels), and completes the idempotent
+// remainder (relocate the .db siblings, re-key the registry, rewrite the project-specific grant,
+// emit project_renamed). admin-on-ns-gated at the call sites.
 func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, newName string) error {
 	if namespace == "" {
 		namespace = DefaultNamespace
@@ -76,6 +76,8 @@ func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, ne
 	if oldName == newName {
 		return fmt.Errorf("cannot rename project %s/%s onto the same name", namespace, oldName)
 	}
+	// What is there is decided and acted on under the lifecycle lock.
+	defer s.lockLifecycle()()
 	if !hasGitRepo(oldDir) {
 		return ErrProjectNotFound
 	}
@@ -91,12 +93,11 @@ func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, ne
 		return fmt.Errorf("a directory for %s/%s already exists on disk", namespace, newName)
 	}
 
-	// Special-op coarse lock: serialize all special ops, then fence the source.
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
+	// Fence the source.
 	if s.projectHasActiveLease(oldDir) {
 		return fmt.Errorf("cannot rename project %s/%s: a write is in progress", namespace, oldName)
 	}
+	s.decided("rename_project", namespace+"/"+oldName)
 	s.markMoving(namespace, oldName)
 	s.markMoving(namespace, newName)
 	defer s.unmarkMoving(namespace, oldName)
@@ -164,14 +165,13 @@ func (s *FSGitStorage) completeRenameProject(ctx context.Context, namespace, old
 	return nil
 }
 
-// RenameNamespace relabels a whole managed namespace old→new — the WIDER op. It validates
-// (names, old≠new, old not the protected `default`, no target collision, target dir absent),
-// then under the op-mutex lease-fences EVERY project under the namespace, quiesces the
-// namespace (movingNs), journals, evicts every project's handles, renames the WHOLE namespace
-// dir in one atomic os.Rename (carrying every project + sibling .db), and completes the
-// idempotent remainder (re-key the registry, the DUAL grant rewrite, emit namespace_renamed).
-// Non-empty namespaces rename fine (a relabel, not the empty-only delete). super-user-gated at
-// the call sites.
+// RenameNamespace relabels a whole managed namespace old→new — the WIDER op. It validates (names,
+// old≠new, old not the protected `default`, no target collision, target dir absent), then under the
+// lifecycle lock lease-fences EVERY project under the namespace, quiesces the namespace (movingNs),
+// journals, evicts every project's handles, renames the WHOLE namespace dir in one atomic os.Rename
+// (carrying every project + sibling .db), and completes the idempotent remainder (re-key the
+// registry, the DUAL grant rewrite, emit namespace_renamed). Non-empty namespaces rename fine (a
+// relabel, not the empty-only delete). super-user-gated at the call sites.
 func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName string) error {
 	if oldName == "" {
 		oldName = DefaultNamespace
@@ -193,6 +193,8 @@ func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName str
 	if newName == DefaultNamespace {
 		return fmt.Errorf("cannot rename a namespace to %q (it already exists)", DefaultNamespace)
 	}
+	// What is there is decided and acted on under the lifecycle lock.
+	defer s.lockLifecycle()()
 	if s.nsReg != nil {
 		if managed, herr := s.nsReg.HasNamespace(oldName); herr != nil {
 			return fmt.Errorf("rename: read source namespace: %w", herr)
@@ -213,9 +215,7 @@ func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName str
 		return fmt.Errorf("a directory for namespace %q already exists on disk", newName)
 	}
 
-	// Special-op coarse lock: serialize all special ops, then quiesce the WHOLE namespace.
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
+	// Quiesce the WHOLE namespace.
 
 	projects, err := s.ListProjects(oldName)
 	if err != nil {
@@ -226,6 +226,7 @@ func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName str
 			return fmt.Errorf("cannot rename namespace %s: a write is in progress on project %s", oldName, p)
 		}
 	}
+	s.decided("rename_namespace", oldName)
 	s.markMovingNs(oldName)
 	defer s.unmarkMovingNs(oldName)
 
