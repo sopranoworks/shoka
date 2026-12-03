@@ -747,9 +747,11 @@ Apply to every tool unless noted:
   ```text
   deleted a.md
   ```
-- **Refusals:** a path that is not there, `failed to delete file: file not found:
-  NS/PROJECT/PATH (list_files shows what exists)` — decided before anything is logged or
-  committed, so nothing reaches the deleted log and `if_match` is not consulted; a stale
+- **Refusals:** a path that is not there (or that runs through a file, as `a.md/b.md`),
+  `failed to delete file: file not found: NS/PROJECT/PATH (list_files shows what exists)`;
+  a directory, `failed to delete file: NS/PROJECT/PATH is a directory (delete_file takes a
+  file)`, empty or not. Both are decided before anything is logged or committed, so nothing
+  reaches the deleted log and `if_match` is not consulted; a stale
   `if_match` (`etag conflict: …`); a project-state refusal (§ 4.00); `failed to delete
   file: …` for anything else.
 - **Side effects:** synchronous file removal + WAL append; a background commit

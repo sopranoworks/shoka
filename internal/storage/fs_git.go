@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -1152,10 +1153,18 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 	}
 
 	lockErr := s.locks.WithLock(ctx, sessionID, fullPath, func() error {
-		// A delete of a path that is not there is a refusal, decided inside the per-file lock (so it
-		// cannot race a concurrent create) and before anything is disowned, logged or committed.
-		if _, serr := os.Lstat(fullPath); os.IsNotExist(serr) {
+		// A delete takes a file. A path that is not there, one that runs through a file, and a
+		// directory are refusals, decided inside the per-file lock (so they cannot race a concurrent
+		// create) and before anything is disowned, logged or committed: the WAL record of a delete
+		// removes whatever the repository holds at that path, so it must name a file.
+		fi, serr := os.Lstat(fullPath)
+		switch {
+		case errors.Is(serr, os.ErrNotExist), errors.Is(serr, syscall.ENOTDIR):
 			return ErrFileNotFound
+		case serr != nil:
+			return fmt.Errorf("failed to stat file before delete: %w", serr)
+		case fi.IsDir():
+			return ErrIsDirectory
 		}
 		current, _ := os.ReadFile(fullPath)
 		currentEtag := sha256Hex(current)

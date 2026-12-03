@@ -284,6 +284,9 @@ func DeleteFileHandler(s storage.StorageService) func(context.Context, *mcp.Call
 			if errors.Is(err, storage.ErrFileNotFound) {
 				return toolError(fmt.Sprintf("failed to delete file: file not found: %s/%s/%s (list_files shows what exists)", input.Namespace, input.ProjectName, input.Path)), DeleteFileOutput{}, nil
 			}
+			if errors.Is(err, storage.ErrIsDirectory) {
+				return toolError(fmt.Sprintf("failed to delete file: %s/%s/%s is a directory (delete_file takes a file)", input.Namespace, input.ProjectName, input.Path)), DeleteFileOutput{}, nil
+			}
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to delete file: %v", err)}},
 				IsError: true,
