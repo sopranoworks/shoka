@@ -2,12 +2,14 @@ package tests
 
 // WHERE THE WAITS IN THIS FILE COME FROM.
 //
-// NOT CEILINGS — the sleeps that sit out a session's configured idle window are the SUBJECT:
-// this test proves a session is reaped after `server.mcp.session_timeout`, so it has to wait
-// out the timeout it configured, and the sleep is derived from that config value by the test
-// itself.
+// The reap announces itself: the server writes "mcp session ended" with the session id and the
+// time the session had been idle (pkg/mcpserve.WatchSessionEnds). The test WAITS FOR THAT LINE,
+// not for the timeout to have passed plus a margin, so a slow reaper is waited for and a fast
+// one is not sat out. Waiting for it is a hang bound (awaitSessionEnded); how long the session
+// was idle is read from the line and compared with the timeout from below only, so a loaded
+// machine can make a reap late but cannot make a correct one fail.
 //
-// DERIVED — the `context.WithTimeout` around each MCP call is a HANG bound on a real HTTP
+// DERIVED - the `context.WithTimeout` around each MCP call is a HANG bound on a real HTTP
 // round trip to a server in another process, whose slowest measured value on this machine is
 // 35.363ms (2026-09-11, 51 trips). Ten seconds is 283 times it and thirty is 848 times it.
 // Neither has fired in a recorded run.
@@ -32,6 +34,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -144,35 +147,43 @@ func TestLiveMCPSessionReap(t *testing.T) {
 	const sessionTimeout = 2500 * time.Millisecond
 
 	baseDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "server.log")
 	var mcpPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
 		httpPort := freePort(t)
 		mcpPort = freePort(t)
 		cfgPath := writeReapConfig(t, baseDir, httpPort, mcpPort, sessionTimeout.String())
-		logPath := filepath.Join(t.TempDir(), "server.log")
 		return liveLaunch{cfgPath: cfgPath, logPath: logPath, readyPorts: []int{httpPort, mcpPort}}
 	})
 	defer cleanup()
 	mcpURL := mcpEndpoint(mcpPort)
 
-	// §3.1 — an active-but-slow session survives past the timeout, proving the reap
-	// is idle-RESET: six calls 500ms apart span 3s (> the 2.5s timeout), yet each
-	// gap is well under it, so the session must never be reaped.
-	t.Run("idle_below_timeout_survives", func(t *testing.T) {
+	// §3.1 - the reap is idle-RESET: a session kept busy is reaped a full timeout after its LAST
+	// request, not a timeout after it was created. Three calls a fifth of the timeout apart, then
+	// nothing: the server's own line says how long the session had been idle when it was reaped,
+	// and that is at least the timeout; and the session lived longer than the timeout in total. An
+	// absolute timer reaps at one timeout from creation, which is less than both.
+	t.Run("idle_reset_reaps_a_timeout_after_the_last_request", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		created := time.Now()
 		session, err := pickNoArgToolAndCall(ctx, mcpURL, nil)
 		if err != nil {
 			t.Fatalf("initial connect+call: %v", err)
 		}
 		defer session.Close()
-		const gap = 500 * time.Millisecond
-		for i := 0; i < 6; i++ {
-			time.Sleep(gap) // idle gap, well under the 2.5s timeout
+		for i := 0; i < 3; i++ {
+			time.Sleep(sessionTimeout / 5) // separates the two shapes; nothing waits on it
 			if err := callNoArgTool(ctx, session); err != nil {
-				t.Fatalf("call %d after %v cumulative activity failed — an active session "+
-					"was reaped, so the timeout is not idle-reset: %v", i+1, time.Duration(i+1)*gap, err)
+				t.Fatalf("call %d failed - an active session was reaped: %v", i+1, err)
 			}
+		}
+		idle := awaitSessionEnded(t, logPath, session.ID())
+		if idle < sessionTimeout {
+			t.Fatalf("the session was reaped after %v idle, less than the %v timeout: the timeout is not reset by a request", idle, sessionTimeout)
+		}
+		if lived := time.Since(created); lived < sessionTimeout+3*(sessionTimeout/5) {
+			t.Fatalf("the session lived %v, not longer than its timeout plus the gaps between its requests: the timer ran from creation", lived)
 		}
 	})
 
@@ -225,9 +236,10 @@ func TestLiveMCPSessionReap(t *testing.T) {
 			t.Fatalf("captured empty session id; cannot probe the server's accounting")
 		}
 
-		// Abandon: no requests for longer than the timeout (plus generous margin so a
-		// slow reaper still fires within the test).
-		time.Sleep(sessionTimeout + 1500*time.Millisecond)
+		// Abandon: no requests. The server says when it has reaped the session.
+		if idle := awaitSessionEnded(t, logPath, sessionID); idle < sessionTimeout {
+			t.Fatalf("session %q ended after %v idle, less than the %v timeout", sessionID, idle, sessionTimeout)
+		}
 
 		// Server accounting: a DELETE with the once-valid id must now be 404 (unknown
 		// session) — the reaper freed the map entry. DELETE skips the Accept/Content-Type
@@ -256,4 +268,32 @@ func TestLiveMCPSessionReap(t *testing.T) {
 		}
 		session.Close()
 	})
+}
+
+// awaitSessionEnded waits for the server's "mcp session ended" line for sessionID and returns the
+// idle time it reports. The wait is a hang bound: a reap that never happens is the failure.
+func awaitSessionEnded(t *testing.T, logPath, sessionID string) time.Duration {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second) // HANG bound, 60s: the line is written within the timeout of the last request
+	for {
+		data, _ := os.ReadFile(logPath)
+		for _, line := range strings.Split(string(data), "\n") {
+			if !strings.Contains(line, "mcp session ended") || !strings.Contains(line, "session="+sessionID) {
+				continue
+			}
+			i := strings.Index(line, "idle=")
+			if i < 0 {
+				t.Fatalf("the session-ended line carries no idle time: %q", line)
+			}
+			d, err := time.ParseDuration(strings.Fields(line[i+len("idle="):])[0])
+			if err != nil {
+				t.Fatalf("the idle time in %q does not parse: %v", line, err)
+			}
+			return d
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %q was never reported ended: the server did not reap it\nlog: %s", sessionID, logPath)
+		}
+		time.Sleep(20 * time.Millisecond) // poll the log
+	}
 }
