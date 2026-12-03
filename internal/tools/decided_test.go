@@ -196,7 +196,7 @@ func decisions() []decision {
 			want:    [2]string{"Adopted ns/foreign into the managed set", "nothing to adopt: ns/foreign is already managed"}},
 		{name: "namespace_recover adopt namespace", op: "adopt",
 			arrange: twice(recoverNS("adopt", ""), foreign("foreign")),
-			want:    [2]string{"Adopted ns into the managed set", "nothing to adopt: namespace ns and its projects are already managed"}},
+			want:    [2]string{"adopted ns/foreign", "nothing to adopt: namespace ns and its projects are already managed"}},
 		// A delete beside a move or a rename: one of the two finds the project gone, the
 		// project that survives is never called deleted, and grants go only with what went.
 		beside("rename_project held, delete_project of the old name", "rename_project", renameProject, deleteProject,

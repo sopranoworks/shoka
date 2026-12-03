@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/notify"
@@ -24,7 +25,7 @@ type namespaceRecoverer interface {
 	DropMissingNamespace(namespace string) (dropped bool, err error)
 	DropMissingProject(namespace, projectName string) (dropped bool, err error)
 	CleanOrphanedSibling(namespace, name string) (cleaned bool, err error)
-	AdoptForeign(namespace, projectName string) (adopted bool, err error)
+	AdoptForeign(namespace, projectName string) (adopted []string, err error)
 }
 
 type NamespaceHealthInput struct{}
@@ -157,14 +158,21 @@ func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.Ca
 			if input.ProjectName != "" {
 				target = input.Namespace + "/" + input.ProjectName
 			}
-			if !adopted {
+			if len(adopted) == 0 {
 				what := target + " is already managed"
 				if input.ProjectName == "" {
 					what = "namespace " + target + " and its projects are already managed"
 				}
 				return nil, NamespaceRecoverOutput{Message: "nothing to adopt: " + what}, nil
 			}
-			return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Adopted %s into the managed set", target)}, nil
+			if input.ProjectName != "" {
+				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Adopted %s into the managed set", target)}, nil
+			}
+			lines := make([]string, len(adopted))
+			for i, name := range adopted {
+				lines[i] = "adopted " + name
+			}
+			return nil, NamespaceRecoverOutput{Message: strings.Join(lines, "\n")}, nil
 
 		default:
 			return lifecycleErr("invalid action: must be drop_missing | clean_orphaned | adopt"), NamespaceRecoverOutput{}, nil
