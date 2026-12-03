@@ -28,8 +28,8 @@ func DefaultConfig() (Config, error) {
 		Provider:   b.Provider,
 		BaseURL:    b.BaseURL,
 		Model:      b.Model,
-		EmbedModel: b.Classifier.Model,
-	}.WithEmbedderAt(b.Classifier.Provider, b.Classifier.BaseURL), nil
+		EmbedModel: b.Embedding.Model,
+	}.WithEmbedderAt(b.Embedding.Provider, b.Embedding.BaseURL), nil
 }
 
 // WithEmbedderAt returns c with the embedder's endpoint set to provider and baseURL — a

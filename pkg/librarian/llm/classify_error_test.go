@@ -55,7 +55,7 @@ func TestClassifyError_NonSDKAndNil(t *testing.T) {
 }
 
 // TestCheckEmbedHealth_NoRoundTripCases: the designed embedder probe classifies an
-// unusable config WITHOUT making any call — so a misconfigured classifier aborts
+// unusable config WITHOUT making any call — so a misconfigured embedding aborts
 // startup immediately rather than waiting out the unreachable retry budget.
 func TestCheckEmbedHealth_NoRoundTripCases(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCheckEmbedHealth_NoRoundTripCases")()

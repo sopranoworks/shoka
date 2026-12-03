@@ -6,7 +6,7 @@ package archlint
 // Without one owner the configuration is installed from several places, no two of them
 // installing the same set: a ranking judge installed once, at wiring time, is touched by no
 // reload; a base-URL change that swaps a client leaves the loop's fingerprint naming the
-// previous endpoint and the classifier's embedder pointed at it; and "was a judge
+// previous endpoint and the embedding role's embedder pointed at it; and "was a judge
 // configured" is answered by a caller looking at whether a constructor returned nil. The
 // last of those is what makes the first two hard to find: a flag whose truth is traced
 // through its writers is a flag with no owner.
@@ -137,7 +137,7 @@ func inOwner(rel string) bool {
 // The judge is one of eight. `llm.NewClient` and `llm.NewEmbedder` build the other two
 // derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` name what
 // describes a backend (they are listed in configInstallers);
-// `SetVectorConfig` installs the classifier's
+// `SetVectorConfig` installs the embedding role's
 // index. A gap is a caller having called SOME of them,
 // so the rule is over the set: outside the owner, none of them is called at all.
 func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
@@ -274,7 +274,7 @@ func calleeName(fun ast.Expr) string {
 // librarian through one collaborator.
 //
 // internal/ui.Manager carried FIVE: a status checker, a reload closure, a base-URL closure,
-// a classifier-status closure and a step-budget getter/setter, each nil-checked at its own
+// an embedding-status closure and a step-budget getter/setter, each nil-checked at its own
 // handler and each wired separately at cmd/shoka. That is a subsystem that can be
 // half-wired — three set and two nil — and a status card assembled from three sources that
 // could describe different configurations. Two of the five were wired only when a chat loop
@@ -332,7 +332,7 @@ func TestTheUIHasOneLibrarianCollaborator(t *testing.T) {
 // name, or by carrying one of libstatus's view types.
 func aboutTheLibrarian(name string, typ ast.Expr) bool {
 	lower := strings.ToLower(name)
-	for _, s := range []string{"librarian", "classifier", "maxsteps"} {
+	for _, s := range []string{"librarian", "embedding", "maxsteps"} {
 		if strings.Contains(lower, s) {
 			return true
 		}

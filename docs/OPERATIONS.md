@@ -1089,6 +1089,8 @@ It runs the same strict decode + validation the server does at startup and then 
 Run it before every restart so a misplaced or typo'd key is caught up front instead of
 after a failed connect.
 
+<!-- legacy-classifier-note -->
+
 ### Upgrading an rc3 configuration — what to rename, delete and add
 
 An rc3 `librarian` block looked like `provider`, `model`, `base_url`, `max_steps` and a
@@ -1137,6 +1139,21 @@ rejected as an unknown `classifier` key, naming its line. There is no value
 conversion and no rebuild: renaming the block changes nothing about what it
 configures.
 
+**The role is called `embedding` everywhere it is read (2026-12-03).** The key had been renamed
+but the role was still named `classifier` in the startup log (`capability=classifier`), the
+Web UI's Librarian status page (a *Classifier* section), the `/ws/ui` status message and the
+subsystem-health metric. Every one now says `embedding`. Three of these are names a program
+reads, and renaming them is a **break for anything outside Shoka that reads them**:
+
+| What | Was | Is now | Breaks |
+|---|---|---|---|
+| Metric label | `shoka_subsystem_health{subsystem="classifier",kind}` | `subsystem="embedding"` | a dashboard or alert selecting `subsystem="classifier"` shows nothing until it is edited |
+| `/ws/ui` librarian status message | field `classifier` (`provider`, `model`, `baseUrl`, `projectCount`, `error`, `checkedAt`) | field `embedding`, same members | a client of `/ws/ui` other than Shoka's own Web UI (there is none in this tree) |
+| Startup log | `capability=classifier` / `capabilities=classifier` | `capability=embedding` / `capabilities=embedding` | a log search or alert on the old text |
+
+The legacy `librarian.classifier:` key is still read, as described above, and is the only
+place the old word is accepted.
+
 **`librarian.classifier.max_input_tokens` (removed).** It overrode the
 embedder's input limit **in tokens** — which is the right unit and is the unit of the key
 that replaces it. What was wrong with it was the **name** and the **arithmetic**.
@@ -1154,7 +1171,7 @@ least one byte, so `N` tokens is satisfied by `N` bytes, exactly.
 
 ```
 config check failed: parse config YAML: yaml: unmarshal errors:
-  line 47: field max_input_tokens not found in type config.ClassifierConfig
+  line 47: field max_input_tokens not found in type config.EmbeddingConfig
 ```
 
 **Rename it to `embedding_input_tokens` and keep your number.** There is no value
@@ -1222,7 +1239,7 @@ request naming one is refused.
 
 ```
 config check failed: parse config YAML: yaml: unmarshal errors:
-  line 31: field min_similarity not found in type config.ClassifierConfig
+  line 31: field min_similarity not found in type config.EmbeddingConfig
 ```
 
 **Delete the line.** Nothing stored depended on it, so no index is rebuilt; a request
@@ -1259,6 +1276,8 @@ config check failed: parse config YAML: yaml: unmarshal errors:
   ranking is its fusion's own order.
 - **`rerank: false`, or the key absent** — nothing to do beyond deleting the line if it
   is present, since it was off either way.
+
+<!-- /legacy-classifier-note -->
 
 ## Logging
 
@@ -1673,17 +1692,17 @@ upgrade compatibility policy.
 | Server exits with `field rerank_wire not found in type config.LLMConfig` | `librarian.rerank_wire` is not a key: `rerank_provider` **is** the wire. Delete the line and put the wire's name in `rerank_provider` — if you had `rerank_provider: rank-box` with `rerank_wire: crossencoder`, write `rerank_provider: crossencoder` and keep your `rerank_url`. |
 | Server exits with `field rerank_chat_provider not found in type config.LLMConfig` | `librarian.rerank_chat_provider` is not a key: `rerank_provider` names the chat wire directly. Delete the line and write its value in `rerank_provider` — `rerank_chat_provider: openai` beside `rerank_provider: self` becomes `rerank_provider: openai`, with the same `rerank_url` and `rerank_model`. |
 | Server exits with `librarian.rerank_provider "self" is not a name` | `self` is not a provider name. A name **is** the wire, so to rank with a chat model you describe, write the chat wire your writer speaks — `openai` for a server speaking the OpenAI chat shape — and keep `rerank_url`, `rerank_model` and `embedding.enabled: true`. |
-| Server exits with `field min_similarity not found in type config.ClassifierConfig` | The config still carries `librarian.classifier.min_similarity`, a removed key. Delete the line; see *Removed keys*. The cosine floor is `ask_the_librarian`'s caller's `band`. |
+| Server exits with `field min_similarity not found in type config.EmbeddingConfig` | The config still carries `librarian.classifier.min_similarity`, a removed key. Delete the line; see *Removed keys*. The cosine floor is `ask_the_librarian`'s caller's `band`. |
 | Server exits with `at least one MCP transport must be configured` | Neither `server.mcp.plain.listen` nor `server.mcp.oauth.listen` is set; set at least one. (`internal/config/config.go`.) |
 | HTTP **401** on the MCP endpoint | Auth enabled; request lacks a valid `Authorization: Bearer`. Note `?token=` is **not** accepted on the MCP endpoint — header only. |
-| HTTP **404** on the MCP endpoint (`request rejected ... status=404` with a `session_id`) | The client presented an `Mcp-Session-Id` this process does not know (normal after a Shoka restart). Expected and self-healing: the client re-initializes. (Contract § 2.) |
-| HTTP **403** `invalid Host header` on the MCP endpoint | DNS-rebinding protection: a non-loopback `Host` reached a loopback-bound Shoka (often a reverse proxy forwarding the original `Host`). Fix the proxy `Host`, or start with `MCPGODEBUG=disablelocalhostprotection=1`. (Contract § 2.) |
+| HTTP **404** on the MCP endpoint (`request rejected ... status=404` with a `session_id`) | The client presented an `Mcp-Session-Id` this process does not know (normal after a Shoka restart). Expected and self-healing: the client re-initializes. (mcp-v1.md § 2.) |
+| HTTP **403** `invalid Host header` on the MCP endpoint | DNS-rebinding protection: a non-loopback `Host` reached a loopback-bound Shoka (often a reverse proxy forwarding the original `Host`). Fix the proxy `Host`, or start with `MCPGODEBUG=disablelocalhostprotection=1`. (mcp-v1.md § 2.) |
 | WebSocket upgrade **401** | Auth on, no token. Pass the token via `?token=` (allowed on `/ws/ui`, `/drafts/`) or the header. |
 | WebSocket upgrade **403** | Auth on and the request `Origin` is not in `allowed_origins` (empty Origin is rejected). |
-| `write_file`/`delete_file` returns a conflict | Another writer changed the file since you read it. Re-read to get the current `etag` (the content-SHA-256 token), pass it as `if_match`, then retry (contract § 5). |
+| `write_file`/`delete_file` returns a conflict | Another writer changed the file since you read it. Re-read to get the current `etag` (the content-SHA-256 token), pass it as `if_match`, then retry (mcp-v1.md § 5). |
 | Webhook never arrives | Check the hook's `events` includes the event, the `url` is reachable, and server logs (delivery is best-effort: 2 attempts, then logged failure). |
 | Port already in use on startup | Another process holds `server.http.listen` or an `server.mcp.*.listen`; change the port or stop the other process. |
-| A long-working claude.ai connector stops connecting; log shows `oauth register rejected … reason=non-public-auth-method` and no `/authorize` after it | The running build refuses a confidential `token_endpoint_auth_method` that the AS metadata itself advertises, so the client cannot register. Upgrade to a build whose `/register` downgrades such a request to a public client. (See "Connecting clients"; contract § 3.1.) |
+| A long-working claude.ai connector stops connecting; log shows `oauth register rejected … reason=non-public-auth-method` and no `/authorize` after it | The running build refuses a confidential `token_endpoint_auth_method` that the AS metadata itself advertises, so the client cannot register. Upgrade to a build whose `/register` downgrades such a request to a public client. (See "Connecting clients"; mcp-v1.md § 3.1.) |
 
 ## Sources
 
