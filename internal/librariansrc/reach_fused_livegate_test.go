@@ -19,7 +19,7 @@ package librariansrc_test
 //
 // # What this is
 //
-// `10bfb23` built the fused column over `libbench.HashEmbedder`, and its own §3.2 and §3.4
+// `67ad641` built the fused column over `libbench.HashEmbedder`, and its own §3.2 and §3.4
 // say what that is worth: no row of it is a statement about production — not the
 // fifty-four that moved, not the eighty-six that agreed. A feature hash's cosine is token
 // overlap, so a 25 kB document that answers nothing outscores a 251-byte needle on breadth
@@ -59,10 +59,10 @@ package librariansrc_test
 // (`reports/2026-08-27-reach-with-the-real-embedder.md` §1, and
 // `reports/2026-08-27-the-fused-reach-table.md` for the search that found no replacement).
 // That was true of the tree and is no longer: the test configuration those reports said was
-// missing now exists at `testdata/embedder.yaml`, its values recovered from `34e5c42^`, and
+// missing now exists at `testdata/embedder.yaml`, its values recovered from `0de797c^`, and
 // `testEmbedderBackend` reads it. **`SHOKA_CONFIG` is not consulted by this gate.**
 //
-// Its FIRST RUN is the experiment `10bfb23` §3.4 named and could not perform. If the
+// Its FIRST RUN is the experiment `67ad641` §3.4 named and could not perform. If the
 // fifty-four crossings the hash produced were the hash's geometry, this is green. If any
 // of them survives a real embedder, that row is a finding about the FIXTURE — the case's
 // corpus or its question — and the failure names the document and both ranks. It is not
@@ -122,12 +122,12 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_SubjectReachOnTheFusedRoute")()
 	const unchecked = "whether every document a case names as answering its question is among the rows read on the FUSED " +
 		"route — the derivation production takes — with the embedder the configuration names, " +
-		"and so whether the fifty-four crossings 10bfb23 measured were the stand-in hash's " +
+		"and so whether the fifty-four crossings 67ad641 measured were the stand-in hash's " +
 		"geometry or the fixtures'"
 
 	// Where each subject lands on the fused route is the configured embedder's geometry —
 	// that is the whole reason this row exists rather than the stand-in answering it, and
-	// the fifty-four crossings (10bfb23's, from the since-removed elementcheck.go) are what a stand-in's geometry did to the same
+	// the fifty-four crossings (67ad641's, from the since-removed elementcheck.go) are what a stand-in's geometry did to the same
 	// question. A different embedder's table is a different measurement, not a red. So it
 	// is a rung (calibration_test.go).
 	st := requireCalibrated(t, libbench.RoleEmbedder, unchecked)
@@ -379,7 +379,7 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 // deployment that names none — on each embedding REQUEST.
 //
 // It is not a number typed in here and not one measured from anything: it is the same
-// declaration `89756a5` gave the chat client, applied one level down, for the reason that
+// declaration `da13a50` gave the chat client, applied one level down, for the reason that
 // commit gives — a gate that runs unbounded because nobody named a bound is the same defect
 // one level down, and a round-trip the server would have cut off is not one this gate should
 // wait on either.

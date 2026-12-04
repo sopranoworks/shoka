@@ -4,7 +4,7 @@ package main
 //
 // # What was missing
 //
-// `94755aa` pinned five things about search_files at the MCP boundary and nothing
+// `77a992a` pinned five things about search_files at the MCP boundary and nothing
 // about anything else. Of the 32 tools this server registers, most were tested only
 // BELOW the boundary — the handler called as a Go function, with a Go struct for
 // input — and a Go struct says nothing about what a client may send, what the

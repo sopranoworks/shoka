@@ -4,7 +4,7 @@ package librariansrc_test
 // (directive 2026-10-17-a-decision-model-ranks, section 2)
 //
 // The questions are the ones this branch established a known answering document for
-// (reports/progress/2026-09-09-y-the-stopwords-before-the-run.md, from 7a3f7f7f section 1.1):
+// (reports/progress/2026-09-09-y-the-stopwords-before-the-run.md, from 87ed71e2 section 1.1):
 // two over rohrpost/rohrpost-dev and one over shoka/maintenance. NO question is written here
 // to make up a number; the operator supplies more if more are wanted.
 //

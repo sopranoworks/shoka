@@ -14,7 +14,7 @@ package storage
 
 // The sweep holds handles (2026-08-30 directive "dispatch the work").
 //
-// At da8a46db a cold build of 157 documents had ONE request at the endpoint for the whole
+// At 7b09146a a cold build of 157 documents had ONE request at the endpoint for the whole
 // of its 242 seconds: the sweep asked for a file's vectors and waited for them before it
 // looked at the next file, so the queue's bound of two bounded nothing. Now the sweep hands
 // a file's chunks to the embedder's dispatcher and goes on to the next file; it writes each

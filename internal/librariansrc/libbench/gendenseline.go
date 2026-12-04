@@ -13,7 +13,7 @@ import (
 //
 // # What it is for, and why the property has to be in the material
 //
-// `f1425364` gives a chunk several vectors: when the embedder refuses a chunk and its
+// `12edd410` gives a chunk several vectors: when the embedder refuses a chunk and its
 // refusal states its own limit, storage.embedNarrowed re-embeds the chunk as overlapping
 // windows and document.Chunk.Meets scores it by the best of them. Nothing had ever
 // exercised that on a real endpoint — measured over `rohrpost/rohrpost-dev`, 1242 of 1242

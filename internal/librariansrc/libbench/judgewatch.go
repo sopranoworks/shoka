@@ -4,7 +4,7 @@ package libbench
 //
 // # The silence this closes
 //
-// `f2c00758` made a judge that stops answering a `Warn` carrying `calls` and `degraded`,
+// `d2f02d77` made a judge that stops answering a `Warn` carrying `calls` and `degraded`,
 // so that "a configured judge that silently stopped answering" stopped being
 // indistinguishable from one that was never configured. It lands in
 // `internal/storage.FSGitStorage.noteJudgeOutcome`, which writes through `s.log()`.

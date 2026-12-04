@@ -27,7 +27,7 @@ var errFixtureJudge = errors.New("the fixture's judge refuses")
 // exactly the case that stopped being cached when the stage moved inside the path.
 //
 // BREAK AND RESTORE (2026-08-22 §2a): with the lookup removed from C.rerank — the judge
-// asked unconditionally, which is what shipped at 3ac3707 — the second ask reaches it:
+// asked unconditionally, which is what shipped at d3e2213 — the second ask reaches it:
 //
 //	--- FAIL: TestTheJudgeIsNotAskedTwiceForOneQuestion/the_same_question_twice
 //	    Error: Not equal: expected: 1 actual: 2

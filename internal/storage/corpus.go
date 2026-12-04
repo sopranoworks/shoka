@@ -207,7 +207,7 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 //
 // It reads no seat count, truncates nothing and sorts nothing by anything a consumer
 // asked for. What it yields, it yields because the postings hold it; what stops it is
-// the consumer letting go — and since 5502afb's consumer keeps the BEST it is offered
+// the consumer letting go — and since d8c04e4's consumer keeps the BEST it is offered
 // rather than the first, the consumer lets go only when the postings run out.
 //
 // # It points at NO POSITION, and that is BM25 being honest
@@ -291,7 +291,7 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 //
 // The part the document's OWN chunk vectors say is closest to what was asked — not the
 // line a matched term is on. A term's position is where the WORD is, not where the
-// ANSWER is: 1820fec measured a judgement being shown a document's title and tags while
+// ANSWER is: 22b910f measured a judgement being shown a document's title and tags while
 // the sentence it answered with sat at line 36. So the passage is asked of the one thing
 // that measures passages.
 //
@@ -301,7 +301,7 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 // it comes back at NO position — line 0, the head of the file, no part. 0 is this path's
 // one spelling of "no position was determined" and it is never a claim that the answer is
 // on line 0. It is never dropped, because a derivation that removed a document BM25
-// ranked for want of a vector is 8cb435c.
+// ranked for want of a vector is e18b6d7.
 //
 // # It is bounded by the seats, not by the corpus
 //
@@ -444,7 +444,7 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 // consumer here — Q.ToCexact pulls until a seat is refused — so recording on the way out
 // would mark the one document the seats turned away as retrieved-by-phrase, and a ranked
 // half seating that document afterwards would put `exact` on a row the walk does not
-// hold. That is the shape f9e5588 removed from the term side, where a score was kept for
+// hold. That is the shape a48b3df removed from the term side, where a score was kept for
 // documents the candidate set did not have.
 //
 // # A filename-only match names no position in the document

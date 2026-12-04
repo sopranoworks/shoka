@@ -13,8 +13,8 @@ import (
 // The best chunk's line, carried beside the match's (2026-08-08).
 //
 // A hit has had one position, and for an EXACT hit that position is the literal
-// substring's line, chosen deliberately by c59fe0d because a matched span is a real span.
-// 125681f measured a document where that is not where the answer is: the literal at line
+// substring's line, chosen deliberately by 1e9b753 because a matched span is a real span.
+// 9b1634a measured a document where that is not where the answer is: the literal at line
 // 179, the statement of the current value at line 11, inside the document's highest-cosine
 // chunk. The reranker judges a 30-line window at the offset, so it had never seen it.
 //
@@ -43,7 +43,7 @@ func TestChunkOffset_AnExactHitCarriesBothPositions(t *testing.T) {
 	}
 	require.NotEmpty(t, m.Path)
 	assert.Contains(t, []string{"exact", "both"}, m.Match)
-	assert.Equal(t, 14, m.Offset, "the literal's own line is untouched — c59fe0d's rule")
+	assert.Equal(t, 14, m.Offset, "the literal's own line is untouched — 1e9b753's rule")
 	require.NotNil(t, m.ChunkOffset, "the chunk position was determined")
 	assert.Equal(t, 13, *m.ChunkOffset, "and the best chunk's line is carried beside it")
 	assert.NotEqual(t, m.Offset, *m.ChunkOffset,

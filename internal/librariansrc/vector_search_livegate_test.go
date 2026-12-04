@@ -53,7 +53,7 @@ import (
 //
 // It named LM Studio's `text-embedding-nomic-embed-text-v1.5` at localhost:1234 until
 // 2026-08-20 — a backend this deployment does not run, which meant the test had been
-// skipping silently for as long as the environment has used ollama. `34e5c42` then pointed
+// skipping silently for as long as the environment has used ollama. `0de797c` then pointed
 // it at `livecfg`, which reads the file the SERVER is started with; that is the live
 // environment, which `manifest/never.md` forbids reading, so from that day it failed on its
 // first rung in every session instead. It reads `testdata/embedder.yaml` as of 2026-08-28,

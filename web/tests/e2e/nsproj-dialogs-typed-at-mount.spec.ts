@@ -9,8 +9,8 @@ import { startPerSpecServer, type PerSpecServer } from './harness'
 //
 // WHAT THIS DOES AND DOES NOT SHOW. These dialogs are opened by a click, a discrete event, for
 // which React runs the passive effects at the end of the commit - before the microtask in which
-// the observer enters its value. So on the previous web-core tarball (1.3.1 with only
-// PromptDialog fixed) these three specs PASS TOO: the defect is not reachable through the Shoka UI
+// the observer enters its value. So on the previous web-core tarball (the one with
+// only PromptDialog fixed) these three specs PASS TOO: the defect is not reachable through the Shoka UI
 // for these three dialogs, and no spec can be red on them. They pin the behaviour (what is
 // entered at mount is kept); the red-before is the unit tests in web-core
 // (src/components/dialogsTypedAtMount.test.tsx), which render at default priority. The click

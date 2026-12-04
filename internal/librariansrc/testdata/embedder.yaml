@@ -5,14 +5,14 @@
 # `manifest/never.md`'s *The model* section requires that a test name no model and that
 # the test configuration name it instead — "the repository's own", "not in the
 # deployment's config format", "a separate file with a separate shape, written for
-# tests". This is that file. It was missing until 2026-08-27: `34e5c42` deleted the
+# tests". This is that file. It was missing until 2026-08-27: `0de797c` deleted the
 # names from test sources and pointed the gates at the deployment's config file through
 # `livecfg` and `SHOKA_CONFIG`, and the deployment's file is the live environment, which
 # the same manifest forbids reading. So twelve gates had no configuration at all.
 #
 # WHERE THE VALUES COME FROM
 #
-# `34e5c42^` — the commit `34e5c42` deleted them from. Not from the deployment's file,
+# `0de797c^` — the commit `0de797c` deleted them from. Not from the deployment's file,
 # which was not read, listed or stat'd, and not from the running endpoint, which was not
 # asked to confirm one.
 #
@@ -25,7 +25,7 @@
 #               not two candidates.
 #   provider    `openai` — ollama's OpenAI-compatible surface, which is what `/v1` is.
 #
-# The one competing pair in `34e5c42^` is LM Studio's — `http://localhost:1234/v1` with
+# The one competing pair in `0de797c^` is LM Studio's — `http://localhost:1234/v1` with
 # `text-embedding-nomic-embed-text-v1.5` — and the repository itself rules it out:
 # `vector_search_test.go` says that backend is one "this deployment does not run", and
 # `llm/openai.go` says "this environment's ollama + nomic-embed-text". Neither statement
@@ -42,7 +42,7 @@
 #
 # WHAT IS NOT HERE
 #
-# No credential, and no placeholder standing in for one. `34e5c42^` stamped literals
+# No credential, and no placeholder standing in for one. `0de797c^` stamped literals
 # ("ollama", "bench", "ablate", "seats", "lm-studio", …) over whatever the operator had
 # exported; those were never credentials and are not recovered here. The provider decides
 # which variable the SDK reads, and the gate's ladder checks that the environment has it.
@@ -55,12 +55,12 @@
 # gates were removed with the composition on 2026-10-24; `model` is read now by the
 # chat-wire diagnostics and the ranking judge's.)
 #
-#   model  `gpt-oss:20b`, the generative model, from `34e5c42^`: `SHOKA_DIAG_MODEL`,
+#   model  `gpt-oss:20b`, the generative model, from `0de797c^`: `SHOKA_DIAG_MODEL`,
 #          `SHOKA_GATE_MODEL`, `SHOKA_DET_MODEL`, `SHOKA_CMP_MODEL`, `SHOKA_ANSJUDGE_MODEL`,
 #          `SHOKA_RDIST_SYNTH` and 16 more files, and `libbench/config.go`'s then-`var`
 #          `DefaultConfig` as `Name: "ollama/gpt-oss:20b"` — 22 files. It is at the SAME
 #          endpoint as the embedder, which is why there is one arm and not two: `base_url`
-#          is `34e5c42^`'s single value across 39 files, for both.
+#          is `0de797c^`'s single value across 39 files, for both.
 #
 # The competing family is ruled out for the chat model by exactly what rules it out for the
 # embedder, above: LM Studio's `qwen3-1.7b` at `:1234` is the pair the tree says this
@@ -68,7 +68,7 @@
 #
 # WHAT IS STILL NOT HERE, AND WHY
 #
-# `max_steps`. Not a property of the backend and not one value in `34e5c42^` — 12 in
+# `max_steps`. Not a property of the backend and not one value in `0de797c^` — 12 in
 # `DefaultConfig`, 12 in the temporal gate, 6 in the live-backend gate, 0 ("librarian's own
 # default") in the production-path gate, 8 in the diagnostics. Each gate states its own and
 # none of them reads one from a configuration, so there is nothing here for them to read.
@@ -81,7 +81,7 @@
 #
 # `rerank_url` / `rerank_model` were listed here until 2026-08-28, as not recoverable. They
 # are IN the file now, and `rerank_url` HAS THE OPERATOR'S ADDRESS - recovered later the same
-# day from this project's own report for `a10282e`, not from the git history that four
+# day from this project's own report for `cb0bb90`, not from the git history that four
 # searches had been reading. The section below is theirs.
 #
 # No credential, still. See above.
@@ -115,9 +115,9 @@
 # file's state for a few hours on 2026-08-28, and a gate reading it then measured that arm
 # rather than a broken thing.
 #
-# WHY THE KEYS EXIST HERE AT ALL, THEN. Because `89756a5` deleted `SHOKA_GATE_RERANK_URL`
+# WHY THE KEYS EXIST HERE AT ALL, THEN. Because `da13a50` deleted `SHOKA_GATE_RERANK_URL`
 # and `SHOKA_GATE_RERANK_MODEL` - correctly, a per-field environment variable standing
-# beside a config file is the shape `34e5c42` removed everywhere else - and did not give the
+# beside a config file is the shape `0de797c` removed everywhere else - and did not give the
 # value the place it was supposed to move to. From that commit until this one there was
 # nowhere in the repository an operator could put a cross-encoder address, and
 # `TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder` failed on a rung nothing could
@@ -141,7 +141,7 @@
 # that rung, naming this file and this key.
 #
 # THE ADDRESS, AND WHERE IT CAME FROM. `http://localhost:11444/v1/rerank` - the operator's
-# own llama.cpp reranker, recorded in `shoka/maintenance`'s report for `a10282e` itself,
+# own llama.cpp reranker, recorded in `shoka/maintenance`'s report for `cb0bb90` itself,
 # `reports/2026-08-07-reranking-end-to-end-complete.md`. That report's section 1.3 is the
 # FIRST CALL, verbatim, against that server:
 #
@@ -172,24 +172,24 @@
 #
 # TWO EARLIER CONCLUSIONS IN THIS FILE WERE WRONG, AND ARE CORRECTED HERE (2026-08-28):
 #
-#   - `e95163b` catalogued `11444` as "a diagnostic's default" and dismissed it, as one of
+#   - `3a29bae` catalogued `11444` as "a diagnostic's default" and dismissed it, as one of
 #     four candidates none of which was this deployment's. The observation was right and the
 #     dismissal was wrong: the diagnostics at `ablation_diag_test.go:70`,
 #     `extreme_sweep_diag_test.go:124` and `mustwin_gate_diag_test.go:48` default to it
 #     BECAUSE it is the operator's server. Their agreeing on it is corroboration, not a
 #     competing candidate. What that catalogue got right is the other three, which remain not
-#     this deployment's: the literal at `reranker_compare_diag_test.go:154`, which `34e5c42`'s
+#     this deployment's: the literal at `reranker_compare_diag_test.go:154`, which `0de797c`'s
 #     own surviving comment at `librarian_livegate_test.go:105-107` disclaims by name ("is not
 #     the port this deployment configures"); the native `api/generate` judge under
 #     `SHOKA_XRERANK_STYLE=qwen3`; and the commented illustration at
-#     `shoka.example.yaml:402,414`, `8f1907a`'s documentation placeholder.
+#     `shoka.example.yaml:402,414`, `7312c8a`'s documentation placeholder.
 #
-#   - `1a60ef8` concluded that no address existed before `a10282e`. Its facts hold - the
+#   - `a2ef3f8` concluded that no address existed before `cb0bb90`. Its facts hold - the
 #     cross-encoder, `rerank_url`, `rerank_model` and `NewHTTPCrossEncoder` were all CREATED
-#     by `a10282e`, `a10282e^` holds no rerank address of any kind, and before it the judge
+#     by `cb0bb90`, `cb0bb90^` holds no rerank address of any kind, and before it the judge
 #     was the chat model behind a bool - but the conclusion drawn from them, that no value was
 #     recoverable, does not follow and is withdrawn. The value was recoverable the whole time.
-#     It was recorded on the day `a10282e` landed, in the report written FOR `a10282e`.
+#     It was recorded on the day `cb0bb90` landed, in the report written FOR `cb0bb90`.
 #
 # WHY FOUR SEARCHES MISSED IT. All four read git: `git show`, `git grep`, `git log -S`,
 # `git rev-list` over every reachable commit. The gate read its address from the environment,
@@ -228,7 +228,7 @@
 #   rerank_model  empty → `bge-reranker-v2-m3`.
 #
 # THE "rerank_model STAYS EMPTY" CONCLUSION ABOVE IS SUPERSEDED, not silently edited. It was
-# right about the server it was written against: `a10282e`'s measured call carried no model
+# right about the server it was written against: `cb0bb90`'s measured call carried no model
 # field and the llama.cpp server named its own in the response, so sending one would have
 # changed the request that was measured. This backend NAMES its rerank model, and a named
 # model is sent. `calibration.yaml`'s reranker role still records the identity as
@@ -240,7 +240,7 @@
 # value not stated as changed is not edited.
 #
 # The chat model changing is expected to make rows tuned to `gpt-oss:20b` refuse on the
-# calibration rung (`calibration.yaml`, role `llm`). That is `a9d63410`'s registry working.
+# calibration rung (`calibration.yaml`, role `llm`). That is `a12e4d75`'s registry working.
 # (Role `llm` and its rows are gone since 2026-10-24, and a mismatch RUNS and records since
 # 2026-10-22.)
 # NOTHING here is re-registered or re-calibrated to make a row run.

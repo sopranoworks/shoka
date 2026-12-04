@@ -117,7 +117,7 @@ func TestEmbedderPosition(t *testing.T) {
 	q0 := batchAt(companionsB, 0)
 	t.Logf("3. other companions idx 0:   sha %s  same-as-2 %v  (maxdiff %.3e)", vecSha(q0), vecSha(q0) == vecSha(p0), maxDiff(q0, p0))
 
-	// 4. Alone vs in a batch — the 2f988cf interchangeability claim, re-measured.
+	// 4. Alone vs in a batch — the 4a5da42 interchangeability claim, re-measured.
 	t.Logf("4. alone vs batch idx 0:     identical=%v  (maxdiff %.3e)", vecSha(alone1) == vecSha(p0), maxDiff(alone1, p0))
 
 	// 5. The same text twice in ONE batch (the judge fails its analogue of this).

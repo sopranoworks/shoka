@@ -11,7 +11,7 @@ package search
 // against excluding the right one.
 //
 // A RELATIVE band, not an absolute floor: cosines are not comparable across queries —
-// f68a162 measured a working query's spread at 0.0966 against a failing one's 0.0246 — so
+// 0ac046b measured a working query's spread at 0.0966 against a failing one's 0.0246 — so
 // "within this far of the best answer we found" is a question the numbers can answer, and
 // "above 0.6" is not.
 //

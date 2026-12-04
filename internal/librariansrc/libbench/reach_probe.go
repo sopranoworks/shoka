@@ -40,7 +40,7 @@ type ReachFinding struct {
 	// Reached reports that the document is among them.
 	Reached bool
 	// Route is which derivation produced the ranks: the term one alone, or the fused
-	// one. A table that does not say which it is cannot be read, and 92f8fb1's table
+	// one. A table that does not say which it is cannot be read, and 40519d8's table
 	// did not say — it was the term derivation's and nothing on it admitted so.
 	Route ReachRoute
 	// Scored is how many of the retrieved rows carried a cosine. A hit carries one
@@ -200,7 +200,7 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 
 // --- both routes: the term derivation and the fused one --------------------------
 //
-// `92f8fb1` §6.1 named the gap this closes. The reach check ran where no embedder was
+// `40519d8` §6.1 named the gap this closes. The reach check ran where no embedder was
 // configured, so `search.Q.ToCvec` returned `ErrNotEmbedded`, the door ran `ToClex`, and
 // every rank in that table came from the term derivation alone.
 //
@@ -225,7 +225,7 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 //
 // Where a real embedder would put anything. HashEmbedder's cosine tracks TOKEN OVERLAP,
 // not meaning; two documents saying the same thing in different words are far apart here
-// and near each other under a model. `6c9688e` §2.5 measured the consequence — with the
+// and near each other under a model. `5f8a0f3` §2.5 measured the consequence — with the
 // stand-in in play `mmlu-recall`'s needle fell to rank 12 in the fused route with nothing
 // competing for it — so a disagreement between the two tables has three possible causes
 // and the stand-in's geometry is one of them. See the report; do not rewrite a fixture on

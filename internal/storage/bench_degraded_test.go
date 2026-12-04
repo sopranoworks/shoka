@@ -21,7 +21,7 @@ import (
 //
 // Same corpus, same size, same query as the other two, and the same absence of any
 // embedder, LLM, reranker or network call. Like them, it is written to compile and run
-// UNCHANGED at 9b8177b.
+// UNCHANGED at 025692e.
 func benchDegradedFixture(b *testing.B) *FSGitStorage {
 	b.Helper()
 	dir := b.TempDir()

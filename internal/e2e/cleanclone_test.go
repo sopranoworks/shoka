@@ -230,9 +230,9 @@ func TestCleanCopyOfTheTreeServesTheTreesFrontend(t *testing.T) {
 		t.Errorf("the served index.html carries build id %q; the tree's is %q — the page served is not the tree's frontend", g, w)
 	}
 	if got["SCOPE_ANALYZE"] == "" || got["SCOPE_ANALYZE"] == "0" {
-		t.Errorf("the served bundle has no SCOPE_ANALYZE: it is not the web-core UI (1.3.0 or later) (%s files crawled)", got["FILES"])
+		t.Errorf("the served bundle has no SCOPE_ANALYZE: it is not a web-core UI that asks the server about scopes (web-core 0a3322a or later) (%s files crawled)", got["FILES"])
 	}
 	if got["OLD_DIALOG_TEXT"] != "0" {
-		t.Errorf("the served bundle still carries the text of validateScopeExistence (%s files): it is the web-core 1.2.0 UI", got["OLD_DIALOG_TEXT"])
+		t.Errorf("the served bundle still carries the text of validateScopeExistence (%s files): it is a web-core UI from before 0a3322a", got["OLD_DIALOG_TEXT"])
 	}
 }

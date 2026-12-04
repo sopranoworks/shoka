@@ -260,7 +260,7 @@ func TestGenRed_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
 	// A fixed seed with the factorial OFF pins one exact corpus, so turning the
 	// factorial on for OTHER specs can never silently move this one. The value is
 	// MEASURED, not chosen, and it has moved once, deliberately: it was
-	// "c2b18673a11bccec" from commit 80a8b24 until the 2026-08-23 "constants against
+	// "c2b18673a11bccec" from commit 23fd25f until the 2026-08-23 "constants against
 	// another corpus" directive replaced the capped 400-word vocabulary with the scaled
 	// Heaps/Zipf one (genvocab.go), which changes every generated corpus by design. The
 	// 2026-08-11 sweep's exact corpus remains reachable as the land sup-51eed01, whose

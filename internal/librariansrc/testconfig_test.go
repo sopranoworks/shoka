@@ -5,7 +5,7 @@ package librariansrc_test
 // `manifest/never.md`'s *The model* section requires a test to take its endpoint and its
 // model from the repository's own test configuration rather than from a name in its
 // source, and forbids reading the deployment's file to get either. Until 2026-08-27 no
-// such configuration existed — `34e5c42` deleted the names and wired the gates to
+// such configuration existed — `0de797c` deleted the names and wired the gates to
 // `livecfg`, which reads the deployment's file — so this is the reader that closes it,
 // against `testdata/embedder.yaml`.
 //
@@ -110,7 +110,7 @@ func testBackendConfig(t *testing.T, unchecked string) (libbench.Config, string)
 // An exported credential is always used and never overwritten. Absent one, a NON-loopback
 // endpoint is still an unmet precondition — the call would go somewhere that can refuse it.
 // A loopback endpoint gets the same inert placeholder `internal/storage`'s `diagKey` has
-// supplied since `34e5c42`, for the same stated reason: "It is not a credential and grants
+// supplied since `0de797c`, for the same stated reason: "It is not a credential and grants
 // nothing." Nothing is read from the environment except whether the variable is set, which
 // is `KeyPresent`'s own question, and no value is ever printed.
 //
@@ -203,7 +203,7 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	testBackendCredential(t, embedder, source, unchecked)
 
 	// The reachability rung: something is listening at the embedder's address. It stood in the
-	// chat ladder (testConfiguredBackend) that these three rows walked until c2b5b7ea moved them
+	// chat ladder (testConfiguredBackend) that these three rows walked until 02ef6055 moved them
 	// onto this head on 2026-10-24, and it was not carried over: an endpoint that refused the
 	// connection then read as the SUBJECT failing ("LIVE GATE FAIL: ... did not answer a one-word
 	// embedding: connection refused"), which an operator's declared opt-out does not cover. A

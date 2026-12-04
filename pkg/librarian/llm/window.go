@@ -54,7 +54,7 @@ const windowHTTPTimeout = 3 * time.Second
 // They are NOT "how gemini and anthropic answer". Those two providers' SDKs state a
 // model's window on a TYPED Models.Get (Model.InputTokenLimit, ModelInfo.MaxInputTokens),
 // which never passed through this list; nothing in this package reads those typed answers
-// now. `9524047` §1 said otherwise and was describing a code path that did not exist; see
+// now. `232d659` §1 said otherwise and was describing a code path that did not exist; see
 // reports/2026-08-05-what-can-this-environment-verify-complete.md §3.4.
 //
 // What they are is names a COMPATIBLE server may borrow — the same status as

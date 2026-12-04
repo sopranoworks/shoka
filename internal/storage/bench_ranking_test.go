@@ -12,7 +12,7 @@ import (
 // vector, so its cosines against the query sit near 0 and essentially nothing clears
 // the normal band's floor (search.Band): the semantic half returns an empty (or near-empty) list
 // and the end-to-end benchmark measures the lexical half plus the walk. That was fine
-// for the 8cb435c revert, which touched neither half's shape. It is not fine for a
+// for the e18b6d7 revert, which touched neither half's shape. It is not fine for a
 // change whose cost is per RANKED CANDIDATE in both halves.
 //
 // So this fixture aligns the document vectors with the query vector — every file's
@@ -21,7 +21,7 @@ import (
 // absence of any embedder, LLM, reranker or network call.
 //
 // Like bench_revert_test.go, this file is written to compile and run UNCHANGED at
-// 9b8177b, so the two columns come from one source.
+// 025692e, so the two columns come from one source.
 func benchSemanticFixture(b *testing.B) *FSGitStorage {
 	b.Helper()
 	dir := b.TempDir()

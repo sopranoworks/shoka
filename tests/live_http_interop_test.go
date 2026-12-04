@@ -196,7 +196,7 @@ func launchProc(t *testing.T, cfgPath, logPath string) *liveProc {
 	// stop() through the cleanup startLiveServer returns. liveStopGrace is DERIVED from
 	// the server's own shutdown grace (4x it, config.DefaultShutdownGrace) rather than a
 	// second, independent five seconds — the two ceilings meeting at the same number (open
-	// item FH) was the defect a prior commit (30ddf9b3) fixed, so this comment no longer
+	// item FH) was the defect a prior commit (99ceb82a) fixed, so this comment no longer
 	// names an open question.
 	cmd := exec.Command(builtServerBin, "-config", cfgPath)
 	portsFile := logPath + ".ports.json"

@@ -11,11 +11,11 @@ import (
 )
 
 // The AFTER shim: this file is the only part of the benchmark that differs between
-// 8cb435c and the reverted tip. bench_revert_test.go is byte-identical at both.
+// e18b6d7 and the reverted tip. bench_revert_test.go is byte-identical at both.
 //
 // Two things are gone. There is no lexicalHalf to take a candidate filter — or a
 // namespace — so the closure below raises a question the way the door does. And
-// BenchmarkIndexedPathsScan_Revert, which lived here at 8cb435c, has no subject any
+// BenchmarkIndexedPathsScan_Revert, which lived here at e18b6d7, has no subject any
 // more — IndexedPaths does not exist.
 
 // hybridCandidatePool is the pool width the fixtures scan at. At the earlier columns

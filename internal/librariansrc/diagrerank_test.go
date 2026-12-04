@@ -7,7 +7,7 @@ package librariansrc_test
 // (librarian_livegate_test.go) sat in the same package reading the address from a
 // configuration. Three answers to one question, in one test package.
 //
-// Its history is why this is not tidiness. `89756a5` deleted `SHOKA_GATE_RERANK_URL` without
+// Its history is why this is not tidiness. `da13a50` deleted `SHOKA_GATE_RERANK_URL` without
 // giving the value anywhere else to live; four sessions then searched git for the address,
 // concluded it had never existed, invented `127.0.0.1:18123`, and dismissed `11444` as "a
 // diagnostic's default" — with fourteen literals of it in this package the whole time. A

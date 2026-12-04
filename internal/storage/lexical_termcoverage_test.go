@@ -66,7 +66,7 @@ func TestTermCoverage_DuplicatesCollapse(t *testing.T) {
 	assert.Equal(t, []string{"helm"}, cov.Absent)
 }
 
-// TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent is the hazard e335c15 removed the
+// TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent is the hazard 7c3a2f9 removed the
 // blocker for: before the tokenizer split scripts without word spacing, a Japanese query
 // was ONE token present in no term table, so a per-term rule would have read every such
 // query as wholly absent and refused it on sight.

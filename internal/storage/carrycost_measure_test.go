@@ -105,7 +105,7 @@ type pathLine struct {
 //
 // # It was rewritten when the path was
 //
-// The harness at 2e92697 mirrored a pipeline that no longer exists: two half-sets of
+// The harness at e10a116 mirrored a pipeline that no longer exists: two half-sets of
 // two different types, a conversion between them, and a caller assembling the
 // candidates. The stages it measured do still exist — what is admitted, what survives
 // the fusion, what reaches the answer — so it measures the same three, through the

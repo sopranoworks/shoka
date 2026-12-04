@@ -18,7 +18,7 @@ package librariansrc_test
 //
 // Two claims have been made arithmetically and never timed:
 //
-//   - `9b8177b`'s verification re-read turns 30 requests per ranking into 31, "about
+//   - `025692e`'s verification re-read turns 30 requests per ranking into 31, "about
 //     +0.12 s per search at the recorded ~119 ms per pair".
 //   - the serialisation gate adds nothing when rankings are already sequential, and turns
 //     concurrent rankings into queued ones.
@@ -29,7 +29,7 @@ package librariansrc_test
 // an endpoint that is ALREADY RUNNING. It never starts, stops or inspects one, and it
 // reads no `/props`.
 //
-// BEFORE is a bare 30-pair loop in the pre-`9b8177b` shape; AFTER is the shipped client,
+// BEFORE is a bare 30-pair loop in the pre-`025692e` shape; AFTER is the shipped client,
 // whose 31st request is the verification re-read and whose ranking passes through the
 // gate. Both send byte-identical passages to the same endpoint in the same process, and
 // the two are ALTERNATED so that a drift in the endpoint's load lands on both arms rather
@@ -87,7 +87,7 @@ func costPassages(n int) []string {
 	return out
 }
 
-// costScoreOne is the pre-`9b8177b` request: one pair, no verification, no gate. It is
+// costScoreOne is the pre-`025692e` request: one pair, no verification, no gate. It is
 // spelled out here rather than borrowed so the BEFORE arm cannot drift when the shipped
 // client changes — that is exactly the comparison being made.
 func costScoreOne(ctx context.Context, client *http.Client, url, query, passage string) error {

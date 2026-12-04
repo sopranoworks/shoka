@@ -119,7 +119,7 @@ func buildStandInSession(t *testing.T, caseName string, at time.Time, embedder l
 			Dimensions: libbench.HashEmbedderDims,
 		})
 		storagetest.StartVectorWorker(t, s, 0)
-		// The readiness wait: the store's own per-project flag (WaitVectorReady, 9b0fbc1d),
+		// The readiness wait: the store's own per-project flag (WaitVectorReady, f097dd4e),
 		// woken by the sweep's broadcast — no search, no interval, no clock written here.
 		// The bound is the test's own context, which ends when the test does
 		// (go test -timeout), so no duration is written into this file.

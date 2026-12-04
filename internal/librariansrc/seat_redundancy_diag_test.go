@@ -24,7 +24,7 @@ package librariansrc_test
 //
 //   A. The pinned `GitCote bare` set: the fused top of the live ranking for the query the
 //      product actually issues, with the pairwise cosine between the top documents.
-//      5ce0601 recorded four of five sources belonging to one superseded line.
+//      70e25af recorded four of five sources belonging to one superseded line.
 //   B. The generated corpora's Superseded questions: the seats each ablation row actually
 //      auto-read (from the abl4 recordings' read_paths), with pairwise cosines among the
 //      seats and each seat's cosine to the corrective (answer) document.

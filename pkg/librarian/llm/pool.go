@@ -159,7 +159,7 @@ import (
 // job's admission channel, which the owner closes when a dispatch frees a place. That is
 // the back-pressure: a submitter with a backlog cannot hand in more than one per slot
 // ahead of anyone else, and what it holds while it waits is its own request and nothing
-// of the pool's. It is the fairness ecbee8b5 bought by having the owner hold ONE, kept —
+// of the pool's. It is the fairness 9064f2bf bought by having the owner hold ONE, kept —
 // and the wait is the pool's rather than the runtime's channel queue: it is in the owner's
 // slice, in order, visible, and a submitter that gives up there is told how many were
 // ahead of it. Nothing is refused, because what a refused caller would do is wait.

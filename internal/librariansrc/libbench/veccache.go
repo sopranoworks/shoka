@@ -6,7 +6,7 @@ package libbench
 // recomputes 5385 of them for 675 seconds and arrives at the same numbers, which is the
 // single largest avoidable cost in a matrix run.
 //
-// THE KEY. 3703efa already worked out what determines a stored vector, and the answer is
+// THE KEY. d910b3f already worked out what determines a stored vector, and the answer is
 // its BuildConditions: schema, chunker version, max_bytes, embed_input_version, provider,
 // base_url, model and model_identity. Most of those determine which TEXT is embedded rather
 // than what the model does with it — the chunker version and max_bytes decide the chunk
@@ -97,7 +97,7 @@ func (c *VectorCache) HitRate() float64 {
 
 // CachingEmbedder serves embeddings from a VectorCache and forwards the misses. It offers
 // the batch surface whenever the wrapped embedder does — a wrapper exposing only Embed
-// would hide the array input from the indexer's type assertion and quietly undo 2f988cf.
+// would hide the array input from the indexer's type assertion and quietly undo 4a5da42.
 type CachingEmbedder struct {
 	inner    llm.Embedder
 	cache    *VectorCache

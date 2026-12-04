@@ -794,7 +794,7 @@ func embeddingWait(docs int, ceiling time.Duration) time.Duration {
 // embedWaitOutcome is what the wait saw when its budget ran out. A wait that ends is a wait
 // that says why: how many of how many completed, how long it waited, what the budget was
 // derived FROM, and which of the parts to look at. Establishing that the time goes into the
-// endpoint took a directive once (da8a46db); this makes the next one cheaper.
+// endpoint took a directive once (7b09146a); this makes the next one cheaper.
 type embedWaitOutcome struct {
 	embedded, target int
 	docs             int
@@ -846,7 +846,7 @@ func (o embedWaitOutcome) err() error {
 // condition — embedded+failed >= target — treated "the backend refused this document"
 // as "this document is done", so a corpus could reach the ranking with documents that
 // carry no vector at all, silently and in whatever number. That is the shape of
-// 8cb435c: a file with no vector index, present in the corpus and absent from the
+// e18b6d7: a file with no vector index, present in the corpus and absent from the
 // measurement. It is not a degraded trial; it is a different corpus.
 func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) error {
 	wait := embeddingWait(target, ceiling)
