@@ -155,6 +155,7 @@ type Log struct {
 	tmpDir       string // <base_dir>/.shoka/wal/.tmp
 	corruptedDir string // <base_dir>/.shoka/wal-corrupted
 
+	// lock-scope: store, memory
 	mu           sync.Mutex
 	nextSeq      uint64
 	pending      map[uint64]EntryHead
@@ -223,11 +224,17 @@ func (l *Log) Close() error { return nil }
 // Append writes a new entry. Seq and Ts are assigned here (callers leave them
 // zero); Version and Size are (re)computed from Content so the on-disk integrity
 // invariant always holds. Returns the assigned seq.
+//
+// The entry's file is written holding nothing: the log is held to take a sequence and again to
+// make the entry pending, so one append waits for no other's disk. An entry becomes pending, and
+// its append returns, only once its file is in place; of two appends under way at once, either
+// may become pending first. A sequence taken by an append that fails is not used again.
 func (l *Log) Append(e Entry) (uint64, error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-
 	seq := l.nextSeq
+	l.nextSeq++
+	l.mu.Unlock()
+
 	e.Seq = seq
 	e.Ts = time.Now().UTC()
 	if e.Content == nil {
@@ -257,8 +264,9 @@ func (l *Log) Append(e Entry) (uint64, error) {
 		return 0, fmt.Errorf("wal: rename: %w", err)
 	}
 
+	l.mu.Lock()
 	l.add(seq, headOf(e))
-	l.nextSeq++
+	l.mu.Unlock()
 	return seq, nil
 }
 
