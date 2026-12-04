@@ -3,8 +3,10 @@ package storage
 import (
 	"context"
 	"errors"
-	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
+
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/stretchr/testify/require"
 )
 
 // These exercise AppendToFile / PatchFile through the REAL write path
@@ -173,4 +175,23 @@ func TestAppendToFile_IfMatchMatchSucceeds(t *testing.T) {
 	if got != "a\nb\n" {
 		t.Fatalf("got %q", got)
 	}
+}
+
+// Create writes only where there is no file: an empty file is a file.
+func TestCreate_AnEmptyFileIsThere(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreate_AnEmptyFileIsThere")()
+	s := newTestStorage(t)
+	ctx := context.Background()
+	_, err := s.Write(ctx, "", "ns", "proj", "empty.md", "", nil)
+	require.NoError(t, err)
+	_, err = s.Create(ctx, "", "ns", "proj", "empty.md", "over it\n")
+	var conflict *VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	got, etag, err := s.ReadFileWithETag("ns", "proj", "empty.md")
+	require.NoError(t, err)
+	require.Empty(t, got)
+	require.Equal(t, etag, conflict.Current)
+	made, err := s.Create(ctx, "", "ns", "proj", "new.md", "made\n")
+	require.NoError(t, err)
+	require.NotEmpty(t, made)
 }

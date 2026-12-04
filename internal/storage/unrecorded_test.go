@@ -65,6 +65,10 @@ func unrecordedWriters() []struct {
 			_, err := s.Write(ctx, "", "ns", "p", "x/y/new.md", "new\n", nil)
 			return err
 		}},
+		{"create", "the file was not written", func(s *FSGitStorage, _ string) error {
+			_, err := s.Create(ctx, "", "ns", "p", "x/y/made.md", "new\n")
+			return err
+		}},
 		{"patch", "the file was not written", func(s *FSGitStorage, _ string) error {
 			_, err := s.PatchFile(ctx, "", "ns", "p", "a.md", "two", "three", nil)
 			return err

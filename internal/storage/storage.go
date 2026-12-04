@@ -87,6 +87,10 @@ type StorageService interface {
 	// *VersionConflictError is returned otherwise). Returns the new etag.
 	Write(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (string, error)
 
+	// Create writes a file only where there is none, decided under the lock it writes under; a
+	// file already there is a *VersionConflictError carrying its etag. Returns the new etag.
+	Create(ctx context.Context, sessionID, namespace, projectName, path, content string) (string, error)
+
 	// WriteReporting is Write returning what it did, decided under the lock it writes under.
 	WriteReporting(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (WriteOutcome, error)
 
