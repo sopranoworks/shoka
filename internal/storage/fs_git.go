@@ -98,9 +98,11 @@ type FSGitStorage struct {
 	deletedLogs map[string]*deletedlog.Store
 	dlOpen      keyedMutex // each project's opening lock: see deletedlog_store.go
 	// dlLocks is each project's deleted-log lock: held for one change to it, or for the one
-	// replacement a rebuild ends with. dlRebuilds, under dlMu, is the rebuilds walking.
+	// putting in place a rebuild ends with. dlRebuilds, under dlMu, is the rebuilds under way,
+	// and dlRebuildSeq names their scratch stores.
 	dlLocks        keyedMutex
 	dlRebuilds     map[string]map[*deletedChanges]bool
+	dlRebuildSeq   atomic.Uint64
 	dlUpdateFailed atomic.Int64
 
 	// Commit-times record (the 2026-08-15 record-the-commit-time directive):
@@ -710,6 +712,10 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 	}
 	s.deletedLogEnabled, s.deletedLogRepairDepth, s.deletedLogMaxEntries = deletedLogDefaults(opts.DeletedLog)
 	opts.WALWorker.Recovered = s.commitsRecovered
+	// Whatever a rebuild that never finished left: this process has none under way.
+	if err := os.RemoveAll(s.rebuildScratch()); err != nil {
+		s.log().Warn("deleted-log rebuild scratch not cleared", "err", err)
+	}
 	s.pool = walworker.NewPool(w, s.commitEntry, s.quarantineEntry, opts.WALWorker)
 	return s, nil
 }
