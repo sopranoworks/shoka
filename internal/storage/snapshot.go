@@ -13,7 +13,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-// snapshotWALDrain bounds the best-effort WaitForWAL before a snapshot. A
+// snapshotWALDrain bounds the best-effort wait for a project's commits before its snapshot. A
 // timeout is not fatal: the current HEAD is always a consistent immutable commit
 // even if a write is still un-drained, and a slightly-stale-but-consistent
 // backup beats none.
@@ -36,7 +36,7 @@ var snapshotModTime = time.Unix(0, 0).UTC()
 // It mirrors the lock-free independent-handle model of ReadFileAtVersion /
 // DiffVersions: an independent PlainOpen, immutable tree/blob reads, and NO lock
 // across the heavy archive. The only pre-archive step is a bounded best-effort
-// WaitForWAL so HEAD reflects the latest committed writes. Entries are emitted in
+// wait for this project's commits so HEAD reflects its latest writes. Entries are emitted in
 // the tree's git-sorted order with fixed mtime/uid/gid for reproducibility; non-
 // file entries (directories, submodules) are skipped, symlinks become tar symlink
 // headers. ctx cancellation is honoured between entries.
@@ -46,9 +46,9 @@ func (s *FSGitStorage) SnapshotProject(ctx context.Context, namespace, projectNa
 		return err
 	}
 
-	// Best-effort drain so HEAD is current. Not a lock; a timeout is not fatal —
-	// the resolved HEAD is consistent regardless.
-	s.drain(snapshotWALDrain)
+	// Best-effort wait for this project's commits so HEAD is current. Not a lock; a timeout is
+	// not fatal — the resolved HEAD is consistent regardless.
+	s.drainProject(snapshotWALDrain, namespace, projectName)
 
 	// Independent handle, no lock — same as the history reads.
 	r, err := git.PlainOpen(projectPath)
