@@ -551,7 +551,7 @@ var (
 	// ErrProjectCorrupted means the working tree drifted from git HEAD outside
 	// the redesign's write path (hand-edit, git pull, another tool).
 	ErrProjectCorrupted = errors.New("project is in corrupted state: working tree has uncommitted drift")
-	// ErrWriteDisabled means the WAL has backed up past its threshold.
+	// ErrWriteDisabled means the project's pending changes in the WAL have reached the threshold.
 	ErrWriteDisabled = errors.New("writes are disabled: write-ahead log is full")
 	// ErrProjectMoving means the project is being moved, renamed or deleted right now — or its
 	// namespace is being renamed (B-28 move + ns/proj rename). It is transient and RETRIABLE:
@@ -1412,7 +1412,7 @@ func (s *FSGitStorage) checkWritable(namespace, projectName string) error {
 	if !hasGitRepo(projectPath) {
 		return ErrProjectNotFound
 	}
-	if s.wal.PendingCount() >= s.maxWALEntries {
+	if s.wal.ProjectCount(namespace, projectName) >= s.maxWALEntries {
 		return ErrWriteDisabled
 	}
 	return nil
@@ -1635,8 +1635,9 @@ func (s *FSGitStorage) WALPending() int { return s.wal.PendingCount() }
 // WALPendingBytes returns the summed size of pending WAL entries.
 func (s *FSGitStorage) WALPendingBytes() int64 { return s.wal.PendingBytes() }
 
-// WALWriteDisabled reports whether the WAL has backed up past its threshold.
-func (s *FSGitStorage) WALWriteDisabled() bool { return s.wal.PendingCount() >= s.maxWALEntries }
+// WALWriteDisabled reports whether any project's pending changes have reached the threshold,
+// at which that project's writes are refused.
+func (s *FSGitStorage) WALWriteDisabled() bool { return s.wal.FullestCount() >= s.maxWALEntries }
 
 // WALMaxEntries returns the configured write-disabled threshold.
 func (s *FSGitStorage) WALMaxEntries() int { return s.maxWALEntries }

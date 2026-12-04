@@ -185,7 +185,7 @@ func newCollector(src Source, extras ...any) *collector {
 		walPendingBytes:     prometheus.NewDesc("shoka_wal_pending_bytes", "Summed content size of pending WAL entries.", nil, nil),
 		walOldestAge:        prometheus.NewDesc("shoka_wal_oldest_entry_age_seconds", "Age of the oldest pending WAL entry, in seconds.", nil, nil),
 		walMaxEntries:       prometheus.NewDesc("shoka_wal_max_entries", "Configured WAL write-disabled threshold.", nil, nil),
-		walWriteDisabled:    prometheus.NewDesc("shoka_wal_write_disabled", "1 when writes are disabled because the WAL is full, else 0.", nil, nil),
+		walWriteDisabled:    prometheus.NewDesc("shoka_wal_write_disabled", "1 when some project's writes are disabled because its share of the WAL is full, else 0.", nil, nil),
 		commitsTotal:        prometheus.NewDesc("shoka_wal_commits_total", "Background git commits by result.", []string{"result"}, nil),
 		activeLeases:        prometheus.NewDesc("shoka_filelock_active_leases", "Currently-held file locks.", nil, nil),
 		forcedReleases:      prometheus.NewDesc("shoka_filelock_forced_release_total", "Stale file-lock leases reaped.", nil, nil),
