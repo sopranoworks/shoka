@@ -133,12 +133,10 @@ type FSGitStorage struct {
 	deletedLogRepairDepth int
 	deletedLogMaxEntries  int
 
-	// fixLinksKicks carries post-move fix_links reconciliation requests. A
-	// successful Move does a non-blocking send here (so a move never blocks on a
-	// full channel — it stays a pure rename); the StartIndexSweep goroutine drains
-	// it via its select loop and runs fixLinks. There is no periodic backstop: a
-	// dropped kick leaves a stale-but-recoverable link the tenets absorb.
-	fixLinksKicks chan fixLinksKick
+	// fixLinksKicks wakes the repair of links after a move. A Move records the
+	// repair it owes and does a non-blocking send here (so it stays a pure rename); the
+	// StartIndexSweep goroutine makes the repairs owed when woken and after every pass.
+	fixLinksKicks chan struct{}
 
 	// Index observability counters: best-effort incremental-update failures and
 	// repair-sweep rebuilds. Update failures are surfaced via IndexCounters();
@@ -703,7 +701,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		vecVerdict:       make(map[string]map[string]string),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
 		vecProgressCh:    make(chan struct{}),
-		fixLinksKicks:    make(chan fixLinksKick, fixLinksKickBuffer),
+		fixLinksKicks:    make(chan struct{}, 1),
 		notify:           opts.NotifyCenter,
 		nsReg:            nsReg,
 		moving:           make(map[string]bool),
