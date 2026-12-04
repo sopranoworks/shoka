@@ -32,7 +32,9 @@ type WriteOutcome struct {
 // There is no lock over the store. A call holds the names it creates, takes away or looks for, and
 // no other: one on a project holds that project and keeps its namespace from being changed as a
 // whole; one on a namespace as a whole holds the namespace. Calls whose names do not meet do not
-// wait for each other, however long either takes.
+// wait for each other, however long either takes. A call holds only what it has been given: one
+// still waiting for a namespace as a whole keeps nothing from anyone, so it waits for a moment
+// at which no project of the namespace is held.
 type lifecycle struct {
 	mu      sync.Mutex
 	freed   *sync.Cond // a hold was given up
@@ -43,7 +45,6 @@ type lifecycle struct {
 
 type namespaceHold struct {
 	whole    bool            // held as a whole
-	wanted   int             // calls waiting to hold it as a whole: no new project of it is held meanwhile
 	projects map[string]bool // its projects held
 }
 
@@ -65,11 +66,9 @@ func (s *FSGitStorage) lockNames(names ...lifecycleName) (unlock func()) {
 	}
 	if !l.free(names) {
 		l.waiting.Add(1)
-		l.want(names, 1)
 		for !l.free(names) {
 			l.freed.Wait()
 		}
-		l.want(names, -1)
 		l.waiting.Add(-1)
 	}
 	for _, n := range names {
@@ -96,8 +95,7 @@ func (s *FSGitStorage) lockNames(names ...lifecycleName) (unlock func()) {
 	}
 }
 
-// free says whether every name can be held now. A call that waits to hold a namespace as a whole
-// is not waiting for itself.
+// free says whether every name can be held now.
 func (l *lifecycle) free(names []lifecycleName) bool {
 	for _, n := range names {
 		h := l.held[n.namespace]
@@ -109,20 +107,11 @@ func (l *lifecycle) free(names []lifecycleName) bool {
 			if len(h.projects) > 0 {
 				return false
 			}
-		case h.wanted > 0 || h.projects[n.project]:
+		case h.projects[n.project]:
 			return false
 		}
 	}
 	return true
-}
-
-func (l *lifecycle) want(names []lifecycleName, by int) {
-	for _, n := range names {
-		if n.project == "" {
-			l.hold(n.namespace).wanted += by
-			l.forget(n.namespace)
-		}
-	}
 }
 
 func (l *lifecycle) hold(namespace string) *namespaceHold {
@@ -135,7 +124,7 @@ func (l *lifecycle) hold(namespace string) *namespaceHold {
 }
 
 func (l *lifecycle) forget(namespace string) {
-	if h := l.held[namespace]; h != nil && !h.whole && h.wanted == 0 && len(h.projects) == 0 {
+	if h := l.held[namespace]; h != nil && !h.whole && len(h.projects) == 0 {
 		delete(l.held, namespace)
 	}
 }
