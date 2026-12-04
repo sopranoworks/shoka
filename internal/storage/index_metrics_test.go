@@ -96,16 +96,11 @@ func TestFixLinksKickStats_EnqueuedAndDropped(t *testing.T) {
 	assert.Equal(t, int64(1), enq)
 	assert.Equal(t, int64(0), drop)
 
-	// Saturate the kick channel; the next move's kick is dropped (the move still
-	// succeeds — it stays a pure rename). The dropped count is the health signal.
-	<-s.fixLinksKicks // drain the one from the first move
-	for i := 0; i < cap(s.fixLinksKicks); i++ {
-		s.fixLinksKicks <- fixLinksKick{}
-	}
-	_, _, err = s.Move(context.Background(), "sess", "ns", "proj", "dst.md", "dst2.md", nil)
-	require.NoError(t, err)
+	// A repair that cannot be recorded is lost, and counted: the health signal.
+	require.NoError(t, s.nsReg.Close())
+	s.enqueueFixLinks("ns", "proj", "dst.md", "dst2.md")
 	enq, drop = s.FixLinksKickStats()
-	assert.Equal(t, int64(1), enq, "the full-channel send did not succeed, so enqueued is unchanged")
+	assert.Equal(t, int64(1), enq)
 	assert.Equal(t, int64(1), drop)
 }
 
