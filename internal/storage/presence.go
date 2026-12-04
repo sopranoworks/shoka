@@ -71,14 +71,26 @@ func (s *FSGitStorage) examine(namespace, projectName string) (done func(), err 
 	if err != nil {
 		return nil, err
 	}
+	done, err = s.admitLook(namespace, projectName)
+	if err != nil {
+		return nil, err
+	}
+	// Asked once the look is admitted: a change that would take the project away waits for it,
+	// so the answer holds for as long as the look does, and no lock is held while the disk
+	// gives it.
+	if _, serr := os.Stat(dir); serr != nil {
+		done()
+		return nil, ErrProjectNotFound
+	}
+	return done, nil
+}
+
+func (s *FSGitStorage) admitLook(namespace, projectName string) (done func(), err error) {
 	key := projectKey(namespace, projectName)
 	s.movingMu.Lock()
 	defer s.movingMu.Unlock()
 	if s.moving[key] || s.movingNs[namespace] {
 		return nil, ErrProjectMoving
-	}
-	if _, serr := os.Stat(dir); serr != nil {
-		return nil, ErrProjectNotFound
 	}
 	looks := s.looks[key]
 	if looks == nil {
