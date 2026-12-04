@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/internal/boltsweep"
 	"sort"
 	"time"
 
@@ -98,15 +99,12 @@ func (s *Store) UpdateUserScope(email, scope string) error {
 // server self-guard lives at the call site, which knows the acting principal).
 func (s *Store) RemoveUser(email string) error {
 	key := normalizeEmail(email)
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.changeUser(key, func(tx *bolt.Tx) (endSessions bool, err error) {
 		ub := tx.Bucket([]byte(usersBucket))
 		if ub.Get([]byte(key)) == nil {
-			return ErrNotFound
+			return false, ErrNotFound
 		}
-		if err := ub.Delete([]byte(key)); err != nil {
-			return err
-		}
-		return dropSessionsTx(tx, key)
+		return true, ub.Delete([]byte(key))
 	})
 }
 
@@ -119,29 +117,26 @@ func (s *Store) RemoveUser(email string) error {
 // principal).
 func (s *Store) SetUserDisabled(email string, disabled bool) error {
 	key := normalizeEmail(email)
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.changeUser(key, func(tx *bolt.Tx) (endSessions bool, err error) {
 		b := tx.Bucket([]byte(usersBucket))
 		v := b.Get([]byte(key))
 		if v == nil {
-			return ErrNotFound
+			return false, ErrNotFound
 		}
 		var rec UserRecord
 		if err := json.Unmarshal(v, &rec); err != nil {
-			return fmt.Errorf("userstore: decode user: %w", err)
+			return false, fmt.Errorf("userstore: decode user: %w", err)
 		}
 		rec.Disabled = disabled
 		rec.UpdatedAt = time.Now()
 		val, err := json.Marshal(&rec)
 		if err != nil {
-			return fmt.Errorf("userstore: encode user: %w", err)
+			return false, fmt.Errorf("userstore: encode user: %w", err)
 		}
 		if err := b.Put([]byte(key), val); err != nil {
-			return err
+			return false, err
 		}
-		if disabled {
-			return dropSessionsTx(tx, key)
-		}
-		return nil
+		return disabled, nil
 	})
 }
 
@@ -155,26 +150,26 @@ func (s *Store) SetUserDisabled(email string, disabled bool) error {
 // oauthstore is separate.
 func (s *Store) SetUserPassword(email, passwordHash string) error {
 	key := normalizeEmail(email)
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.changeUser(key, func(tx *bolt.Tx) (endSessions bool, err error) {
 		b := tx.Bucket([]byte(usersBucket))
 		v := b.Get([]byte(key))
 		if v == nil {
-			return ErrNotFound
+			return false, ErrNotFound
 		}
 		var rec UserRecord
 		if err := json.Unmarshal(v, &rec); err != nil {
-			return fmt.Errorf("userstore: decode user: %w", err)
+			return false, fmt.Errorf("userstore: decode user: %w", err)
 		}
 		rec.PasswordHash = passwordHash
 		rec.UpdatedAt = time.Now()
 		val, err := json.Marshal(&rec)
 		if err != nil {
-			return fmt.Errorf("userstore: encode user: %w", err)
+			return false, fmt.Errorf("userstore: encode user: %w", err)
 		}
 		if err := b.Put([]byte(key), val); err != nil {
-			return err
+			return false, err
 		}
-		return dropSessionsTx(tx, key)
+		return true, nil
 	})
 }
 
@@ -184,131 +179,133 @@ func (s *Store) SetUserPassword(email, passwordHash string) error {
 // Idempotent: clearing an already-unenrolled user is a no-op write.
 func (s *Store) ClearTOTP(email string) error {
 	key := normalizeEmail(email)
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.changeUser(key, func(tx *bolt.Tx) (endSessions bool, err error) {
 		b := tx.Bucket([]byte(usersBucket))
 		v := b.Get([]byte(key))
 		if v == nil {
-			return ErrNotFound
+			return false, ErrNotFound
 		}
 		var rec UserRecord
 		if err := json.Unmarshal(v, &rec); err != nil {
-			return fmt.Errorf("userstore: decode user: %w", err)
+			return false, fmt.Errorf("userstore: decode user: %w", err)
 		}
 		rec.TOTPSecretEnc = nil
 		rec.UpdatedAt = time.Now()
 		val, err := json.Marshal(&rec)
 		if err != nil {
-			return fmt.Errorf("userstore: encode user: %w", err)
+			return false, fmt.Errorf("userstore: encode user: %w", err)
 		}
 		if err := b.Put([]byte(key), val); err != nil {
-			return err
+			return false, err
 		}
-		return dropSessionsTx(tx, key)
+		return true, nil
 	})
 }
 
-// dropSessionsTx deletes every session bound to the (already-normalized) email key,
-// in the given transaction. Keys are collected during the scan and deleted after it,
-// never mutating the bucket mid-iteration (the DeleteDeadSeries discipline).
-func dropSessionsTx(tx *bolt.Tx, emailKey string) error {
-	sb := tx.Bucket([]byte(sessionsBucket))
-	var dead [][]byte
-	err := sb.ForEach(func(k, v []byte) error {
-		var sess SessionRecord
-		if err := json.Unmarshal(v, &sess); err != nil {
-			return nil // skip undecodable
-		}
-		if sess.Email == emailKey {
-			dead = append(dead, append([]byte(nil), k...))
-		}
-		return nil
+// changeUser makes a change to a user and, where the change says so, ends every session bound
+// to the (already-normalized) email key in the same transaction. The sessions are found before
+// the writer is taken, with what is made meanwhile noted, so that the writer is held for this
+// user's sessions and not for a look over everyone's.
+func (s *Store) changeUser(emailKey string, change func(tx *bolt.Tx) (endSessions bool, err error)) error {
+	made := s.madeSessions.Watch()
+	defer made.End()
+	found, err := boltsweep.Find(s.db, sessionsBucket, func(_, v []byte) (bool, error) {
+		return sessionOf(v, emailKey), nil
 	})
 	if err != nil {
 		return err
 	}
-	for _, k := range dead {
-		if derr := sb.Delete(k); derr != nil {
-			return derr
-		}
+	if s.looked != nil {
+		s.looked()
 	}
-	return nil
+	return s.db.Update(func(tx *bolt.Tx) error {
+		end, err := change(tx)
+		if err != nil || !end {
+			return err
+		}
+		sb := tx.Bucket([]byte(sessionsBucket))
+		for _, id := range made.With(found) {
+			if v := sb.Get([]byte(id)); v != nil && sessionOf(v, emailKey) {
+				if err := sb.Delete([]byte(id)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// sessionOf says whether a session record is the user's. One that cannot be read is nobody's.
+func sessionOf(v []byte, emailKey string) bool {
+	var sess SessionRecord
+	return json.Unmarshal(v, &sess) == nil && sess.Email == emailKey
 }
 
 // RewriteScopes applies fn to every user's scope AND every pending invite's scope,
 // rewriting any record whose scope fn changes — the cascade cleanup after a namespace/
 // project delete (B-28 ns/proj management). fn is a pure scope→scope transform (the
 // authz prune helpers); the store stays grammar-agnostic (it treats Scope as opaque). It
-// returns the number of records changed (users + invites). One write transaction; keys
-// are collected during each scan and written after it, never mutating mid-iteration
-// (the RemoveUser / DeleteDeadSeries discipline).
+// returns the number of records changed (users + invites).
+//
+// Each record is rewritten in a transaction of its own (boltsweep.Each): the store's one writer
+// is never held over every account. The invites are done first, so that an account made from
+// an invite meanwhile is made from the new scope or is there when the accounts are looked at.
+// A failure leaves the records already rewritten as they are and is returned with their
+// number; doing it again finishes it.
 func (s *Store) RewriteScopes(fn func(scope string) string) (int, error) {
-	changed := 0
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		// Users.
-		ub := tx.Bucket([]byte(usersBucket))
-		type userKV struct {
-			k   []byte
-			rec UserRecord
-		}
-		var userUpd []userKV
-		if err := ub.ForEach(func(k, v []byte) error {
-			var rec UserRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("userstore: decode user: %w", err)
-			}
-			if ns := fn(rec.Scope); ns != rec.Scope {
-				rec.Scope = ns
-				rec.UpdatedAt = time.Now()
-				userUpd = append(userUpd, userKV{append([]byte(nil), k...), rec})
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, u := range userUpd {
-			val, err := json.Marshal(&u.rec)
-			if err != nil {
-				return fmt.Errorf("userstore: encode user: %w", err)
-			}
-			if err := ub.Put(u.k, val); err != nil {
-				return err
-			}
-			changed++
-		}
-
-		// Pending invites.
-		ib := tx.Bucket([]byte(invitesBucket))
-		type inviteKV struct {
-			k   []byte
-			rec InviteRecord
-		}
-		var invUpd []inviteKV
-		if err := ib.ForEach(func(k, v []byte) error {
+	invites, err := boltsweep.Each(s.db, invitesBucket,
+		func(_, v []byte) (bool, error) {
 			var rec InviteRecord
 			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("userstore: decode invite: %w", err)
+				return false, fmt.Errorf("userstore: decode invite: %w", err)
 			}
-			if ns := fn(rec.Scope); ns != rec.Scope {
-				rec.Scope = ns
-				invUpd = append(invUpd, inviteKV{append([]byte(nil), k...), rec})
+			return fn(rec.Scope) != rec.Scope, nil
+		},
+		func(tx *bolt.Tx, k, v []byte) (bool, error) {
+			var rec InviteRecord
+			if err := json.Unmarshal(v, &rec); err != nil {
+				return false, fmt.Errorf("userstore: decode invite: %w", err)
 			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, u := range invUpd {
-			val, err := json.Marshal(&u.rec)
+			ns := fn(rec.Scope)
+			if ns == rec.Scope {
+				return false, nil
+			}
+			rec.Scope = ns
+			val, err := json.Marshal(&rec)
 			if err != nil {
-				return fmt.Errorf("userstore: encode invite: %w", err)
+				return false, fmt.Errorf("userstore: encode invite: %w", err)
 			}
-			if err := ib.Put(u.k, val); err != nil {
-				return err
+			return true, tx.Bucket([]byte(invitesBucket)).Put(k, val)
+		})
+	if err != nil {
+		return invites, err
+	}
+	users, err := boltsweep.Each(s.db, usersBucket,
+		func(_, v []byte) (bool, error) {
+			var rec UserRecord
+			if err := json.Unmarshal(v, &rec); err != nil {
+				return false, fmt.Errorf("userstore: decode user: %w", err)
 			}
-			changed++
-		}
-		return nil
-	})
-	return changed, err
+			return fn(rec.Scope) != rec.Scope, nil
+		},
+		func(tx *bolt.Tx, k, v []byte) (bool, error) {
+			var rec UserRecord
+			if err := json.Unmarshal(v, &rec); err != nil {
+				return false, fmt.Errorf("userstore: decode user: %w", err)
+			}
+			ns := fn(rec.Scope)
+			if ns == rec.Scope {
+				return false, nil
+			}
+			rec.Scope = ns
+			rec.UpdatedAt = time.Now()
+			val, err := json.Marshal(&rec)
+			if err != nil {
+				return false, fmt.Errorf("userstore: encode user: %w", err)
+			}
+			return true, tx.Bucket([]byte(usersBucket)).Put(k, val)
+		})
+	return invites + users, err
 }
 
 // --- invites (B-28 stage 3) --------------------------------------------------

@@ -2,7 +2,6 @@ package oauthstore
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -167,84 +166,32 @@ func clientDomainTx(tx *bolt.Tx, clientID string) string {
 // RevokeByDomain revokes every token series whose domain is the given domain or a subdomain of
 // it (B-71 Stage 2d: deleting a "domain" entry cuts its live tokens — the stated policy,
 // mirroring the user-delete OAuth-revoke cascade; the domain is also untrusted thereafter, so
-// it cannot reconnect). Returns the number revoked. One write transaction; records are
-// collected during the scan and deleted after it (the DeleteDeadSeries discipline).
+// it cannot reconnect). Returns the number revoked. One write transaction, over the ones
+// revoked (revoke).
 func (s *Store) RevokeByDomain(domain string) (int, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	if domain == "" {
 		return 0, nil
 	}
-	var revoked int
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		var dead []SeriesRecord
-		if err := tx.Bucket([]byte(seriesBucket)).ForEach(func(_, v []byte) error {
-			var rec SeriesRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("oauthstore: decode series: %w", err)
-			}
-			if d := clientDomainTx(tx, rec.ClientID); d != "" && (d == domain || strings.HasSuffix(d, "."+domain)) {
-				dead = append(dead, rec)
-			}
-			return nil
-		}); err != nil {
-			return err
+	return s.revoke(func(in reading, rec SeriesRecord) bool {
+		var d string
+		if err := in(func(tx *bolt.Tx) error { d = clientDomainTx(tx, rec.ClientID); return nil }); err != nil {
+			return false
 		}
-		for _, rec := range dead {
-			if err := deleteSeries(tx, rec); err != nil {
-				return err
-			}
-		}
-		revoked = len(dead)
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	if revoked > 0 {
-		s.revocations.Add(int64(revoked))
-	}
-	return revoked, nil
+		return d != "" && (d == domain || strings.HasSuffix(d, "."+domain))
+	}, nil)
 }
 
 // RevokeByClientID revokes every token series issued to an exact client_id (B-71 Stage 3): the
 // confidential-client delete cascade — deleting a confidential credential cuts the tokens it
 // issued so a revoked credential cannot keep authorizing. Returns the number revoked. One write
-// transaction; records collected during the scan and deleted after it.
+// transaction, over the ones revoked (revoke).
 func (s *Store) RevokeByClientID(clientID string) (int, error) {
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
 		return 0, nil
 	}
-	var revoked int
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		var dead []SeriesRecord
-		if err := tx.Bucket([]byte(seriesBucket)).ForEach(func(_, v []byte) error {
-			var rec SeriesRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("oauthstore: decode series: %w", err)
-			}
-			if rec.ClientID == clientID {
-				dead = append(dead, rec)
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, rec := range dead {
-			if err := deleteSeries(tx, rec); err != nil {
-				return err
-			}
-		}
-		revoked = len(dead)
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	if revoked > 0 {
-		s.revocations.Add(int64(revoked))
-	}
-	return revoked, nil
+	return s.revoke(func(_ reading, rec SeriesRecord) bool { return rec.ClientID == clientID }, nil)
 }
 
 // DomainEntryForClient returns the "domain" RegistrationEntry a client_id belongs to — the

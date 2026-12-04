@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/internal/boltsweep"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,6 +131,9 @@ type Store struct {
 	db      *bolt.DB
 	path    string
 	totpKey [32]byte
+
+	madeSessions boltsweep.Arrivals
+	looked       func() // test hook: between a look without the writer and the change; nil in service
 }
 
 // Open opens (creating if absent) the user store at path and ensures its buckets
@@ -308,6 +312,7 @@ func (s *Store) CreateSession(email string, now time.Time, ttl time.Duration) (S
 	if err != nil {
 		return SessionRecord{}, fmt.Errorf("userstore: encode session: %w", err)
 	}
+	defer s.madeSessions.Making(id)()
 	if err := s.db.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket([]byte(sessionsBucket)).Put([]byte(id), val)
 	}); err != nil {
@@ -318,55 +323,83 @@ func (s *Store) CreateSession(email string, now time.Time, ttl time.Duration) (S
 
 // LookupSession resolves a session handle. Returns ErrNotFound if unknown and
 // ErrExpired (after deleting the row) if past its expiry, so an expired cookie is
-// cleaned up on use and never lingers.
+// cleaned up on use and never lingers. Looking up a live session reads and does not write.
 func (s *Store) LookupSession(id string, now time.Time) (SessionRecord, error) {
 	var rec SessionRecord
-	var expired bool
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(sessionsBucket))
-		v := b.Get([]byte(id))
+	err := s.db.View(func(tx *bolt.Tx) error {
+		v := tx.Bucket([]byte(sessionsBucket)).Get([]byte(id))
 		if v == nil {
 			return ErrNotFound
 		}
 		if err := json.Unmarshal(v, &rec); err != nil {
 			return fmt.Errorf("userstore: decode session: %w", err)
 		}
-		if now.After(rec.Expiry) {
-			expired = true
-			return b.Delete([]byte(id))
-		}
 		return nil
 	})
 	if err != nil {
 		return SessionRecord{}, err
 	}
-	if expired {
-		return SessionRecord{}, ErrExpired
+	if !now.After(rec.Expiry) {
+		return rec, nil
 	}
-	return rec, nil
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		_, err := deleteIfExpired(tx.Bucket([]byte(sessionsBucket)), []byte(id), now)
+		return err
+	}); err != nil {
+		return SessionRecord{}, err
+	}
+	return SessionRecord{}, ErrExpired
+}
+
+// deleteIfExpired removes a session if, as it is in this transaction, it is past its expiry.
+func deleteIfExpired(b *bolt.Bucket, id []byte, now time.Time) (bool, error) {
+	v := b.Get(id)
+	if v == nil {
+		return false, nil
+	}
+	var rec SessionRecord
+	if err := json.Unmarshal(v, &rec); err != nil {
+		return false, fmt.Errorf("userstore: decode session: %w", err)
+	}
+	if !now.After(rec.Expiry) {
+		return false, nil
+	}
+	return true, b.Delete(id)
 }
 
 // TouchSession extends a live session's expiry to now+ttl (sliding window). It
 // is a no-op if the session does not exist or already expires past the new window,
-// so callers may call it on every authenticated request without waste.
+// so callers may call it on every authenticated request without waste: only a call
+// that extends it writes.
 func (s *Store) TouchSession(id string, now time.Time, ttl time.Duration) error {
-	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(sessionsBucket))
+	extended := func(b *bolt.Bucket) ([]byte, bool) {
 		v := b.Get([]byte(id))
 		if v == nil {
-			return nil
+			return nil, false
 		}
 		var rec SessionRecord
 		if err := json.Unmarshal(v, &rec); err != nil {
-			return nil
+			return nil, false
 		}
 		newExpiry := now.Add(ttl)
 		if !newExpiry.After(rec.Expiry) {
-			return nil
+			return nil, false
 		}
 		rec.Expiry = newExpiry
 		val, err := json.Marshal(rec)
-		if err != nil {
+		return val, err == nil
+	}
+	due := false
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		_, due = extended(tx.Bucket([]byte(sessionsBucket)))
+		return nil
+	}); err != nil || !due {
+		return err
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(sessionsBucket))
+		val, ok := extended(b)
+		if !ok {
 			return nil
 		}
 		return b.Put([]byte(id), val)
@@ -381,35 +414,19 @@ func (s *Store) DeleteSession(id string) error {
 }
 
 // DeleteExpiredSessions sweeps sessions past their expiry, returning the count
-// deleted. Keys are collected during the scan and removed after it (never mutating
-// mid-iteration) — the oauthstore DeleteDeadSeries discipline.
+// deleted. Each is removed in a transaction of its own (boltsweep.Each).
 func (s *Store) DeleteExpiredSessions(now time.Time) (int, error) {
-	var deleted int
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(sessionsBucket))
-		var dead [][]byte
-		err := b.ForEach(func(k, v []byte) error {
+	return boltsweep.Each(s.db, sessionsBucket,
+		func(_, v []byte) (bool, error) {
 			var rec SessionRecord
 			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("userstore: decode session: %w", err)
+				return false, fmt.Errorf("userstore: decode session: %w", err)
 			}
-			if now.After(rec.Expiry) {
-				dead = append(dead, append([]byte(nil), k...))
-			}
-			return nil
+			return now.After(rec.Expiry), nil
+		},
+		func(tx *bolt.Tx, k, _ []byte) (bool, error) {
+			return deleteIfExpired(tx.Bucket([]byte(sessionsBucket)), k, now)
 		})
-		if err != nil {
-			return err
-		}
-		for _, k := range dead {
-			if derr := b.Delete(k); derr != nil {
-				return derr
-			}
-		}
-		deleted = len(dead)
-		return nil
-	})
-	return deleted, err
 }
 
 // --- helpers -----------------------------------------------------------------
