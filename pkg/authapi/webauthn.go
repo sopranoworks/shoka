@@ -23,6 +23,7 @@ type ceremony struct {
 }
 
 type ceremonyCache struct {
+	// lock-scope: store, memory
 	mu sync.Mutex
 	m  map[string]ceremony
 }

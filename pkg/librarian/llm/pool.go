@@ -365,6 +365,7 @@ func newPool(subject string, consumers int) *pool {
 		closeReq: make(chan struct{}),
 		done:     make(chan struct{}),
 	}
+	// pass: none, the request pool and its workers: each request is a caller's, holding nothing of the store
 	go p.own(consumers)
 	return p
 }
@@ -465,6 +466,7 @@ func (d *door) close() {
 func (p *pool) own(consumers int) {
 	defer close(p.done)
 	for i := 0; i < consumers; i++ {
+		// pass: none, a worker of the request pool
 		go p.work()
 	}
 	var queue []*job
@@ -641,6 +643,7 @@ func (p *pool) own(consumers int) {
 					shrink -= grow
 				} else {
 					for i := 0; i < grow-shrink; i++ {
+						// pass: none, a worker of the request pool
 						go p.work()
 					}
 					shrink = 0

@@ -68,6 +68,7 @@ type Event struct {
 // valid no-op recorder: every method tolerates a nil receiver so storage code
 // can call it unconditionally.
 type Center struct {
+	// lock-scope: store, memory
 	mu      sync.Mutex
 	buf     []Event // ring buffer of fixed length == cap(buf)
 	next    uint64  // Seq to assign to the next event (monotonic, starts at 1)
@@ -77,8 +78,9 @@ type Center struct {
 	// Subscribers receive every event published from now on. Guarded by subMu,
 	// independent of mu so the ring-buffer write and the fan-out do not contend.
 	// Callbacks must be non-blocking. Each subscriber carries an identity used to
-	// suppress echoing an event back to its originator; an empty identity is
-	// never excluded.
+	// suppress echoing an event back to its originator; an empty identity is never
+	// excluded.
+	// lock-scope: store, memory
 	subMu     sync.RWMutex
 	subs      map[uint64]subscriber
 	nextSubID uint64

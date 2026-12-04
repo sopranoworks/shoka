@@ -22,6 +22,7 @@ func WatchSessionEnds(server *mcp.Server, logger *slog.Logger) {
 	if logger == nil {
 		return
 	}
+	// lock-scope: store, memory
 	var mu sync.Mutex
 	last := map[*mcp.ServerSession]time.Time{}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -32,6 +33,7 @@ func WatchSessionEnds(server *mcp.Server, logger *slog.Logger) {
 				last[ss] = time.Now()
 				mu.Unlock()
 				if !seen {
+					// pass: none, waits for one session to end
 					go func() {
 						_ = ss.Wait()
 						mu.Lock()

@@ -71,6 +71,7 @@ func ParseScope(s string) (Scope, error) {
 // resolveScope expands a Scope to the concrete project list via the
 // classifier-backed listings (ListProjects/ListAllProjects), so non-projects
 // (.shoka-lostfound, dotdirs, repo-less leftovers) are never included.
+// pass: held at snapshot.entry
 func (s *FSGitStorage) resolveScope(scope Scope) ([]nsProj, error) {
 	switch {
 	case scope.Project != "":

@@ -140,6 +140,7 @@ type pendingSet struct {
 
 func newPendingSet(members []*handle[*vector.EvaluationVector]) *pendingSet {
 	ps := &pendingSet{members: members, done: make(chan struct{})}
+	// pass: none, waits for one batch of one caller
 	go func() {
 		for _, m := range members {
 			<-m.done

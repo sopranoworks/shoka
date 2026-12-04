@@ -176,13 +176,15 @@ func (s *FSGitStorage) completeRenameProject(ctx context.Context, namespace, old
 	return nil
 }
 
-// RenameNamespace relabels a whole managed namespace old→new — the WIDER op. It validates (names,
-// old≠new, old not the protected `default`, no target collision, target dir absent), then holding
-// both namespaces lease-fences EVERY project under the namespace, quiesces the namespace
-// (movingNs), journals, evicts every project's handles, renames the WHOLE namespace dir in one
-// atomic os.Rename (carrying every project + sibling .db), and completes the idempotent remainder
-// (re-key the registry, the DUAL grant rewrite, emit namespace_renamed). Non-empty namespaces
-// rename fine (a relabel, not the empty-only delete). super-user-gated at the call sites.
+// RenameNamespace relabels a whole managed namespace old→new — the WIDER
+// op. It validates (names, old≠new, old not the protected `default`, no target collision,
+// target dir absent), then holding both namespaces lease-fences EVERY project under the namespace,
+// quiesces the namespace (movingNs), journals, evicts every project's handles, renames the
+// WHOLE namespace dir in one atomic os.Rename (carrying every project + sibling .db), and
+// completes the idempotent remainder (re-key the registry, the DUAL grant rewrite, emit
+// namespace_renamed). Non-empty namespaces rename fine (a relabel, not the empty-only delete).
+// super-user-gated at the call sites.
+// pass: held at rename.project
 func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName string) error {
 	if oldName == "" {
 		oldName = DefaultNamespace

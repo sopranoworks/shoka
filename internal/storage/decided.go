@@ -36,6 +36,7 @@ type WriteOutcome struct {
 // still waiting for a namespace as a whole keeps nothing from anyone, so it waits for a moment
 // at which no project of the namespace is held.
 type lifecycle struct {
+	// lock-scope: store, memory
 	mu      sync.Mutex
 	freed   *sync.Cond // a hold was given up
 	held    map[string]*namespaceHold

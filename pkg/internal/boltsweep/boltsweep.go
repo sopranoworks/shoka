@@ -93,6 +93,7 @@ func Find(db *bolt.DB, bucket string, matches func(k, v []byte) (bool, error)) (
 // could not see was either being made when the watch began or was begun since, and the watch has
 // it either way.
 type Arrivals struct {
+	// lock-scope: store, memory
 	mu       sync.Mutex
 	making   map[string]int
 	watching map[*Watch]bool

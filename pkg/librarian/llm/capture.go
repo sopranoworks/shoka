@@ -94,6 +94,7 @@ func redactHeader(h http.Header) http.Header {
 type CapturingClient struct {
 	Client
 
+	// lock-scope: item
 	mu        sync.Mutex
 	Exchanges []CapturedExchange
 }

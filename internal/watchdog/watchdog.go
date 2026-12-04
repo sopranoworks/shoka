@@ -45,6 +45,7 @@ type Source func() []Holder
 
 // Registry tracks the tool calls in flight.
 type Registry struct {
+	// lock-scope: store, memory
 	mu    sync.Mutex
 	next  uint64
 	calls map[uint64]Holder

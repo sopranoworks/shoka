@@ -83,6 +83,7 @@ type Corpus struct {
 	// covMu guards the facts of the most recent Search below. Guarded because Search may be called
 	// from the tool layer while a caller reads them; holding them on the corpus at all is
 	// acceptable only while one corpus serves one search.
+	// lock-scope: item
 	covMu sync.Mutex
 	// lastTruncated is whether the most recent search stopped at the answer's ceiling
 	// rather than at the end of what matched. Same lock, same lifetime, same reason.

@@ -521,9 +521,14 @@ func TestBackgroundPasses_ACallIsAnsweredWhileEveryPassIsHeld(t *testing.T) {
 	}
 }
 
-func holdPass(t *testing.T, c passCase) {
+// besides, where given, prepares more projects and gives calls to be asked of them as well.
+func holdPass(t *testing.T, c passCase, besides ...func(f *passFixture) []passCall) {
 	f := newPassFixture(t)
 	s := f.s
+	var more []passCall
+	for _, prepare := range besides {
+		more = append(more, prepare(f)...)
+	}
 	pass := c.arrange(f)
 	if !c.backlog {
 		require.True(t, s.WaitForWAL(walDrainCeilingSweep))
@@ -569,6 +574,7 @@ func holdPass(t *testing.T, c passCase) {
 	// The other project first, so that nothing a call on the worked project holds can be what
 	// keeps it waiting.
 	answers := f.ask("other/small", theCalls())
+	answers = append(answers, f.ask("tools/p", more)...)
 	answers = append(answers, f.ask(worked, append(theCalls(), c.more...))...)
 	// What the calls recorded is committed while the pass is still held, as it would be in a
 	// server: a pass that goes on with what it read before must not undo it.

@@ -286,6 +286,7 @@ func (s *FSGitStorage) adoptCommitted(head *headFiles, namespace, projectName st
 // fillCatalog makes a catalog record exactly the files HEAD holds, each as it is on disk, and
 // whatever Shoka has changed and not yet committed. A file HEAD holds that is gone with no record
 // of its going is reported: missing says so.
+// pass: held at catalog.rebuild
 func (s *FSGitStorage) fillCatalog(head *headFiles, namespace, projectName string) (missing bool, err error) {
 	cat, err := s.openCatalog(namespace, projectName)
 	if err != nil {

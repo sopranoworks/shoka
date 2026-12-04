@@ -64,25 +64,30 @@ type FSGitStorage struct {
 	pool          *walworker.Pool
 	maxWALEntries int
 
+	// lock-scope: store, memory
 	stateMu sync.RWMutex
 	states  map[string]ProjectState
 
 	// catalogs holds one open per-project catalog keyed by
 	// "<namespace>/<project>". Catalogs are opened/rebuilt at startup, created on
 	// CreateProject, and opened lazily otherwise. The bbolt handles are
-	// concurrency-safe; catMu guards only the map.
+	// concurrency-safe; catMu guards only the map. lock-scope: store, memory
 	catMu    sync.Mutex
 	catalogs map[string]*catalog.Catalog
-	catOpen  keyedMutex // each project's opening lock: see catalog_store.go
+	// lock-scope: project
+	catOpen keyedMutex // each project's opening lock: see catalog_store.go
 
 	// indexes holds one open per-project derivative index keyed by
 	// "<namespace>/<project>", at the sibling path
 	// <base>/<ns>/<project>.index.db. Like the catalog it is a disposable
 	// derivative of the truth, opened lazily and rebuilt by StartIndexSweep when
 	// missing/stale/corrupt. The bbolt handles are concurrency-safe; idxMu guards
-	// only the map.
+	// only the map. The content-search fast path in SearchFiles reads it and
+	// falls back to reading every file when the index is unhealthy or absent.
+	// lock-scope: store, memory
 	idxMu   sync.Mutex
 	indexes map[string]*index.Index
+	// lock-scope: project
 	idxOpen keyedMutex // each project's opening lock: see index_store.go
 
 	// deletedLogs holds one open per-project deleted-file log keyed by
@@ -92,13 +97,15 @@ type FSGitStorage struct {
 	// hook keeps it live and a bounded two-trigger repair rebuilds it when absent.
 	// dlMu guards only the map; the bbolt handles are concurrency-safe. dlUpdateFailed
 	// counts best-effort hook failures (like idxUpdateFailed): a failure never fails
-	// the commit; repair is the net.
+	// the commit; repair is the net. lock-scope: store, memory
 	dlMu        sync.Mutex
 	deletedLogs map[string]*deletedlog.Store
-	dlOpen      keyedMutex // each project's opening lock: see deletedlog_store.go
+	// lock-scope: project
+	dlOpen keyedMutex // each project's opening lock: see deletedlog_store.go
 	// dlLocks is each project's deleted-log lock: held for one change to it, or for the one
 	// putting in place a rebuild ends with. dlRebuilds, under dlMu, is the rebuilds under way,
 	// and dlRebuildSeq names their scratch stores.
+	// lock-scope: project
 	dlLocks        keyedMutex
 	dlRebuilds     map[string]map[*deletedChanges]bool
 	dlRebuildSeq   atomic.Uint64
@@ -217,11 +224,13 @@ type FSGitStorage struct {
 	// "<namespace>/<project>", at the sibling path <base>/<ns>/<project>.vector.db.
 	// Like the fulltext index it is a disposable derivative, opened lazily and
 	// rebuilt by the vector sweep when missing/stale/model-changed.
+	// lock-scope: store, memory
 	vecStoreMu sync.Mutex
 	vecStores  map[string]*vectorindex.Store
 	// vecOpen is each project's opening lock; vecClosing, the stores a discard has taken out
 	// of the map and not yet closed; vecDiscards, how many discards there have been. The last
 	// two are under vecStoreMu. See vector_store.go.
+	// lock-scope: project
 	vecOpen     keyedMutex
 	vecClosing  map[string]chan struct{}
 	vecDiscards int
@@ -229,6 +238,7 @@ type FSGitStorage struct {
 	// vecConfig is the injected embedder configuration (nil = vector index disabled).
 	// vecMu guards the config pointer; vecDimOnce + vecResolvedDims handle lazy
 	// dimension resolution from the first embed response.
+	// lock-scope: store, memory
 	vecMu           sync.Mutex
 	vecConfig       *VectorIndexConfig
 	vecDimOnce      sync.Once
@@ -344,6 +354,7 @@ type FSGitStorage struct {
 	// wall-clock deadline against goroutine scheduling under -race -count=30. It
 	// carries no production behaviour: the worker's counters and abort semantics
 	// are unchanged; this only exposes a synchronisation point.
+	// lock-scope: store, memory
 	vecProgressMu sync.Mutex
 	vecProgressCh chan struct{}
 
@@ -374,17 +385,20 @@ type FSGitStorage struct {
 	// life orders the creates, deletes, moves, renames and recovery actions on projects and
 	// namespaces by the names they act on (decided.go): what such a call reports is decided
 	// and acted on holding those names.
+	// lock-scope: namespace, held at delete.tree, rename.project, adopt.project
 	life lifecycle
 
-	// The special ops (move and the namespace and project renames) hold the names they act on (life), as
-	// the creates, deletes and recovery actions do, so that of two of them on one name the second sees
-	// what the first did. A special op is the ONLY thing permitted to move the established <ns>/<project>
-	// layout, and only under its fence: the op journals its intent (auto-recovered on interruption) and
-	// the target keys are fenced in the sets below (moving holds project keys; movingNs holds whole
-	// namespaces for a namespace rename, which fences the namespace as a whole rather than
-	// enumerating-and-marking each project, which would race a concurrent project create). Both are
-	// consulted by checkWritable to refuse writes with the retriable ErrProjectMoving for the op's (short,
-	// serialized) duration.
+	// The special ops (move and the namespace and project renames) hold the names they
+	// act on (life), as the creates, deletes and recovery actions do, so that of two of
+	// them on one name the second sees what the first did. A special op is the ONLY thing permitted to move
+	// the established <ns>/<project> layout, and only under its fence: the op journals its
+	// intent (auto-recovered on interruption) and the target keys are fenced in the sets below
+	// (moving holds project keys; movingNs holds whole namespaces for a namespace rename,
+	// which fences the namespace as a whole rather than enumerating-and-marking each project,
+	// which would race a concurrent project create). Both are consulted by checkWritable to
+	// refuse writes with the retriable ErrProjectMoving for the op's (short, serialized)
+	// duration.
+	// lock-scope: store, memory
 	movingMu sync.Mutex
 	moving   map[string]bool
 	movingNs map[string]bool
@@ -408,6 +422,7 @@ type FSGitStorage struct {
 	//
 	// Read under clockMu because the funnel runs on the WAL worker's goroutines while
 	// a harness installs the clock from the test's.
+	// lock-scope: store, memory
 	clockMu     sync.RWMutex
 	commitClock func() time.Time
 
