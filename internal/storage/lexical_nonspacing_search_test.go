@@ -169,15 +169,21 @@ func TestNonSpacingSearch_ExactModeUnchanged(t *testing.T) {
 	nsWrite(t, s, ns, proj, "en.md", "# Design\n\nHandler agent per Order.\n")
 	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
-	for _, q := range []string{"フィルタ", "Handler", "Handler agent per Order", "nothing here"} {
-		// SearchFiles IS mode:"exact" — the substring path, which never consulted the
-		// tokenizer and therefore cannot have changed. Asserted rather than assumed.
+	// The hit is the document holding the substring, at the line it is on (the third, counted
+	// from 0); a string no document holds has none.
+	for q, want := range map[string][]string{
+		"フィルタ":                    {"ja.md@2"},
+		"Handler":                 {"en.md@2"},
+		"Handler agent per Order": {"en.md@2"},
+		"nothing here":            nil,
+	} {
+		// SearchFiles IS mode:"exact" — the substring path.
 		hits, err := exactSearch(s, ns, proj, textQuery(t, q), "both")
 		require.NoError(t, err)
 		var got []string
 		for _, h := range hits {
 			got = append(got, fmt.Sprintf("%s@%d", h.Path, h.Offset))
 		}
-		t.Logf("exact %-26q -> %v", q, got)
+		assert.Equal(t, want, got, "exact %q", q)
 	}
 }
