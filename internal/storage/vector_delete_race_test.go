@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
@@ -187,4 +189,51 @@ func TestVecReadyTransferOnRelocation(t *testing.T) {
 		assert.True(t, s.vectorProjectReady("ns2", "old"), "readiness transfers to the moved key")
 		oldKeyGone(t, s)
 	})
+}
+
+// A delete that arrives between a stale embed's look at the working tree and its write of the
+// store does not leave the file in the index: the look and the write are one under the file's
+// lock, and the delete comes after both.
+func TestVectorDeleteBetweenTheLookAndTheWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorDeleteBetweenTheLookAndTheWrite")()
+	s, _ := setupVectorStore(t)
+	ctx := context.Background()
+	_, err := s.Write(ctx, "", "ns", "proj", "keep.md", "keepbody stable content on disk", nil)
+	require.NoError(t, err)
+	_ = drainVecItems(s)
+	s.reconcileProjectVectors(ctx, "ns", "proj")
+	require.True(t, s.vectorProjectReady("ns", "proj"))
+
+	_, err = s.Write(ctx, "", "ns", "proj", "race.md", "racephantom doomed target body", nil)
+	require.NoError(t, err)
+	stale := drainVecItems(s)
+	require.Len(t, stale, 1)
+
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	hook := func(stage, _, _, item string) {
+		if stage == "vector.put" && item == "race.md" {
+			once.Do(func() { close(held); <-release })
+		}
+	}
+	s.passStep.Store(&hook)
+	embedded := make(chan struct{})
+	go func() { defer close(embedded); s.processVectorItem(ctx, stale[0]) }()
+	<-held
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- s.Delete(ctx, "", "ns", "proj", "race.md", nil) }()
+	select {
+	case err = <-deleted:
+		deleted <- err
+	// CONFIGURED: the time a delete that is not made to wait is given to finish inside the hold.
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	<-embedded
+	require.NoError(t, <-deleted)
+
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "race phantom doomed", "content", 10, "", "")
+	require.NoError(t, err)
+	assert.False(t, hybridHasPath(res, "race.md"), "a deleted file is a semantic hit")
 }
