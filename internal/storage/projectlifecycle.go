@@ -73,7 +73,11 @@ func (s *FSGitStorage) CreateNamespace(namespace string) (created bool, err erro
 	if !utils.IsValidName(namespace) {
 		return false, fmt.Errorf("invalid namespace: %s", namespace)
 	}
-	defer s.lockNames(aNamespace(namespace))()
+	unlock, err := s.lockForChange(aNamespace(namespace))
+	if err != nil {
+		return false, fmt.Errorf("cannot create namespace %s: %w", namespace, err)
+	}
+	defer unlock()
 	existed := s.NamespaceExists(namespace)
 	s.decided("create_namespace", namespace)
 	if err := os.MkdirAll(filepath.Join(s.baseDir, namespace), 0o755); err != nil {
@@ -141,7 +145,11 @@ func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName
 // removeProject decides, holding the project's name, whether there is anything of the project, and
 // removes it: of two deletes of one project, one removes it and the other is ErrNoSuchProject.
 func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string) error {
-	defer s.lockNames(aProject(namespace, projectName))()
+	unlock, err := s.lockForChange(aProject(namespace, projectName))
+	if err != nil {
+		return fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
+	}
+	defer unlock()
 	if !s.ProjectExists(namespace, projectName) {
 		return fmt.Errorf("%w: %s/%s", ErrNoSuchProject, namespace, projectName)
 	}
@@ -219,7 +227,11 @@ func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) er
 	if namespace == DefaultNamespace {
 		return fmt.Errorf("the %q namespace cannot be deleted (it is the default entry point)", DefaultNamespace)
 	}
-	defer s.lockNames(aNamespace(namespace))()
+	unlock, err := s.lockForChange(aNamespace(namespace))
+	if err != nil {
+		return fmt.Errorf("cannot delete namespace %s: %w", namespace, err)
+	}
+	defer unlock()
 	if !s.NamespaceExists(namespace) {
 		return fmt.Errorf("%w: %s", ErrNoSuchNamespace, namespace)
 	}

@@ -308,3 +308,36 @@ func TestRegistry_MoveReadiness(t *testing.T) {
 		t.Error("HasProject must detect an existing same-named project in the target namespace")
 	}
 }
+
+// Two operations that take away the same name, one begun while the other's entry stands, keep
+// an entry each.
+func TestRegistry_OpJournal_NoOperationOverwritesAnother(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_OpJournal_NoOperationOverwritesAnother")()
+	r, err := Open(filepath.Join(t.TempDir(), "namespaces.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	first, err := r.BeginOpJournal(OpJournal{Op: "rename_project", OldNamespace: "ns", OldProject: "a", NewNamespace: "ns", NewProject: "a2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.BeginOpJournal(OpJournal{Op: "rename_project", OldNamespace: "ns", OldProject: "a", NewNamespace: "ns", NewProject: "a3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Phase = "dir_moved"
+	if err := r.SetOpJournal(second); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.OpJournals(); err != nil || len(got) != 2 {
+		t.Fatalf("OpJournals = (%+v, %v), want two", got, err)
+	}
+	if err := r.ClearOpJournal(second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.OpJournals()
+	if err != nil || len(got) != 1 || got[0].NewProject != first.NewProject {
+		t.Fatalf("OpJournals = (%+v, %v), want the first", got, err)
+	}
+}
