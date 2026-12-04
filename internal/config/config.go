@@ -22,6 +22,9 @@ type Duration time.Duration
 
 // UnmarshalYAML parses the node's scalar value with time.ParseDuration.
 func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return errors.New("invalid duration: a single value such as \"30s\" goes here, not a mapping or a list")
+	}
 	raw := value.Value
 	if raw == "" || raw == "0" {
 		*d = 0
@@ -1489,6 +1492,10 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config file: %w", err)
+	}
+	// Asked of the file as written: the rewrite below reads one document and would drop the rest.
+	if err := configload.OneDocument(data); err != nil {
+		return nil, fmt.Errorf("parse config YAML: %w", err)
 	}
 	if err := configload.Decode(acceptLegacyClassifierKey(data), &cfg); err != nil {
 		return nil, err

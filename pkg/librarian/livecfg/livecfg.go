@@ -74,6 +74,9 @@ type duration time.Duration
 // UnmarshalYAML parses the node's scalar with time.ParseDuration. An empty or "0"
 // scalar is zero, which Read then resolves like any other unset value.
 func (d *duration) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return errors.New("invalid duration: a single value such as \"30s\" goes here, not a mapping or a list")
+	}
 	raw := value.Value
 	if raw == "" || raw == "0" {
 		*d = 0
