@@ -125,7 +125,7 @@ func TestRevocation_ARefreshIsAnsweredWhileItLooks(t *testing.T) {
 				<-release
 			}
 			return false
-		}, nil)
+		}, nil, nil)
 		revoked <- err
 	}()
 	<-held

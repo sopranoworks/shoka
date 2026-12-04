@@ -47,6 +47,21 @@ type OAuthConnectionStore interface {
 	RevokeByClientID(clientID string) (int, error)
 }
 
+// OAuthRegistrationChanger is what an OAuthConnectionStore also implements to have a
+// registration removed or changed: the entry and what was issued under it, in one operation.
+// DOMAIN_UPDATE, DOMAIN_DELETE and CLIENT_REVOKE are refused with a store that does not.
+// *oauthstore.Store implements it.
+type OAuthRegistrationChanger interface {
+	// ChangeDomainRegistration changes a domain entry, and revokes its connections where the
+	// change says so, in one transaction.
+	ChangeDomainRegistration(id string, change func(e *oauthstore.RegistrationEntry) (revokeConnections bool, err error)) (oauthstore.RegistrationEntry, int, error)
+	// RemoveRegistration deletes an entry of the given mode and revokes what was issued under
+	// it, in one transaction.
+	RemoveRegistration(id, mode string) (oauthstore.RegistrationEntry, int, error)
+}
+
+var _ OAuthRegistrationChanger = (*oauthstore.Store)(nil)
+
 // OAuthSelfIssuer mints a fresh access token bound to the current-mode operator
 // (the "token to self" path, B-46b §2.2). It is a SEPARATE capability from
 // OAuthConnectionStore so the holder stays free of oauth/serverurl/identity

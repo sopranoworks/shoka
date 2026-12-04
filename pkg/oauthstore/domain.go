@@ -173,13 +173,20 @@ func (s *Store) RevokeByDomain(domain string) (int, error) {
 	if domain == "" {
 		return 0, nil
 	}
-	return s.revoke(func(in reading, rec SeriesRecord) bool {
-		var d string
-		if err := in(func(tx *bolt.Tx) error { d = clientDomainTx(tx, rec.ClientID); return nil }); err != nil {
-			return false
-		}
-		return d != "" && (d == domain || strings.HasSuffix(d, "."+domain))
-	}, nil)
+	return s.revoke(ofDomain(domain), nil, nil)
+}
+
+// ofDomain matches a series whose client is of domain or of a subdomain of it.
+func ofDomain(domain string) func(in reading, rec SeriesRecord) bool {
+	return func(in reading, rec SeriesRecord) bool { return clientIsOf(in, rec.ClientID, domain) }
+}
+
+func clientIsOf(in reading, clientID, domain string) bool {
+	var d string
+	if err := in(func(tx *bolt.Tx) error { d = clientDomainTx(tx, clientID); return nil }); err != nil {
+		return false
+	}
+	return d != "" && (d == domain || strings.HasSuffix(d, "."+domain))
 }
 
 // RevokeByClientID revokes every token series issued to an exact client_id (B-71 Stage 3): the
@@ -191,7 +198,7 @@ func (s *Store) RevokeByClientID(clientID string) (int, error) {
 	if clientID == "" {
 		return 0, nil
 	}
-	return s.revoke(func(_ reading, rec SeriesRecord) bool { return rec.ClientID == clientID }, nil)
+	return s.revoke(func(_ reading, rec SeriesRecord) bool { return rec.ClientID == clientID }, nil, nil)
 }
 
 // DomainEntryForClient returns the "domain" RegistrationEntry a client_id belongs to — the
