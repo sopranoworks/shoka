@@ -91,7 +91,7 @@ func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, name
 	// unchanged. A currently-absent file differs, so a restore un-deletes it. ifMatch
 	// is checked under the same lock when there is something to overwrite.
 	subject := fmt.Sprintf("Restore %s to content at %s", path, shortHash(commitHash))
-	out, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, true, subject,
+	out, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, eitherWay, true, subject,
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 	if werr != nil {
 		return "", false, werr

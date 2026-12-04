@@ -1426,23 +1426,25 @@ type saveOutcome struct {
 // server-authoritative (a client cannot bypass it); the etag carried back lets the client
 // confirm-then-overwrite by resending it as if_match.
 func (m *Manager) saveIngested(ctx context.Context, namespace, project, path, content string, ifMatch *string, refuseExisting bool) saveOutcome {
+	var etag string
+	var err error
 	if refuseExisting {
-		if _, curETag, rerr := m.storage.ReadFileWithETag(namespace, project, path); rerr == nil {
-			return saveOutcome{conflict: &ConflictPayload{
-				Path:        path,
-				CurrentETag: curETag,
-				Message:     "A file already exists at this path; confirm to overwrite it",
-			}}
-		}
+		// That there is no file is decided under the lock it is written under.
+		etag, err = m.storage.Create(ctx, "", namespace, project, path, content)
+	} else {
+		etag, err = m.storage.Write(ctx, "", namespace, project, path, content, ifMatch)
 	}
-	etag, err := m.storage.Write(ctx, "", namespace, project, path, content, ifMatch)
 	if err != nil {
 		var conflict *storage.VersionConflictError
 		if errors.As(err, &conflict) {
+			message := "File was modified by someone else"
+			if refuseExisting {
+				message = "A file already exists at this path; confirm to overwrite it"
+			}
 			return saveOutcome{conflict: &ConflictPayload{
 				Path:        path,
 				CurrentETag: conflict.Current,
-				Message:     "File was modified by someone else",
+				Message:     message,
 			}}
 		}
 		return saveOutcome{err: err}
