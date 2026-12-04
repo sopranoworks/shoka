@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -49,16 +50,17 @@ const snippetRunes = 100
 
 // ListFilesSince returns files changed after the given point, which may be an
 // RFC3339 timestamp or a Git commit hash (exclusive). Each file is reported once
-// with the kind of its most recent change and the hash of that commit.
-func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]FileChange, error) {
+// with the kind of its most recent change and the hash of that commit. The walk ends with ctx,
+// and a call whose context has ended answers that and no changes.
+func (s *FSGitStorage) ListFilesSince(ctx context.Context, namespace, projectName, since string) ([]FileChange, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, err
 	}
 
-	r, err := git.PlainOpen(projectPath)
+	r, err := openForWalk(ctx, projectPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open git repository: %w", err)
+		return nil, err
 	}
 	head, err := r.Head()
 	if err != nil {
@@ -159,6 +161,11 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 		return nil, fmt.Errorf("failed to walk commits: %w", err)
 	}
 
+	// A commit whose trees the walk could not take was passed over above; where that was the
+	// context ending, what was gathered is not the changes.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read git log: %w", err)
+	}
 	return changes, nil
 }
 

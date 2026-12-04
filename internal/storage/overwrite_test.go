@@ -66,7 +66,7 @@ func TestWriteFile_OverwritesExistingPath_B68(t *testing.T) {
 	// (5) History-recoverable: each overwrite is its own commit, and the commit
 	// before the latest holds the prior content — so a replacement is never lost.
 	drain(t, s)
-	hist, err := s.GetHistory("ns", "proj", path, 10)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", path, 10)
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}

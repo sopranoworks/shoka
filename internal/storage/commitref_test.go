@@ -70,7 +70,7 @@ func TestCommitPrefix_ReadersAcceptIt(t *testing.T) {
 	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	cur, _, _ := s.ReadFileWithETag("ns", "proj", "a.md")
 	assert.Equal(t, "one\n", cur)
-	hist, _ := s.GetHistory("ns", "proj", "a.md", 1)
+	hist, _ := s.GetHistory(context.Background(), "ns", "proj", "a.md", 1)
 	assert.Contains(t, hist[0].Message, "Restore a.md to content at "+v1[:12], "the subject names the commit, not what the caller typed")
 
 	_, err = s.ReadFileAtVersion("ns", "proj", "a.md", v1[:8])
@@ -87,13 +87,13 @@ func TestListFilesSince_CommitPrefix(t *testing.T) {
 	v1 := writeCommitted(t, s, "a.md", "one")
 	writeCommitted(t, s, "b.md", "two")
 
-	ch, err := s.ListFilesSince("ns", "proj", v1[:12])
+	ch, err := s.ListFilesSince(context.Background(), "ns", "proj", v1[:12])
 	require.NoError(t, err)
 	require.Len(t, ch, 1)
 	assert.Equal(t, "b.md", ch[0].Path)
-	_, err = s.ListFilesSince("ns", "proj", v1[:6])
+	_, err = s.ListFilesSince(context.Background(), "ns", "proj", v1[:6])
 	assert.ErrorIs(t, err, ErrCommitRefTooShort)
-	_, err = s.ListFilesSince("ns", "proj", "yesterday")
+	_, err = s.ListFilesSince(context.Background(), "ns", "proj", "yesterday")
 	assert.ErrorContains(t, err, "RFC3339 timestamp or a commit hash")
 }
 

@@ -44,7 +44,7 @@ func nothingRecorded(t *testing.T, s *FSGitStorage, project string, commits int)
 	t.Helper()
 	drain(t, s)
 	assert.Equal(t, "a.md", lsTree(t, project), "git ls-tree -r HEAD")
-	history, err := s.GetHistory("ns", "p", "", 100)
+	history, err := s.GetHistory(context.Background(), "ns", "p", "", 100)
 	require.NoError(t, err)
 	assert.Len(t, history, commits, "commits")
 	deleted, err := s.ListDeleted("ns", "p")
@@ -60,7 +60,7 @@ func nothingRecorded(t *testing.T, s *FSGitStorage, project string, commits int)
 
 func commitsOf(t *testing.T, s *FSGitStorage) int {
 	t.Helper()
-	history, err := s.GetHistory("ns", "p", "", 100)
+	history, err := s.GetHistory(context.Background(), "ns", "p", "", 100)
 	require.NoError(t, err)
 	return len(history)
 }

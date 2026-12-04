@@ -146,7 +146,7 @@ func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 					return
 				default:
 				}
-				hist, err := s.GetHistory(ns, proj, "", 1)
+				hist, err := s.GetHistory(context.Background(), ns, proj, "", 1)
 				ghReads.Add(1)
 				if err != nil {
 					if strings.Contains(err.Error(), "reference not found") {
@@ -179,7 +179,7 @@ func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 					return
 				default:
 				}
-				ch, err := s.ListFilesSince(ns, proj, "1970-01-01T00:00:00Z")
+				ch, err := s.ListFilesSince(context.Background(), ns, proj, "1970-01-01T00:00:00Z")
 				lfsReads.Add(1)
 				if err != nil {
 					if strings.Contains(err.Error(), "reference not found") {

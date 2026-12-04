@@ -140,7 +140,7 @@ type StorageService interface {
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 
 	// GetHistory returns the commit history for a specific file.
-	GetHistory(namespace, projectName, path string, limit int) ([]CommitInfo, error)
+	GetHistory(ctx context.Context, namespace, projectName, path string, limit int) ([]CommitInfo, error)
 
 	// ResolveCommit expands a commit reference - a full hash, or a unique prefix of at least
 	// MinCommitRefLen characters - to the full hash of a commit in the project's repository. An
@@ -218,7 +218,7 @@ type StorageService interface {
 
 	// ListFilesSince returns files changed after the given point (an RFC3339
 	// timestamp or a commit hash, exclusive), each with its change kind.
-	ListFilesSince(namespace, projectName, since string) ([]FileChange, error)
+	ListFilesSince(ctx context.Context, namespace, projectName, since string) ([]FileChange, error)
 
 	// SearchFiles is mode:"exact" — the substring derivation, raised and derived by
 	// the same path the hybrid door uses. It takes the request's own strings, as

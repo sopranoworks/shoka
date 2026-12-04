@@ -361,7 +361,7 @@ func TestWorstCase_ALongHistory(t *testing.T) {
 	_, err = s.Write(ctx, "", "ns", "proj", "hot.md", "version 0\n", nil)
 	require.NoError(t, err)
 	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
-	start, err := s.GetHistory("ns", "proj", "hot.md", 1)
+	start, err := s.GetHistory(context.Background(), "ns", "proj", "hot.md", 1)
 	require.NoError(t, err)
 	for i := 1; i <= commits; i++ {
 		_, err := s.Write(ctx, "", "ns", "proj", "hot.md", fmt.Sprintf("version %d\n", i), nil)
@@ -372,13 +372,13 @@ func TestWorstCase_ALongHistory(t *testing.T) {
 	}
 	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
 
-	first, err := s.GetHistory("ns", "proj", "first.md", 1)
+	first, err := s.GetHistory(context.Background(), "ns", "proj", "first.md", 1)
 	require.NoError(t, err)
 	require.Len(t, first, 1)
-	all, err := s.GetHistory("ns", "proj", "hot.md", commits+10)
+	all, err := s.GetHistory(context.Background(), "ns", "proj", "hot.md", commits+10)
 	require.NoError(t, err)
 	assert.Len(t, all, commits+1)
-	changes, err := s.ListFilesSince("ns", "proj", start[0].Hash)
+	changes, err := s.ListFilesSince(context.Background(), "ns", "proj", start[0].Hash)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, FileChange{Path: "hot.md", Hash: all[0].Hash, Kind: "modified"}, changes[0])

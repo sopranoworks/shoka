@@ -37,7 +37,7 @@ func ListFilesSinceHandler(s storage.StorageService) func(context.Context, *mcp.
 			}, ListFilesSinceOutput{}, nil
 		}
 
-		changes, err := s.ListFilesSince(input.Namespace, input.ProjectName, input.Since)
+		changes, err := s.ListFilesSince(ctx, input.Namespace, input.ProjectName, input.Since)
 		if err != nil {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to list changes: %v", err)}},

@@ -105,7 +105,7 @@ func TestPhase2Tools_Integration(t *testing.T) {
 		// Verify the delete commit landed at HEAD, via the public history API
 		// (storage owns git; tests assert through its business-intent surface —
 		// 2026-06-01 gitwrap directive).
-		hist, err := s.GetHistory(namespace, projectName, "", 1)
+		hist, err := s.GetHistory(context.Background(), namespace, projectName, "", 1)
 		if err != nil {
 			t.Fatalf("GetHistory failed: %v", err)
 		}

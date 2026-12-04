@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func TestListFilesSince_TimestampIncludesNewWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(t, s) // commits are asynchronous
-	changes, err := s.ListFilesSince("ns", "proj", before)
+	changes, err := s.ListFilesSince(context.Background(), "ns", "proj", before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestListFilesSince_HashIsExclusive(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(t, s)
-	histA, err := s.GetHistory("ns", "proj", "a.md", 1)
+	histA, err := s.GetHistory(context.Background(), "ns", "proj", "a.md", 1)
 	if err != nil || len(histA) != 1 {
 		t.Fatalf("history for a.md: %v (%d entries)", err, len(histA))
 	}
@@ -57,7 +58,7 @@ func TestListFilesSince_HashIsExclusive(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(t, s)
-	changes, err := s.ListFilesSince("ns", "proj", h1)
+	changes, err := s.ListFilesSince(context.Background(), "ns", "proj", h1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestListFilesSince_ReportsDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(t, s)
-	changes, err := s.ListFilesSince("ns", "proj", before)
+	changes, err := s.ListFilesSince(context.Background(), "ns", "proj", before)
 	if err != nil {
 		t.Fatal(err)
 	}

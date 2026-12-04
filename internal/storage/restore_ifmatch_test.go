@@ -13,7 +13,7 @@ import (
 
 func historyLen(t *testing.T, s *FSGitStorage, path string) int {
 	t.Helper()
-	h, err := s.GetHistory("ns", "proj", path, 0)
+	h, err := s.GetHistory(context.Background(), "ns", "proj", path, 0)
 	require.NoError(t, err)
 	return len(h)
 }

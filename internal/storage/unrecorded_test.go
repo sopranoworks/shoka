@@ -96,7 +96,7 @@ func writtenProject(t *testing.T) (s *FSGitStorage, project, first string) {
 	t.Helper()
 	ctx := context.Background()
 	s, _, project = oneFile(t)
-	history, err := s.GetHistory("ns", "p", "a.md", 1)
+	history, err := s.GetHistory(context.Background(), "ns", "p", "a.md", 1)
 	require.NoError(t, err)
 	first = history[0].Hash
 	for path, content := range map[string]string{"a.md": "two\n", "t.md": "target\n", "gone.md": "gone\n"} {

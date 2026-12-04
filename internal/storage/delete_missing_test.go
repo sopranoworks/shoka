@@ -23,7 +23,7 @@ func TestDelete_APathThatIsNotThereIsRefusedAndWritesNothing(t *testing.T) {
 	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
-	before, _ := s.GetHistory("ns", "p", "", 100)
+	before, _ := s.GetHistory(context.Background(), "ns", "p", "", 100)
 
 	err := s.Delete(ctx, "", "ns", "p", "nope.md", nil)
 	if !errors.Is(err, ErrFileNotFound) {
@@ -32,7 +32,7 @@ func TestDelete_APathThatIsNotThereIsRefusedAndWritesNothing(t *testing.T) {
 	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
-	after, _ := s.GetHistory("ns", "p", "", 100)
+	after, _ := s.GetHistory(context.Background(), "ns", "p", "", 100)
 	if len(after) != len(before) {
 		t.Fatalf("a refused delete made %d commit(s)", len(after)-len(before))
 	}
