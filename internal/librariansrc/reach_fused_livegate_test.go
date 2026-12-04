@@ -97,9 +97,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
-	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
 
@@ -144,29 +142,19 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen. This is the same
 	// distinction TestSearch_SemanticMatch_Integration draws two files over.
-	built, err := llm.NewEmbedder(llm.LLMConfig{Provider: bcfg.EmbedderProvider(), BaseURL: bcfg.EmbedderBaseURL(), Model: bcfg.EmbedModel})
-	if err != nil {
-		t.Fatalf("LIVE GATE FAIL: the embedder %s names (provider=%q model=%q) could not "+
-			"be constructed: %v", source, bcfg.Provider, bcfg.EmbedModel, err)
-	}
 	// The CEILING, and it is not optional — leaving it out is what this gate did on its
 	// FIRST RUN, 2026-08-27. The one-word probe below sat on an ESTABLISHED socket to the
 	// endpoint for ten minutes with nothing to say, twice, and was killed both times. A
 	// reader of that log cannot tell a busy backend from a wedged one from a gate that is
-	// working, and none of the three is reportable.
-	//
-	// Setting `llm.LLMConfig.RequestTimeout` does NOT fix it, which is the finding underneath
-	// this one: `llm.newOpenAIEmbedder` (pkg/librarian/llm/openai.go) builds its client from
-	// the base URL alone and drops the ceiling, where `newOpenAIClient` twelve lines above
-	// keeps it. So the embedding path has no per-request bound anywhere — in a gate or in the
-	// server's own vector worker. That is beyond this directive and is named in
-	// `reports/2026-08-27-the-test-configuration.md`, not fixed here.
-	//
-	// What bounds it here is the context, which the SDK does honour, applied per REQUEST and
-	// not to the sweep: a whole-sweep deadline would cut the measurement off mid-table. It
-	// wraps the raw embedder and the cache wraps IT, so only a miss — a request that is
-	// actually issued — is on the clock.
-	embedder := timedEmbedder{inner: built, per: livecfg.DefaultRequestTimeout}
+	// working, and none of the three is reportable. It is the embedder's own request ceiling
+	// (gateEmbedder), armed by the pool on each request, so a single text, a batch and the
+	// index build's submissions are all bounded and a whole-sweep deadline, which would cut
+	// the measurement off mid-table, is not needed.
+	embedder, err := gateEmbedder(bcfg)
+	if err != nil {
+		t.Fatalf("LIVE GATE FAIL: the embedder %s names (provider=%q model=%q) could not "+
+			"be constructed: %v", source, bcfg.Provider, bcfg.EmbedModel, err)
+	}
 
 	// EVERY PRECONDITION IS CHECKED HERE, before the sweep's first real request, and the row
 	// stops at the first one missing (fusedRowRungs). Until 2026-12-02 the dataset cache was
@@ -181,7 +169,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		if _, probeErr := embedder.Embed(ctx, "probe"); probeErr != nil {
 			return fmt.Errorf("LIVE GATE FAIL: the embedder %q at %s cleared every rung this ladder could "+
 				"evaluate and then did not answer a one-word embedding within %s: %w",
-				bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), livecfg.DefaultRequestTimeout, probeErr)
+				bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), gateCeiling(bcfg), probeErr)
 		}
 		return nil
 	}, func() (bool, string) { return ensureDatasets(t) }, unchecked) {
@@ -373,52 +361,4 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 					p.Fused.Cell(), p.Term.Cell(), p.Fused.Served))
 		}
 	}
-}
-
-// timedEmbedder puts `livecfg.DefaultRequestTimeout` — the ceiling the SERVER resolves for a
-// deployment that names none — on each embedding REQUEST.
-//
-// It is not a number typed in here and not one measured from anything: it is the same
-// declaration `da13a50` gave the chat client, applied one level down, for the reason that
-// commit gives — a gate that runs unbounded because nobody named a bound is the same defect
-// one level down, and a round-trip the server would have cut off is not one this gate should
-// wait on either.
-//
-// It implements EmbedBatch as well as Embed, because `libbench.CachingEmbedder` type-asserts
-// for `llm.BatchEmbedder` and a decorator that dropped the batch route would silently turn
-// one request per corpus into one per chunk. A batch IS one request, so it gets one ceiling.
-type timedEmbedder struct {
-	inner llm.Embedder
-	per   time.Duration
-}
-
-func (e timedEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	ctx, cancel := context.WithTimeout(ctx, e.per)
-	defer cancel()
-	return e.inner.Embed(ctx, text)
-}
-
-func (e timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
-	batcher, ok := e.inner.(llm.BatchEmbedder)
-	if !ok {
-		return nil, fmt.Errorf("the embedder does not batch")
-	}
-	ctx, cancel := context.WithTimeout(ctx, e.per)
-	defer cancel()
-	return batcher.EmbedBatch(ctx, texts)
-}
-
-// Submit forwards the dispatcher surface (2026-08-30, "dispatch the work"), for the reason
-// EmbedBatch is forwarded: the index build hands a file's chunks in through it and goes on
-// to the next file, and a decorator without it would put the gate's build back to one
-// request at a time. The ceiling is on the REQUEST: it starts when the request is issued
-// by the queue's worker (llm.LLMConfig.RequestTimeout, which the embedder below carries),
-// and a per-submission WithTimeout here would instead start at the hand-in and count the
-// wait at the door against it — so this forwards the caller's context as it is.
-func (e timedEmbedder) Submit(ctx context.Context, texts []string) llm.Pending {
-	d, ok := e.inner.(llm.Dispatcher)
-	if !ok {
-		return llm.Resolved(e.EmbedBatch(ctx, texts))
-	}
-	return d.Submit(ctx, texts)
 }

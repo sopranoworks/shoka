@@ -43,7 +43,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/storagetest"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
@@ -105,11 +104,7 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen.
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: bcfg.EmbedderProvider(),
-		BaseURL:  bcfg.EmbedderBaseURL(),
-		Model:    bcfg.EmbedModel,
-	})
+	embedder, err := gateEmbedder(bcfg)
 	if err != nil {
 		t.Fatalf("LIVE GATE FAIL: the embedder %s names (provider=%q model=%q) could not be "+
 			"constructed: %v", source, bcfg.Provider, bcfg.EmbedModel, err)
