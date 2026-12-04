@@ -7,7 +7,8 @@ How to run, configure, and maintain Shoka. For the design see
 ## Installation
 
 Shoka ships in three channels. For a Linux server the `.deb` is the recommended
-path; `go install` works anywhere a Go toolchain does; Homebrew is a planned
+path; `fuigo` builds the server from source anywhere a Go toolchain does, and
+`go install` installs `shoka-cli`; Homebrew is a planned
 convenience for macOS. Building from source is covered under [*Running*](#running)
 below and in the README *Quick start*.
 
@@ -105,25 +106,24 @@ back up `base_dir` first if you mean to keep the repos.
 > binary with a hand-placed unit (or vice versa) whose `ExecStart` names the other
 > path.
 
-### `go install` — any platform with a Go toolchain
+### `fuigo` and `go install` — any platform with a Go toolchain
 
-Install the `shoka` server and the `shoka-cli` maintenance CLI directly from the
-repository:
+The server embeds a compiled web frontend that the published module does not
+carry, so plain `go install` of `cmd/shoka` fails (`pattern dist: no matching
+files found`). Install it with `fuigo`, which builds the frontend first, and the
+`shoka-cli` maintenance CLI, which embeds nothing, with `go install`:
 
 ```sh
-go install github.com/sopranoworks/shoka/cmd/shoka@latest
+go install github.com/sopranoworks/fuigo/cmd/fuigo@latest
+fuigo github.com/sopranoworks/shoka/cmd/shoka@latest
 go install github.com/sopranoworks/shoka/cmd/shoka-cli@latest
 ```
 
-Both land in `~/go/bin` (more precisely `$(go env GOBIN)`, default `~/go/bin`;
-ensure it is on your `PATH`). The module path is the repository's own
-(`github.com/sopranoworks/shoka`, matching `go.mod`), so `go` fetches and builds it
-straight from the origin. `@latest` resolves to the newest tagged release; pin an
-exact release with `@vX.Y.Z` for reproducibility. (`@latest` needs the repository
-reachable at its origin and a published tag; from a local-only checkout with no
-remote yet, build it instead with `go build ./cmd/shoka` from the clone.)
+The binaries land in `~/go/bin` (more precisely `$(go env GOBIN)`, default
+`~/go/bin`; ensure it is on your `PATH`). `@latest` resolves to the newest tagged
+release; pin an exact release with `@vX.Y.Z` for reproducibility.
 
-A `go install`ed Shoka is **user-scoped**: there is no system service, config, or
+A Shoka installed this way is **user-scoped**: there is no system service, config, or
 data dir unless you create them. Run it with an explicit config —
 `shoka --config /path/to/shoka.yaml` — and point `storage.base_dir` wherever you
 want the repos. To run it as a managed service, either use the `.deb` (above) or
@@ -135,7 +135,7 @@ templates (which expect the binary at `/usr/local/bin/shoka`).
 A Homebrew source formula (`brew install shoka` plus a `brew services` block for
 launchd) is **planned** as a convenience for macOS, which is a weak host for a
 long-running server. **No formula is published yet.** On macOS today, install with
-`go install` (above) or build from source, and manage the process with the launchd
+`fuigo` (above) or build from source, and manage the process with the launchd
 template in [*Running as a service*](#running-as-a-service-systemd--launchd).
 
 ### Agent skills (`shoka-cli skill`)
