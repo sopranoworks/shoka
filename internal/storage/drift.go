@@ -262,7 +262,7 @@ func (s *FSGitStorage) StartDriftScan(ctx context.Context, interval time.Duratio
 // scanAllProjects waits for the WAL to drain, then runs DetectDrift on every
 // project under the base directory.
 func (s *FSGitStorage) scanAllProjects() {
-	s.WaitForWAL(walDrainCeilingSweep)
+	s.drain(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not re-scanned here
 	for _, p := range projects {
 		if _, err := s.DetectDrift(p.namespace, p.name); err != nil {

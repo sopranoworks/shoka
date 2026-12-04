@@ -17,29 +17,32 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 )
 
-// ErrCommitPermanent marks a commit failure the entry can NEVER recover from, so
-// the pool must stop retrying and quarantine it instead of looping forever. A
-// CommitFunc returns it (wrapped, so the underlying cause survives in the chain)
-// when the failure is deterministic and unrecoverable — today only a repo-absent
-// project (see storage.commitEntry). It lives here, beside the CommitFunc contract,
-// so the walworker recognises it with errors.Is WITHOUT importing go-git: the
-// go-git classification (errors.Is(err, git.ErrRepositoryNotExists)) stays on the
-// storage side, which then signals permanence with this marker.
-var ErrCommitPermanent = errors.New("walworker: commit can never succeed")
-
-// CommitFunc persists one WAL entry to git. It returns nil on success, a retryable
-// error (the pool re-invokes it with exponential backoff until it succeeds or the
-// pool shuts down), or an error wrapping ErrCommitPermanent to signal the entry can
-// never commit (the pool quarantines it instead of retrying).
+// CommitFunc persists one WAL entry to git. It returns nil on success, or an error: the pool
+// keeps the entry and tries it again, with exponential backoff, for as long as it takes. An
+// entry is an answered change; what keeps it from landing is a fault in the repository or under
+// it, which the operator can clear, so there is no number of attempts after which it is given up.
 type CommitFunc func(ctx context.Context, e wal.Entry) error
 
-// QuarantineFunc preserves an uncommittable WAL entry: it deposits the entry's
-// content to lost+found (the storage-side write-bytes deposit, which works even
-// with the project's git repo absent) and emits the quarantine NOTIFY. It returns
-// an error only if the deposit fails, in which case the pool keeps the entry rather
-// than removing it (the content must not be lost). Injected from the storage side
-// like CommitFunc so the walworker imports no go-git and no storage internals.
+// QuarantineFunc preserves an entry that is being given up because its project is being
+// removed (Discard): it deposits the entry's content to lost+found (the storage-side
+// write-bytes deposit, which works even with the project's git repo absent). It returns an
+// error only if the deposit fails, in which case the pool keeps the entry. Injected from the
+// storage side like CommitFunc so the walworker imports no go-git and no storage internals.
 type QuarantineFunc func(e wal.Entry) error
+
+// Failure is a project whose oldest pending entry does not commit. Entries after it wait: one
+// project's entries land in order.
+type Failure struct {
+	Attempts int
+	Cause    string
+	Since    time.Time
+}
+
+type failing struct {
+	Failure
+	retryAt time.Time
+	backoff time.Duration
+}
 
 // Config controls the pool. Zero values take the documented defaults.
 type Config struct {
@@ -50,14 +53,9 @@ type Config struct {
 	BackoffInitial time.Duration // default 100ms
 	BackoffMax     time.Duration // default 30s
 
-	// MaxCommitAttempts is the backstop cap: after this many consecutive failed
-	// commits of an UNCLASSIFIED error, the entry is quarantined the same way a
-	// classified-permanent failure is, so a stuck-but-not-classified entry stops
-	// looping. A classified-permanent failure (ErrCommitPermanent) is quarantined
-	// at once and does not wait for this cap. Default 10 — with the default backoff
-	// that is ≈51s of retrying, enough to ride out a transient I/O blip. A failure
-	// that recovers within the cap commits normally.
-	MaxCommitAttempts int // default 10
+	// Recovered, if set, is called by the worker that committed an entry of a project whose
+	// commits had been failing.
+	Recovered func(namespace, project string)
 }
 
 func (c *Config) applyDefaults() {
@@ -82,9 +80,6 @@ func (c *Config) applyDefaults() {
 	if c.BackoffMax <= 0 {
 		c.BackoffMax = 30 * time.Second
 	}
-	if c.MaxCommitAttempts <= 0 {
-		c.MaxCommitAttempts = 10
-	}
 }
 
 // Stats reports current pool state for metrics.
@@ -94,8 +89,9 @@ type Stats struct {
 	InFlightProjects int
 	CommitsTotal     int64
 	CommitsFailed    int64
-	QuarantinedTotal int64 // entries deposited to lost+found and removed from the WAL
-	QuarantineFailed int64 // quarantine attempts whose deposit failed (entry kept)
+	QuarantinedTotal int64 // entries given up (Discard): deposited to lost+found and removed from the WAL
+	QuarantineFailed int64 // deposits that failed (entry kept)
+	FailingProjects  int   // projects whose oldest entry does not commit
 }
 
 // Pool is the background commit worker pool.
@@ -116,6 +112,13 @@ type Pool struct {
 
 	// inFlight is owned exclusively by the dispatcher goroutine (no mutex).
 	inFlight map[string]bool
+
+	// mu guards the three maps by project. It is never held across a commit or any I/O.
+	mu         sync.Mutex
+	ended      *sync.Cond // a commit attempt ended
+	committing map[string]bool
+	suspended  map[string]int
+	failing    map[string]*failing
 
 	activeWorkers    atomic.Int64
 	idleWorkers      atomic.Int64
@@ -149,7 +152,11 @@ func NewPool(log *wal.Log, commit CommitFunc, quarantine QuarantineFunc, cfg Con
 		stopCtx:    ctx,
 		stopCancel: cancel,
 		inFlight:   make(map[string]bool),
+		committing: make(map[string]bool),
+		suspended:  make(map[string]int),
+		failing:    make(map[string]*failing),
 	}
+	p.ended = sync.NewCond(&p.mu)
 	p.wg.Add(1)
 	go p.dispatcher()
 	for i := 0; i < cfg.MinWorkers; i++ {
@@ -194,7 +201,11 @@ func (p *Pool) Stopped() bool { return p.stopCtx.Err() != nil }
 
 // Stats reports current pool state.
 func (p *Pool) Stats() Stats {
+	p.mu.Lock()
+	stuck := len(p.failing)
+	p.mu.Unlock()
 	return Stats{
+		FailingProjects:  stuck,
 		ActiveWorkers:    int(p.activeWorkers.Load()),
 		IdleWorkers:      int(p.idleWorkers.Load()),
 		InFlightProjects: int(p.inFlightCount.Load()),
@@ -203,6 +214,134 @@ func (p *Pool) Stats() Stats {
 		QuarantinedTotal: p.quarantinedTotal.Load(),
 		QuarantineFailed: p.quarantineFailed.Load(),
 	}
+}
+
+// --- projects whose commits fail, and projects held back ---
+
+// Failing returns the failure of a project whose oldest entry does not commit.
+func (p *Pool) Failing(namespace, project string) (Failure, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f, ok := p.failing[namespace+"/"+project]
+	if !ok {
+		return Failure{}, false
+	}
+	return f.Failure, true
+}
+
+// FailingProjects returns the keys (namespace/project) of the projects whose commits fail.
+func (p *Pool) FailingProjects() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, 0, len(p.failing))
+	for k := range p.failing {
+		out = append(out, k)
+	}
+	return out
+}
+
+// Suspend stops commits of a project: it waits for an attempt under way to end, and none begins
+// until resume is called.
+func (p *Pool) Suspend(namespace, project string) (resume func()) {
+	key := namespace + "/" + project
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.suspended[key]++
+	for p.committing[key] {
+		p.ended.Wait()
+	}
+	return func() {
+		p.mu.Lock()
+		if p.suspended[key]--; p.suspended[key] == 0 {
+			delete(p.suspended, key)
+		}
+		p.mu.Unlock()
+		p.Notify()
+	}
+}
+
+// Discard gives up a suspended project's pending entries, because the project they belong to
+// has been removed: each is preserved through the QuarantineFunc and then leaves the WAL. It
+// returns how many were given up. An entry that cannot be preserved is kept, with its
+// successors, and is the error.
+func (p *Pool) Discard(namespace, project string) (int, error) {
+	heads, err := p.log.ListPending()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, h := range heads {
+		if h.Namespace != namespace || h.Project != project {
+			continue
+		}
+		entry, err := p.log.ReadByID(uint64(h.Seq))
+		if err != nil {
+			continue // unreadable: the log has set it aside itself
+		}
+		if err := p.runQuarantine(h, entry); err != nil {
+			return n, err
+		}
+		n++
+	}
+	p.mu.Lock()
+	delete(p.failing, namespace+"/"+project)
+	p.mu.Unlock()
+	return n, nil
+}
+
+// due says whether a project's oldest entry may be tried now.
+func (p *Pool) due(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.suspended[key] > 0 {
+		return false
+	}
+	f := p.failing[key]
+	return f == nil || !time.Now().Before(f.retryAt)
+}
+
+func (p *Pool) begin(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.suspended[key] > 0 {
+		return false
+	}
+	p.committing[key] = true
+	return true
+}
+
+func (p *Pool) end(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.committing, key)
+	p.ended.Broadcast()
+}
+
+// succeeded forgets a project's failure, and says whether there was one.
+func (p *Pool) succeeded(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, was := p.failing[key]
+	delete(p.failing, key)
+	return was
+}
+
+// failed records an attempt that failed and returns how long until the next.
+func (p *Pool) failed(key string, cause error) time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	f := p.failing[key]
+	if f == nil {
+		f = &failing{Failure: Failure{Since: now}, backoff: p.cfg.BackoffInitial}
+		p.failing[key] = f
+	} else if f.backoff < p.cfg.BackoffMax {
+		f.backoff = min(2*f.backoff, p.cfg.BackoffMax)
+	}
+	f.Attempts++
+	f.Cause = cause.Error()
+	f.retryAt = now.Add(f.backoff)
+	return f.backoff
 }
 
 // --- dispatcher ---
@@ -237,9 +376,14 @@ func (p *Pool) dispatch() {
 	if err != nil {
 		return
 	}
+	seen := make(map[string]bool)
 	for _, h := range heads {
 		key := h.Namespace + "/" + h.Project
-		if p.inFlight[key] {
+		if seen[key] {
+			continue // only a project's oldest entry is ever tried
+		}
+		seen[key] = true
+		if p.inFlight[key] || !p.due(key) {
 			continue
 		}
 		p.markInFlight(key)
@@ -328,14 +472,9 @@ func (p *Pool) worker() {
 	}
 }
 
-// process commits one entry, retrying with capped exponential backoff. It returns
-// (firing the deferred doneCh, so the dispatcher clears the project's in-flight
-// mark and can dispatch the next entry) on ANY of: commit success, pool shutdown,
-// or quarantine — a classified-permanent failure (ErrCommitPermanent) or an
-// unclassified failure that persists past MaxCommitAttempts. The load-bearing
-// guarantee is that process() never loops forever: an entry that can never commit
-// is quarantined and the worker slot freed, so a handful of such entries can no
-// longer saturate the pool and stall all commit progress (the B-38.2 hole).
+// process makes one attempt to commit one entry. A failure leaves the entry pending and the
+// project due again after its backoff; the worker is free in between, so projects that cannot
+// commit take no worker from those that can.
 func (p *Pool) process(head wal.EntryHead) {
 	key := head.Namespace + "/" + head.Project
 	defer func() {
@@ -344,111 +483,58 @@ func (p *Pool) process(head wal.EntryHead) {
 		case <-p.stopCtx.Done():
 		}
 	}()
-
-	entry, err := p.log.ReadByID(uint64(head.Seq))
-	if err != nil {
-		// Entry is unreadable (e.g. quarantined as corrupt). It is no longer
-		// pending, so there is nothing to retry; count one failure and move on.
-		p.commitsFailed.Add(1)
+	if p.stopCtx.Err() != nil || !p.begin(key) {
 		return
 	}
-
-	backoff := p.cfg.BackoffInitial
-	attempts := 0
-	for {
-		if p.stopCtx.Err() != nil {
+	recovered := false
+	func() {
+		defer p.end(key)
+		entry, err := p.log.ReadByID(uint64(head.Seq))
+		if err != nil {
+			// Entry is unreadable (e.g. set aside as corrupt). It is no longer
+			// pending, so there is nothing to retry; count one failure and move on.
+			p.commitsFailed.Add(1)
 			return
 		}
-		cerr := p.commit(p.stopCtx, entry)
-		if cerr == nil {
-			_ = p.log.Remove(uint64(head.Seq))
-			p.commitsTotal.Add(1)
-			return
-		}
-		p.commitsFailed.Add(1)
-		attempts++
-
-		// Quarantine when the entry can never commit:
-		//   - a classified-permanent failure — the project's git repo is absent,
-		//     signalled by commitEntry wrapping ErrCommitPermanent — at once; or
-		//   - an UNCLASSIFIED failure that keeps failing past the backstop cap, so a
-		//     stuck-but-not-classified entry also stops looping.
-		// A genuinely transient failure that recovers within the cap commits above.
-		if errors.Is(cerr, ErrCommitPermanent) || attempts >= p.cfg.MaxCommitAttempts {
-			if p.runQuarantine(head, entry) {
-				// Deposited and removed: RETURN so the deferred doneCh fires,
-				// freeing the worker slot and the project's in-flight mark. This is
-				// the load-bearing exit that closes the pool-saturation hole.
+		if cerr := p.commit(p.stopCtx, entry); cerr != nil {
+			if p.stopCtx.Err() != nil {
 				return
 			}
-			// Quarantine did NOT remove the entry (no seam configured, or — the rare
-			// case — the deposit failed and the content must not be lost). Throttle
-			// with the backoff before returning, so the dispatcher's immediate
-			// re-pick is not a hot loop; the entry stays pending and is retried. The
-			// slot still frees on return, so the pool is not saturated.
-			select {
-			case <-p.stopCtx.Done():
+			p.commitsFailed.Add(1)
 			// CONFIGURED: the backoff starts at `wal_worker.backoff_initial` (100 ms) and
 			// doubles to `wal_worker.backoff_max` (30 s); both defaults are resolved in
-			// internal/config's applyDefaults. What it throttles is a retry against a
-			// failure this package cannot classify, so the shape is exponential and the two
-			// ends are the operator's.
-			case <-time.After(backoff):
-			}
+			// internal/config's applyDefaults. The dispatcher's scan finds a project due
+			// too; this wake only spares it the rest of a scan interval.
+			time.AfterFunc(p.failed(key, cerr), p.Notify)
 			return
 		}
-
-		select {
-		case <-p.stopCtx.Done():
-			return
-		// CONFIGURED: the same `wal_worker.backoff_initial` / `backoff_max` pair as the
-		// quarantine path above, on the ordinary retry.
-		case <-time.After(backoff):
-		}
-		if backoff < p.cfg.BackoffMax {
-			backoff *= 2
-			if backoff > p.cfg.BackoffMax {
-				backoff = p.cfg.BackoffMax
-			}
-		}
+		_ = p.log.Remove(uint64(head.Seq))
+		p.commitsTotal.Add(1)
+		recovered = p.succeeded(key)
+	}()
+	if recovered && p.cfg.Recovered != nil {
+		p.cfg.Recovered(head.Namespace, head.Project)
 	}
 }
 
-// runQuarantine preserves an uncommittable entry via the injected QuarantineFunc
-// and removes it from the WAL so it never replays. It reports whether the entry was
-// removed (deposited successfully). Ordering is load-bearing: the deposit happens
-// BEFORE Remove, and on a deposit failure the entry is NOT removed (its content must
-// not be lost before it is safely preserved) — the caller then keeps it pending.
-func (p *Pool) runQuarantine(head wal.EntryHead, entry wal.Entry) bool {
+// runQuarantine preserves an entry being given up and removes it from the WAL. Ordering is
+// load-bearing: the deposit happens BEFORE Remove, and on a deposit failure the entry is NOT
+// removed (its content must not be lost before it is safely preserved).
+func (p *Pool) runQuarantine(head wal.EntryHead, entry wal.Entry) error {
 	if p.quarantine == nil {
-		// No quarantine seam configured (only in tests with always-succeeding
-		// commits, where this path is otherwise unreachable). Nothing removed.
-		return false
+		return errors.New("walworker: nowhere to preserve the entry")
 	}
 	if qerr := p.quarantine(entry); qerr != nil {
-		// Deposit failed — keep the entry pending (its content is not yet safe in
-		// lost+found). Rare (a disk/permission fault on the lost+found area). The
-		// storage-side QuarantineFunc logs the failure; this counter surfaces it.
 		p.quarantineFailed.Add(1)
-		return false
+		return qerr
 	}
-	// Counted BEFORE the removal, and that order is load-bearing too (2026-08-09).
-	//
-	// The deposit above is what makes the entry quarantined: its content is preserved and
-	// nothing further can lose it. The WAL removal is the bookkeeping that follows, and its
-	// error is deliberately discarded — a failure there leaves a replayable entry, not a lost
-	// one. So the counter is accurate the moment the deposit returns.
-	//
-	// Counting AFTER the removal opened a window in which the WAL is already drained and the
-	// counter still reads zero, so anything that waits for the drain and then reads Stats()
-	// can observe a quarantine that has not been counted. That is what it is: an entry left
-	// the WAL and the number that explains why had not caught up. It showed as a 1-in-30
-	// failure of TestPool_BackstopQuarantinesUnclassifiedStuckEntry under a loaded gate and
-	// never in isolation, because contention is what widens the gap between the two lines.
+	// Counted BEFORE the removal, and that order is load-bearing too (2026-08-09): the
+	// deposit above is what makes the entry quarantined, and counting after the removal
+	// opened a window in which the WAL was drained and the counter still read zero.
 	p.quarantinedTotal.Add(1)
 	if gap := p.quarantineGap.Load(); gap != nil {
 		(*gap)()
 	}
 	_ = p.log.Remove(uint64(head.Seq))
-	return true
+	return nil
 }

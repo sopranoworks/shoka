@@ -303,6 +303,15 @@ func (s *FSGitStorage) fillCatalog(head *headFiles, namespace, projectName strin
 	for _, p := range append(committed, recorded...) {
 		all[p] = true
 	}
+	pendingHeads, err := s.wal.ListPending()
+	if err != nil {
+		return false, err
+	}
+	for _, h := range pendingHeads {
+		if h.Namespace == namespace && h.Project == projectName {
+			all[h.Path] = true
+		}
+	}
 	paths := make([]string, 0, len(all))
 	for p := range all {
 		paths = append(paths, p)

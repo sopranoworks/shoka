@@ -22,6 +22,10 @@ import (
 
 const projectStateMissing = "missing" // a managed project the registry records but no .git dir exists for
 
+// projectStateUncommitted is a project with answered changes whose commit keeps failing. They
+// are kept and tried until they land.
+const projectStateUncommitted = "uncommitted"
+
 // ProjectHealth is one managed project's health: its name and state — "healthy" /
 // "corrupted" / "dangerous" (the c9f6827 per-project verdict) or "missing" (registry has
 // it, the on-disk .git project is gone).
@@ -163,8 +167,12 @@ func (s *FSGitStorage) checkNamespaceHealth(ns string) NamespaceHealth {
 			if derr != nil {
 				st = string(StateDangerous)
 			}
+			_, stuck := s.pool.Failing(ns, p)
+			if stuck {
+				st = projectStateUncommitted
+			}
 			nh.Projects = append(nh.Projects, ProjectHealth{Name: p, State: st})
-			if sum.State != StateHealthy {
+			if stuck || sum.State != StateHealthy {
 				nh.Healthy = false
 			}
 		} else {
@@ -259,55 +267,69 @@ func (s *FSGitStorage) namespaceHasProject(ns string) bool {
 // and refuses if the project is in fact present (use DeleteProject to remove a present
 // project). It touches only the registry, not disk (a stray sibling .db is the separate
 // CleanOrphanedSibling concern).
-func (s *FSGitStorage) DropMissingProject(namespace, projectName string) (dropped bool, err error) {
+//
+// Changes of it that had not been committed are given up with the record: nothing is left for
+// them to be committed to once the operator has let the project go. They are kept in lost+found.
+func (s *FSGitStorage) DropMissingProject(namespace, projectName string) (dropped bool, uncommitted int, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
 	unlock, err := s.lockForChange(aProject(namespace, projectName))
 	if err != nil {
-		return false, fmt.Errorf("cannot drop the record of %s/%s: %w", namespace, projectName, err)
+		return false, 0, fmt.Errorf("cannot drop the record of %s/%s: %w", namespace, projectName, err)
 	}
 	defer unlock()
 	if !s.projectManaged(namespace, projectName) {
-		return false, nil
+		return false, 0, nil
 	}
 	if hasGitRepo(filepath.Join(s.baseDir, namespace, projectName)) {
-		return false, fmt.Errorf("project %s/%s is present on disk; refusing to drop its managed record", namespace, projectName)
+		return false, 0, fmt.Errorf("project %s/%s is present on disk; refusing to drop its managed record", namespace, projectName)
 	}
 	s.decided("drop_missing", namespace+"/"+projectName)
+	defer s.pool.Suspend(namespace, projectName)()
 	if err := s.nsReg.RemoveProject(namespace, projectName); err != nil {
-		return false, err
+		return false, 0, err
 	}
-	return true, nil
+	return true, s.giveUp(namespace, projectName), nil
 }
 
 // DropMissingNamespace removes a managed namespace's registry record when its on-disk
 // directory is confirmed absent. NEVER automatic; reports false when there was no record,
 // refuses a present namespace (use DeleteNamespace) and refuses the delete-protected default
 // namespace.
-func (s *FSGitStorage) DropMissingNamespace(namespace string) (dropped bool, err error) {
+func (s *FSGitStorage) DropMissingNamespace(namespace string) (dropped bool, uncommitted int, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
 	if namespace == DefaultNamespace {
-		return false, fmt.Errorf("the %q namespace cannot be dropped (it is the default entry point)", DefaultNamespace)
+		return false, 0, fmt.Errorf("the %q namespace cannot be dropped (it is the default entry point)", DefaultNamespace)
 	}
 	unlock, err := s.lockForChange(aNamespace(namespace))
 	if err != nil {
-		return false, fmt.Errorf("cannot drop the record of namespace %s: %w", namespace, err)
+		return false, 0, fmt.Errorf("cannot drop the record of namespace %s: %w", namespace, err)
 	}
 	defer unlock()
 	if !s.namespaceManaged(namespace) {
-		return false, nil
+		return false, 0, nil
 	}
 	if _, err := os.Stat(filepath.Join(s.baseDir, namespace)); err == nil {
-		return false, fmt.Errorf("namespace %s is present on disk; refusing to drop its managed record", namespace)
+		return false, 0, fmt.Errorf("namespace %s is present on disk; refusing to drop its managed record", namespace)
 	}
 	s.decided("drop_missing", namespace)
-	if err := s.nsReg.RemoveNamespace(namespace); err != nil {
-		return false, err
+	rec, _, err := s.nsReg.Get(namespace)
+	if err != nil {
+		return false, 0, err
 	}
-	return true, nil
+	for _, p := range rec.Projects {
+		defer s.pool.Suspend(namespace, p)()
+	}
+	if err := s.nsReg.RemoveNamespace(namespace); err != nil {
+		return false, 0, err
+	}
+	for _, p := range rec.Projects {
+		uncommitted += s.giveUp(namespace, p)
+	}
+	return true, uncommitted, nil
 }
 
 // RecoverCorruptedProject re-syncs a corrupted project's write-path baseline to the live

@@ -279,7 +279,7 @@ var ErrCommitsCannotLand = errors.New("the commit worker is stopped: commits ack
 var ErrStoreClosing = errors.New("storage is closing: commits acknowledged before this call may not have landed")
 
 // waitForAcknowledged returns once every WAL entry acknowledged before the call has been
-// committed (or quarantined). It is a barrier: the WAL's position when it is called, nothing
+// committed (or given up with its project). It is a barrier: the WAL's position when it is called, nothing
 // later - entries appended afterwards, by anyone, are not waited for, so a steady stream of
 // writes to the project does not delay it. It gives up with an error when the store starts
 // closing (the pool that would commit is being shut down) or when the bound passes with an

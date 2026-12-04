@@ -21,7 +21,7 @@ import (
 // projectDeleter is the storage capability behind delete_project: remove an entire
 // project (dir + sibling catalog/index DBs) and cascade-clean its grants.
 type projectDeleter interface {
-	DeleteProject(ctx context.Context, namespace, projectName string) error
+	DeleteProjectOutcome(ctx context.Context, namespace, projectName string) (uncommitted int, err error)
 }
 
 // namespaceManager is the storage capability behind create_namespace / delete_namespace.
@@ -68,7 +68,8 @@ type DeleteProjectInput struct {
 }
 
 type DeleteProjectOutput struct {
-	Message string `json:"message"`
+	Message     string `json:"message"`
+	Uncommitted int    `json:"uncommitted,omitempty"` // changes that could not be committed, kept in lost+found
 }
 
 // DeleteProjectHandler permanently removes an entire project (its working tree, git repo,
@@ -86,13 +87,15 @@ func DeleteProjectHandler(s projectDeleter) func(context.Context, *mcp.CallToolR
 			return lifecycleErr("invalid namespace or project_name: only alphanumeric, hyphen, and underscore are allowed"), DeleteProjectOutput{}, nil
 		}
 		ctx = notify.WithSender(ctx, mcpSender(req))
-		if err := s.DeleteProject(ctx, input.Namespace, input.ProjectName); err != nil {
+		uncommitted, err := s.DeleteProjectOutcome(ctx, input.Namespace, input.ProjectName)
+		if err != nil {
 			if errors.Is(err, storage.ErrNoSuchProject) {
 				return lifecycleErr(fmt.Sprintf("failed to delete project: project not found: %s/%s", input.Namespace, input.ProjectName)), DeleteProjectOutput{}, nil
 			}
 			return lifecycleErr(fmt.Sprintf("failed to delete project: %v", err)), DeleteProjectOutput{}, nil
 		}
-		return nil, DeleteProjectOutput{Message: fmt.Sprintf("Project %s/%s deleted", input.Namespace, input.ProjectName)}, nil
+		return nil, DeleteProjectOutput{Uncommitted: uncommitted,
+			Message: fmt.Sprintf("Project %s/%s deleted", input.Namespace, input.ProjectName) + keptUncommitted(uncommitted)}, nil
 	}
 }
 

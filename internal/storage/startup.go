@@ -117,7 +117,7 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	// because the WAL is global and the catalog is maintained synchronously on the
 	// live write path — draining first strictly avoids a rebuilt catalog missing a
 	// pending-but-uncommitted write. See the completion report.)
-	s.WaitForWAL(walDrainCeilingSweep)
+	s.drain(walDrainCeilingSweep)
 
 	// Auto-recover an interrupted SPECIAL op — move or ns/proj rename (B-28) — BEFORE
 	// discovery/rescue: resume forward or roll back the journaled op so the managed set +
@@ -212,6 +212,13 @@ func (s *FSGitStorage) relocateLeftovers(leftovers []leftover, now time.Time) {
 				s.log().Error("leftover relocation: cannot stat leftover tree",
 					"namespace", lf.namespace, "project", lf.name, "path", lf.treePath, "error", err)
 			}
+			continue
+		}
+		// A directory with changes still to be committed is not a leftover: its repository
+		// is what is missing, and they are committed when it is there again.
+		if s.wal.PendingInProject(lf.namespace, lf.name, s.wal.NextSeq()) > 0 {
+			s.log().Warn("leftover relocation: left in place, changes of it are still to be committed",
+				"namespace", lf.namespace, "project", lf.name, "path", lf.treePath)
 			continue
 		}
 		// Re-confirm each sibling DB still exists (present at discovery); omit any now

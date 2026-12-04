@@ -118,16 +118,23 @@ const DefaultNamespace = "default"
 // removal happens LAST, so such a read either completes against the still-present files or
 // sees not-found. A write in progress IS fenced (refuse-while-locked).
 func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName string) error {
+	_, err := s.DeleteProjectOutcome(ctx, namespace, projectName)
+	return err
+}
+
+// DeleteProjectOutcome is DeleteProject, answering how many changes that had been answered and
+// could not be committed were kept in lost+found when the project went.
+func (s *FSGitStorage) DeleteProjectOutcome(ctx context.Context, namespace, projectName string) (uncommitted int, err error) {
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
 	projectPath, err := s.getProjectPath(namespace, projectName) // validates names
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	if err := s.removeProject(namespace, projectName, projectPath); err != nil {
-		return err
+	if uncommitted, err = s.removeProject(namespace, projectName, projectPath); err != nil {
+		return 0, err
 	}
 	// project_deleted change event + notification (mirrors the project_created emit in
 	// CreateProjectCtx) so open /ws/ui subscriptions viewing this project are told it is
@@ -139,38 +146,40 @@ func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName
 		Project:   projectName,
 		Timestamp: time.Now(),
 	})
-	return nil
+	return uncommitted, nil
 }
 
 // removeProject decides, holding the project's name, whether there is anything of the project, and
 // removes it: of two deletes of one project, one removes it and the other is ErrNoSuchProject.
-func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string) error {
+func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string) (uncommitted int, err error) {
 	unlock, err := s.lockForChange(aProject(namespace, projectName))
 	if err != nil {
-		return fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
+		return 0, fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
 	}
 	defer unlock()
 	if !s.ProjectExists(namespace, projectName) {
-		return fmt.Errorf("%w: %s/%s", ErrNoSuchProject, namespace, projectName)
+		return 0, fmt.Errorf("%w: %s/%s", ErrNoSuchProject, namespace, projectName)
 	}
 	s.decided("delete_project", namespace+"/"+projectName)
 
 	// Fence: refuse while any write lock is held on a path within this project.
 	if s.projectHasActiveLease(projectPath) {
-		return fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, errWriteInProgress)
+		return 0, fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, errWriteInProgress)
 	}
 	if err := s.markUnwritten(namespace, projectName); err != nil {
-		return fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
+		return 0, fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
 	}
 	defer s.unmarkMoving(namespace, projectName)
-	if err := s.settle(namespace, projectName); err != nil {
-		return fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
+	giveUp, resume, err := s.settleForRemoval(namespace, projectName)
+	defer resume()
+	if err != nil {
+		return 0, fmt.Errorf("cannot delete project %s/%s: %w", namespace, projectName, err)
 	}
 
 	// Cascade-clean grants first (fail-safe ordering — see the doc above).
 	if s.scopeCleaner != nil {
 		if cerr := s.scopeCleaner.PurgeProject(namespace, projectName); cerr != nil {
-			return fmt.Errorf("cascade-clean project grants for %s/%s: %w", namespace, projectName, cerr)
+			return 0, fmt.Errorf("cascade-clean project grants for %s/%s: %w", namespace, projectName, cerr)
 		}
 	}
 
@@ -193,7 +202,7 @@ func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string)
 		}
 	}
 	if len(errs) > 0 {
-		return errors.Join(errs...)
+		return 0, errors.Join(errs...)
 	}
 
 	// Deregister the project from the managed set (B-28 stage A). The namespace record
@@ -206,7 +215,7 @@ func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string)
 				"namespace", namespace, "project", projectName, "err", err)
 		}
 	}
-	return nil
+	return giveUp(), nil
 }
 
 // DeleteNamespace removes a managed namespace, but ONLY WHEN IT IS EMPTY (B-28 part 2): it

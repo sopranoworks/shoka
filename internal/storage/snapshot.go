@@ -48,7 +48,7 @@ func (s *FSGitStorage) SnapshotProject(ctx context.Context, namespace, projectNa
 
 	// Best-effort drain so HEAD is current. Not a lock; a timeout is not fatal —
 	// the resolved HEAD is consistent regardless.
-	s.WaitForWAL(snapshotWALDrain)
+	s.drain(snapshotWALDrain)
 
 	// Independent handle, no lock — same as the history reads.
 	r, err := git.PlainOpen(projectPath)
