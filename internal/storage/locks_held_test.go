@@ -7,7 +7,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -102,23 +101,8 @@ func TestBackgroundPasses_ACallIsAnsweredWhileAStoreLockIsHeld(t *testing.T) {
 	}
 }
 
-// goroutineIn reports whether some goroutine is inside every one of the named functions.
-func goroutineIn(names ...string) bool {
-	buf := make([]byte, 1<<22)
-next:
-	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-		for _, name := range names {
-			if !strings.Contains(g, name) {
-				continue next
-			}
-		}
-		return true
-	}
-	return false
-}
-
-// searchHeld leaves a search of ns/big part way through its read of the index until the
-// returned release is called.
+// searchHeld leaves a search of ns/big part way through a term of the index, with a document
+// in hand, until the returned release is called.
 func searchHeld(f *passFixture) (release func()) {
 	f.write("ns/big", "needle.md", "needle in the index\n")
 	require.True(f.t, f.s.WaitForWAL(walDrainCeilingSweep))
@@ -160,18 +144,18 @@ func answeredWhile(t *testing.T, f *passFixture, key string, calls []passCall, r
 	}
 }
 
-// The input that makes a close longest: a search of the project reading its index. The close
-// waits for the read, and what the close is made under, every other project waits for.
+// A search of a project, part way through, while the project is deleted: the delete does not
+// wait for it, and no other project's call does. (While a search read inside one transaction,
+// the close the delete makes waited for it; a close held at its door is judged by
+// "closing a project's index".)
 func TestBackgroundPasses_DeletingASearchedProjectDoesNotHoldOtherCalls(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestBackgroundPasses_DeletingASearchedProjectDoesNotHoldOtherCalls")()
 	f := newPassFixture(t)
 	endSearch := searchHeld(f)
 	deleted := make(chan error, 1)
 	go func() { deleted <- f.s.DeleteProject(context.Background(), "ns", "big") }()
-	comes(t, func() bool { return goroutineIn("go.etcd.io/bbolt.(*DB).Close", "(*FSGitStorage).evictProjectHandles") },
-		"the delete never came to close the searched index")
+	assert.NoError(t, finishes(t, deleted, "the delete did not finish while the search was held"))
 	answeredWhile(t, f, "other/small", theCalls(), endSearch)
-	assert.NoError(t, finishes(t, deleted, "the delete did not finish after the search ended"))
 }
 
 // The input that makes a write longest: a search of its project reading the index while what the
