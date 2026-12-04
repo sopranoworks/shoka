@@ -52,7 +52,7 @@ const WALDrainCeilingBulk = 20 * time.Minute
 //
 // DERIVED, with a different consequence from the test ceilings, which is why it is a
 // different number. Every caller — StartupInit, the drift scan, the index sweep, the
-// lost+found sweep — IGNORES the result: a drain that does not finish leaves that pass
+// lost+found sweep, each for the projects it covers — goes on when it fires: that leaves the pass
 // reading a slightly stale HEAD, which is a degraded pass and not a failure. So the number
 // only has to be long enough that an ordinary deployment never takes the degraded path, and
 // two minutes is 12.5 times the slowest drain ever measured here (walDrainMeasured). A

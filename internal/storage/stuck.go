@@ -35,8 +35,49 @@ func (s *FSGitStorage) drained() bool {
 	return pending <= 0
 }
 
-// drain waits, for a pass that reads git history, until the commits that can land have, or the
-// bound passes. A project whose commits fail is not waited for.
+// caughtUp reports whether nothing of the project is pending, or what is cannot land because
+// its commits fail.
+func (s *FSGitStorage) caughtUp(namespace, projectName string) bool {
+	if s.wal.PendingInProject(namespace, projectName, s.wal.NextSeq()) == 0 {
+		return true
+	}
+	_, failing := s.pool.Failing(namespace, projectName)
+	return failing
+}
+
+// drainProject waits, for a pass over one project that reads git history, until its commits that
+// can land have, or the bound passes. No other project's are waited for.
+func (s *FSGitStorage) drainProject(bound time.Duration, namespace, projectName string) {
+	deadline := time.Now().Add(bound)
+	for !s.caughtUp(namespace, projectName) && !time.Now().After(deadline) {
+		time.Sleep(walPollInterval)
+	}
+}
+
+// whenCaughtUp gives each project of a pass its turn once that project's commits have landed,
+// the ready ones first, so one project's commits delay its own turn and no other's. After the
+// bound the rest have their turns as they are.
+func (s *FSGitStorage) whenCaughtUp(bound time.Duration, projects []projectRef, turn func(projectRef)) {
+	deadline := time.Now().Add(bound)
+	for waiting := projects; len(waiting) > 0; {
+		var later []projectRef
+		for _, p := range waiting {
+			if s.caughtUp(p.namespace, p.name) || time.Now().After(deadline) {
+				turn(p)
+			} else {
+				later = append(later, p)
+			}
+		}
+		if len(later) == len(waiting) {
+			time.Sleep(walPollInterval)
+		}
+		waiting = later
+	}
+}
+
+// drain waits, for startup, which covers every project and answers nothing until it is done,
+// until the commits that can land have, or the bound passes. A project whose commits fail is not
+// waited for.
 func (s *FSGitStorage) drain(bound time.Duration) bool {
 	deadline := time.Now().Add(bound)
 	for {
