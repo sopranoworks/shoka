@@ -282,30 +282,10 @@ func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) er
 func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 	key := projectKey(namespace, projectName)
 	s.closeCatalog(namespace, projectName)
-	s.idxMu.Lock()
-	if ix, ok := s.indexes[key]; ok {
-		if ix != nil {
-			s.step("index.close", namespace, projectName, key)
-			if err := ix.Close(); err != nil {
-				s.log().Warn("index close on delete failed", "project", key, "err", err)
-			}
-		}
-		delete(s.indexes, key)
-	}
-	s.idxMu.Unlock()
+	s.closeIndex(namespace, projectName)
 	// The deleted-log is the third per-project sibling (2026-06-18); close its handle too so
 	// its <proj>.deleted.db can be unlinked/relocated with no open handle.
-	s.dlMu.Lock()
-	if dl, ok := s.deletedLogs[key]; ok {
-		if dl != nil {
-			s.step("deletedlog.close", namespace, projectName, key)
-			if err := dl.Close(); err != nil {
-				s.log().Warn("deleted-log close on delete failed", "project", key, "err", err)
-			}
-		}
-		delete(s.deletedLogs, key)
-	}
-	s.dlMu.Unlock()
+	s.evictDeletedLogHandle(namespace, projectName)
 	s.closeVectorStore(key)
 	// NOTE: vecPass is intentionally NOT cleared here. This helper is called only by
 	// the relocation sites (rename/move project + rename namespace), which resolve

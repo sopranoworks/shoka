@@ -79,17 +79,80 @@ func (s *FSGitStorage) IndexWriteHolds() []IndexWriteHold {
 // FileLeases lists the file locks held right now.
 func (s *FSGitStorage) FileLeases() []filelock.LeaseInfo { return s.locks.ActiveLeases() }
 
+// A project's index is opened, replaced and closed under that project's own opening lock
+// (idxOpen), as its catalog is: idxMu guards only the map and is never held across any of the
+// three. An open can wait on a file lock, and a close on the transactions still reading.
+
+func (s *FSGitStorage) cachedIndex(key string) *index.Index {
+	s.idxMu.Lock()
+	defer s.idxMu.Unlock()
+	return s.indexes[key]
+}
+
+func (s *FSGitStorage) cacheIndex(key string, ix *index.Index) {
+	s.idxMu.Lock()
+	defer s.idxMu.Unlock()
+	s.adoptIndex(ix)
+	s.indexes[key] = ix
+}
+
+// takeIndex removes a project's index from the map and returns it, to be closed by the caller,
+// which holds the project's opening lock.
+func (s *FSGitStorage) takeIndex(key string) *index.Index {
+	s.idxMu.Lock()
+	defer s.idxMu.Unlock()
+	ix := s.indexes[key]
+	delete(s.indexes, key)
+	return ix
+}
+
+// closeIndex closes a project's index, if one is open.
+func (s *FSGitStorage) closeIndex(namespace, projectName string) {
+	key := projectKey(namespace, projectName)
+	unlock := s.idxOpen.lock(key)
+	defer unlock()
+	if ix := s.takeIndex(key); ix != nil {
+		s.step("index.close", namespace, projectName, key)
+		if err := ix.Close(); err != nil {
+			s.log().Warn("index close failed", "project", key, "err", err)
+		}
+	}
+}
+
 // registerIndex records an already-open index handle, closing any prior handle
 // for the key. Used by the repair sweep after a rebuild.
 func (s *FSGitStorage) registerIndex(namespace, projectName string, ix *index.Index) {
 	key := projectKey(namespace, projectName)
-	s.idxMu.Lock()
-	if old, ok := s.indexes[key]; ok && old != nil && old != ix {
+	unlock := s.idxOpen.lock(key)
+	defer unlock()
+	if old := s.takeIndex(key); old != nil && old != ix {
 		_ = old.Close()
 	}
-	s.adoptIndex(ix)
-	s.indexes[key] = ix
-	s.idxMu.Unlock()
+	s.cacheIndex(key, ix)
+}
+
+// openedIndex returns a project's index, opening the one on disk if none is open. Where that
+// open fails, otherwise says what to do instead.
+func (s *FSGitStorage) openedIndex(namespace, projectName string, otherwise func(path string, err error) (*index.Index, error)) (*index.Index, error) {
+	key := projectKey(namespace, projectName)
+	if ix := s.cachedIndex(key); ix != nil {
+		return ix, nil
+	}
+	unlock := s.idxOpen.lock(key)
+	defer unlock()
+	if ix := s.cachedIndex(key); ix != nil {
+		return ix, nil
+	}
+	p := s.indexPath(namespace, projectName)
+	s.step("index.open", namespace, projectName, p)
+	ix, err := index.Open(p, recency.KeyLen)
+	if err != nil {
+		if ix, err = otherwise(p, err); err != nil {
+			return nil, err
+		}
+	}
+	s.cacheIndex(key, ix)
+	return ix, nil
 }
 
 // indexFor returns the open index for a project, opening it (or creating an empty
@@ -98,42 +161,22 @@ func (s *FSGitStorage) registerIndex(namespace, projectName string, ix *index.In
 // (the repair sweep rebuilds); the write-path caller treats any error as
 // best-effort and never fails the operation on it.
 func (s *FSGitStorage) indexFor(namespace, projectName string) (*index.Index, error) {
-	key := projectKey(namespace, projectName)
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	if ix, ok := s.indexes[key]; ok && ix != nil {
-		return ix, nil
-	}
-	p := s.indexPath(namespace, projectName)
-	s.step("index.open", namespace, projectName, p)
-	ix, err := index.Open(p, recency.KeyLen)
-	if errors.Is(err, index.ErrNotFound) {
-		ix, err = index.Create(p, namespace, projectName, recency.KeyLen)
-	}
-	if err != nil {
+	return s.openedIndex(namespace, projectName, func(p string, err error) (*index.Index, error) {
+		if errors.Is(err, index.ErrNotFound) {
+			return index.Create(p, namespace, projectName, recency.KeyLen)
+		}
 		return nil, err
-	}
-	s.adoptIndex(ix)
-	s.indexes[key] = ix
-	return ix, nil
+	})
 }
 
 // indexForRead returns the open index for a project without ever creating one.
 // Used by IndexHealthy so a health check never writes a .index.db. Returns nil if
 // no index is registered and none can be opened.
 func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index {
-	key := projectKey(namespace, projectName)
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	if ix, ok := s.indexes[key]; ok && ix != nil {
-		return ix
-	}
-	ix, err := index.Open(s.indexPath(namespace, projectName), recency.KeyLen)
+	ix, err := s.openedIndex(namespace, projectName, func(_ string, err error) (*index.Index, error) { return nil, err })
 	if err != nil {
 		return nil
 	}
-	s.adoptIndex(ix)
-	s.indexes[key] = ix
 	return ix
 }
 
@@ -273,13 +316,7 @@ func (s *FSGitStorage) IndexHealthStates() map[string]bool {
 // handle. Used by the repair sweep to discard a corrupt store before recreating
 // it. Best-effort; a missing file is not an error.
 func (s *FSGitStorage) removeIndexFile(namespace, projectName string) {
-	key := projectKey(namespace, projectName)
-	s.idxMu.Lock()
-	if old, ok := s.indexes[key]; ok && old != nil {
-		_ = old.Close()
-		delete(s.indexes, key)
-	}
-	s.idxMu.Unlock()
+	s.closeIndex(namespace, projectName)
 	if err := os.Remove(s.indexPath(namespace, projectName)); err != nil && !os.IsNotExist(err) {
 		s.log().Warn("index file remove failed",
 			"namespace", namespace, "project", projectName, "err", err)
