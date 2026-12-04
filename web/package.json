@@ -36,7 +36,7 @@
     "react-resizable-panels": "^2.1.7",
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.0",
-    "@shoka/web-core": "file:vendor/shoka-web-core-d8827c4da66a.tgz"
+    "@shoka/web-core": "file:vendor/shoka-web-core-86c4edadbe5c.tgz"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.0",
