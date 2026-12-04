@@ -22,10 +22,12 @@ import "sync"
 // namespace to authorize against (e.g. a server-wide integrity alert) — reach for
 // it only when there is deliberately nothing to scope on.
 //
-// A Hub is safe for concurrent use: Add/Remove take the write lock; the broadcasts
-// take the read lock and hold it across the fan-out. Each per-client send goes
-// through Client.SendResponse, which serializes writes under the client's own
-// write mutex, so a broadcast never races a request reply on the same connection.
+// A Hub is safe for concurrent use: its lock covers the set of clients and nothing
+// else. A broadcast sends, with the lock released, to the clients that were in the
+// set when it looked. Each per-client send goes through Client.SendResponse, which
+// serializes writes under the client's own write mutex, so a broadcast never races
+// a request reply on the same connection, and which ends a connection that does not
+// take a frame (Client, sendWait).
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[*Client]struct{}
@@ -60,9 +62,7 @@ func (h *Hub) Remove(c *Client) {
 // namespace's activity. Marshalling is per-client (SendResponse) so one client's
 // failure does not stop delivery to the rest.
 func (h *Hub) BroadcastToAuthorized(ns string, msgType MessageType, payload interface{}) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for c := range h.clients {
+	for _, c := range h.connected() {
 		if !c.CanRead(ns) {
 			continue
 		}
@@ -76,11 +76,20 @@ func (h *Hub) BroadcastToAuthorized(ns string, msgType MessageType, payload inte
 // namespace-bound use BroadcastToAuthorized, or a low-scope connection could
 // observe activity in a namespace it cannot read.
 func (h *Hub) Broadcast(msgType MessageType, payload interface{}) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for c := range h.clients {
+	for _, c := range h.connected() {
 		c.SendResponse(msgType, payload)
 	}
+}
+
+// connected is the set of clients as it is now.
+func (h *Hub) connected() []*Client {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make([]*Client, 0, len(h.clients))
+	for c := range h.clients {
+		out = append(out, c)
+	}
+	return out
 }
 
 // Len reports the number of currently-registered clients (observability / tests).

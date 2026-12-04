@@ -10,8 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
-// A broadcast sends to every client while it holds the hub's lock, and a send has no end of its
-// own: a client that stops reading holds it. Another client still joins.
+// A client that stops reading holds the send to it. Another client still joins.
 func TestHub_AClientJoinsWhileAnotherHasStoppedReading(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestHub_AClientJoinsWhileAnotherHasStoppedReading")()
 	hub := NewHub()
@@ -68,4 +67,31 @@ func broadcastBlocked() bool {
 		}
 	}
 	return false
+}
+
+// A send to a client that takes nothing ends, the connection with it, and the broadcast goes on.
+func TestHub_ASendToAClientThatTakesNothingEnds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHub_ASendToAClientThatTakesNothingEnds")()
+	hub := NewHub()
+	srv := hubServer(t, hub)
+	silent := dialScoped(t, srv.URL, "*") // reads nothing
+	defer silent.Close()
+	waitForClients(t, hub, 1)
+	for _, c := range hub.connected() {
+		// CONFIGURED: the client's own wait, shortened so the test sees it pass.
+		c.sendWait = 100 * time.Millisecond
+	}
+
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		hub.Broadcast(MsgNotify, notifyPayload{Kind: "file.write", Target: strings.Repeat("x", 32<<20)})
+	}()
+	select {
+	case <-sent:
+	// DERIVED: a HANG bound, six hundred times the wait set above.
+	case <-time.After(time.Minute / 2):
+		t.Fatal("the send to a client that takes nothing did not end")
+	}
+	waitForClients(t, hub, 0)
 }

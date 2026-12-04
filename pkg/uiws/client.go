@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/pkg/auth"
@@ -33,6 +34,9 @@ import (
 type Client struct {
 	conn    *websocket.Conn
 	writeMu sync.Mutex
+	// sendWait is how long one frame may take to be taken by the socket; zero is
+	// defaultSendWait.
+	sendWait time.Duration
 	// ID is this connection's sender identity ("ws-<seq>"), assigned by the manager.
 	ID string
 	// req is the upgraded connection's HTTP request, retained so the admin-gated
@@ -46,6 +50,12 @@ type Client struct {
 	principal    auth.Principal
 	hasPrincipal bool
 }
+
+// DERIVED: a bound on a socket write that is not going to end, not on how long a send
+// should take. A peer that has taken nothing of a frame, or not all of it, for a whole
+// minute is not reading; what waits on the connection's write mutex must not wait for it
+// for ever.
+const defaultSendWait = time.Minute
 
 // NewClient builds a Client over an upgraded connection. id is the manager-assigned
 // sender id ("ws-<seq>"). It captures the WebUI session principal (B-28 stage 1) from
@@ -97,7 +107,24 @@ func (c *Client) WriteMessage(msgType MessageType, payload interface{}) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	return c.conn.WriteMessage(websocket.TextMessage, data)
+	return c.send(data)
+}
+
+// send writes one frame within the wait. The write mutex is held. A write that fails or
+// does not end leaves the connection unusable, so it is closed, which ends its reader.
+func (c *Client) send(data []byte) error {
+	wait := c.sendWait
+	if wait <= 0 {
+		wait = defaultSendWait
+	}
+	err := c.conn.SetWriteDeadline(time.Now().Add(wait))
+	if err == nil {
+		err = c.conn.WriteMessage(websocket.TextMessage, data)
+	}
+	if err != nil {
+		_ = c.conn.Close()
+	}
+	return err
 }
 
 // SendError sends a generic ERROR frame carrying a human-readable message.
@@ -109,13 +136,13 @@ func (c *Client) SendError(errMsg string) {
 		Payload: json.RawMessage(fmt.Sprintf(`{"message": %q}`, errMsg)),
 	}
 	data, _ := json.Marshal(msg)
-	_ = c.conn.WriteMessage(websocket.TextMessage, data)
+	_ = c.send(data)
 }
 
 // SendResponse sends a typed response frame; on marshal failure it falls back to an
 // ERROR frame.
 func (c *Client) SendResponse(msgType MessageType, payload interface{}) {
 	if err := c.WriteMessage(msgType, payload); err != nil {
-		c.SendError("Failed to marshal response")
+		c.SendError("Failed to marshal response") // on a connection that failed, this is dropped
 	}
 }
