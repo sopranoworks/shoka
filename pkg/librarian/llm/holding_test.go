@@ -247,11 +247,8 @@ func TestTheEndpointUnservedTwiceOnOneRequestHolds(t *testing.T) {
 	if got := g.took(t); got != "B" {
 		t.Fatalf("the next request is the probe and must be sent; the stand-in saw %q", got)
 	}
-	// B's DISPATCH is the barrier for reading what the pool believes. A caller's error
-	// is delivered from inside job.exec, before the worker sends its report to the
-	// owner, so a read taken straight after A returned would be a read taken
-	// mid-message — and under load it is. The owner cannot dispatch B without having
-	// processed A's report first, so once B has reached the stand-in the belief is in.
+	// A's report reached the owner before A had its answer (pool.work), and B has since
+	// been dispatched by that owner: the belief read here includes A's two refusals.
 	f, holding := d.holding()
 	if !holding {
 		t.Fatalf("one request unserved twice: the pool is not holding")
