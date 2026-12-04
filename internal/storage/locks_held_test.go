@@ -183,6 +183,8 @@ func TestBackgroundPasses_AQueuedNamespaceChangeDoesNotHoldTheOtherProjects(t *t
 	s := f.s
 	// The held delete does not give up its wait for the commit while the calls are judged.
 	s.commitBarrierBound = passAbandoned
+	// A project of the namespace that none of the other calls writes to.
+	require.NoError(t, s.CreateProject("ns", "idle"))
 	gate := heldCommit(f)
 	deleted, renamed := make(chan error, 1), make(chan error, 1)
 	go func() { deleted <- s.DeleteProject(ctx, "ns", "big") }()
@@ -194,7 +196,7 @@ func TestBackgroundPasses_AQueuedNamespaceChangeDoesNotHoldTheOtherProjects(t *t
 		{name: "create a project in the namespace",
 			run: func(s *FSGitStorage, ns, _ string) error { return s.CreateProject(ns, "new") }},
 		{name: "delete another project of the namespace",
-			run: func(s *FSGitStorage, ns, proj string) error { return s.DeleteProject(ctx, ns, proj) }},
+			run: func(s *FSGitStorage, ns, _ string) error { return s.DeleteProject(ctx, ns, "idle") }},
 	}, func() { close(gate) })
 	assert.NoError(t, finishes(t, deleted, "the delete did not finish after the commit landed"))
 	assert.NoError(t, finishes(t, renamed, "the rename did not finish after the delete"))
