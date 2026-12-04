@@ -26,6 +26,7 @@
 package catalog
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -97,8 +98,9 @@ var (
 // server's lifetime. Safe for concurrent use; bbolt's transaction model
 // serialises writes and allows concurrent reads.
 type Catalog struct {
-	db   *bolt.DB
-	path string
+	db       *bolt.DB
+	path     string
+	decoding func() // test hook: a listing is about to decode a record; nil in service
 }
 
 // Open opens the catalog at path. Returns ErrNotFound if the file does not
@@ -294,6 +296,13 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 	if bn != rootBucket {
 		childPrefix = bn + "/"
 	}
+	// Read, release, then decode: an open read transaction holds up a write that has to grow
+	// the file, so it lasts for the copying out of the directory and no longer.
+	type record struct {
+		name  string
+		value []byte
+	}
+	var records []record
 	err = c.db.View(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(bn)); b != nil {
 			cur := b.Cursor()
@@ -301,11 +310,7 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 				if v == nil {
 					continue
 				}
-				var e FileEntry
-				if uerr := json.Unmarshal(v, &e); uerr != nil {
-					return uerr
-				}
-				files = append(files, ListEntry{Name: string(k), Entry: e})
+				records = append(records, record{string(k), bytes.Clone(v)})
 			}
 		}
 		return tx.ForEach(func(name []byte, _ *bolt.Bucket) error {
@@ -326,6 +331,16 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	for _, r := range records {
+		if c.decoding != nil {
+			c.decoding()
+		}
+		var e FileEntry
+		if uerr := json.Unmarshal(r.value, &e); uerr != nil {
+			return nil, nil, uerr
+		}
+		files = append(files, ListEntry{Name: r.name, Entry: e})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	sort.Strings(subdirs)
