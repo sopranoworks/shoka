@@ -33,45 +33,76 @@ func (s *FSGitStorage) deletedLogPath(namespace, projectName string) string {
 	return filepath.Join(s.baseDir, namespace, "@"+projectName+".deleted.db")
 }
 
-// deletedLogFor returns the open store for a project, opening it (or creating an
-// empty one if the DB file does not yet exist) on demand. It is the mutating
-// (hook) path's accessor, mirroring indexFor. The write-path caller treats any
-// error as best-effort and never fails the operation on it.
-func (s *FSGitStorage) deletedLogFor(namespace, projectName string) (*deletedlog.Store, error) {
-	key := projectKey(namespace, projectName)
+// A project's deleted log is opened and closed under that project's own opening lock
+// (dlOpen): dlMu guards only the maps and is never held across either.
+
+func (s *FSGitStorage) cachedDeletedLog(key string) *deletedlog.Store {
 	s.dlMu.Lock()
 	defer s.dlMu.Unlock()
-	if st, ok := s.deletedLogs[key]; ok && st != nil {
+	return s.deletedLogs[key]
+}
+
+func (s *FSGitStorage) cacheDeletedLog(key string, st *deletedlog.Store) {
+	s.dlMu.Lock()
+	defer s.dlMu.Unlock()
+	s.deletedLogs[key] = st
+}
+
+// takeDeletedLog removes a project's store from the map and returns it, to be closed by the
+// caller, which holds the project's opening lock.
+func (s *FSGitStorage) takeDeletedLog(key string) *deletedlog.Store {
+	s.dlMu.Lock()
+	defer s.dlMu.Unlock()
+	st := s.deletedLogs[key]
+	delete(s.deletedLogs, key)
+	return st
+}
+
+// openedDeletedLog returns a project's store, opening the one on disk if none is open. Where
+// that open fails, otherwise says what to do instead.
+func (s *FSGitStorage) openedDeletedLog(namespace, projectName string, otherwise func(path string, err error) (*deletedlog.Store, error)) (*deletedlog.Store, error) {
+	key := projectKey(namespace, projectName)
+	if st := s.cachedDeletedLog(key); st != nil {
+		return st, nil
+	}
+	unlock := s.dlOpen.lock(key)
+	defer unlock()
+	if st := s.cachedDeletedLog(key); st != nil {
 		return st, nil
 	}
 	p := s.deletedLogPath(namespace, projectName)
 	s.step("deletedlog.open", namespace, projectName, p)
 	st, err := deletedlog.Open(p)
-	if errors.Is(err, deletedlog.ErrNotFound) {
-		st, err = deletedlog.Create(p, namespace, projectName)
-	}
 	if err != nil {
-		return nil, err
+		if st, err = otherwise(p, err); err != nil {
+			return nil, err
+		}
 	}
-	s.deletedLogs[key] = st
+	s.cacheDeletedLog(key, st)
 	return st, nil
+}
+
+// deletedLogFor returns the open store for a project, opening it (or creating an
+// empty one if the DB file does not yet exist) on demand. It is the mutating
+// (hook) path's accessor, mirroring indexFor. The write-path caller treats any
+// error as best-effort and never fails the operation on it.
+func (s *FSGitStorage) deletedLogFor(namespace, projectName string) (*deletedlog.Store, error) {
+	return s.openedDeletedLog(namespace, projectName, func(p string, err error) (*deletedlog.Store, error) {
+		if errors.Is(err, deletedlog.ErrNotFound) {
+			return deletedlog.Create(p, namespace, projectName)
+		}
+		return nil, err
+	})
 }
 
 // deletedLogForRead returns the open store for a project WITHOUT ever creating
 // one. Returns nil if no store is registered and none can be opened (absent or
 // corrupt) — the signal the list/repair path uses to decide a trigger-(a) rebuild.
 func (s *FSGitStorage) deletedLogForRead(namespace, projectName string) *deletedlog.Store {
-	key := projectKey(namespace, projectName)
-	s.dlMu.Lock()
-	defer s.dlMu.Unlock()
-	if st, ok := s.deletedLogs[key]; ok && st != nil {
-		return st
-	}
-	st, err := deletedlog.Open(s.deletedLogPath(namespace, projectName))
+	st, err := s.openedDeletedLog(namespace, projectName, func(_ string, err error) (*deletedlog.Store, error) { return nil, err })
 	if err != nil {
 		return nil
 	}
-	s.deletedLogs[key] = st
 	return st
 }
 
@@ -113,12 +144,14 @@ func (s *FSGitStorage) deletedLogExists(namespace, projectName string) bool {
 // deleted log, if one exists. Does not touch the on-disk file.
 func (s *FSGitStorage) evictDeletedLogHandle(namespace, projectName string) {
 	key := projectKey(namespace, projectName)
-	s.dlMu.Lock()
-	if old, ok := s.deletedLogs[key]; ok && old != nil {
-		_ = old.Close()
-		delete(s.deletedLogs, key)
+	unlock := s.dlOpen.lock(key)
+	defer unlock()
+	if st := s.takeDeletedLog(key); st != nil {
+		s.step("deletedlog.close", namespace, projectName, key)
+		if err := st.Close(); err != nil {
+			s.log().Warn("deleted-log close failed", "project", key, "err", err)
+		}
 	}
-	s.dlMu.Unlock()
 }
 
 func (s *FSGitStorage) removeDeletedLogFile(namespace, projectName string) {
