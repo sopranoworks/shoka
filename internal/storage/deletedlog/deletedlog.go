@@ -25,6 +25,7 @@
 package deletedlog
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,8 +92,9 @@ var (
 // Store is the per-project deleted-log handle. One per project, kept open for the
 // server's lifetime. Safe for concurrent use; bbolt serialises writes.
 type Store struct {
-	db   *bolt.DB
-	path string
+	db       *bolt.DB
+	path     string
+	decoding func() // test hook: a listing is about to decode a record; nil in service
 }
 
 // Open opens the store at path. Returns ErrNotFound if the file does not exist,
@@ -257,23 +259,32 @@ func (st *Store) Get(p string) (DeletedRecord, bool, error) {
 // everyday read: O(cap), a single bucket scan, no git walk and no on-read
 // validation against git (divergence is discovered only at revival).
 func (st *Store) List() ([]DeletedRecord, error) {
-	var out []DeletedRecord
+	// Read, release, then decode: an open read transaction holds up a write that has to grow
+	// the file, so it lasts for the copying out of the records and no longer.
+	var values [][]byte
 	err := st.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(deletedBucket))
 		if b == nil {
 			return nil
 		}
 		return b.ForEach(func(_, v []byte) error {
-			var rec DeletedRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return nil // skip an undecodable record rather than fail the scan
-			}
-			out = append(out, rec)
+			values = append(values, bytes.Clone(v))
 			return nil
 		})
 	})
 	if err != nil {
 		return nil, err
+	}
+	var out []DeletedRecord
+	for _, v := range values {
+		if st.decoding != nil {
+			st.decoding()
+		}
+		var rec DeletedRecord
+		if err := json.Unmarshal(v, &rec); err != nil {
+			continue // skip an undecodable record rather than fail the scan
+		}
+		out = append(out, rec)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
