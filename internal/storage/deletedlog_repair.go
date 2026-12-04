@@ -2,6 +2,8 @@ package storage
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -20,11 +22,12 @@ import (
 //   - trigger (b): a revival found its recorded deletion commit gone from git →
 //     refresh (ReviveFile calls this after returning the divergence error).
 //
-// The walk holds nothing, so deletes, writes and moves land while it runs, and what it read
-// is older than they are. What they did to the log is noted for every rebuild open at the
-// time (changeDeletedLog), and the replacement is merged with those notes under the log's
-// own lock — the one each change takes — so nothing that landed during the walk is written
-// over.
+// Neither the walk nor the writing of the new set holds anything, so deletes, writes and moves
+// land while they run, and what was read is older than they are. What they did to the log is
+// noted for every rebuild open at the time (noteDeletedChange). The new set is written into a
+// store of its own, the notes are applied to it, and only the last of them and the putting of
+// that store in the log's place are done under the log's lock — the one each change takes — so
+// nothing that landed meanwhile is written over.
 //
 // The walk reproduces the SAME net deleted set the live commit-land hook maintains
 // (see walkDeletedNetState), so the hook and the walk agree by construction. It
@@ -39,24 +42,90 @@ func (s *FSGitStorage) rebuildDeletedLog(namespace, projectName string) error {
 	if err != nil {
 		return err
 	}
+	scratch := filepath.Join(s.rebuildScratch(), fmt.Sprintf("%d.deleted.db", s.dlRebuildSeq.Add(1)))
+	if err := os.MkdirAll(filepath.Dir(scratch), 0o755); err != nil {
+		return fmt.Errorf("deleted-log rebuild: %w", err)
+	}
+	next, err := deletedlog.Create(scratch, namespace, projectName)
+	if err != nil {
+		return fmt.Errorf("deleted-log rebuild create: %w", err)
+	}
+	defer func() {
+		if next != nil {
+			_ = next.Close()
+		}
+		_ = os.Remove(scratch) // gone already where it took the log's place
+	}()
+	if err := next.ReplaceAll(walked, s.deletedLogMaxEntries,
+		s.stepper("deletedlog.replace", namespace, projectName)); err != nil {
+		return fmt.Errorf("deleted-log rebuild replace: %w", err)
+	}
+	// Catch up while holding nothing, for as long as that gets somewhere: what is then left
+	// to apply under the lock is what arrived during the last round.
+	for left := -1; ; {
+		notes := s.takeDeletedNotes(since)
+		if err := s.applyDeletedNotes(next, notes); err != nil {
+			return err
+		}
+		if len(notes) == 0 || (left >= 0 && len(notes) >= left) {
+			break
+		}
+		left = len(notes)
+	}
 	done, err := s.examine(namespace, projectName)
 	if err != nil {
 		return err
 	}
 	defer done()
-	unlock := s.dlLocks.lock(projectKey(namespace, projectName))
+	key := projectKey(namespace, projectName)
+	unlock := s.dlLocks.lock(key)
 	defer unlock()
-	st, err := s.deletedLogFor(namespace, projectName)
-	if err != nil {
-		// It is there and cannot be read: nothing in it to keep.
-		s.removeDeletedLogFile(namespace, projectName)
-		if st, err = s.deletedLogFor(namespace, projectName); err != nil {
-			return fmt.Errorf("deleted-log rebuild create/open: %w", err)
-		}
+	if err := s.applyDeletedNotes(next, s.takeDeletedNotes(since)); err != nil {
+		return err
 	}
-	if rerr := st.ReplaceAll(since.over(walked), s.deletedLogMaxEntries,
-		s.stepper("deletedlog.replace", namespace, projectName)); rerr != nil {
-		return fmt.Errorf("deleted-log rebuild replace: %w", rerr)
+	err = next.Close()
+	next = nil
+	if err != nil {
+		return fmt.Errorf("deleted-log rebuild close: %w", err)
+	}
+	opening := s.dlOpen.lock(key)
+	defer opening()
+	if old := s.takeDeletedLog(key); old != nil {
+		_ = old.Close()
+	}
+	if err := os.Rename(scratch, s.deletedLogPath(namespace, projectName)); err != nil {
+		return fmt.Errorf("deleted-log rebuild put in place: %w", err)
+	}
+	return nil
+}
+
+// rebuildScratch is where a deleted log's new set is written before it takes the log's place:
+// inside the store, so that the putting in place is a rename, and outside every namespace, so
+// that nothing takes it for a project's file.
+func (s *FSGitStorage) rebuildScratch() string {
+	return filepath.Join(s.baseDir, ".shoka", "deletedlog-rebuild")
+}
+
+// takeDeletedNotes takes what has been noted for a rebuild and not yet applied.
+func (s *FSGitStorage) takeDeletedNotes(c *deletedChanges) map[string]*deletedlog.DeletedRecord {
+	s.dlMu.Lock()
+	defer s.dlMu.Unlock()
+	notes := c.paths
+	c.paths = map[string]*deletedlog.DeletedRecord{}
+	return notes
+}
+
+func (s *FSGitStorage) applyDeletedNotes(st *deletedlog.Store, notes map[string]*deletedlog.DeletedRecord) error {
+	for p, rec := range notes {
+		var err error
+		if rec == nil {
+			err = st.Drop(p)
+		} else {
+			err = st.Upsert(*rec, s.deletedLogMaxEntries)
+		}
+		if err != nil {
+			return fmt.Errorf("deleted-log rebuild apply %q: %w", p, err)
+		}
 	}
 	return nil
 }
@@ -65,22 +134,6 @@ func (s *FSGitStorage) rebuildDeletedLog(namespace, projectName string) error {
 // began: for each path changed, the record it now has, or nil where it now has none.
 type deletedChanges struct {
 	paths map[string]*deletedlog.DeletedRecord
-}
-
-// over is the walked set as those changes leave it.
-func (c *deletedChanges) over(walked []deletedlog.DeletedRecord) []deletedlog.DeletedRecord {
-	out := make([]deletedlog.DeletedRecord, 0, len(walked)+len(c.paths))
-	for _, r := range walked {
-		if _, changed := c.paths[document.NormalizePath(r.Path)]; !changed {
-			out = append(out, r)
-		}
-	}
-	for _, r := range c.paths {
-		if r != nil {
-			out = append(out, *r)
-		}
-	}
-	return out
 }
 
 func (s *FSGitStorage) openDeletedRebuild(namespace, projectName string) *deletedChanges {
