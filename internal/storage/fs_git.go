@@ -314,6 +314,11 @@ type FSGitStorage struct {
 	// background vectorization.
 	vecQueue         chan vectorWorkItem
 	vecWorkerStarted atomic.Bool
+	// vecWorkerMu makes starting the worker and Close's ending of it one or the other, and
+	// holds vecWorkerStop, which ends the context the worker runs under.
+	// lock-scope: store, memory
+	vecWorkerMu   sync.Mutex
+	vecWorkerStop context.CancelFunc
 
 	// holdProbe is a test-only seam: when set, dispatchProbePair calls it between handing the
 	// truncation probe in and waiting for its answer. Nil when serving.
@@ -468,9 +473,8 @@ type FSGitStorage struct {
 	// not empty". That is what TestVector_WriteEnqueuesAndWorkerProcesses hit under
 	// -race -count=30: cancel() only SIGNALS the loop, and nothing joined it.
 	//
-	// Like idxSweepWG it is deliberately NOT awaited by Close: the loop exits only when its
-	// context is cancelled, and Close makes no cancel-before-Close ordering guarantee, so
-	// awaiting it there could deadlock. The test owns the cancel+join.
+	// Unlike the sweep, it is ended and awaited by Close: the worker writes into stores Close
+	// closes, and runs under a context Close can end, so waiting needs no cancel from outside.
 	vecWorkerWG sync.WaitGroup
 }
 
@@ -758,6 +762,9 @@ func (s *FSGitStorage) Close() error {
 	// relocWG — production gains a clean shutdown (it rides cmd/shoka/main.go's
 	// existing `defer s.Close()`); the startup gate is unaffected.
 	s.relocWG.Wait()
+	// End the vector worker and wait for it: it reads files under their locks and writes the
+	// vector stores, both closed below.
+	s.endVectorWorker()
 	if s.pool != nil {
 		_ = s.pool.Shutdown(30 * time.Second)
 	}
