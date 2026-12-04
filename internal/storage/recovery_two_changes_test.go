@@ -38,9 +38,24 @@ func (g *grants) RewriteProject(oldNs, oldProj, newNs, newProj string) error {
 	}
 	return nil
 }
-func (g *grants) RewriteNamespace(string, string) error { return nil }
-func (g *grants) PurgeProject(string, string) error     { return nil }
-func (g *grants) PurgeNamespace(string) error           { return nil }
+func (g *grants) RewriteNamespace(oldNs, newNs string) error {
+	if g.before != nil {
+		if err := g.before(oldNs, newNs); err != nil {
+			return err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for k, who := range g.of {
+		if rest, ok := strings.CutPrefix(k, oldNs+"/"); ok {
+			delete(g.of, k)
+			g.of[newNs+"/"+rest] = who
+		}
+	}
+	return nil
+}
+func (g *grants) PurgeProject(string, string) error { return nil }
+func (g *grants) PurgeNamespace(string) error       { return nil }
 
 func (g *grants) held() map[string]string {
 	g.mu.Lock()

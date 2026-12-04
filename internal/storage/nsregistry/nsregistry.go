@@ -43,10 +43,10 @@ const (
 	// in-progress special op (move / rename_project / rename_namespace) records its
 	// intent here so an interruption can be AUTOMATICALLY resumed or rolled back at
 	// startup, with no operator action. Operations on different names run at once, so
-	// each has an entry of its own, keyed by what it is taking away: storage lets no two
-	// operations take the same name at the same time. The bucket name is kept as
-	// "move_journal", and an entry under the one key there used to be ("current") is
-	// read like any other, so a legacy in-flight journal survives the upgrade.
+	// each has an entry of its own, under a key no other operation is ever given. The
+	// bucket name is kept as "move_journal", and an entry under a key there used to be
+	// (the name taken away, or the one key "current") is read like any other, so an
+	// unfinished operation survives the upgrade.
 	journalBucket = "move_journal"
 )
 
@@ -69,8 +69,11 @@ type OpJournal struct {
 	// Project is the legacy single-project field; retained ONLY so a pre-rename move-journal
 	// decodes losslessly (recovery falls back to it when OldProject/NewProject are empty).
 	Project string `json:"project,omitempty"`
+	// Subject is the identity of what the operation is moving: what a project or namespace later
+	// made under one of these names does not have. Empty in an entry written before it was kept.
+	Subject string `json:"subject,omitempty"`
 	Phase   string `json:"phase"`
-	at      string // the key the entry was read from
+	at      string // the key the entry is kept under
 }
 
 // Record is one managed namespace: its name, when Shoka took it under management, and the
@@ -425,8 +428,11 @@ func (r *Registry) RenameNamespace(old, new string) error {
 	})
 }
 
-// key is where an operation's entry is: where it was read from, or, for one being written,
-// the name it takes away (a project, or with no project a whole namespace).
+// Entry names the entry among those there are.
+func (j OpJournal) Entry() string { return string(j.key()) }
+
+// key is where an operation's entry is: where it was begun or read from, or, for one that was
+// neither, the name it takes away (a project, or with no project a whole namespace).
 func (j OpJournal) key() []byte {
 	if j.at != "" {
 		return []byte(j.at)
@@ -436,6 +442,26 @@ func (j OpJournal) key() []byte {
 		project = j.Project
 	}
 	return []byte(j.OldNamespace + "/" + project)
+}
+
+// BeginOpJournal records a new operation in an entry of its own, which no later operation can
+// overwrite, and returns the journal that SetOpJournal and ClearOpJournal then name it by.
+func (r *Registry) BeginOpJournal(j OpJournal) (OpJournal, error) {
+	err := r.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(journalBucket))
+		n, err := b.NextSequence()
+		if err != nil {
+			return err
+		}
+		j.at = ""
+		j.at = fmt.Sprintf("%s#%d", j.key(), n)
+		val, err := json.Marshal(&j)
+		if err != nil {
+			return fmt.Errorf("nsregistry: encode op journal: %w", err)
+		}
+		return b.Put([]byte(j.at), val)
+	})
+	return j, err
 }
 
 // SetOpJournal records (or overwrites) the journal entry of one operation in progress.

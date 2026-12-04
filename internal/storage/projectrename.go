@@ -77,7 +77,11 @@ func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, ne
 		return fmt.Errorf("cannot rename project %s/%s onto the same name", namespace, oldName)
 	}
 	// What is there is decided and acted on holding both names.
-	defer s.lockNames(aProject(namespace, oldName), aProject(namespace, newName))()
+	unlock, err := s.lockForChange(aProject(namespace, oldName), aProject(namespace, newName))
+	if err != nil {
+		return fmt.Errorf("cannot rename project %s/%s: %w", namespace, oldName, err)
+	}
+	defer unlock()
 	if !hasGitRepo(oldDir) {
 		return ErrProjectNotFound
 	}
@@ -108,11 +112,13 @@ func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, ne
 		return fmt.Errorf("cannot rename project %s/%s: %w", namespace, oldName, err)
 	}
 
-	journal := nsregistry.OpJournal{
+	journal, err := s.beginChange(nsregistry.OpJournal{
 		Op: opRenameProject, OldNamespace: namespace, OldProject: oldName,
 		NewNamespace: namespace, NewProject: newName, Phase: movePhaseStarted,
+	}, projectIdentityPath(oldDir))
+	if err != nil {
+		return fmt.Errorf("cannot rename project %s/%s: %w", namespace, oldName, err)
 	}
-	s.setOpJournal(journal)
 	s.step("change.journaled", namespace, oldName, oldName)
 
 	s.evictProjectHandles(namespace, oldName)
@@ -200,7 +206,11 @@ func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName str
 		return fmt.Errorf("cannot rename a namespace to %q (it already exists)", DefaultNamespace)
 	}
 	// What is there is decided and acted on holding both namespaces, each as a whole.
-	defer s.lockNames(aNamespace(oldName), aNamespace(newName))()
+	unlock, err := s.lockForChange(aNamespace(oldName), aNamespace(newName))
+	if err != nil {
+		return fmt.Errorf("cannot rename namespace %s: %w", oldName, err)
+	}
+	defer unlock()
 	if s.nsReg != nil {
 		if managed, herr := s.nsReg.HasNamespace(oldName); herr != nil {
 			return fmt.Errorf("rename: read source namespace: %w", herr)
@@ -241,10 +251,12 @@ func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName str
 		return fmt.Errorf("cannot rename namespace %s: %w", oldName, err)
 	}
 
-	journal := nsregistry.OpJournal{
+	journal, err := s.beginChange(nsregistry.OpJournal{
 		Op: opRenameNamespace, OldNamespace: oldName, NewNamespace: newName, Phase: movePhaseStarted,
+	}, namespaceIdentityPath(oldDir))
+	if err != nil {
+		return fmt.Errorf("cannot rename namespace %s: %w", oldName, err)
 	}
-	s.setOpJournal(journal)
 
 	// Evict every project's in-memory handles so the .db siblings travel with the dir cleanly.
 	for _, p := range projects {
@@ -298,49 +310,46 @@ func (s *FSGitStorage) completeRenameNamespace(ctx context.Context, oldName, new
 	return nil
 }
 
-// recoverNamespaceRename auto-resolves an interrupted namespace rename from on-disk reality
-// (the whole namespace dir moved atomically). It returns true when the op-journal may be
-// cleared (resolved or left to health) and false to KEEP the journal for a later retry.
-func (s *FSGitStorage) recoverNamespaceRename(j nsregistry.OpJournal) bool {
+// recoverNamespaceRename resolves an interrupted namespace rename from on-disk reality (the
+// whole namespace dir moved atomically, and is known by its identity). An error means it is not
+// resolved and the journal is kept.
+func (s *FSGitStorage) recoverNamespaceRename(j nsregistry.OpJournal) error {
 	oldDir := filepath.Join(s.baseDir, j.OldNamespace)
 	newDir := filepath.Join(s.baseDir, j.NewNamespace)
-	newExists := namespaceDirExists(newDir)
-	oldExists := namespaceDirExists(oldDir)
+	atOld, atNew := sides(j, namespaceDirExists(oldDir), namespaceDirExists(newDir),
+		identityAt(namespaceIdentityPath(oldDir)), identityAt(namespaceIdentityPath(newDir)))
 	switch {
-	case newExists && !oldExists:
-		if cerr := s.completeRenameNamespace(context.Background(), j.OldNamespace, j.NewNamespace); cerr != nil {
-			s.log().Error("op recovery: namespace-rename forward-complete failed; left for health",
-				"old", j.OldNamespace, "new", j.NewNamespace, "err", cerr)
-			return false
+	case atNew:
+		if err := s.completeRenameNamespace(context.Background(), j.OldNamespace, j.NewNamespace); err != nil {
+			return err
 		}
 		s.log().Info("op recovery: interrupted namespace rename auto-completed",
 			"old", j.OldNamespace, "new", j.NewNamespace, "phase", j.Phase)
-	case oldExists && !newExists:
+	case atOld:
 		s.rollbackNamespaceRename(j.OldNamespace, j.NewNamespace)
 		s.log().Info("op recovery: interrupted namespace rename auto-rolled-back to source",
 			"old", j.OldNamespace, "new", j.NewNamespace, "phase", j.Phase)
+	case j.Subject != "":
+		return errNotWhereItWas
 	default:
 		s.log().Error("op recovery: inconsistent namespace-rename on-disk state; clearing journal, leaving to health",
-			"old", j.OldNamespace, "new", j.NewNamespace, "oldExists", oldExists, "newExists", newExists)
+			"old", j.OldNamespace, "new", j.NewNamespace)
 	}
-	return true
+	return nil
 }
 
-// rollbackNamespaceRename restores the managed record/grants to the source after a pre-rename
-// interruption of a namespace rename. Best-effort; logged. (The registry re-key + grant
-// rewrite run AFTER the dir rename, so a pre-rename crash means they had not run — these are
-// defensive no-ops in the common case.)
+// rollbackNamespaceRename restores the managed record to the source after a pre-rename
+// interruption of a namespace rename. Best-effort; logged. No grant is touched: they are
+// rewritten only after the directory has moved.
 func (s *FSGitStorage) rollbackNamespaceRename(oldName, newName string) {
-	if s.nsReg != nil {
-		oldManaged, _ := s.nsReg.HasNamespace(oldName)
-		newManaged, _ := s.nsReg.HasNamespace(newName)
-		if newManaged && !oldManaged {
-			if err := s.nsReg.RenameNamespace(newName, oldName); err != nil {
-				s.log().Warn("namespace-rename rollback: registry restore failed", "err", err)
-			}
-		}
+	if s.nsReg == nil || namespaceDirExists(filepath.Join(s.baseDir, newName)) {
+		return
 	}
-	if s.scopeCleaner != nil {
-		_ = s.scopeCleaner.RewriteNamespace(newName, oldName)
+	oldManaged, _ := s.nsReg.HasNamespace(oldName)
+	newManaged, _ := s.nsReg.HasNamespace(newName)
+	if newManaged && !oldManaged {
+		if err := s.nsReg.RenameNamespace(newName, oldName); err != nil {
+			s.log().Warn("namespace-rename rollback: registry restore failed", "err", err)
+		}
 	}
 }

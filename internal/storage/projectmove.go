@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -77,7 +78,11 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 		return fmt.Errorf("cannot move project %s/%s onto the same namespace", oldNs, projectName)
 	}
 	// What is there is decided and acted on holding the project's name in both namespaces.
-	defer s.lockNames(aProject(oldNs, projectName), aProject(newNs, projectName))()
+	unlock, err := s.lockForChange(aProject(oldNs, projectName), aProject(newNs, projectName))
+	if err != nil {
+		return fmt.Errorf("cannot move project %s/%s: %w", oldNs, projectName, err)
+	}
+	defer unlock()
 	if !hasGitRepo(oldDir) {
 		return ErrProjectNotFound
 	}
@@ -115,11 +120,13 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	}
 
 	// Journal the intent so an interruption is auto-recovered at startup.
-	journal := nsregistry.OpJournal{
+	journal, err := s.beginChange(nsregistry.OpJournal{
 		Op: opMove, OldNamespace: oldNs, OldProject: projectName,
 		NewNamespace: newNs, NewProject: projectName, Project: projectName, Phase: movePhaseStarted,
+	}, projectIdentityPath(oldDir))
+	if err != nil {
+		return fmt.Errorf("cannot move project %s/%s: %w", oldNs, projectName, err)
 	}
-	s.setOpJournal(journal)
 	s.step("change.journaled", oldNs, projectName, projectName)
 
 	// Evict the in-memory handles so the .db siblings can be renamed with no open handle.
@@ -228,14 +235,14 @@ func (s *FSGitStorage) clearOpJournal(j nsregistry.OpJournal) {
 // recoverInterruptedOp is called at StartupInit BEFORE discovery/rescue: if a SPECIAL op
 // (move / rename_project / rename_namespace) was in progress (a journal entry survives), it
 // AUTOMATICALLY resumes or rolls back to a consistent state with NO operator action. Recovery
-// is driven by ON-DISK reality (where the dir actually is), since os.Rename is atomic but the
-// phase marker may lag a crash. A legacy move-journal decodes with Op=="" → treated as a move.
+// is driven by ON-DISK reality (where what was being moved is), since os.Rename is atomic but
+// the phase marker may lag a crash. What was being moved is known by its identity, not by its
+// name (sides). A legacy move-journal decodes with Op=="" → treated as a move.
 //
-//   - move / rename_project (the dir is a project dir): probe hasGitRepo at the new vs old
-//     project path. New side has the repo → finish forward (idempotent); old side → roll back.
-//   - rename_namespace (the dir is the whole namespace dir, moved atomically): probe directory
-//     existence at <base>/<new> vs <base>/<old>. New exists → finish forward; old → roll back.
-//   - neither/both → inconsistent: log and clear, leaving stage-B health as the last resort.
+//   - It is at the new place → finish forward (idempotent); at the old → roll back.
+//   - Neither, or both: an entry with an identity is kept, and its names stay refused
+//     (lockForChange): no grant is moved for something that cannot be found. A legacy one
+//     is logged and cleared, leaving health as the last resort.
 func (s *FSGitStorage) recoverInterruptedOp() {
 	if s.nsReg == nil {
 		return
@@ -246,68 +253,72 @@ func (s *FSGitStorage) recoverInterruptedOp() {
 		return
 	}
 	for _, j := range journals {
-		s.recoverOp(j)
+		if err := s.recoverOp(j); err != nil {
+			s.log().Error("op recovery: not resolved; its names are refused until it is",
+				"change", describeChange(j), "err", err)
+		}
 	}
 }
 
-// recoverOp resolves one interrupted operation, and clears its entry unless it is to be tried
-// again at a later start.
-func (s *FSGitStorage) recoverOp(j nsregistry.OpJournal) {
+// errNotWhereItWas is a journaled operation whose subject cannot be told to be at either place.
+var errNotWhereItWas = errors.New("what was being moved is not to be found at one of its two places")
+
+// recoverOp resolves one interrupted operation and clears its entry. An error means it is not
+// resolved and the entry is kept.
+func (s *FSGitStorage) recoverOp(j nsregistry.OpJournal) error {
 	op := j.Op
 	if op == "" {
 		op = opMove // legacy move-journal
 	}
 
-	switch op {
-	case opRenameNamespace:
-		if !s.recoverNamespaceRename(j) {
-			return // forward-complete failed; keep the journal so a later restart retries
+	if op == opRenameNamespace {
+		if err := s.recoverNamespaceRename(j); err != nil {
+			return err
 		}
-	default: // opMove, opRenameProject — both relocate a project dir
-		oldProj := j.OldProject
-		if oldProj == "" {
-			oldProj = j.Project
+		s.clearOpJournal(j)
+		return nil
+	}
+
+	oldProj, newProj := journalProjects(j)
+	oldDir := filepath.Join(s.baseDir, j.OldNamespace, oldProj)
+	newDir := filepath.Join(s.baseDir, j.NewNamespace, newProj)
+	atOld, atNew := sides(j, hasGitRepo(oldDir), hasGitRepo(newDir),
+		identityAt(projectIdentityPath(oldDir)), identityAt(projectIdentityPath(newDir)))
+	oldKey := j.OldNamespace + "/" + oldProj
+	newKey := j.NewNamespace + "/" + newProj
+	switch {
+	case atNew:
+		var err error
+		if op == opRenameProject {
+			err = s.completeRenameProject(context.Background(), j.OldNamespace, oldProj, newProj)
+		} else {
+			err = s.completeMoveAfterRename(context.Background(), j.OldNamespace, oldProj, j.NewNamespace)
 		}
-		newProj := j.NewProject
-		if newProj == "" {
-			newProj = j.Project
+		if err != nil {
+			return err
 		}
-		oldDir := filepath.Join(s.baseDir, j.OldNamespace, oldProj)
-		newDir := filepath.Join(s.baseDir, j.NewNamespace, newProj)
-		newHasGit := hasGitRepo(newDir)
-		oldHasGit := hasGitRepo(oldDir)
-		oldKey := j.OldNamespace + "/" + oldProj
-		newKey := j.NewNamespace + "/" + newProj
-		switch {
-		case newHasGit && !oldHasGit:
-			var cerr error
-			if op == opRenameProject {
-				cerr = s.completeRenameProject(context.Background(), j.OldNamespace, oldProj, newProj)
-			} else {
-				cerr = s.completeMoveAfterRename(context.Background(), j.OldNamespace, oldProj, j.NewNamespace)
-			}
-			if cerr != nil {
-				s.log().Error("op recovery: forward-complete failed; left for health",
-					"op", op, "old", oldKey, "new", newKey, "err", cerr)
-				return // keep the journal so a later restart retries
-			}
-			s.log().Info("op recovery: interrupted op auto-completed", "op", op, "old", oldKey, "new", newKey, "phase", j.Phase)
-		case oldHasGit && !newHasGit:
-			s.rollbackProjectDirOp(op, j.OldNamespace, oldProj, j.NewNamespace, newProj)
-			s.log().Info("op recovery: interrupted op auto-rolled-back to source", "op", op, "old", oldKey, "new", newKey, "phase", j.Phase)
-		default:
-			s.log().Error("op recovery: inconsistent on-disk state; clearing journal, leaving to health",
-				"op", op, "old", oldKey, "new", newKey, "oldHasGit", oldHasGit, "newHasGit", newHasGit)
-		}
+		s.log().Info("op recovery: interrupted op auto-completed", "op", op, "old", oldKey, "new", newKey, "phase", j.Phase)
+	case atOld:
+		s.rollbackProjectDirOp(op, j.OldNamespace, oldProj, j.NewNamespace, newProj)
+		s.log().Info("op recovery: interrupted op auto-rolled-back to source", "op", op, "old", oldKey, "new", newKey, "phase", j.Phase)
+	case j.Subject != "":
+		return errNotWhereItWas
+	default:
+		s.log().Error("op recovery: inconsistent on-disk state; clearing journal, leaving to health",
+			"op", op, "old", oldKey, "new", newKey)
 	}
 	s.clearOpJournal(j)
+	return nil
 }
 
-// rollbackProjectDirOp restores the managed record/grants to the source after a pre-rename
+// rollbackProjectDirOp restores the managed record to the source after a pre-rename
 // interruption of a move or project-rename, and removes any stray target-side .db siblings.
-// Best-effort; logged. (The registry swap + grant rewrite run AFTER the dir rename, so a
-// pre-rename crash means they had not run — these calls are defensive no-ops in the common case.)
+// Best-effort; logged. No grant is touched: they are rewritten only after the directory has
+// moved, so whatever is under the target name was not put there by this operation.
 func (s *FSGitStorage) rollbackProjectDirOp(op, oldNs, oldProj, newNs, newProj string) {
+	if hasGitRepo(filepath.Join(s.baseDir, newNs, newProj)) {
+		return // another project has the target name: nothing of it is this operation's
+	}
 	if s.nsReg != nil {
 		if op == opRenameProject {
 			if has, _ := s.nsReg.HasProject(oldNs, newProj); has {
@@ -323,14 +334,6 @@ func (s *FSGitStorage) rollbackProjectDirOp(op, oldNs, oldProj, newNs, newProj s
 			} else if err := s.nsReg.AddProject(oldNs, oldProj); err != nil {
 				s.log().Warn("move rollback: re-add to source failed", "err", err)
 			}
-		}
-	}
-	if s.scopeCleaner != nil {
-		// No-op if no grants were rewritten (they are rewritten only after the rename).
-		if op == opRenameProject {
-			_ = s.scopeCleaner.RewriteProject(oldNs, newProj, oldNs, oldProj)
-		} else {
-			_ = s.scopeCleaner.RewriteProject(newNs, newProj, oldNs, oldProj)
 		}
 	}
 	for _, p := range []string{s.catalogPath(newNs, newProj), s.indexPath(newNs, newProj)} {

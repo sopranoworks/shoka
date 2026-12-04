@@ -1723,6 +1723,16 @@ Apply to every tool unless noted:
   `project not found: …`. Before it acts, the change waits for the commits of the writes
   already answered; if they do not land within 10 s it is refused with `… commit(s)
   acknowledged before this call have not landed after 10s` and changes nothing.
+- **A move or rename left unfinished** (it failed after the directory had moved, or the
+  server stopped during it) may still have grants under the old name. Until it is
+  finished, nothing makes, takes away or takes over a project or namespace under either
+  name: `create_project`, `create_namespace`, `delete_project`, `delete_namespace`,
+  `move_project`, `rename_project`, `rename_namespace` and `namespace_recover`'s
+  record and adoption actions first try to finish it, and while that fails they are
+  refused with `… an earlier change of this name is not finished: the rename of N/OLD to
+  N/NEW: CAUSE`. It is also tried at every start. It is finished, or undone, for what was
+  being moved, which is told by an identity kept with it and not by its name; where that
+  is at neither name, no grant is moved and the names stay refused.
 
 ### 4.26 `create_namespace`
 - **Purpose:** create an explicit, empty namespace that is listed even with zero
