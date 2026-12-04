@@ -2,6 +2,7 @@ package uiws
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -31,6 +32,15 @@ func (h *CoreHandlers) oauthAvailable(client *Client) bool {
 		return false
 	}
 	return true
+}
+
+// registrationChanger is the store as one that removes or changes a registration together
+// with what was issued under it. A store that cannot is not asked to do the two apart.
+func (h *CoreHandlers) registrationChanger() (OAuthRegistrationChanger, error) {
+	if c, ok := h.oauth.(OAuthRegistrationChanger); ok {
+		return c, nil
+	}
+	return nil, errors.New("this OAuth store cannot change a registration and revoke its tokens in one operation")
 }
 
 // handleOAuthList returns the live OAuth/MCP connections as no-secret summaries
@@ -253,38 +263,41 @@ func (h *CoreHandlers) handleDomainUpdate(client *Client, payload json.RawMessag
 		client.SendError("DOMAIN_UPDATE TTL must not be negative")
 		return
 	}
-	entry, err := h.oauth.GetRegistration(p.ID)
-	if err != nil {
-		client.SendError("Domain not found")
-		return
-	}
-	if entry.RegistrationMode != oauthstore.RegistrationModeDomain {
-		client.SendError("not a domain entry")
-		return
-	}
-	if p.AccessTTLSeconds > 0 || p.RefreshTTLSeconds > 0 {
-		entry.TTL = &oauthstore.EntryTTL{AccessSeconds: p.AccessTTLSeconds, RefreshSeconds: p.RefreshTTLSeconds}
-	} else {
-		entry.TTL = nil // both 0 ⇒ unset → the finite global default
-	}
-	// Scope change detection: both sides as the principal would act under them (authz.WithDefault).
 	newScope := strings.TrimSpace(p.Scope)
 	if err := authz.Validate(newScope); err != nil {
 		client.SendError(err.Error())
 		return
 	}
-	scopeChanged := authz.WithDefault(entry.Scope) != authz.WithDefault(newScope)
-	var revoked int
-	if scopeChanged {
-		revoked, _ = h.oauth.RevokeByDomain(entry.Identifier)
-		if authz.AllAccess(newScope) {
-			entry.Scope = ""
-		} else {
-			entry.Scope = newScope
-		}
+	// The entry is read and written, and the tokens of a changed scope revoked, in one
+	// transaction of the store.
+	changer, err := h.registrationChanger()
+	if err != nil {
+		client.SendError(fmt.Sprintf("Failed to update domain, and nothing was changed (a change of scope revokes the domain's tokens with it): %v", err))
+		return
 	}
-	if err := h.oauth.UpdateRegistration(entry); err != nil {
-		client.SendError(fmt.Sprintf("Failed to update domain: %v", err))
+	entry, revoked, err := changer.ChangeDomainRegistration(p.ID, func(e *oauthstore.RegistrationEntry) (bool, error) {
+		if p.AccessTTLSeconds > 0 || p.RefreshTTLSeconds > 0 {
+			e.TTL = &oauthstore.EntryTTL{AccessSeconds: p.AccessTTLSeconds, RefreshSeconds: p.RefreshTTLSeconds}
+		} else {
+			e.TTL = nil // both 0 ⇒ unset → the finite global default
+		}
+		// Scope change detection: both sides as the principal would act under them (authz.WithDefault).
+		if authz.WithDefault(e.Scope) == authz.WithDefault(newScope) {
+			return false, nil
+		}
+		if authz.AllAccess(newScope) {
+			e.Scope = ""
+		} else {
+			e.Scope = newScope
+		}
+		return true, nil
+	})
+	if errors.Is(err, oauthstore.ErrNotFound) {
+		client.SendError("Domain not found")
+		return
+	}
+	if err != nil {
+		client.SendError(fmt.Sprintf("Failed to update domain, and nothing was changed (a change of scope revokes the domain's tokens with it): %v", err))
 		return
 	}
 	di := domainInfoOf(entry)
@@ -331,16 +344,21 @@ func (h *CoreHandlers) handleDomainDelete(client *Client, payload json.RawMessag
 		client.SendError("DOMAIN_DELETE requires an id")
 		return
 	}
-	entry, err := h.oauth.GetRegistration(p.ID)
+	// Policy (B-71 Stage 2d): deleting a domain makes it untrusted AND revokes its live tokens
+	// (mirroring the user-delete OAuth-revoke cascade) — its connections cannot keep working.
+	// Both, and the domain's codes not yet exchanged, in one transaction of the store.
+	changer, err := h.registrationChanger()
 	if err != nil {
+		client.SendError(fmt.Sprintf("Failed to delete domain, and nothing was changed (its tokens are revoked with it): %v", err))
+		return
+	}
+	_, revoked, err := changer.RemoveRegistration(p.ID, oauthstore.RegistrationModeDomain)
+	if errors.Is(err, oauthstore.ErrNotFound) {
 		client.SendError("Domain not found")
 		return
 	}
-	// Policy (B-71 Stage 2d): deleting a domain makes it untrusted AND revokes its live tokens
-	// (mirroring the user-delete OAuth-revoke cascade) — its connections cannot keep working.
-	revoked, _ := h.oauth.RevokeByDomain(entry.Identifier)
-	if err := h.oauth.DeleteRegistration(p.ID); err != nil {
-		client.SendError(fmt.Sprintf("Failed to delete domain: %v", err))
+	if err != nil {
+		client.SendError(fmt.Sprintf("Failed to delete domain, and nothing was changed (its tokens are revoked with it): %v", err))
 		return
 	}
 	client.SendResponse(MsgDomainDelete, DomainDeletePayload{ID: p.ID, RevokedTokens: revoked, Status: "ok"})
@@ -474,19 +492,20 @@ func (h *CoreHandlers) handleConfidentialRevoke(client *Client, payload json.Raw
 		client.SendError("CLIENT_REVOKE requires an id")
 		return
 	}
-	entry, err := h.oauth.GetRegistration(p.ID)
+	// Cascade: revoking the credential cuts the tokens it issued and deletes the entry, in one
+	// transaction of the store.
+	changer, err := h.registrationChanger()
 	if err != nil {
+		client.SendError(fmt.Sprintf("Failed to revoke confidential client, and nothing was changed (its tokens are revoked with it): %v", err))
+		return
+	}
+	_, revoked, err := changer.RemoveRegistration(p.ID, oauthstore.RegistrationModeConfidential)
+	if errors.Is(err, oauthstore.ErrNotFound) {
 		client.SendError("Confidential client not found")
 		return
 	}
-	if entry.RegistrationMode != oauthstore.RegistrationModeConfidential {
-		client.SendError("not a confidential client")
-		return
-	}
-	// Cascade: revoking the credential cuts the tokens it issued, then deletes the entry.
-	revoked, _ := h.oauth.RevokeByClientID(entry.Identifier)
-	if err := h.oauth.DeleteRegistration(p.ID); err != nil {
-		client.SendError(fmt.Sprintf("Failed to revoke confidential client: %v", err))
+	if err != nil {
+		client.SendError(fmt.Sprintf("Failed to revoke confidential client, and nothing was changed (its tokens are revoked with it): %v", err))
 		return
 	}
 	client.SendResponse(MsgClientRevoke, ConfidentialRevokePayload{ID: p.ID, RevokedTokens: revoked, Status: "ok"})

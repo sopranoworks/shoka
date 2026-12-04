@@ -222,6 +222,7 @@ type Store struct {
 
 	madeSeries, madeCodes boltsweep.Arrivals
 	looked                func() // test hook: between a look without the writer and the revocation; nil in service
+	read                  func() // test hook: after a registration is read to be changed; nil in service
 }
 
 // Open opens (creating if absent) the OAuth store at path and ensures its
@@ -578,7 +579,7 @@ func (s *Store) RevokeByPrincipalEmail(email string) (int, error) {
 		func(_ reading, rec SeriesRecord) bool { return theirs(rec.Principal) },
 		// An outstanding authorization code is not reachable through the series buckets,
 		// and must not be left to mint a fresh token.
-		func(rec CodeRecord) bool { return theirs(rec.Principal) })
+		func(_ reading, rec CodeRecord) bool { return theirs(rec.Principal) }, nil)
 }
 
 // reading runs f in a transaction that can read: the one in hand, or one of its own.
@@ -586,8 +587,11 @@ type reading func(f func(tx *bolt.Tx) error) error
 
 // revoke deletes the series, and the codes, that match, in one transaction. They are found
 // before the writer is taken, with what is made meanwhile noted, so that the writer is held for
-// the ones revoked and not for a look over every one. code may be nil.
-func (s *Store) revoke(series func(in reading, rec SeriesRecord) bool, code func(CodeRecord) bool) (int, error) {
+// the ones revoked and not for a look over every one. code may be nil. with, when not nil, is
+// the change the revocation belongs to: it runs first in the same transaction, so that both
+// happen or neither does, and says whether anything is to be revoked.
+func (s *Store) revoke(series func(in reading, rec SeriesRecord) bool, code func(in reading, rec CodeRecord) bool,
+	with func(tx *bolt.Tx) (bool, error)) (int, error) {
 	madeSeries := s.madeSeries.Watch()
 	defer madeSeries.End()
 	madeCodes := s.madeCodes.Watch()
@@ -599,15 +603,15 @@ func (s *Store) revoke(series func(in reading, rec SeriesRecord) bool, code func
 		}
 		return rec, series(in, rec), nil
 	}
-	matchingCode := func(v []byte) bool {
+	matchingCode := func(in reading, v []byte) bool {
 		var rec CodeRecord
-		return code != nil && json.Unmarshal(v, &rec) == nil && code(rec) // an undecodable code is skipped
+		return code != nil && json.Unmarshal(v, &rec) == nil && code(in, rec) // an undecodable code is skipped
 	}
 	var codes []string
 	var err error
 	if code != nil {
 		if codes, err = boltsweep.Find(s.db, codesBucket, func(_, v []byte) (bool, error) {
-			return matchingCode(v), nil
+			return matchingCode(s.db.View, v), nil
 		}); err != nil {
 			return 0, err
 		}
@@ -624,9 +628,18 @@ func (s *Store) revoke(series func(in reading, rec SeriesRecord) bool, code func
 	}
 	revoked := 0
 	if err := s.db.Update(func(tx *bolt.Tx) error {
+		revoked = 0
+		inTx := func(f func(*bolt.Tx) error) error { return f(tx) }
+		if with != nil {
+			if wanted, err := with(tx); err != nil || !wanted {
+				return err
+			}
+		}
 		cb := tx.Bucket([]byte(codesBucket))
+		// The codes are decided before any is deleted: what a series' or a code's client is
+		// registered as is read from the same transaction.
 		for _, k := range madeCodes.With(codes) {
-			if v := cb.Get([]byte(k)); v != nil && matchingCode(v) {
+			if v := cb.Get([]byte(k)); v != nil && matchingCode(inTx, v) {
 				if err := cb.Delete([]byte(k)); err != nil {
 					return err
 				}
@@ -638,7 +651,7 @@ func (s *Store) revoke(series func(in reading, rec SeriesRecord) bool, code func
 			if v == nil {
 				continue // gone, or noted twice and done
 			}
-			rec, ok, err := matching(func(f func(*bolt.Tx) error) error { return f(tx) }, v)
+			rec, ok, err := matching(inTx, v)
 			if err != nil {
 				return err
 			}

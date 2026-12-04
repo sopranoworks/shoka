@@ -160,23 +160,26 @@ func (h *CoreHandlers) handleAdminSetUserEnabled(client *Client, payload json.Ra
 		client.SendError(fmt.Sprintf("Failed to update account state: %v", err))
 		return
 	}
-	if !p.Enabled {
-		h.revokeOAuthForUser(p.Email)
+	if !p.Enabled && !h.revokeOAuthForUser(client, p.Email, "The account was disabled") {
+		return
 	}
 	client.SendResponse(MsgAdminSetUserEnabled, AdminAckPayload{Status: "ok"})
 }
 
 // revokeOAuthForUser revokes every OAuth/MCP token series bound to email when an OAuth
-// store is wired (nil = OAuth disabled — nothing to revoke). Best-effort: the user's
-// lockout already holds via the login gate + dropped sessions, so a rare revoke error is
-// logged, not surfaced to the caller (the disable/delete itself succeeded).
-func (h *CoreHandlers) revokeOAuthForUser(email string) {
+// store is wired (nil = OAuth disabled — nothing to revoke). The account has been changed
+// by then, in another store; when the revocation fails the caller is told both: done says
+// what was done, and the answer that the tokens still work.
+func (h *CoreHandlers) revokeOAuthForUser(client *Client, email, done string) (revoked bool) {
 	if h.oauth == nil {
-		return
+		return true
 	}
 	if _, err := h.oauth.RevokeByPrincipalEmail(email); err != nil {
-		log.Printf("oauth revoke for disabled/removed user failed: %v", err)
+		log.Printf("oauth revoke for %s failed (%s): %v", email, done, err)
+		client.SendError(fmt.Sprintf("%s, but the account's OAuth/MCP tokens were NOT revoked and still work; revoke its connections on the Connections page: %v", done, err))
+		return false
 	}
+	return true
 }
 
 // handleAdminSetUserPassword resets a target user's password (B-28 password recovery
@@ -214,7 +217,9 @@ func (h *CoreHandlers) handleAdminSetUserPassword(client *Client, payload json.R
 	}
 	// Cross-store: revoke the user's OAuth/MCP token series so a reset also cuts any
 	// live token (mirrors the disable/remove cascade).
-	h.revokeOAuthForUser(p.Email)
+	if !h.revokeOAuthForUser(client, p.Email, "The password was reset") {
+		return
+	}
 	client.SendResponse(MsgAdminSetUserPassword, AdminAckPayload{Status: "ok"})
 }
 
@@ -241,7 +246,9 @@ func (h *CoreHandlers) handleAdminRemoveUser(client *Client, payload json.RawMes
 	}
 	// RemoveUser cascades the user's sessions; close the cross-store gap by revoking
 	// their OAuth/MCP token series too, so a removed user's MCP access stops at once.
-	h.revokeOAuthForUser(p.Email)
+	if !h.revokeOAuthForUser(client, p.Email, "The account was removed") {
+		return
+	}
 	client.SendResponse(MsgAdminRemoveUser, AdminAckPayload{Status: "ok"})
 }
 

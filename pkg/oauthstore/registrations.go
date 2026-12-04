@@ -3,6 +3,7 @@ package oauthstore
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -342,23 +343,140 @@ func (s *Store) UpdateRegistration(entry RegistrationEntry) error {
 // stores it PLAINTEXT (the 2026-06-20 model), and returns it. Calling it again REGENERATES (re-rolls)
 // — the previous value stops verifying, so a connection using the old value must reconnect with the
 // new one (like rotating a credential). Errors on an unknown id (ErrNotFound) or a non-domain entry.
+// The entry is read and written in one transaction.
 func (s *Store) GenerateDomainConsent(id string) (string, error) {
-	entry, err := s.GetRegistration(id)
-	if err != nil {
-		return "", err
-	}
-	if entry.RegistrationMode != RegistrationModeDomain {
-		return "", fmt.Errorf("oauthstore: not a domain entry")
-	}
 	value, err := NewHandle()
 	if err != nil {
 		return "", err
 	}
-	entry.SetConsent(value)
-	if err := s.UpdateRegistration(entry); err != nil {
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		_, err := s.changeTx(tx, id, RegistrationModeDomain, func(e *RegistrationEntry) (bool, error) {
+			e.SetConsent(value)
+			return false, nil
+		})
+		return err
+	}); err != nil {
 		return "", err
 	}
 	return value, nil
+}
+
+// changeTx reads the entry of the given mode, lets change alter it, and writes it back, all in
+// tx. It reports what change reports.
+func (s *Store) changeTx(tx *bolt.Tx, id, mode string, change func(e *RegistrationEntry) (bool, error)) (changedEntry, error) {
+	var out changedEntry
+	e, err := entryTx(tx, id, mode)
+	if err != nil {
+		return out, err
+	}
+	if s.read != nil {
+		s.read()
+	}
+	if out.revoke, err = change(&e); err != nil {
+		return out, err
+	}
+	if err := authz.Validate(e.Scope); err != nil {
+		return out, err
+	}
+	val, err := json.Marshal(e)
+	if err != nil {
+		return out, fmt.Errorf("oauthstore: encode registration: %w", err)
+	}
+	out.entry = e
+	return out, tx.Bucket([]byte(registrationsBucket)).Put([]byte(id), val)
+}
+
+type changedEntry struct {
+	entry  RegistrationEntry
+	revoke bool
+}
+
+func entryTx(tx *bolt.Tx, id, mode string) (RegistrationEntry, error) {
+	var e RegistrationEntry
+	v := tx.Bucket([]byte(registrationsBucket)).Get([]byte(id))
+	if v == nil {
+		return e, ErrNotFound
+	}
+	if err := json.Unmarshal(v, &e); err != nil {
+		return e, fmt.Errorf("oauthstore: decode registration: %w", err)
+	}
+	if e.RegistrationMode != mode {
+		return e, fmt.Errorf("oauthstore: not a %s entry", mode)
+	}
+	return e, nil
+}
+
+var errRevocationNeeded = errors.New("oauthstore: the change revokes")
+
+// ChangeDomainRegistration reads a "domain" entry and writes what change makes of it, in one
+// transaction. When change says that the domain's connections are to be revoked, they are
+// revoked in that transaction too, and their number returned: if the revocation fails, the
+// entry is not changed. change may be run more than once, each time on the entry as it is
+// then; the Identifier is not its to alter.
+func (s *Store) ChangeDomainRegistration(id string, change func(e *RegistrationEntry) (revokeConnections bool, err error)) (RegistrationEntry, int, error) {
+	var done changedEntry
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		var err error
+		done, err = s.changeTx(tx, id, RegistrationModeDomain, change)
+		if err == nil && done.revoke {
+			return errRevocationNeeded // nothing of this transaction is kept
+		}
+		return err
+	})
+	if !errors.Is(err, errRevocationNeeded) {
+		if err != nil {
+			return RegistrationEntry{}, 0, err
+		}
+		return done.entry, 0, nil
+	}
+	domain := strings.ToLower(strings.TrimSpace(done.entry.Identifier))
+	revoked, err := s.revoke(ofDomain(domain), nil, func(tx *bolt.Tx) (bool, error) {
+		var err error
+		done, err = s.changeTx(tx, id, RegistrationModeDomain, change)
+		return done.revoke, err
+	})
+	if err != nil {
+		return RegistrationEntry{}, 0, err
+	}
+	return done.entry, revoked, nil
+}
+
+// RemoveRegistration deletes the entry of the given mode and revokes what was issued under it:
+// its connections, whose number is returned, and its authorization codes not yet exchanged.
+// All of it is one transaction: on an error nothing has been removed or revoked. ErrNotFound
+// if there is no such entry.
+func (s *Store) RemoveRegistration(id, mode string) (RegistrationEntry, int, error) {
+	var entry RegistrationEntry
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		var err error
+		entry, err = entryTx(tx, id, mode)
+		return err
+	}); err != nil {
+		return RegistrationEntry{}, 0, err
+	}
+	identifier := entry.Identifier
+	of := func(_ reading, clientID string) bool { return clientID == identifier }
+	if mode == RegistrationModeDomain {
+		domain := strings.ToLower(strings.TrimSpace(identifier))
+		of = func(in reading, clientID string) bool { return clientIsOf(in, clientID, domain) }
+	}
+	revoked, err := s.revoke(
+		func(in reading, rec SeriesRecord) bool { return of(in, rec.ClientID) },
+		func(in reading, rec CodeRecord) bool { return of(in, rec.ClientID) },
+		func(tx *bolt.Tx) (bool, error) {
+			now, err := entryTx(tx, id, mode)
+			if err != nil {
+				return false, err
+			}
+			if now.Identifier != identifier {
+				return false, fmt.Errorf("oauthstore: the registration was changed while it was being removed")
+			}
+			return true, tx.Bucket([]byte(registrationsBucket)).Delete([]byte(id))
+		})
+	if err != nil {
+		return RegistrationEntry{}, 0, err
+	}
+	return entry, revoked, nil
 }
 
 // DeleteRegistration removes an entry by id. Idempotent: deleting an unknown id is a no-op
