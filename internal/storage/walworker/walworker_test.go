@@ -188,12 +188,7 @@ func TestPool_PersistentFailureKeepsEntry(t *testing.T) {
 	commit := func(_ context.Context, _ wal.Entry) error {
 		return fmt.Errorf("always fails")
 	}
-	// High backstop so this exercises the pure retry path (an unclassified,
-	// non-permanent failure keeps retrying and keeps the entry) without hitting the
-	// MaxCommitAttempts quarantine backstop — that is covered separately.
-	cfg := fastConfig()
-	cfg.MaxCommitAttempts = 1_000_000
-	p := NewPool(l, commit, nil, cfg)
+	p := NewPool(l, commit, nil, fastConfig())
 	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
 
 	appendWrite(t, l, "ns", "p", "f.md")
@@ -203,7 +198,7 @@ func TestPool_PersistentFailureKeepsEntry(t *testing.T) {
 		"CommitsFailed should grow under persistent failure")
 	assert.Equal(t, 1, l.PendingCount(), "the entry must stay in the WAL")
 	assert.Equal(t, int64(0), p.Stats().CommitsTotal)
-	assert.Equal(t, int64(0), p.Stats().QuarantinedTotal, "no quarantine below the backstop")
+	assert.Equal(t, int64(0), p.Stats().QuarantinedTotal, "nothing is given up")
 }
 
 func TestPool_FailThenSucceedRemovesEntry(t *testing.T) {

@@ -639,7 +639,7 @@ type projectRecoverer interface {
 // B-28 ns/proj-management destructive ops, type-asserted (like projectRecoverer) so
 // StorageService stays unwidened.
 type projectDeleter interface {
-	DeleteProject(ctx context.Context, namespace, projectName string) error
+	DeleteProjectOutcome(ctx context.Context, namespace, projectName string) (uncommitted int, err error)
 }
 
 type namespaceManager interface {
@@ -669,8 +669,8 @@ type namespaceHealthReader interface {
 }
 
 type namespaceRecoverer interface {
-	DropMissingNamespace(namespace string) (dropped bool, err error)
-	DropMissingProject(namespace, projectName string) (dropped bool, err error)
+	DropMissingNamespace(namespace string) (dropped bool, uncommitted int, err error)
+	DropMissingProject(namespace, projectName string) (dropped bool, uncommitted int, err error)
 	CleanOrphanedSibling(namespace, name string) (cleaned bool, err error)
 	AdoptForeign(namespace, projectName string) (adopted []string, err error)
 }
@@ -750,11 +750,12 @@ func (m *Manager) handleDeleteProject(client *uiws.Client, payload json.RawMessa
 		return
 	}
 	ctx := notify.WithSender(context.Background(), client.ID)
-	if err := pd.DeleteProject(ctx, p.Namespace, p.ProjectName); err != nil {
+	uncommitted, err := pd.DeleteProjectOutcome(ctx, p.Namespace, p.ProjectName)
+	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to delete project: %v", err))
 		return
 	}
-	client.SendResponse(MsgDeleteProject, map[string]string{"status": "ok"})
+	client.SendResponse(MsgDeleteProject, removedResponse(uncommitted))
 }
 
 func (m *Manager) handleCreateNamespace(client *uiws.Client, payload json.RawMessage) {
@@ -1050,15 +1051,16 @@ func (m *Manager) handleNamespaceRecover(client *uiws.Client, payload json.RawMe
 	}
 
 	var err error
+	uncommitted := 0
 	switch p.Action {
 	case "drop_missing":
 		if denyNamespaceLevel() {
 			return
 		}
 		if nsLevel {
-			_, err = nr.DropMissingNamespace(p.Namespace)
+			_, uncommitted, err = nr.DropMissingNamespace(p.Namespace)
 		} else {
-			_, err = nr.DropMissingProject(p.Namespace, p.ProjectName)
+			_, uncommitted, err = nr.DropMissingProject(p.Namespace, p.ProjectName)
 		}
 	case "clean_orphaned":
 		if nsLevel {
@@ -1079,7 +1081,7 @@ func (m *Manager) handleNamespaceRecover(client *uiws.Client, payload json.RawMe
 		client.SendError(fmt.Sprintf("namespace recovery failed: %v", err))
 		return
 	}
-	client.SendResponse(MsgNamespaceRecover, map[string]string{"status": "ok"})
+	client.SendResponse(MsgNamespaceRecover, removedResponse(uncommitted))
 }
 
 func (m *Manager) handleGetTree(client *uiws.Client, payload json.RawMessage) {
@@ -1445,4 +1447,14 @@ func (m *Manager) saveIngested(ctx context.Context, namespace, project, path, co
 		return saveOutcome{err: err}
 	}
 	return saveOutcome{etag: etag}
+}
+
+// removedResponse acknowledges a removal, saying how many answered changes that had never been
+// committed went with it, into lost+found.
+func removedResponse(uncommitted int) map[string]any {
+	r := map[string]any{"status": "ok"}
+	if uncommitted > 0 {
+		r["uncommitted"] = uncommitted
+	}
+	return r
 }

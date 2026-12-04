@@ -196,8 +196,8 @@ func newCollector(src Source, extras ...any) *collector {
 		catalogFiles:        prometheus.NewDesc("shoka_catalog_files", "Files recorded in each project's catalog.", []string{"namespace", "project"}, nil),
 		catalogDirs:         prometheus.NewDesc("shoka_catalog_dirs", "Directory buckets in each project's catalog.", []string{"namespace", "project"}, nil),
 
-		walQuarantined:      prometheus.NewDesc("shoka_wal_quarantined_total", "WAL entries quarantined to lost+found and removed from the WAL.", nil, nil),
-		walQuarantineFailed: prometheus.NewDesc("shoka_wal_quarantine_failed_total", "Quarantine attempts whose lost+found deposit failed (entry kept).", nil, nil),
+		walQuarantined:      prometheus.NewDesc("shoka_wal_quarantined_total", "Uncommitted changes of removed projects, kept in lost+found and removed from the WAL.", nil, nil),
+		walQuarantineFailed: prometheus.NewDesc("shoka_wal_quarantine_failed_total", "Such changes whose lost+found deposit failed (entry kept).", nil, nil),
 		indexUpdateFailed:   prometheus.NewDesc("shoka_index_update_failed_total", "Best-effort incremental index updates that failed, by operation.", []string{"operation"}, nil),
 		indexRebuilds:       prometheus.NewDesc("shoka_index_rebuilds_total", "Repair-sweep index rebuilds, by reason.", []string{"reason"}, nil),
 		lazyRescans:         prometheus.NewDesc("shoka_lazy_rescans_total", "D1 lazy-rescan-on-corrupted-hit invocations (self-extinguishing cost).", nil, nil),

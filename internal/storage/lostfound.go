@@ -92,7 +92,7 @@ func (s *FSGitStorage) StartLostFoundSweep(ctx context.Context, interval time.Du
 // for untracked content), then sweeps every project under the base directory.
 func (s *FSGitStorage) sweepAllProjects() {
 	s.lostFoundSweeps.Add(1) // one per pass: initial + each tick, distinct from per-file actions
-	s.WaitForWAL(walDrainCeilingSweep)
+	s.drain(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not swept here
 	for _, p := range projects {
 		s.sweepProject(p.namespace, p.name)

@@ -76,7 +76,7 @@ func (s *FSGitStorage) reconcileAllIndexes() {
 	// fix_links kick drain is a separate select case and does not call this, so
 	// kicks never inflate the sweep-run count.
 	s.idxSweepRuns.Add(1)
-	s.WaitForWAL(walDrainCeilingSweep)
+	s.drain(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not swept here
 	for _, p := range projects {
 		s.reconcileIndex(p.namespace, p.name)

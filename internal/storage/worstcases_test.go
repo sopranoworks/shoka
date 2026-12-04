@@ -150,44 +150,74 @@ func TestWorstCase_AnEmbedderThatNeverAnswersWhileWritesArrive(t *testing.T) {
 	assert.Zero(t, n, "documents left unindexed after the embedder answered again")
 }
 
-// A repository that cannot be written: an answered write is not lost, and writes made after
-// the repository is writable again land.
+// A repository that cannot be written, for longer than any number of attempts: the answered
+// write stays in the log, the project is reported unhealthy, and when the fault clears the
+// write lands in HEAD. Nothing of it goes to lost+found.
 func TestWorstCase_ARepositoryThatCannotBeWritten(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestWorstCase_ARepositoryThatCannotBeWritten")()
 	ctx := context.Background()
-	// CONFIGURED: the pool's own backoff, shortened so its attempts are spent in the test.
-	s, dir := newStore(t, Options{WALWorker: walworker.Config{BackoffInitial: time.Millisecond, BackoffMax: time.Millisecond}})
-	require.NoError(t, s.CreateProject("ns", "proj"))
-	_, err := s.Write(ctx, "", "ns", "proj", "first.md", "first\n", nil)
-	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
-	objects := filepath.Join(dir, "ns", "proj", ".git", "objects")
-	require.NoError(t, os.Rename(objects, objects+".aside"))
-	require.NoError(t, os.WriteFile(objects, []byte("not a directory"), 0o644))
+	for _, fault := range []struct{ name, broken string }{
+		{"the objects cannot be written", filepath.Join(".git", "objects")},
+		{"the repository is not there", ".git"},
+	} {
+		t.Run(fault.name, func(t *testing.T) {
+			// CONFIGURED: the pool's own backoff, shortened so many attempts are made in the test.
+			s, dir := newStore(t, Options{WALWorker: walworker.Config{BackoffInitial: time.Millisecond, BackoffMax: time.Millisecond}})
+			require.NoError(t, s.CreateProject("ns", "proj"))
+			_, err := s.Write(ctx, "", "ns", "proj", "first.md", "first\n", nil)
+			require.NoError(t, err)
+			require.True(t, s.WaitForWAL(walDrainCeilingSweep))
+			held := make(chan struct{})
+			hold := func(wal.Entry) { <-held }
+			s.holdCommit.Store(&hold)
+			_, err = s.Write(ctx, "", "ns", "proj", "answered.md", "answered\n", nil)
+			require.NoError(t, err)
+			broken := filepath.Join(dir, "ns", "proj", fault.broken)
+			aside := filepath.Join(t.TempDir(), "aside")
+			require.NoError(t, os.Rename(broken, aside))
+			if fault.broken != ".git" {
+				require.NoError(t, os.WriteFile(broken, []byte("not a directory"), 0o644))
+			}
+			close(held)
+			comes(t, func() bool {
+				q, _ := s.QuarantineStats()
+				return q > 0 || s.WorkerStats().CommitsFailed > 30
+			}, "the commit was neither retried nor given up")
 
-	_, err = s.Write(ctx, "", "ns", "proj", "answered.md", "answered\n", nil)
-	require.NoError(t, err)
-	comes(t, func() bool { q, _ := s.QuarantineStats(); return q > 0 }, "the entry was never given up")
-	require.NoError(t, os.Remove(objects))
-	require.NoError(t, os.Rename(objects+".aside", objects))
+			q, _ := s.QuarantineStats()
+			assert.Zero(t, q, "an answered write was given up")
+			assert.Empty(t, lostCopies(t, dir, "answered\n"), "an answered write went to lost+found")
+			health := s.CheckNamespaceHealth("ns")
+			assert.False(t, health.Healthy, "the namespace while a commit cannot land: %+v", health)
 
-	var preserved []string
-	require.NoError(t, filepath.Walk(filepath.Join(dir, "ns"), func(p string, info os.FileInfo, err error) error {
+			if fault.broken != ".git" {
+				require.NoError(t, os.Remove(broken))
+			}
+			require.NoError(t, os.Rename(aside, broken))
+			assert.True(t, s.WaitForWAL(walDrainCeilingSweep), "the log did not drain once the fault cleared")
+			head, inHead := headContent(t, filepath.Join(dir, "ns", "proj"), "answered.md")
+			assert.True(t, inHead && head == "answered\n", "the answered write is in HEAD once the fault clears: %v %q", inHead, head)
+			comes(t, func() bool { return s.CheckNamespaceHealth("ns").Healthy }, "the namespace did not become healthy again")
+			_, err = s.Write(ctx, "", "ns", "proj", "later.md", "later\n", nil)
+			require.NoError(t, err)
+			require.True(t, s.WaitForWAL(walDrainCeilingSweep))
+		})
+	}
+}
+
+// lostCopies are the files under lost+found that hold content.
+func lostCopies(t *testing.T, dir, content string) []string {
+	t.Helper()
+	var found []string
+	require.NoError(t, filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
 		if err == nil && !info.IsDir() && strings.Contains(p, ".shoka-lostfound") {
-			if b, rerr := os.ReadFile(p); rerr == nil && string(b) == "answered\n" {
-				preserved = append(preserved, strings.TrimPrefix(p, dir))
+			if b, rerr := os.ReadFile(p); rerr == nil && string(b) == content {
+				found = append(found, strings.TrimPrefix(p, dir))
 			}
 		}
 		return nil
 	}))
-	head, inHead := headContent(t, filepath.Join(dir, "ns", "proj"), "answered.md")
-	t.Logf("preserved in %v; in HEAD: %v %q", preserved, inHead, head)
-	assert.True(t, inHead || len(preserved) > 0, "the answered write is nowhere")
-	_, err = s.Write(ctx, "", "ns", "proj", "later.md", "later\n", nil)
-	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
-	got, ok := headContent(t, filepath.Join(dir, "ns", "proj"), "later.md")
-	assert.True(t, ok && got == "later\n", "the later write did not land")
+	return found
 }
 
 const diskChild = "SHOKA_TEST_DISK_CHILD"

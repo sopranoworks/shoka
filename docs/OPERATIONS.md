@@ -554,7 +554,7 @@ On-demand: `shoka snapshot [--scope …]` triggers a snapshot cycle on the **run
 | `wal.max_entries` | int | no | `1000` | Write-ahead-log depth threshold; once exceeded, writes are refused (write-disabled mode) until the WAL drains. |
 | `wal_worker.min_workers` / `.max_workers` | int | no | `1` / `8` | Bounds of the background git-commit worker pool that drains the WAL (per-project order preserved). |
 | `wal_worker.idle_timeout` / `.scan_interval` | duration | no | `30s` / `100ms` | Worker idle-shutdown timeout and WAL poll cadence. |
-| `wal_worker.backoff_initial` / `.backoff_max` | duration | no | `100ms` / `30s` | Commit-retry backoff bounds. |
+| `wal_worker.backoff_initial` / `.backoff_max` | duration | no | `100ms` / `30s` | Commit-retry backoff bounds. A failing commit is retried without limit; `namespace_health` reports its project `uncommitted` until the fault is cleared. |
 | `notify.max_entries` | int | no | `1000` | Ring-buffer size of the in-process notification center (recent storage-activity events). |
 
 ### `metrics`, `catalog`

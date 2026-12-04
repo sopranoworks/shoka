@@ -707,6 +707,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		identityDefaults: withIdentityFallback(opts.Identity),
 	}
 	s.deletedLogEnabled, s.deletedLogRepairDepth, s.deletedLogMaxEntries = deletedLogDefaults(opts.DeletedLog)
+	opts.WALWorker.Recovered = s.commitsRecovered
 	s.pool = walworker.NewPool(w, s.commitEntry, s.quarantineEntry, opts.WALWorker)
 	return s, nil
 }
@@ -1648,9 +1649,9 @@ func (s *FSGitStorage) CommitStats() (success, failure int64) {
 	return st.CommitsTotal, st.CommitsFailed
 }
 
-// QuarantineStats returns the cumulative count of WAL entries quarantined to
-// lost+found (and removed from the WAL) and the count of quarantine attempts
-// whose deposit failed, for the shoka_wal_quarantined_total /
+// QuarantineStats returns the cumulative count of uncommitted changes of removed projects
+// kept in lost+found (and removed from the WAL) and the count of those whose
+// deposit failed, for the shoka_wal_quarantined_total /
 // shoka_wal_quarantine_failed_total metrics. It reads the same pool stats as
 // CommitStats; no walworker behaviour changes.
 func (s *FSGitStorage) QuarantineStats() (quarantined, failed int64) {

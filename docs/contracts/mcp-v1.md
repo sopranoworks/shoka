@@ -1703,6 +1703,9 @@ Apply to every tool unless noted:
   ```text
   deleted docs/notes
   ```
+  Where changes that had been answered could not be committed (`namespace_health`:
+  `uncommitted`), the project is deleted all the same, they are kept in lost+found, and a
+  second line says how many: `never committed, kept in lost+found: 1 change(s)`.
 - **Errors:** a project of which nothing is there (no directory, no record in the managed
   set, no sibling database), `failed to delete project: project not found:
   NAMESPACE/PROJECT` (nothing is removed). A broken project, such as one whose `.git` is
@@ -1722,7 +1725,17 @@ Apply to every tool unless noted:
   being moved, renamed or deleted; retry shortly`; one that arrives after it, with
   `project not found: …`. Before it acts, the change waits for the commits of the writes
   already answered; if they do not land within 10 s it is refused with `… commit(s)
-  acknowledged before this call have not landed after 10s` and changes nothing.
+  acknowledged before this call have not landed after 10s` and changes nothing. A move or
+  rename of a project whose commits are failing is refused at once: `… N change(s) of
+  NAMESPACE/PROJECT are not committed and its commits are failing: CAUSE`. A delete does
+  not wait for them (above).
+- **An answered change is committed or kept.** While a commit cannot be made (the
+  repository or the disk under it is at fault), the change stays in the write-ahead log
+  and is tried again, with backoff, for as long as it takes, across restarts; the
+  project's later changes wait behind it in order, and `namespace_health` reports the
+  project `uncommitted`. It lands when the fault is cleared. Nothing moves it to
+  lost+found but the removal of its project, by `delete_project` or `namespace_recover`'s
+  `drop_missing`.
 - **A move or rename left unfinished** (it failed after the directory had moved, or the
   server stopped during it) may still have grants under the old name. Until it is
   finished, nothing makes, takes away or takes over a project or namespace under either
@@ -1843,7 +1856,8 @@ Apply to every tool unless noted:
     but it is not on disk) or `unhealthy` (present, not healthy) when it is; a healthy,
     present namespace is the bare name;
   - under it, two-space-indented lines: `PROJECT STATE` (`healthy`, `corrupted`,
-    `dangerous`, `missing`, …), `NAME foreign` or `NAME foreign adoptable` (an
+    `dangerous`, `missing`, `uncommitted` (answered changes whose commit keeps failing;
+    § 4.25), …), `NAME foreign` or `NAME foreign adoptable` (an
     untracked directory), `BASE orphaned (FILE, FILE…)` (a stray
     catalog/index database set with no project directory, with the file names it
     left; `BASE` is the
@@ -1882,7 +1896,9 @@ Apply to every tool unless noted:
   to do, what was not there: `nothing to drop: N/P is not in the managed set` (also `nothing
   to drop: namespace N is not in the managed set`), `nothing to clean: N/P has no orphaned
   databases`, `nothing to adopt: N/P is already managed` or, for a whole namespace, `nothing
-  to adopt: namespace N and its projects are already managed` (plain results).
+  to adopt: namespace N and its projects are already managed` (plain results). A
+  `drop_missing` that gave up changes never committed adds `never committed, kept in
+  lost+found: N change(s)`.
   ```text
   Adopted docs/stray into the managed set
   ```

@@ -256,8 +256,8 @@ func RenderCreateProject(in CreateProjectInput, o CreateProjectOutput) string {
 	return "created " + nsProj(in.Namespace, in.ProjectName)
 }
 
-func RenderDeleteProject(in DeleteProjectInput, _ DeleteProjectOutput) string {
-	return "deleted " + nsProj(in.Namespace, in.ProjectName)
+func RenderDeleteProject(in DeleteProjectInput, o DeleteProjectOutput) string {
+	return "deleted " + nsProj(in.Namespace, in.ProjectName) + keptUncommitted(o.Uncommitted)
 }
 
 func RenderCreateNamespace(in CreateNamespaceInput, o CreateNamespaceOutput) string {

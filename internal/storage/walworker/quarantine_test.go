@@ -28,21 +28,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The D3 quarantine battery (B-38.2). Before this fix, process() looped forever on
-// a permanently-uncommittable entry: it never returned, so its deferred doneCh
-// never fired — the project's in-flight mark was held forever (head-of-line
-// blocking every later entry) and the worker slot was consumed; MaxWorkers such
-// entries saturated the pool and stalled ALL commit progress. The load-bearing fix
-// is that process() RETURNS on quarantine (fires doneCh), not merely that it stops
-// retrying. These tests pin that, plus the pool-not-saturated regression (the
-// teeth), the deposit-before-Remove ordering, the N-attempt backstop, and that a
-// transient failure within the backstop still commits.
-
-// permanentCommitErr wraps ErrCommitPermanent the way storage.commitEntry does for a
-// repo-absent project (multi-%w keeps the underlying cause in the chain).
-func permanentCommitErr() error {
-	return fmt.Errorf("open repo: %w: %w", errors.New("repository does not exist"), ErrCommitPermanent)
-}
+// Entries that do not commit, and entries given up. An entry that fails is kept and tried again
+// for as long as it takes; the one thing that gives entries up is Discard, which the storage
+// calls for a project it has removed.
 
 // quarantineRecorder is a test QuarantineFunc. It records the entries deposited; if
 // failWith is set it instead reports a deposit failure (so the entry is kept).
@@ -70,81 +58,72 @@ func (q *quarantineRecorder) deposited() []wal.Entry {
 	return cp
 }
 
-// TestPool_PermanentFailureQuarantinesDepositsRemovesReturns is the core D3 case: a
-// classified-permanent entry is deposited to lost+found (via the QuarantineFunc),
-// removed from the WAL, counted, and — the load-bearing part — process() RETURNS so
-// the project's in-flight mark clears and a LATER entry for the SAME project
-// dispatches and commits. (Before the fix, the later entry would be head-of-line
-// blocked forever.)
-func TestPool_PermanentFailureQuarantinesDepositsRemovesReturns(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestPool_PermanentFailureQuarantinesDepositsRemovesReturns")()
+// RETIRED 2026-12-04: TestPool_PermanentFailureQuarantinesDepositsRemovesReturns. It required an
+// entry whose repository was absent to be deposited to lost+found and removed. An answered change
+// no longer ends there because of a fault, and there is no permanent class: the repository can be
+// put back. TestPool_AFailingProjectKeepsItsEntriesInOrder judges what happens now.
+
+// A project whose oldest entry fails keeps it and every later one, in order, until it commits;
+// each lands when the fault clears.
+func TestPool_AFailingProjectKeepsItsEntriesInOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_AFailingProjectKeepsItsEntriesInOrder")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{}
-
-	var committed sync.Map // path -> true
+	var broken atomic.Bool
+	broken.Store(true)
+	var mu sync.Mutex
+	var landed []string
+	var recovered atomic.Int64
 	commit := func(_ context.Context, e wal.Entry) error {
-		if e.Path == "bad.md" {
-			return permanentCommitErr()
+		if broken.Load() {
+			return errors.New("the repository cannot be written")
 		}
-		committed.Store(e.Path, true)
+		mu.Lock()
+		defer mu.Unlock()
+		landed = append(landed, e.Path)
 		return nil
 	}
-	p := NewPool(l, commit, rec.fn, fastConfig())
+	cfg := fastConfig()
+	cfg.Recovered = func(string, string) { recovered.Add(1) }
+	p := NewPool(l, commit, rec.fn, cfg)
 	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
 
-	// Same project: a permanently-uncommittable entry FIRST, then a healthy one.
-	appendWrite(t, l, "ns", "p", "bad.md")
-	appendWrite(t, l, "ns", "p", "good.md")
+	appendWrite(t, l, "ns", "p", "one.md")
+	appendWrite(t, l, "ns", "p", "two.md")
 	p.Notify()
+	require.Eventually(t, func() bool { f, ok := p.Failing("ns", "p"); return ok && f.Attempts >= 20 },
+		5*time.Second, 5*time.Millisecond, "the failure is reported while it lasts")
+	assert.Equal(t, 2, l.PendingCount())
+	assert.Empty(t, rec.deposited())
 
+	broken.Store(false)
 	waitDrained(t, l)
-
-	// The bad entry was deposited to lost+found and removed; the later same-project
-	// entry committed — proving doneCh fired and the in-flight mark cleared.
-	deposited := rec.deposited()
-	require.Len(t, deposited, 1, "the permanent entry must be deposited exactly once")
-	assert.Equal(t, "bad.md", deposited[0].Path)
-	assert.Equal(t, []byte("bad.md"), deposited[0].Content, "deposit carries the entry's WAL content")
-	_, goodCommitted := committed.Load("good.md")
-	assert.True(t, goodCommitted, "the later same-project entry must dispatch and commit (doneCh fired)")
-
-	st := p.Stats()
-	assert.Equal(t, int64(1), st.QuarantinedTotal)
-	assert.Equal(t, int64(0), st.QuarantineFailed)
-	assert.Equal(t, int64(1), st.CommitsTotal, "the healthy entry committed")
-	assert.Equal(t, 0, l.PendingCount(), "both entries left the WAL")
-	// The in-flight mark clears one step AFTER the WAL drains: process() removes the
-	// entry, then RETURNS, then the deferred doneCh fires, then the dispatcher unmarks
-	// the project. waitDrained only gates on the WAL being empty, so await the real
-	// post-condition here rather than reading the snapshot a beat too early.
-	assert.Eventually(t, func() bool { return p.Stats().InFlightProjects == 0 }, 2*time.Second, 5*time.Millisecond, "the in-flight mark cleared")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"one.md", "two.md"}, landed)
+	assert.Eventually(t, func() bool { return recovered.Load() == 1 }, 2*time.Second, 5*time.Millisecond)
+	_, still := p.Failing("ns", "p")
+	assert.False(t, still)
 }
 
-// TestPool_NotSaturatedByPermanentFailures is the availability-hole regression — the
-// teeth. MaxWorkers permanently-failing projects must NOT stall healthy projects'
-// commits. Before the fix, the failing projects' workers loop forever and the pool
-// saturates so the healthy entries never drain (this test would time out). After the
-// fix each failing entry quarantines and returns, so the pool drains fully.
-func TestPool_NotSaturatedByPermanentFailures(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestPool_NotSaturatedByPermanentFailures")()
+// As many projects as there are workers, none of which can commit, take no worker from those
+// that can: a failed attempt frees its worker.
+func TestPool_NotSaturatedByFailingProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_NotSaturatedByFailingProjects")()
 	l := openWAL(t)
-	rec := &quarantineRecorder{}
-
-	const badProjects = 8 // == default MaxWorkers: enough to saturate the pool
+	const badProjects = 8 // == default MaxWorkers
 	const okProjects = 4
-
-	var okCommitted sync.Map
 	commit := func(_ context.Context, e wal.Entry) error {
 		if strings.HasPrefix(e.Project, "bad") {
-			return permanentCommitErr()
+			return errors.New("cannot be written")
 		}
-		time.Sleep(2 * time.Millisecond)
-		okCommitted.Store(e.Project, true)
 		return nil
 	}
-	p := NewPool(l, commit, rec.fn, fastConfig())
+	cfg := fastConfig()
+	// A backoff no retry outlives: a worker held through it would never come back.
+	cfg.BackoffInitial, cfg.BackoffMax = time.Hour, time.Hour
+	p := NewPool(l, commit, nil, cfg)
 	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
-
 	for i := 0; i < badProjects; i++ {
 		appendWrite(t, l, "ns", fmt.Sprintf("bad%d", i), "f.md")
 	}
@@ -152,120 +131,66 @@ func TestPool_NotSaturatedByPermanentFailures(t *testing.T) {
 		appendWrite(t, l, "ns", fmt.Sprintf("ok%d", i), "f.md")
 	}
 	p.Notify()
-
-	// The WHOLE WAL drains — the healthy projects are not starved by the failing
-	// ones. (Before the fix this never reaches zero: 8 workers loop forever.)
-	waitDrained(t, l)
-
-	// The stats counters are bumped AFTER the WAL entry is removed (walworker.go:
-	// Remove(head.Seq) then commitsTotal/quarantinedTotal.Add), and waitDrained only
-	// gates on the WAL being empty — so it can return a beat before the last workers
-	// increment their counters. Await the settled totals rather than reading them the
-	// instant the WAL drains (same post-drain settle as InFlightProjects above).
 	assert.Eventually(t, func() bool {
-		st := p.Stats()
-		return st.QuarantinedTotal == int64(badProjects) && st.CommitsTotal == int64(okProjects)
-	}, 2*time.Second, 5*time.Millisecond, "every permanent entry quarantined and every healthy entry committed")
-	for i := 0; i < okProjects; i++ {
-		_, ok := okCommitted.Load(fmt.Sprintf("ok%d", i))
-		assert.Truef(t, ok, "healthy project ok%d must have committed", i)
-	}
+		return p.Stats().CommitsTotal == okProjects && l.PendingCount() == badProjects
+	}, 5*time.Second, 5*time.Millisecond, "every healthy entry committed and every failing one kept")
 }
 
-// TestPool_DepositFailureKeepsEntry pins the deposit-before-Remove ordering: when the
-// QuarantineFunc reports a deposit failure, the entry is NOT removed (its content is
-// preserved). The worker still returns (no saturation), so a DIFFERENT project's
-// entry commits normally.
+// A failing project that is removed has its entries preserved and taken from the log.
+func TestPool_DiscardPreservesAndRemovesAProjectsEntries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_DiscardPreservesAndRemovesAProjectsEntries")()
+	l := openWAL(t)
+	rec := &quarantineRecorder{}
+	commit := func(_ context.Context, _ wal.Entry) error { return errors.New("cannot be written") }
+	p := NewPool(l, commit, rec.fn, fastConfig())
+	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
+	appendWrite(t, l, "ns", "gone", "one.md")
+	appendWrite(t, l, "ns", "kept", "other.md")
+	appendWrite(t, l, "ns", "gone", "two.md")
+	p.Notify()
+	require.Eventually(t, func() bool { _, ok := p.Failing("ns", "gone"); return ok }, 5*time.Second, 5*time.Millisecond)
+
+	resume := p.Suspend("ns", "gone")
+	n, err := p.Discard("ns", "gone")
+	resume()
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	deposited := rec.deposited()
+	require.Len(t, deposited, 2)
+	assert.Equal(t, []byte("one.md"), deposited[0].Content)
+	assert.Equal(t, 1, l.PendingCount(), "the other project's entry stays")
+	assert.Equal(t, int64(2), p.Stats().QuarantinedTotal)
+	_, still := p.Failing("ns", "gone")
+	assert.False(t, still)
+}
+
+// An entry that cannot be preserved is not removed.
 func TestPool_DepositFailureKeepsEntry(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestPool_DepositFailureKeepsEntry")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{failWith: errors.New("lost+found unwritable")}
-
-	var okCommitted sync.Map
-	commit := func(_ context.Context, e wal.Entry) error {
-		if e.Project == "bad" {
-			return permanentCommitErr()
-		}
-		okCommitted.Store(e.Project, true)
-		return nil
-	}
+	commit := func(_ context.Context, _ wal.Entry) error { return errors.New("cannot be written") }
 	p := NewPool(l, commit, rec.fn, fastConfig())
 	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
-
 	appendWrite(t, l, "ns", "bad", "f.md")
-	appendWrite(t, l, "ns", "ok", "g.md")
-	p.Notify()
 
-	// The healthy entry commits despite the bad project's repeated deposit failures
-	// (the worker is not stuck): proof the slot frees each round.
-	require.Eventually(t, func() bool { _, ok := okCommitted.Load("ok"); return ok },
-		2*time.Second, 5*time.Millisecond, "a different project's entry must still commit")
-	require.Eventually(t, func() bool { return p.Stats().QuarantineFailed >= 1 },
-		2*time.Second, 5*time.Millisecond, "the deposit failure must be surfaced")
-
-	// The bad entry is NOT removed — its content is kept until it can be preserved.
-	assert.Equal(t, int64(0), p.Stats().QuarantinedTotal, "nothing was successfully quarantined")
-	assert.GreaterOrEqual(t, l.PendingCount(), 1, "the un-deposited entry must stay in the WAL")
-	require.NoError(t, p.Shutdown(2*time.Second))
+	resume := p.Suspend("ns", "bad")
+	defer resume()
+	n, err := p.Discard("ns", "bad")
+	assert.Error(t, err)
+	assert.Zero(t, n)
+	assert.Equal(t, 1, l.PendingCount(), "the un-deposited entry must stay in the WAL")
+	assert.Equal(t, int64(1), p.Stats().QuarantineFailed)
+	assert.Zero(t, p.Stats().QuarantinedTotal)
 }
 
-// TestPool_BackstopQuarantinesUnclassifiedStuckEntry pins the N-attempt backstop: an
-// UNCLASSIFIED error (not ErrCommitPermanent) that keeps failing is quarantined after
-// MaxCommitAttempts, so nothing loops indefinitely.
-func TestPool_BackstopQuarantinesUnclassifiedStuckEntry(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestPool_BackstopQuarantinesUnclassifiedStuckEntry")()
-	l := openWAL(t)
-	rec := &quarantineRecorder{}
+// RETIRED 2026-12-04: TestPool_BackstopQuarantinesUnclassifiedStuckEntry. It required an entry to be
+// given up after a number of attempts. There is no such number: what keeps an answered change
+// from landing is a fault the operator can clear (TestPool_AFailingProjectKeepsItsEntriesInOrder).
 
-	var attempts atomic.Int64
-	commit := func(_ context.Context, _ wal.Entry) error {
-		attempts.Add(1)
-		return errors.New("stuck, but not classified permanent") // never wraps ErrCommitPermanent
-	}
-	cfg := fastConfig()
-	cfg.MaxCommitAttempts = 3
-	p := NewPool(l, commit, rec.fn, cfg)
-	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
-
-	appendWrite(t, l, "ns", "p", "f.md")
-	p.Notify()
-
-	waitDrained(t, l) // it leaves the WAL only by being quarantined
-
-	assert.Equal(t, int64(1), p.Stats().QuarantinedTotal, "the stuck entry quarantined after the backstop")
-	require.Len(t, rec.deposited(), 1, "its content was deposited")
-	assert.GreaterOrEqual(t, attempts.Load(), int64(3), "it was retried up to the backstop before quarantine")
-}
-
-// TestPool_TransientWithinBackstopCommits pins that a transient failure recovering
-// WITHIN MaxCommitAttempts commits normally — no false quarantine.
-func TestPool_TransientWithinBackstopCommits(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestPool_TransientWithinBackstopCommits")()
-	l := openWAL(t)
-	rec := &quarantineRecorder{}
-
-	var attempts atomic.Int64
-	commit := func(_ context.Context, _ wal.Entry) error {
-		if attempts.Add(1) <= 3 {
-			return errors.New("transient")
-		}
-		return nil
-	}
-	cfg := fastConfig()
-	cfg.MaxCommitAttempts = 10 // 3 transient failures < 10 backstop
-	p := NewPool(l, commit, rec.fn, cfg)
-	t.Cleanup(func() { _ = p.Shutdown(2 * time.Second) })
-
-	appendWrite(t, l, "ns", "p", "f.md")
-	p.Notify()
-
-	waitDrained(t, l)
-
-	st := p.Stats()
-	assert.Equal(t, int64(1), st.CommitsTotal, "the entry committed after the transient cleared")
-	assert.Equal(t, int64(0), st.QuarantinedTotal, "no false quarantine within the backstop")
-	assert.Empty(t, rec.deposited(), "nothing was deposited")
-}
+// RETIRED 2026-12-04: TestPool_TransientWithinBackstopCommits. "Within the backstop" is no longer a
+// distinction; a transient failure is the same case as any other, judged by
+// TestPool_FailThenSucceedRemovesEntry.
 
 // TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted pins the order the
 // 2026-08-09 fix (f83e304) put in runQuarantine: the quarantine is counted BEFORE the entry
@@ -280,7 +205,7 @@ func TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted(t *testin
 	defer testspan.Open(t, testspan.Assert, "TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{}
-	commit := func(_ context.Context, _ wal.Entry) error { return permanentCommitErr() }
+	commit := func(_ context.Context, _ wal.Entry) error { return errors.New("cannot be written") }
 	p := NewPool(l, commit, rec.fn, fastConfig())
 	t.Cleanup(func() { _ = p.Shutdown(5 * time.Second) })
 
@@ -293,15 +218,19 @@ func TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted(t *testin
 	p.quarantineGap.Store(&gap)
 
 	appendWrite(t, l, "ns", "p", "bad.md")
-	p.Notify()
+	resume := p.Suspend("ns", "p")
+	discarded := make(chan error, 1)
+	go func() { _, err := p.Discard("ns", "p"); discarded <- err }()
 	select {
 	case r := <-read:
 		if r.pending == 0 && r.counted == 0 {
 			t.Fatalf("the entry had left the WAL and the quarantine count read 0")
 		}
 		require.Equal(t, int64(1), r.counted, "the quarantine must be counted before the entry is removed")
-	case <-time.After(10 * time.Second): // HANG bound: the quarantine path is reached by the first commit
+	case <-time.After(10 * time.Second): // HANG bound: the quarantine path is reached by the discard
 		t.Fatal("the quarantine path was never reached")
 	}
+	require.NoError(t, <-discarded)
+	resume()
 	waitDrained(t, l)
 }
