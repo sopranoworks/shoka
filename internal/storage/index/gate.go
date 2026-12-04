@@ -83,6 +83,8 @@ func (idx *Index) updateThen(label string, fn func(tx *bolt.Tx) error, then func
 }
 
 // take waits for the single writer's turn at this index.
+//
+// waits: own, the one project's index writer.
 func (idx *Index) take(label string) (release func(), err error) {
 	g := &idx.gate
 	g.init()

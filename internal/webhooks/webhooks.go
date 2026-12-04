@@ -119,10 +119,13 @@ func (n *Notifier) Emit(ev Event) {
 
 // Wait blocks until all in-flight deliveries finish (for tests and graceful
 // shutdown).
+//
+// waits: own, the deliveries this notifier started.
 func (n *Notifier) Wait() {
 	n.wg.Wait()
 }
 
+// waits: own, the pause between the attempts of its own delivery.
 func (n *Notifier) deliver(h hook, body []byte) {
 	const attempts = 2
 	backoff := 200 * time.Millisecond

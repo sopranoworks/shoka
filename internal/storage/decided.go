@@ -58,6 +58,8 @@ func aNamespace(namespace string) lifecycleName { return lifecycleName{namespace
 
 // lockNames holds every one of the names, all of them at once: a call waits holding nothing, so
 // no two calls can each wait for what the other holds.
+//
+// waits: own, until the names asked for are held by nobody else.
 func (s *FSGitStorage) lockNames(names ...lifecycleName) (unlock func()) {
 	l := &s.life
 	l.mu.Lock()

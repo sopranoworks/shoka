@@ -20,6 +20,8 @@ package archlint
 //     called by a call that is asked while something is held. A tool that reaches none says
 //     `pass: none, REASON` above its registration.
 //
+//   - A wait says what it waits for (`waits:`): waits_test.go.
+//
 // Reach: the call graph is the static one, followed within one package from a handler or a
 // method; a call through a func value or an interface of another package is not followed. The
 // reading of a memory lock looks at the holder's own statements, not at what its calls call.

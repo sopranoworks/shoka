@@ -134,6 +134,8 @@ var errMoreToCount = errors.New("index: documents left to count")
 // the result, a reader sees the counters as the writes keep them: what it saw before the
 // recount began, moved by every write since. step is called once for each document counted,
 // between turns.
+//
+// waits: own, the one project's index writer.
 func (idx *Index) Settle(commit string, step ...func()) error {
 	r := &recount{}
 	release, err := idx.take("index.settle")
