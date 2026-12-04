@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 )
@@ -57,7 +58,7 @@ func TestFailedWriteLeavesNoCommit(t *testing.T) {
 		t.Fatal("expected invalid write to fail")
 	}
 	drain(t, s) // commits are asynchronous; wait for the valid write to land
-	hist, err := s.GetHistory("ns", "proj", "", 0)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestHistoryRetrievableByHash(t *testing.T) {
 		}
 	}
 	drain(t, s) // commits are asynchronous; wait for all three to land
-	hist, err := s.GetHistory("ns", "proj", "h.md", 0)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "h.md", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

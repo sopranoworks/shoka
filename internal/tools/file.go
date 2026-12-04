@@ -446,7 +446,7 @@ func GetHistoryHandler(s storage.StorageService) func(context.Context, *mcp.Call
 			fetchLimit = 0
 		}
 
-		history, err := s.GetHistory(input.Namespace, input.ProjectName, input.Path, fetchLimit)
+		history, err := s.GetHistory(ctx, input.Namespace, input.ProjectName, input.Path, fetchLimit)
 		if err != nil {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to get history: %v", err)}},

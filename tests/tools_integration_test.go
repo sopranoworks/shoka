@@ -103,7 +103,7 @@ func TestTools_Integration(t *testing.T) {
 		}
 
 		// Verify the delete commit landed at HEAD, via the public history API.
-		hist, err := s.GetHistory(namespace, projectName, "", 1)
+		hist, err := s.GetHistory(context.Background(), namespace, projectName, "", 1)
 		if err != nil {
 			t.Fatalf("GetHistory failed: %v", err)
 		}

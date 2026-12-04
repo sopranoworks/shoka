@@ -44,7 +44,7 @@ func TestMCPTruth_DeleteOfAPathThatIsNotThereIsARefusal(t *testing.T) {
 
 func commitCount(t *testing.T, s *storage.FSGitStorage) int {
 	t.Helper()
-	h, err := s.GetHistory(surfaceNS, surfaceProj, "", 1000)
+	h, err := s.GetHistory(context.Background(), surfaceNS, surfaceProj, "", 1000)
 	require.NoError(t, err)
 	return len(h)
 }
@@ -110,7 +110,7 @@ func TestMCPTruth_NoOpsAndMissingTargetsSayWhatHappened(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 	before := commitCount(t, s)
-	hist, err := s.GetHistory(surfaceNS, surfaceProj, "a.md", 1)
+	hist, err := s.GetHistory(context.Background(), surfaceNS, surfaceProj, "a.md", 1)
 	require.NoError(t, err)
 	head := hist[0].Hash[:12]
 

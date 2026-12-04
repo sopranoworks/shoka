@@ -28,7 +28,7 @@ func gone(f *passFixture, key, path string) string {
 	require.True(f.t, f.s.WaitForWAL(walDrainCeilingSweep))
 	require.NoError(f.t, f.s.Delete(context.Background(), "", ns, proj, path, nil))
 	require.True(f.t, f.s.WaitForWAL(walDrainCeilingSweep))
-	history, err := f.s.GetHistory(ns, proj, path, 1)
+	history, err := f.s.GetHistory(context.Background(), ns, proj, path, 1)
 	require.NoError(f.t, err)
 	return history[0].Hash
 }

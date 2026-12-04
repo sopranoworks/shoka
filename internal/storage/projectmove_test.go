@@ -60,7 +60,7 @@ func TestMoveProject_HappyPath(t *testing.T) {
 		t.Errorf("source index must be gone: %v", err)
 	}
 	// git history intact at the new location.
-	hist, err := s.GetHistory("dst", "proj", "a.md", 0)
+	hist, err := s.GetHistory(context.Background(), "dst", "proj", "a.md", 0)
 	if err != nil || len(hist) == 0 {
 		t.Fatalf("git history must survive the move: hist=%d err=%v", len(hist), err)
 	}

@@ -35,7 +35,7 @@ func commitOf(t *testing.T, s *storage.FSGitStorage, path, content string) strin
 	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
-	hist, err := s.GetHistory("ns", "proj", path, 0)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", path, 0)
 	if err != nil || len(hist) == 0 {
 		t.Fatalf("history: %v", err)
 	}

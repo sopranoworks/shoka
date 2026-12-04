@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -87,7 +88,7 @@ func TestUpload_SameHandlerAsWebUI(t *testing.T) {
 		}
 	}
 	hist := func(p string) (subject, author string) {
-		h, err := s.GetHistory("ns", "proj", p, 1)
+		h, err := s.GetHistory(context.Background(), "ns", "proj", p, 1)
 		if err != nil || len(h) != 1 {
 			t.Fatalf("history %s: %v %v", p, h, err)
 		}
@@ -208,7 +209,7 @@ func TestUpload_Authorization(t *testing.T) {
 	if !rwStore.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
-	if h, err := rwStore.GetHistory("ns", "proj", "a.md", 1); err != nil || len(h) != 1 || h[0].Author != "Up Loader" {
+	if h, err := rwStore.GetHistory(context.Background(), "ns", "proj", "a.md", 1); err != nil || len(h) != 1 || h[0].Author != "Up Loader" {
 		t.Fatalf("history %+v err %v, want author Up Loader", h, err)
 	}
 }

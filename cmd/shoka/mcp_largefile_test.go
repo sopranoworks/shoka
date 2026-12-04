@@ -28,7 +28,7 @@ func TestMCPLargeFile_EveryFileToolServesAFileAboveTheRequestCap(t *testing.T) {
 	_, err := s.Write(ctx, "", surfaceNS, surfaceProj, "large.md", large, nil)
 	require.NoError(t, err)
 	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
-	history, err := s.GetHistory(surfaceNS, surfaceProj, "large.md", 1)
+	history, err := s.GetHistory(context.Background(), surfaceNS, surfaceProj, "large.md", 1)
 	require.NoError(t, err)
 
 	says := func(name string, a map[string]any) *mcp.CallToolResult {

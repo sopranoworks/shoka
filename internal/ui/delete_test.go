@@ -109,7 +109,7 @@ func TestWSUI_DeleteFileEndToEnd(t *testing.T) {
 	if !s2(t, s).WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
-	hist, err := s.GetHistory("ns", "proj", "doomed.md", 10)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "doomed.md", 10)
 	if err != nil {
 		t.Fatalf("history after delete: %v", err)
 	}

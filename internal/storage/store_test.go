@@ -277,7 +277,7 @@ func TestStore_WALRecoveryOnRestart(t *testing.T) {
 	require.True(t, s2.WaitForWAL(WALDrainCeiling), "WAL did not drain on restart")
 	assert.Equal(t, 0, s2.WALPending())
 
-	hist, err := s2.GetHistory("ns", "proj", "", 0)
+	hist, err := s2.GetHistory(context.Background(), "ns", "proj", "", 0)
 	require.NoError(t, err)
 	assert.Len(t, hist, 5, "all five recovered WAL entries should appear as commits")
 }

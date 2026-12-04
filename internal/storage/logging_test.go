@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"log/slog"
 	"strings"
@@ -30,7 +31,7 @@ func TestStorage_LogsCommitOnWrite_NotContent(t *testing.T) {
 		t.Fatal("WAL did not drain")
 	}
 	// The commit hash is now a git hash assigned by the background worker; fetch it.
-	hist, err := s.GetHistory("ns", "proj", "a.md", 1)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "a.md", 1)
 	if err != nil || len(hist) != 1 {
 		t.Fatalf("history: %v (%d)", err, len(hist))
 	}

@@ -17,7 +17,7 @@ func writeCommitted(t *testing.T, s *FSGitStorage, path, content string) string 
 	_, err := s.Write(context.Background(), "", "ns", "proj", path, content, nil)
 	require.NoError(t, err)
 	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL must drain")
-	hist, err := s.GetHistory("ns", "proj", path, 0)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", path, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, hist)
 	return hist[0].Hash // newest commit = the one just made
@@ -36,7 +36,7 @@ func TestRestoreFileToVersion_LiveEarlierVersion(t *testing.T) {
 	v3 := writeCommitted(t, s, "a.md", "content v3")
 	require.NotEqual(t, v1, v3)
 
-	histBefore, _ := s.GetHistory("ns", "proj", "a.md", 0)
+	histBefore, _ := s.GetHistory(context.Background(), "ns", "proj", "a.md", 0)
 	require.Len(t, histBefore, 3)
 
 	etag, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v1, nil)
@@ -50,7 +50,7 @@ func TestRestoreFileToVersion_LiveEarlierVersion(t *testing.T) {
 	assert.Equal(t, "content v1", cur, "current content must equal the restored version")
 
 	// History intact: the three originals are still present, plus the restore on top.
-	histAfter, _ := s.GetHistory("ns", "proj", "a.md", 0)
+	histAfter, _ := s.GetHistory(context.Background(), "ns", "proj", "a.md", 0)
 	require.Len(t, histAfter, 4, "restore must be a NEW commit, nothing rewritten")
 	assert.Equal(t, v3, histAfter[1].Hash, "intervening commit v3 unchanged")
 	assert.Equal(t, v2, histAfter[2].Hash, "intervening commit v2 unchanged")
@@ -71,7 +71,7 @@ func TestRestoreFileToVersion_NoOp(t *testing.T) {
 	_ = writeCommitted(t, s, "a.md", "content v1")
 	v2 := writeCommitted(t, s, "a.md", "content v2") // current content == v2
 
-	histBefore, _ := s.GetHistory("ns", "proj", "a.md", 0)
+	histBefore, _ := s.GetHistory(context.Background(), "ns", "proj", "a.md", 0)
 	nBefore := len(histBefore)
 
 	etag, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v2, nil)
@@ -80,7 +80,7 @@ func TestRestoreFileToVersion_NoOp(t *testing.T) {
 	assert.NotEmpty(t, etag, "no-op still returns the current etag")
 	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
-	histAfter, _ := s.GetHistory("ns", "proj", "a.md", 0)
+	histAfter, _ := s.GetHistory(context.Background(), "ns", "proj", "a.md", 0)
 	assert.Len(t, histAfter, nBefore, "the no-op must create NO new commit")
 }
 
@@ -167,6 +167,6 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	assert.Equal(t, "state A", cur)
 
 	// 2 originals + 3 restores = 5 commits, nothing rewritten.
-	hist, _ := s.GetHistory("ns", "proj", "rt.md", 0)
+	hist, _ := s.GetHistory(context.Background(), "ns", "proj", "rt.md", 0)
 	assert.Len(t, hist, 5, "history accumulates forward-only")
 }

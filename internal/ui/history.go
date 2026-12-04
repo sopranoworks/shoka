@@ -95,7 +95,7 @@ func (m *Manager) handleGetHistory(client *uiws.Client, payload json.RawMessage)
 		limit = defaultHistoryLimit
 	}
 
-	commits, err := m.storage.GetHistory(p.Namespace, p.ProjectName, p.Path, limit)
+	commits, err := m.storage.GetHistory(context.Background(), p.Namespace, p.ProjectName, p.Path, limit)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to get history: %v", err))
 		return

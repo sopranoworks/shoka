@@ -119,7 +119,7 @@ func TestPatchFile_UniqueReplaceCommits(t *testing.T) {
 	}
 	// The write is a real commit: drain the WAL and confirm history exists.
 	drain(t, s)
-	hist, err := s.GetHistory("ns", "proj", "b.md", 10)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "b.md", 10)
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}

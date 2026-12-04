@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -135,7 +136,7 @@ func TestAWriteBesideItsProjectBeingDeletedOrMovedIsRefused(t *testing.T) {
 				require.NoError(t, s.WriteFile("src", "from", "c.md", "copied\n"))
 				require.NoError(t, s.WriteFile("ns", "p", "a.md", "one\n"))
 				require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
-				history, err := s.GetHistory("ns", "p", "a.md", 1)
+				history, err := s.GetHistory(context.Background(), "ns", "p", "a.md", 1)
 				require.NoError(t, err)
 				require.NoError(t, s.WriteFile("ns", "p", "a.md", "two\n"))
 				require.NoError(t, s.WriteFile("ns", "p", "gone.md", "gone\n"))
