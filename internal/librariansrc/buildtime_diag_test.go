@@ -904,13 +904,7 @@ func TestDiagBuildTime_Live(t *testing.T) {
 	}
 	const unchecked = "where a cold build of the generated corpus spends its time against the configured embedder, and how many requests it has in flight"
 	bcfg, source := testEmbedderBackend(t, unchecked)
-	ceiling := bcfg.RequestTimeout
-	if ceiling == 0 {
-		// The resolution the gate applies (reach_fused_livegate_test.go's timedEmbedder) and
-		// the server applies for an omitted key: the same declaration, here given to the
-		// client so it starts at dispatch.
-		ceiling = livecfg.DefaultRequestTimeout
-	}
+	ceiling := gateCeiling(bcfg)
 	built, err := llm.NewEmbedder(llm.LLMConfig{
 		Provider: bcfg.EmbedderProvider(), BaseURL: bcfg.EmbedderBaseURL(), Model: bcfg.EmbedModel, RequestTimeout: ceiling,
 	})
