@@ -34,21 +34,35 @@ type vectorWorkItem struct {
 // StartVectorWorker starts the background vectorization goroutine. It processes
 // enqueued items (from the write path) and runs periodic reconciliation sweeps.
 // interval <= 0 disables the periodic sweep (items are still processed from the
-// queue). The goroutine stops when ctx is cancelled. Safe to call multiple times;
-// only the first call starts the worker.
+// queue). The goroutine stops when ctx is cancelled or the store is closed; Close waits
+// for it. Safe to call multiple times; only the first call starts the worker.
 func (s *FSGitStorage) StartVectorWorker(ctx context.Context, interval time.Duration) {
 	if !s.VectorConfigured() {
 		return
 	}
-	if !s.vecWorkerStarted.CompareAndSwap(false, true) {
+	s.vecWorkerMu.Lock()
+	defer s.vecWorkerMu.Unlock()
+	if s.closed.Load() || !s.vecWorkerStarted.CompareAndSwap(false, true) {
 		return
 	}
+	ctx, s.vecWorkerStop = context.WithCancel(ctx)
 	s.vecWorkerWG.Add(1)
 	// pass: held at vector.file, vector.prune
 	go func() {
 		defer s.vecWorkerWG.Done()
 		s.vectorWorkerLoop(ctx, interval)
 	}()
+}
+
+// endVectorWorker ends the worker's context and returns once the worker has. The store is
+// marked closed first, so none is started after.
+func (s *FSGitStorage) endVectorWorker() {
+	s.vecWorkerMu.Lock()
+	if s.vecWorkerStop != nil {
+		s.vecWorkerStop()
+	}
+	s.vecWorkerMu.Unlock()
+	s.vecWorkerWG.Wait()
 }
 
 // WaitVectorWorkerStopped blocks until the goroutine StartVectorWorker started has
