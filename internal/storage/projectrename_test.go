@@ -43,7 +43,7 @@ func TestRenameProject_HappyPath(t *testing.T) {
 		t.Errorf("old index must be gone: %v", err)
 	}
 	// git history intact + content readable.
-	if hist, err := s.GetHistory("ns1", "new", "a.md", 0); err != nil || len(hist) == 0 {
+	if hist, err := s.GetHistory(context.Background(), "ns1", "new", "a.md", 0); err != nil || len(hist) == 0 {
 		t.Fatalf("git history must survive the rename: hist=%d err=%v", len(hist), err)
 	}
 	if got, _ := s.ReadFile("ns1", "new", "a.md"); got != "v1" {
@@ -90,7 +90,7 @@ func TestRenameNamespace_HappyPath(t *testing.T) {
 	if got, _ := s.ReadFile("dst", "p1", "a.md"); got != "one" {
 		t.Errorf("dst/p1 read = %q, want one", got)
 	}
-	if hist, err := s.GetHistory("dst", "p2", "b.md", 0); err != nil || len(hist) == 0 {
+	if hist, err := s.GetHistory(context.Background(), "dst", "p2", "b.md", 0); err != nil || len(hist) == 0 {
 		t.Fatalf("git history of dst/p2 must survive: hist=%d err=%v", len(hist), err)
 	}
 	// Registry namespace re-keyed, carrying both projects.

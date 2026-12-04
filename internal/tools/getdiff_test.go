@@ -67,7 +67,7 @@ func deleteDrain(t *testing.T, s *storage.FSGitStorage, path string) {
 // storage history API only — the tools package must not import go-git (Anchor 1).
 func commitHashes(t *testing.T, s *storage.FSGitStorage, path string) []string {
 	t.Helper()
-	hist, err := s.GetHistory("ns", "proj", path, 0)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", path, 0)
 	if err != nil {
 		t.Fatalf("GetHistory(%q): %v", path, err)
 	}

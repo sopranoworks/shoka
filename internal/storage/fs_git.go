@@ -1505,15 +1505,16 @@ func (s *FSGitStorage) ListFiles(namespace, projectName, path string) ([]string,
 	return files, modTimes, nil
 }
 
-// GetHistory returns the commit history for a specific file (git-backed).
-func (s *FSGitStorage) GetHistory(namespace, projectName, path string, limit int) ([]CommitInfo, error) {
+// GetHistory returns the commit history for a specific file (git-backed). The walk ends with
+// ctx, and a call whose context has ended answers that and no history.
+func (s *FSGitStorage) GetHistory(ctx context.Context, namespace, projectName, path string, limit int) ([]CommitInfo, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, err
 	}
-	r, err := git.PlainOpen(projectPath)
+	r, err := openForWalk(ctx, projectPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open git repository: %w", err)
+		return nil, err
 	}
 	if _, err := r.Head(); err != nil {
 		// No commits yet (e.g. a write is still pending in the WAL). Not an error.
@@ -1555,6 +1556,10 @@ func (s *FSGitStorage) GetHistory(namespace, projectName, path string, limit int
 			Committer:  c.Committer.Name,
 			CommitDate: c.Committer.When,
 		})
+	}
+	// A walk its context ended may have ended quietly; what it gathered is not the history.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("failed to get git log: %w", err)
 	}
 	return history, nil
 }

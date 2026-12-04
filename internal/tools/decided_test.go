@@ -215,7 +215,7 @@ func decisions() []decision {
 			arrange: func(t *testing.T, s *storage.FSGitStorage, dir string) (func() string, func() string) {
 				seedA(t, s, dir)
 				require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
-				history, err := s.GetHistory("ns", "p", "a.md", 1)
+				history, err := s.GetHistory(context.Background(), "ns", "p", "a.md", 1)
 				require.NoError(t, err)
 				first := history[0].Hash
 				require.NoError(t, s.WriteFile("ns", "p", "a.md", "two\n"))

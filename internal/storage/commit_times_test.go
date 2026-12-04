@@ -57,7 +57,7 @@ func requireSameInstants(t *testing.T, want, got map[string]time.Time) {
 // headCommitDate returns the committer time of the project's newest commit.
 func headCommitDate(t *testing.T, s *FSGitStorage) time.Time {
 	t.Helper()
-	hist, err := s.GetHistory("ns", "proj", "", 1)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "", 1)
 	require.NoError(t, err)
 	require.NotEmpty(t, hist)
 	return hist[0].CommitDate
@@ -186,7 +186,7 @@ func TestIdenticalRewriteLeavesTheInstantUnchanged(t *testing.T) {
 	_, err = s.WriteFileVersioned("ns", "proj", "a.md", "same", "")
 	require.NoError(t, err)
 	drain(t, s)
-	hist, err := s.GetHistory("ns", "proj", "", 0)
+	hist, err := s.GetHistory(context.Background(), "ns", "proj", "", 0)
 	require.NoError(t, err)
 	require.Len(t, hist, 1, "an identical rewrite lands no commit")
 	again, err := s.LastCommitTimes("ns", "proj", []string{"a.md"})

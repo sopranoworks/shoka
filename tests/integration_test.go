@@ -189,7 +189,7 @@ func TestFSGitStorage_Integration(t *testing.T) {
 		// Verify the commit landed, via the public history API (the storage
 		// submodule owns git; tests assert through its business-intent surface,
 		// not a direct go-git open — 2026-06-01 gitwrap directive).
-		hist, err := s.GetHistory(namespace, projectName, "", 1)
+		hist, err := s.GetHistory(context.Background(), namespace, projectName, "", 1)
 		if err != nil {
 			t.Fatalf("GetHistory failed: %v", err)
 		}
