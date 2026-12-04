@@ -116,10 +116,10 @@ type Owner struct {
 	store *storage.FSGitStorage
 	log   *slog.Logger
 
-	// applyMu serializes a whole OPERATION — read the file, check the backend, install
-	// — so two reloads cannot interleave their halves and install a mixture. It is not
-	// mu: a health check against a hanging backend can take the whole request timeout,
-	// and a reader asking for the status must not wait for it.
+	// applyMu serializes reading the file and installing it, so two reloads cannot
+	// interleave their halves and install a mixture. No network call is made under it: the
+	// probes run after it is released, and what a probe finds is recorded only if the
+	// configuration it asked about is still the one in force.
 	applyMu sync.Mutex
 
 	// mu covers `at`, `inForce` and the health observation, AND the installation, so a
@@ -655,24 +655,30 @@ func (o *Owner) report(st State) {
 //
 // # The lock
 //
-// The probes run holding applyMu and NOT mu, so a hanging backend blocks the next reload and
-// nothing else: Status and Generation answer throughout. Only the install takes the write lock,
-// and nothing under it makes a call.
+// The probes run holding neither applyMu nor mu, so a backend that does not answer holds up
+// the reload that asks it and nothing else: another reload installs, and Status and Generation
+// answer throughout. Only the install takes the write lock, and nothing under it makes a call.
 func (o *Owner) Reload(ctx context.Context) libstatus.Snapshot {
-	o.applyMu.Lock()
-	defer o.applyMu.Unlock()
-	return o.reload(ctx)
+	cfg, st, failed := o.reload(ctx)
+	if failed != nil {
+		return *failed
+	}
+	o.probeRoles(ctx, cfg, st)
+	return o.Status()
 }
 
-// reload is the body of Reload. applyMu is held.
-func (o *Owner) reload(ctx context.Context) libstatus.Snapshot {
+// reload reads the file and installs it, or answers why it could not.
+func (o *Owner) reload(ctx context.Context) (*config.Config, State, *libstatus.Snapshot) {
+	o.applyMu.Lock()
+	defer o.applyMu.Unlock()
 	cfg, err := config.Load(o.configPath)
 	if err != nil {
-		return o.record("config reload failed: " + err.Error())
+		snap := o.record("config reload failed: " + err.Error())
+		return nil, State{}, &snap
 	}
 	st := o.apply(ctx, cfg)
-	o.probeRoles(ctx, cfg, st)
-	return o.record(reloadDetail(st))
+	o.record(reloadDetail(st))
+	return cfg, st, nil
 }
 
 // probeRoles re-probes the embedding and ranking roles on every reload - a configuration that
@@ -684,18 +690,18 @@ func (o *Owner) probeRoles(ctx context.Context, cfg *config.Config, st State) {
 	if st.EmbeddingDeclared {
 		ec := o.ResolveEmbedding(cfg)
 		res := o.CheckEmbedBackend(ctx, ec)
-		o.recordEmbed(res)
+		o.recordEmbed(st.Generation, res)
 		o.logRoleHealth("embedding", res, ec.Provider, ec.Model)
 	} else {
-		o.recordEmbed(llm.HealthResult{})
+		o.recordEmbed(st.Generation, llm.HealthResult{})
 	}
 	if st.JudgeConfigured {
 		jc := o.ResolveJudge(cfg)
 		res := o.CheckRankBackend(ctx, jc)
-		o.recordRank(res)
+		o.recordRank(st.Generation, res)
 		o.logRoleHealth("ranking judge", res, jc.Provider, jc.judgeModel())
 	} else {
-		o.recordRank(llm.HealthResult{})
+		o.recordRank(st.Generation, llm.HealthResult{})
 	}
 }
 
@@ -737,8 +743,6 @@ func reloadDetail(st State) string {
 // RefreshStatus re-probes the embedding and ranking roles against the configuration in force
 // and records the result. It makes no call for a role that is not configured.
 func (o *Owner) RefreshStatus(ctx context.Context) libstatus.Snapshot {
-	o.applyMu.Lock()
-	defer o.applyMu.Unlock()
 	o.mu.RLock()
 	cfg, st := o.cfg, o.at
 	o.mu.RUnlock()
@@ -767,10 +771,10 @@ func (o *Owner) SeedStartupHealth(ctx context.Context, cfg *config.Config) {
 // no non-blocking "inferred" leniency, so reaching here at all means it was Ready.
 func (o *Owner) seedEmbedStartupHealth(cfg *config.Config) {
 	if !cfg.Librarian.Embedding.Enabled {
-		o.recordEmbed(llm.HealthResult{})
+		o.recordEmbed(o.Generation(), llm.HealthResult{})
 		return
 	}
-	o.recordEmbed(llm.HealthResult{Kind: llm.HealthReady})
+	o.recordEmbed(o.Generation(), llm.HealthResult{Kind: llm.HealthReady})
 }
 
 // seedRankStartupHealth probes the ranking role at startup. Unlike chat and the
@@ -780,14 +784,15 @@ func (o *Owner) seedEmbedStartupHealth(cfg *config.Config) {
 // so. So this makes the one request itself, off the startup path, the same non-blocking
 // shape the legacy INFERRED chat probe above already uses.
 func (o *Owner) seedRankStartupHealth(ctx context.Context, cfg *config.Config) {
+	at := o.Generation()
 	if !cfg.Librarian.JudgeConfigured() {
-		o.recordRank(llm.HealthResult{})
+		o.recordRank(at, llm.HealthResult{})
 		return
 	}
 	jc := o.ResolveJudge(cfg)
 	go func() {
 		res := o.CheckRankBackend(ctx, jc)
-		o.recordRank(res)
+		o.recordRank(at, res)
 		o.logRoleHealth("ranking judge", res, jc.Provider, jc.judgeModel())
 	}()
 }
@@ -802,19 +807,26 @@ type roleObservation struct {
 
 // recordEmbed and recordRank store an observation of the embedding and ranking roles —
 // the equivalent of record, above, for the two roles that are never the chat card's own
-// Kind/Detail.
-func (o *Owner) recordEmbed(res llm.HealthResult) {
+// Kind/Detail. An observation is of the configuration of one
+// generation, and is dropped if another has been installed since it was asked for.
+func (o *Owner) recordEmbed(generation uint64, res llm.HealthResult) {
 	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.at.Generation != generation {
+		return
+	}
 	o.embedHealth = res
 	o.embedCheckedAt = time.Now()
-	o.mu.Unlock()
 }
 
-func (o *Owner) recordRank(res llm.HealthResult) {
+func (o *Owner) recordRank(generation uint64, res llm.HealthResult) {
 	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.at.Generation != generation {
+		return
+	}
 	o.rankHealth = res
 	o.rankCheckedAt = time.Now()
-	o.mu.Unlock()
 }
 
 // record stores the sentence the last operation leaves for the card and answers with the status
