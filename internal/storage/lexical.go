@@ -345,13 +345,9 @@ type termSource interface {
 	// scored, which is what makes narrowing cheaper and not merely smaller.
 	//
 	// Each document is yielded with a function that returns its postings for ALL of
-	// qterms, and that function must be called before the consumer moves on — it reads
-	// inside the walk's own transaction. A consumer that instead went back to the
-	// source for a document's other terms would be opening a second read transaction
-	// inside the first, and a bbolt reader nested inside another deadlocks against any
-	// writer that arrives between them. One transaction cannot deadlock against
-	// itself; see index.LexStream. It is a function and not a value so that a document
-	// the consumer SKIPS — one another query term already offered — costs nothing.
+	// qterms. No read transaction is open while the consumer has the document; see
+	// index.LexStream. It is a function and not a value so that a document the consumer
+	// SKIPS — one another query term already offered — costs nothing.
 	stream(term string, qterms []string, within recency.Range) iter.Seq2[termPosting, func() map[string]termPosting]
 	// postings is ONE document's postings for a set of terms, for a caller that has a
 	// document in hand and no walk behind it — the ANSWER asking for a row's `lexical`
