@@ -114,6 +114,7 @@ type Pool struct {
 	inFlight map[string]bool
 
 	// mu guards the three maps by project. It is never held across a commit or any I/O.
+	// lock-scope: store, memory
 	mu         sync.Mutex
 	ended      *sync.Cond // a commit attempt ended
 	committing map[string]bool
@@ -158,6 +159,7 @@ func NewPool(log *wal.Log, commit CommitFunc, quarantine QuarantineFunc, cfg Con
 	}
 	p.ended = sync.NewCond(&p.mu)
 	p.wg.Add(1)
+	// pass: held at wal.commit
 	go p.dispatcher()
 	for i := 0; i < cfg.MinWorkers; i++ {
 		p.spawnWorker()
@@ -185,6 +187,7 @@ func (p *Pool) Notify() {
 func (p *Pool) Shutdown(timeout time.Duration) error {
 	p.stopOnce.Do(func() { p.stopCancel() })
 	done := make(chan struct{})
+	// pass: none, waits for the workers to end
 	go func() { p.wg.Wait(); close(done) }()
 	select {
 	case <-done:
@@ -434,6 +437,7 @@ func (p *Pool) unmarkInFlight(key string) {
 func (p *Pool) spawnWorker() {
 	p.activeWorkers.Add(1)
 	p.wg.Add(1)
+	// pass: held at wal.commit
 	go p.worker()
 }
 

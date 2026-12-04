@@ -30,8 +30,9 @@ type WriteHold struct {
 // (the bound). A writer that holds the turn holds bbolt's lock too, so the gate's wait is
 // exactly the wait on the transaction it does not own.
 type gate struct {
-	once  sync.Once
-	turn  chan struct{}
+	once sync.Once
+	turn chan struct{}
+	// lock-scope: project
 	mu    sync.Mutex // guards hold and bound
 	hold  WriteHold
 	held  bool

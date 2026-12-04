@@ -80,6 +80,7 @@ type googleRanker struct {
 	ceiling time.Duration
 
 	// mu guards the two fields below and is held across nothing that can wait.
+	// lock-scope: store, memory
 	mu       sync.Mutex
 	src      oauth2.TokenSource
 	fetching *tokenFetch
@@ -128,6 +129,7 @@ func (g *googleRanker) token(ctx context.Context) (string, error) {
 		g.fetching = f
 		// The credential is the process's, not a request's: a token source built on
 		// the request's context would refresh through a context that has since ended.
+		// pass: held by TestGoogle_ARankingThatHasEndedDoesNotWaitForAnothersToken
 		go g.fetch(context.WithoutCancel(ctx), g.src, f)
 	}
 	g.mu.Unlock()

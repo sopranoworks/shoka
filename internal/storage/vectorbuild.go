@@ -405,6 +405,7 @@ func (s *FSGitStorage) probeConfigOnce(ctx context.Context, cfg *VectorIndexConf
 		// of its requests had not. This runs on the worker's goroutine, so the group is
 		// never empty when it is added to.
 		s.vecWorkerWG.Add(1)
+		// pass: none, one pair of probe requests, holding nothing
 		go func() {
 			defer s.vecWorkerWG.Done()
 			s.dispatchProbePair(ctx, d)

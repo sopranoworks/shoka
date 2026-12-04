@@ -105,6 +105,7 @@ func ValidateEndpoint(endpoint string) error {
 type recorder struct {
 	base http.RoundTripper
 
+	// lock-scope: item
 	mu     sync.Mutex
 	status int
 	www    string

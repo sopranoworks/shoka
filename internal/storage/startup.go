@@ -142,6 +142,7 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, p := range projects {
 		wg.Add(1)
+		// pass: none, runs before the server answers its first call, which waits for it by design
 		go func(ns, name string) {
 			defer wg.Done()
 			s.initProject(ns, name)
@@ -185,6 +186,7 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 		// completion (B-42). The wait happens off this synchronous body — never
 		// here — so the readiness gate's latency stays free of the tree move.
 		s.relocWG.Add(1)
+		// pass: held at leftover.relocate
 		go func() {
 			defer s.relocWG.Done()
 			s.relocateLeftovers(leftovers, time.Now())

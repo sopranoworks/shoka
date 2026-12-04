@@ -41,8 +41,9 @@ type portsFileContent struct {
 }
 
 type portReporter struct {
-	file    string
-	log     *slog.Logger
+	file string
+	log  *slog.Logger
+	// lock-scope: item
 	mu      sync.Mutex
 	seen    map[string]int
 	origins []string

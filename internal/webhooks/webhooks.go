@@ -109,6 +109,7 @@ func (n *Notifier) Emit(ev Event) {
 			continue
 		}
 		n.wg.Add(1)
+		// pass: none, one delivery of one event to one hook, holding nothing
 		go func(h hook) {
 			defer n.wg.Done()
 			n.deliver(h, body)

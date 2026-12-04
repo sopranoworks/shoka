@@ -68,6 +68,7 @@ func (s *FSGitStorage) StartLostFoundSweep(ctx context.Context, interval time.Du
 		return
 	}
 	s.lfSweepWG.Add(1)
+	// pass: held at lostfound.file, lostfound.dir
 	go func() {
 		defer s.lfSweepWG.Done()
 		s.sweepAllProjects()

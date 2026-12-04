@@ -889,6 +889,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	s.SetIndexBusyBound(holdBound)
 	inflight := watchdog.NewRegistry()
 	mcpServer.AddReceivingMiddleware(watchdog.Middleware(inflight))
+	// pass: none, it looks at the calls in flight and does no work of theirs
 	go watchdog.Run(ctx, watchdog.Config{
 		Bound:  holdBound,
 		Logger: logger,
@@ -1071,6 +1072,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		Description: "Watch file changes: pattern is '<namespace>/<project>/<path>' where namespace and project are literal (no wildcards) and path is a prefix ('directives/') or a single-segment glob ('directives/2026-*'); '**' is not supported. The session then gets a notifications/message for each external write, move or delete under a matching pattern, never its own writes. Additive: call again to watch more. The client must issue logging/setLevel to receive them.",
 	}, tools.LoggedTool(logger, "subscribe", tools.TextOnly(scrub, subMgr.SubscribeHandler(), tools.RenderSubscribe)))
 
+	// pass: none, drops the session's own patterns from the table in memory
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "unsubscribe",
 		Description: "Stop watching a pattern given to subscribe; with no pattern, clears all of this session's subscriptions.",
@@ -1305,10 +1307,12 @@ func startProfileServer(ctx context.Context, addr string, logger *slog.Logger, g
 	unstarted := trackUnstarted(srv)
 	logger.Info("pprof profiling endpoint enabled", "addr", addr)
 
+	// pass: none, ends one listener when the server ends
 	go func() {
 		<-ctx.Done()
 		_ = stopGracefully(srv, unstarted, "pprof", grace, logger)
 	}()
+	// pass: none, one listener serving
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("pprof server error", "error", err)
@@ -1340,10 +1344,12 @@ func startMetricsServer(ctx context.Context, addr string, grace time.Duration, s
 	unstarted := trackUnstarted(srv)
 	logger.Info("metrics endpoint enabled", "addr", addr)
 
+	// pass: none, ends one listener when the server ends
 	go func() {
 		<-ctx.Done()
 		_ = stopGracefully(srv, unstarted, "metrics", grace, logger)
 	}()
+	// pass: none, one listener serving
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("metrics server error", "error", err)
@@ -1368,6 +1374,7 @@ func startMetricsServer(ctx context.Context, addr string, grace time.Duration, s
 // Nothing is wrong with that client; every keep-alive client does it. The server must not
 // spend its shutdown budget on it.
 type unstartedConns struct {
+	// lock-scope: store, memory
 	mu sync.Mutex
 	m  map[net.Conn]struct{}
 }
@@ -1476,6 +1483,7 @@ func serveListener(ctx context.Context, name string, ln net.Listener, tls config
 	unstarted := trackUnstarted(srv)
 
 	errChan := make(chan error, 1)
+	// pass: none, one listener serving
 	go func() {
 		logger.Info("starting server", "name", name, "addr", ln.Addr().String())
 		var err error

@@ -49,6 +49,7 @@ func (d DriftSummary) HasDrift() bool {
 // file that genuinely diverges from HEAD stays corrupted.
 //
 // Nothing is held across the check: see reconcile_catalog.go.
+// pass: held at drift.verify, drift.adopt
 func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -182,6 +183,7 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 // iff no file marks it as an ancestor; this identifies whole empty chains, but
 // the sweep reaps with rm semantics so non-leaf candidates simply no-op
 // (ENOTEMPTY) until their subdirs are gone — one level per pass.
+// pass: held at drift.walk
 func workingTreeContentHashes(projectPath string, step ...func(string)) (map[string]string, []string, error) {
 	m := map[string]string{}
 	dirSeen := map[string]struct{}{}     // every visited non-root, non-derivative dir
@@ -239,6 +241,7 @@ func (s *FSGitStorage) StartDriftScan(ctx context.Context, interval time.Duratio
 	if interval <= 0 {
 		return
 	}
+	// pass: held at drift.verify, drift.adopt, drift.walk
 	go func() {
 		// CONFIGURED: `storage.drift_scan.interval`. The cadence is the operator's
 		// because drift is a property of the deployment, not of this code: a tree

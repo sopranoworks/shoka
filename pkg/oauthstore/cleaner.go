@@ -54,6 +54,7 @@ func (s *Store) StartCleaner(ctx context.Context, cfg CleanerConfig) {
 	// an Interval away. Synchronous so a freshly-started server has GC'd dead series
 	// by the time StartCleaner returns (and so restarts always sweep).
 	sweep()
+	// pass: held by TestScopeRewrite_ASeriesIsDoneBeforeTheNextIsTaken
 	go func() {
 		// CONFIGURED: `storage.oauth_cleaner.interval`, resolved to 1h by internal/config's
 		// applyDefaults. It is the RESOLUTION of dead-series removal, not a bound: a series

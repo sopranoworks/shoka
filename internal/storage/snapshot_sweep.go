@@ -32,6 +32,7 @@ func (s *FSGitStorage) StartSnapshotSweep(ctx context.Context, cfg SnapshotSweep
 	if !cfg.Enabled || cfg.Interval <= 0 {
 		return
 	}
+	// pass: held at snapshot.entry
 	go func() {
 		// CONFIGURED: `storage.backup.interval`. How often a deployment wants a backup
 		// is the deployment's judgement about what it can afford to lose, which is not a

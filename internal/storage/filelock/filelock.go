@@ -61,6 +61,7 @@ type Manager struct {
 	// when that wait ends, by acquisition or by cancellation.
 	waiting atomic.Int64
 
+	// lock-scope: item
 	stripes [numStripes]sync.Mutex
 
 	// dirStripes is a SEPARATE stripe array for directory-scoped locks (B-48
@@ -68,8 +69,10 @@ type Manager struct {
 	// a file path and a directory path never share a mutex, even on a hash
 	// collision. That disjointness is what keeps the combined file+dir locking
 	// discipline deadlock-free — see WithDirLock.
+	// lock-scope: item
 	dirStripes [numStripes]sync.Mutex
 
+	// lock-scope: store, memory
 	leasesMu sync.Mutex
 	leases   map[string]*lease
 
@@ -97,6 +100,7 @@ func NewManager(cfg Config) *Manager {
 		stopCh:           make(chan struct{}),
 		logger:           slog.Default(),
 	}
+	// pass: none, ends leases past their age, over the lease table in memory
 	go m.reaper()
 	return m
 }
@@ -390,6 +394,7 @@ func (m *Manager) lockCtx(ctx context.Context, mu *sync.Mutex) error {
 	m.waiting.Add(1)
 	defer m.waiting.Add(-1)
 	acquired := make(chan struct{})
+	// pass: none, one call waiting for one file
 	go func() {
 		mu.Lock()
 		close(acquired)
@@ -398,6 +403,7 @@ func (m *Manager) lockCtx(ctx context.Context, mu *sync.Mutex) error {
 	case <-acquired:
 		return nil
 	case <-ctx.Done():
+		// pass: none, gives back the lock of a call that stopped waiting
 		go func() {
 			<-acquired
 			mu.Unlock()
