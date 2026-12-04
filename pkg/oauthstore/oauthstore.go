@@ -51,6 +51,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/internal/boltsweep"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,6 +219,9 @@ type Store struct {
 	// (Prometheus tolerates them); a durable bbolt tally is deliberately out of scope.
 	tokensIssued atomic.Int64
 	revocations  atomic.Int64
+
+	madeSeries, madeCodes boltsweep.Arrivals
+	looked                func() // test hook: between a look without the writer and the revocation; nil in service
 }
 
 // Open opens (creating if absent) the OAuth store at path and ensures its
@@ -274,6 +278,7 @@ func (s *Store) PutCode(code string, rec CodeRecord) error {
 	if err != nil {
 		return fmt.Errorf("oauthstore: encode code: %w", err)
 	}
+	defer s.madeCodes.Making(hashHandle(code))()
 	return s.db.Update(func(tx *bolt.Tx) error {
 		// Keyed by the hash of the code, not the code itself (B-71 Stage 0).
 		return tx.Bucket([]byte(codesBucket)).Put([]byte(hashHandle(code)), val)
@@ -358,7 +363,10 @@ func (s *Store) NewSeries(clientID string, p Principal, resource, scope, name st
 		Scope:            scope,
 		ExtraPermissions: ep,
 	}
-	if err := s.putSeries(rec, "", ""); err != nil {
+	made := s.madeSeries.Making(rec.SeriesID)
+	err = s.putSeries(rec, "", "")
+	made()
+	if err != nil {
 		return SeriesRecord{}, err
 	}
 	s.tokensIssued.Add(1) // first-issue only; Rotate mints inline and is not counted here
@@ -558,61 +566,92 @@ func (s *Store) Revoke(seriesID string) error {
 // code bound to the given principal email (case-insensitive), returning the number of
 // series revoked. This is the cross-store access cut for user disable/delete (B-28): a
 // removed or disabled user's MCP/OAuth tokens must stop authorizing IMMEDIATELY, not age
-// out. One write transaction; keys/records are collected during each scan and removed
-// after it, never mutating mid-iteration (the DeleteDeadSeries discipline). Idempotent:
-// an unknown or empty principal is a no-op (0, nil). Counts toward revocations like Revoke.
+// out. They go together, in one transaction (revoke). Idempotent: an unknown or empty
+// principal is a no-op (0, nil). Counts toward revocations like Revoke.
 func (s *Store) RevokeByPrincipalEmail(email string) (int, error) {
 	target := strings.ToLower(strings.TrimSpace(email))
 	if target == "" {
 		return 0, nil
 	}
-	var revoked int
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		// Token series.
-		sb := tx.Bucket([]byte(seriesBucket))
-		var deadSeries []SeriesRecord
-		if err := sb.ForEach(func(_, v []byte) error {
-			var rec SeriesRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("oauthstore: decode series: %w", err)
-			}
-			if strings.EqualFold(strings.TrimSpace(rec.Principal.Email), target) {
-				deadSeries = append(deadSeries, rec)
-			}
-			return nil
-		}); err != nil {
-			return err
+	theirs := func(p Principal) bool { return strings.EqualFold(strings.TrimSpace(p.Email), target) }
+	return s.revoke(
+		func(_ reading, rec SeriesRecord) bool { return theirs(rec.Principal) },
+		// An outstanding authorization code is not reachable through the series buckets,
+		// and must not be left to mint a fresh token.
+		func(rec CodeRecord) bool { return theirs(rec.Principal) })
+}
+
+// reading runs f in a transaction that can read: the one in hand, or one of its own.
+type reading func(f func(tx *bolt.Tx) error) error
+
+// revoke deletes the series, and the codes, that match, in one transaction. They are found
+// before the writer is taken, with what is made meanwhile noted, so that the writer is held for
+// the ones revoked and not for a look over every one. code may be nil.
+func (s *Store) revoke(series func(in reading, rec SeriesRecord) bool, code func(CodeRecord) bool) (int, error) {
+	madeSeries := s.madeSeries.Watch()
+	defer madeSeries.End()
+	madeCodes := s.madeCodes.Watch()
+	defer madeCodes.End()
+	matching := func(in reading, v []byte) (SeriesRecord, bool, error) {
+		var rec SeriesRecord
+		if err := json.Unmarshal(v, &rec); err != nil {
+			return rec, false, fmt.Errorf("oauthstore: decode series: %w", err)
 		}
-		for _, rec := range deadSeries {
+		return rec, series(in, rec), nil
+	}
+	matchingCode := func(v []byte) bool {
+		var rec CodeRecord
+		return code != nil && json.Unmarshal(v, &rec) == nil && code(rec) // an undecodable code is skipped
+	}
+	var codes []string
+	var err error
+	if code != nil {
+		if codes, err = boltsweep.Find(s.db, codesBucket, func(_, v []byte) (bool, error) {
+			return matchingCode(v), nil
+		}); err != nil {
+			return 0, err
+		}
+	}
+	found, err := boltsweep.Find(s.db, seriesBucket, func(_, v []byte) (bool, error) {
+		_, ok, err := matching(s.db.View, v)
+		return ok, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	if s.looked != nil {
+		s.looked()
+	}
+	revoked := 0
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		cb := tx.Bucket([]byte(codesBucket))
+		for _, k := range madeCodes.With(codes) {
+			if v := cb.Get([]byte(k)); v != nil && matchingCode(v) {
+				if err := cb.Delete([]byte(k)); err != nil {
+					return err
+				}
+			}
+		}
+		sb := tx.Bucket([]byte(seriesBucket))
+		for _, k := range madeSeries.With(found) {
+			v := sb.Get([]byte(k))
+			if v == nil {
+				continue // gone, or noted twice and done
+			}
+			rec, ok, err := matching(func(f func(*bolt.Tx) error) error { return f(tx) }, v)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
 			if err := deleteSeries(tx, rec); err != nil {
 				return err
 			}
-		}
-		revoked = len(deadSeries)
-		// Outstanding authorization codes for the same principal (not reachable via the
-		// series buckets, so handled here so a pending code cannot mint a fresh token).
-		cb := tx.Bucket([]byte(codesBucket))
-		var deadCodes [][]byte
-		if err := cb.ForEach(func(k, v []byte) error {
-			var rec CodeRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return nil // skip undecodable
-			}
-			if strings.EqualFold(strings.TrimSpace(rec.Principal.Email), target) {
-				deadCodes = append(deadCodes, append([]byte(nil), k...))
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, k := range deadCodes {
-			if err := cb.Delete(k); err != nil {
-				return err
-			}
+			revoked++
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return 0, err
 	}
 	if revoked > 0 {
@@ -633,82 +672,64 @@ func (s *Store) RevokeByPrincipalEmail(email string) (int, error) {
 // It is the cleaner sweep's one cycle (StartCleaner drives it on a ticker); it is
 // exported so a cycle can be run directly in a test without synthetic timing.
 // Deletion reuses deleteSeries — the same path Revoke/Rotate use — so the access
-// and refresh handle buckets are cleaned alongside the series row. Keys to delete
-// are collected during the ForEach scan and removed after it, never mutating the
-// bucket mid-iteration.
+// and refresh handle buckets are cleaned alongside the series row. Each series is
+// removed in a transaction of its own (boltsweep.Each).
 func (s *Store) DeleteDeadSeries(now time.Time) (int, error) {
-	var deleted int
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		var dead []SeriesRecord
-		err := tx.Bucket([]byte(seriesBucket)).ForEach(func(_, v []byte) error {
-			var rec SeriesRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("oauthstore: decode series: %w", err)
-			}
-			if now.After(rec.RefreshExpiry) {
-				dead = append(dead, rec)
-			}
-			return nil
-		})
-		if err != nil {
-			return err
+	dead := func(v []byte) (SeriesRecord, bool, error) {
+		var rec SeriesRecord
+		if err := json.Unmarshal(v, &rec); err != nil {
+			return rec, false, fmt.Errorf("oauthstore: decode series: %w", err)
 		}
-		for _, rec := range dead {
-			if derr := deleteSeries(tx, rec); derr != nil {
-				return derr
-			}
-		}
-		deleted = len(dead)
-		return nil
-	})
-	if err != nil {
-		return 0, err
+		return rec, now.After(rec.RefreshExpiry), nil
 	}
-	return deleted, nil
+	return boltsweep.Each(s.db, seriesBucket,
+		func(_, v []byte) (bool, error) {
+			_, ok, err := dead(v)
+			return ok, err
+		},
+		func(tx *bolt.Tx, _, v []byte) (bool, error) {
+			rec, ok, err := dead(v)
+			if err != nil || !ok {
+				return false, err
+			}
+			return true, deleteSeries(tx, rec)
+		})
 }
 
 // RewriteScopes applies fn to every token series' scope, rewriting any series whose
 // scope fn changes — the cascade cleanup after a namespace/project delete (B-28 ns/proj
 // management). Only the series row's Scope field changes; the access/refresh handle
 // buckets carry no scope and are untouched. fn is a pure scope→scope transform (the authz
-// prune helpers). It returns the number of series changed. One write transaction; keys
-// are collected during the scan and written after it, never mutating mid-iteration (the
-// DeleteDeadSeries discipline).
+// prune helpers). It returns the number of series changed. Each series is rewritten in a
+// transaction of its own (boltsweep.Each), so a token's refresh waits for one series; a
+// failure leaves those already rewritten and is returned with their number.
 func (s *Store) RewriteScopes(fn func(scope string) string) (int, error) {
-	changed := 0
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		sb := tx.Bucket([]byte(seriesBucket))
-		type seriesKV struct {
-			k   []byte
-			rec SeriesRecord
+	scoped := func(v []byte) (SeriesRecord, bool, error) {
+		var rec SeriesRecord
+		if err := json.Unmarshal(v, &rec); err != nil {
+			return rec, false, fmt.Errorf("oauthstore: decode series: %w", err)
 		}
-		var upd []seriesKV
-		if err := sb.ForEach(func(k, v []byte) error {
-			var rec SeriesRecord
-			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("oauthstore: decode series: %w", err)
+		ns := fn(rec.Scope)
+		changes := ns != rec.Scope
+		rec.Scope = ns
+		return rec, changes, nil
+	}
+	return boltsweep.Each(s.db, seriesBucket,
+		func(_, v []byte) (bool, error) {
+			_, ok, err := scoped(v)
+			return ok, err
+		},
+		func(tx *bolt.Tx, k, v []byte) (bool, error) {
+			rec, ok, err := scoped(v)
+			if err != nil || !ok {
+				return false, err
 			}
-			if ns := fn(rec.Scope); ns != rec.Scope {
-				rec.Scope = ns
-				upd = append(upd, seriesKV{append([]byte(nil), k...), rec})
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, u := range upd {
-			val, err := json.Marshal(&u.rec)
+			val, err := json.Marshal(&rec)
 			if err != nil {
-				return fmt.Errorf("oauthstore: encode series: %w", err)
+				return false, fmt.Errorf("oauthstore: encode series: %w", err)
 			}
-			if err := sb.Put(u.k, val); err != nil {
-				return err
-			}
-			changed++
-		}
-		return nil
-	})
-	return changed, err
+			return true, tx.Bucket([]byte(seriesBucket)).Put(k, val)
+		})
 }
 
 // --- registered clients (DCR, RFC 7591 — the 2026-06-12 B-63 directive) ------
