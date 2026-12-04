@@ -447,8 +447,8 @@ func TestAReloadWithTheToolOffStillReconfiguresTheJudge(t *testing.T) {
 
 // TestAHangingProbeDoesNotBlockAReader is §3's lock claim.
 //
-// The probes run holding applyMu and NOT mu, so a backend that never answers blocks the next
-// reload and nothing else: the questions a status card asks are answered throughout. Run with
+// The probes run holding no lock, so a backend that never answers holds up the reload that asks
+// it and nothing else: the questions a status card asks are answered throughout. Run with
 // -race.
 //
 // BREAK AND RESTORE (2026-08-28 §3): with reload's body moved inside apply's write lock -
