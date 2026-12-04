@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
+	"strings"
 
 	yaml "go.yaml.in/yaml/v4"
 )
@@ -45,10 +47,27 @@ func Load[T any](path string, cfg *T) error {
 // all-defaults file. Decode exists separately from Load so callers holding the
 // bytes already (or decoding from a non-file source) get the same semantics
 // without a file read.
+//
+// A file that cannot be read as it is written is refused, with the key named: a value of the
+// wrong type under any key, a fraction where a whole number goes, and anything in a second
+// document, which would otherwise not be read at all.
 func Decode[T any](data []byte, cfg *T) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+	err := dec.Decode(cfg)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if wrong := misread(data, reflect.TypeOf(cfg)); len(wrong) > 0 {
+		if err != nil {
+			return fmt.Errorf("parse config YAML: %w\n%s", err, strings.Join(wrong, "\n"))
+		}
+		return fmt.Errorf("parse config YAML: %s", strings.Join(wrong, "\n"))
+	}
+	if err == nil {
+		err = OneDocument(data)
+	}
+	if err != nil {
 		return fmt.Errorf("parse config YAML: %w", err)
 	}
 	return nil
