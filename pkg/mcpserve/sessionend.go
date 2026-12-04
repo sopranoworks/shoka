@@ -18,6 +18,8 @@ import (
 // and writes no line, so a server that reaped (or failed to reap) sessions left no trace and
 // the only way to see it was to wait out the timeout and ask for the id again. Call it once
 // per server, before the handlers are built from it.
+//
+// waits: own, the one session each of its goroutines watches.
 func WatchSessionEnds(server *mcp.Server, logger *slog.Logger) {
 	if logger == nil {
 		return

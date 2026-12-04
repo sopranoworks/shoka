@@ -381,6 +381,8 @@ func (m *Manager) reapOnce(now time.Time) {
 // already done it returns without acquiring; if it is cancelled while blocked it
 // abandons the wait and arranges to release the lock once the background
 // acquisition completes, so no lock is leaked.
+//
+// waits: own, the one file's lock.
 func (m *Manager) lockCtx(ctx context.Context, mu *sync.Mutex) error {
 	if mu.TryLock() {
 		select {

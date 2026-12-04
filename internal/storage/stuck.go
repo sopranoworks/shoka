@@ -47,6 +47,8 @@ func (s *FSGitStorage) caughtUp(namespace, projectName string) bool {
 
 // drainProject waits, for a pass over one project that reads git history, until its commits that
 // can land have, or the bound passes. No other project's are waited for.
+//
+// waits: own, the one project's commits.
 func (s *FSGitStorage) drainProject(bound time.Duration, namespace, projectName string) {
 	deadline := time.Now().Add(bound)
 	for !s.caughtUp(namespace, projectName) && !time.Now().After(deadline) {
@@ -57,6 +59,8 @@ func (s *FSGitStorage) drainProject(bound time.Duration, namespace, projectName 
 // whenCaughtUp gives each project of a pass its turn once that project's commits have landed,
 // the ready ones first, so one project's commits delay its own turn and no other's. After the
 // bound the rest have their turns as they are.
+//
+// waits: own, the commits of the projects the pass covers, each before its own turn.
 func (s *FSGitStorage) whenCaughtUp(bound time.Duration, projects []projectRef, turn func(projectRef)) {
 	deadline := time.Now().Add(bound)
 	for waiting := projects; len(waiting) > 0; {
@@ -78,6 +82,9 @@ func (s *FSGitStorage) whenCaughtUp(bound time.Duration, projects []projectRef, 
 // drain waits, for startup, which covers every project and answers nothing until it is done,
 // until the commits that can land have, or the bound passes. A project whose commits fail is not
 // waited for.
+//
+// waits: wide, the commits of every project; because startup covers every project and answers
+// nothing until it is done.
 func (s *FSGitStorage) drain(bound time.Duration) bool {
 	deadline := time.Now().Add(bound)
 	for {

@@ -243,6 +243,8 @@ func registerDCRClient(ctx context.Context, c *http.Client, registrationEndpoint
 // waitForReady polls the unauthenticated AS-metadata document until the proxy ->
 // shoka path answers 200 over TLS (or the context expires), absorbing container
 // start ordering so the test itself does not flake on a cold start.
+//
+// waits: own, the server this client is about to ask.
 func waitForReady(ctx context.Context, c *http.Client, publicURL string) {
 	asURL := publicURL + "/.well-known/oauth-authorization-server"
 	deadline := time.Now().Add(60 * time.Second)

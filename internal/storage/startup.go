@@ -110,6 +110,8 @@ func hasGitRepo(projectPath string) bool {
 // initialised, so callers can gate the MCP and Web UI listeners on it. A
 // per-project failure marks that project dangerous and is logged; it never
 // aborts startup.
+//
+// waits: own, the project starts it began.
 func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	// Drain first: any pending WAL entries (from a prior run) are committed to git
 	// before catalogs are rebuilt, so a rebuild-from-HEAD reflects every durable
@@ -117,6 +119,8 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	// because the WAL is global and the catalog is maintained synchronously on the
 	// live write path — draining first strictly avoids a rebuilt catalog missing a
 	// pending-but-uncommitted write. See the completion report.)
+	// waits: wide, the commits of every project; because nothing is answered until startup is done,
+	// and every project is rebuilt from what was acknowledged before it.
 	s.drain(walDrainCeilingSweep)
 
 	// Auto-recover an interrupted SPECIAL op — move or ns/proj rename (B-28) — BEFORE

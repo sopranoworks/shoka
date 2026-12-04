@@ -754,6 +754,8 @@ func withIdentityFallback(d identity.Defaults) identity.Defaults {
 }
 
 // Close stops the worker pool and lock reaper. WAL files on disk are preserved.
+//
+// waits: own, the goroutines this store started.
 func (s *FSGitStorage) Close() error {
 	s.closed.Store(true)
 	// Await the non-blocking leftover-relocation goroutine (B-42) before tearing
@@ -766,6 +768,7 @@ func (s *FSGitStorage) Close() error {
 	// vector stores, both closed below.
 	s.endVectorWorker()
 	if s.pool != nil {
+		// waits: wide, every commit under way; because the store is closing.
 		_ = s.pool.Shutdown(30 * time.Second)
 	}
 	if s.locks != nil {
@@ -1729,6 +1732,9 @@ func (s *FSGitStorage) LockStats() (activeLeases int, forcedReleases int64) {
 // WaitForWAL blocks until the WAL has drained (no pending entries) or timeout
 // elapses. It returns true if the WAL drained. Intended for tests and for
 // drift detection's "after the WAL has caught up" precondition.
+//
+// waits: wide, every commit of every project in the write-ahead log; because it is what a test
+// or a harness that has written asks before it reads, and no product call makes it.
 func (s *FSGitStorage) WaitForWAL(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {

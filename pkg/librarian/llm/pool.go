@@ -729,6 +729,8 @@ func (p *pool) work() {
 // bounded by its own caller's context and the role's request ceiling. Calling it
 // twice, or from two goroutines, is harmless. Production never calls it — the three
 // pools live as long as the process — so it exists for the tests that pin shutdown.
+//
+// waits: own, the end of this pool's owner.
 func (p *pool) close() {
 	select {
 	case p.closeReq <- struct{}{}:
@@ -823,6 +825,8 @@ func (h *handle[T]) bounded() <-chan struct{} {
 // wait at the door, the wait in the queue, the request, the wait the endpoint stated, and
 // the retry. See the file comment for why it moved; the short of it is that the operator's
 // number is about what a request costs a CALLER, and a caller's cost is the wait.
+//
+// waits: own, the admission or the end of the one job submitted.
 func submit[T any](d *door, ctx context.Context, fn func(context.Context) (T, error)) *handle[T] {
 	p := d.p
 	bound, release := requestBound(ctx, d.ceiling)
@@ -941,6 +945,8 @@ func (h *handle[T]) withdraw(cause error) {
 //
 // A request that had been sent is running on the same bound, so the provider aborts it
 // when that ends and the worker's slot frees itself; nothing here has to reclaim it.
+//
+// waits: own, the outcome of the one job.
 func (h *handle[T]) Resolve(ctx context.Context) (T, error) {
 	select {
 	case <-h.done:
