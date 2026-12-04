@@ -77,6 +77,20 @@ func unrecordedWriters() []struct {
 			_, _, err := s.RestoreFileToVersion(ctx, "", "ns", "p", "a.md", first, nil)
 			return err
 		}},
+		{"write over a file, without a context", "the file was not written", func(s *FSGitStorage, _ string) error {
+			return s.WriteFile("ns", "p", "a.md", "three\n")
+		}},
+		{"write over a version", "the file was not written", func(s *FSGitStorage, _ string) error {
+			_, err := s.WriteFileVersioned("ns", "p", "a.md", "three\n", sha256Hex([]byte("two\n")))
+			return err
+		}},
+		{"delete", "the file was not deleted", func(s *FSGitStorage, _ string) error {
+			return s.DeleteFile("ns", "p", "a.md")
+		}},
+		{"delete a version", "the file was not deleted", func(s *FSGitStorage, _ string) error {
+			_, err := s.DeleteFileVersioned("ns", "p", "a.md", sha256Hex([]byte("two\n")))
+			return err
+		}},
 		{"revive", "the file was not written", func(s *FSGitStorage, _ string) error {
 			return s.ReviveFile(ctx, "ns", "p", "gone.md", "", nil)
 		}},

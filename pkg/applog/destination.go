@@ -137,6 +137,7 @@ func (d *Destination) StartDailyRotation(ctx context.Context, logger *slog.Logge
 		return
 	}
 	t := time.NewTicker(dailyRotationInterval)
+	// pass: none, turns over the log file once a day
 	go func() {
 		defer t.Stop()
 		runRotation(ctx, t.C, d.rotator, logger)

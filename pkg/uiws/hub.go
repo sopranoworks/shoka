@@ -29,6 +29,7 @@ import "sync"
 // a request reply on the same connection, and which ends a connection that does not
 // take a frame (Client, sendWait).
 type Hub struct {
+	// lock-scope: store, held by TestHub_AClientJoinsWhileAnotherHasStoppedReading
 	mu      sync.RWMutex
 	clients map[*Client]struct{}
 }

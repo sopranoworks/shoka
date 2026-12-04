@@ -44,6 +44,7 @@ func (s *FSGitStorage) StartVectorWorker(ctx context.Context, interval time.Dura
 		return
 	}
 	s.vecWorkerWG.Add(1)
+	// pass: held at vector.file, vector.prune
 	go func() {
 		defer s.vecWorkerWG.Done()
 		s.vectorWorkerLoop(ctx, interval)
@@ -65,6 +66,7 @@ func (s *FSGitStorage) StartVectorWorker(ctx context.Context, interval time.Dura
 // this package's own tests hit under `-race -count=30` before they started joining it.
 func (s *FSGitStorage) WaitVectorWorkerStopped(ctx context.Context) bool {
 	done := make(chan struct{})
+	// pass: none, waits for the worker to end
 	go func() { s.vecWorkerWG.Wait(); close(done) }()
 	select {
 	case <-done:
@@ -597,6 +599,7 @@ func workingTreePaths(projectPath string) map[string]bool {
 // indexes hold, and is the ONE definition of which files those are. Both collectors above
 // use it, so "the corpus" cannot come to mean two things depending on which one is asked —
 // and the shortfall is counted over exactly the set the sweep embeds.
+// pass: held at vector.file, vector.prune
 func walkWorkingTree(projectPath string, visit func(rel, full string)) {
 	_ = filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

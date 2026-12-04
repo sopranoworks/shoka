@@ -120,6 +120,7 @@ type Owner struct {
 	// interleave their halves and install a mixture. No network call is made under it: the
 	// probes run after it is released, and what a probe finds is recorded only if the
 	// configuration it asked about is still the one in force.
+	// lock-scope: store, held by TestAReloadIsAnsweredWhileTheProbeBeforeItIsHeld
 	applyMu sync.Mutex
 
 	// mu covers `at`, `inForce` and the health observation, AND the installation, so a
@@ -128,6 +129,7 @@ type Owner struct {
 	// flight sees the old judge or the new one and never a torn pair, but only holding
 	// it here makes "the generation rose" mean "every destination was reached". Nothing
 	// that makes a network call is ever done under it.
+	// lock-scope: store, memory
 	mu sync.RWMutex
 	at State
 	// cfg is the parsed configuration in force, kept so a refresh can re-probe the roles
@@ -790,6 +792,7 @@ func (o *Owner) seedRankStartupHealth(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	jc := o.ResolveJudge(cfg)
+	// pass: held by TestAReloadIsAnsweredWhileTheProbeBeforeItIsHeld
 	go func() {
 		res := o.CheckRankBackend(ctx, jc)
 		o.recordRank(at, res)

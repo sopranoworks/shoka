@@ -224,6 +224,7 @@ func (s *FSGitStorage) removeProject(namespace, projectName, projectPath string)
 // namespace-wide grants, removes the empty namespace directory, and deregisters it.
 // super-user-only at the call sites; the `default` namespace is delete-protected. ctx is
 // retained for signature symmetry with the project ops (no fan-out runs under it now).
+// pass: none, holds its own namespace, lists it, and removes it only when it is empty
 func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) error {
 	if namespace == "" {
 		namespace = "default"

@@ -131,8 +131,10 @@ func (s *FSGitStorage) indexOrderApply(e wal.Entry) {
 // keyedMutex is a lock per key. Entries are never removed — one mutex per key for the
 // process lifetime.
 type keyedMutex struct {
+	// lock-scope: store, memory
 	mu sync.Mutex
-	m  map[string]*sync.Mutex
+	// lock-scope: item
+	m map[string]*sync.Mutex
 }
 
 func (k *keyedMutex) lock(key string) (unlock func()) {

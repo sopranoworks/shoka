@@ -404,6 +404,7 @@ func scoresName(scores []Score, given int) error {
 // candidates it was given, degraded THIS attempt; caching that would turn one unreachable
 // moment into a field-long outage, which is the opposite of what a degrade means here.
 type verdicts struct {
+	// lock-scope: store, memory
 	mu sync.Mutex
 	by map[string][]Score
 }

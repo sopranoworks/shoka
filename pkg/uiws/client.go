@@ -32,7 +32,8 @@ import (
 // does not echo the write back to this connection. It is unique per connection
 // for the life of the process ("ws-<seq>").
 type Client struct {
-	conn    *websocket.Conn
+	conn *websocket.Conn
+	// lock-scope: item
 	writeMu sync.Mutex
 	// sendWait is how long one frame may take to be taken by the socket; zero is
 	// defaultSendWait.

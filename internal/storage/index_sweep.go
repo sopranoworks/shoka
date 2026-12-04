@@ -42,6 +42,7 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 		return
 	}
 	s.idxSweepWG.Add(1)
+	// pass: held at index.document, index.settle, index.removal, fixlinks.scan, fixlinks.referrer
 	go func() {
 		defer s.idxSweepWG.Done()
 		s.reconcileAllIndexes()
@@ -199,6 +200,7 @@ const (
 // open path (ErrCorrupt) is what is for. A document whose etag and key match but whose
 // stored terms were derived by older tokenising code is not re-derived either: a change to
 // the tokeniser is a schema bump, and a bump recreates the store (reconcileIndex).
+// pass: held at index.document, index.settle
 func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, head string, ix *index.Index, reason indexRebuildReason) {
 	key := projectKey(namespace, projectName)
 	start := time.Now()
@@ -366,6 +368,7 @@ func (s *FSGitStorage) reconcileDocument(namespace, projectName, rel, full strin
 // the index corpus is identical to the fallback's scan corpus by construction.
 // Unlike drift's workingTreeContentHashes (which keeps only the hash), this keeps
 // the bytes long enough to derive bigrams, then drops them.
+// pass: none, a whole record of a tree for the tests that compare an index with it
 func workingTreeIndexRecords(projectPath string, orderOf func(rel string) recency.Order) (map[string]index.IndexRecord, map[string]index.LexDoc, error) {
 	records := map[string]index.IndexRecord{}
 	lex := map[string]index.LexDoc{}

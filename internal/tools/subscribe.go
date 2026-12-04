@@ -173,6 +173,7 @@ type sessionSub struct {
 	done  chan struct{}
 	once  sync.Once // guards teardown (reaper vs unsubscribe race)
 
+	// lock-scope: item
 	mu       sync.RWMutex
 	patterns map[string]pattern
 }
@@ -255,6 +256,7 @@ type SubscriptionManager struct {
 
 	server atomic.Pointer[mcp.Server] // set post-construction, for reaping
 
+	// lock-scope: store, memory
 	mu       sync.Mutex
 	sessions map[string]*sessionSub
 }
@@ -311,6 +313,7 @@ func (m *SubscriptionManager) addPattern(ss *mcp.ServerSession, p pattern) []str
 		// built-in sender-exclusion drops the session's own writes for free.
 		sub.unsub = m.center.SubscribeAs("mcp:"+ss.ID(), sub.onEvent)
 		m.sessions[ss.ID()] = sub
+		// pass: held by TestMCPNotifications_ASubscriberThatTakesNothingHoldsUpNothingElse
 		go sub.drain(m.logger)
 	}
 	m.mu.Unlock()
@@ -399,6 +402,7 @@ func (m *SubscriptionManager) ReapOnce() {
 
 // StartReaper runs ReapOnce on a ticker until ctx is cancelled.
 func (m *SubscriptionManager) StartReaper(ctx context.Context) {
+	// pass: none, drops the subscriptions of sessions that are gone, over the table in memory
 	go func() {
 		t := time.NewTicker(reaperInterval)
 		defer t.Stop()

@@ -184,6 +184,7 @@ func (s *FSGitStorage) completeRenameProject(ctx context.Context, namespace, old
 // completes the idempotent remainder (re-key the registry, the DUAL grant rewrite, emit
 // namespace_renamed). Non-empty namespaces rename fine (a relabel, not the empty-only delete).
 // super-user-gated at the call sites.
+// pass: held at rename.project
 func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName string) error {
 	if oldName == "" {
 		oldName = DefaultNamespace

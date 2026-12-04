@@ -235,6 +235,7 @@ func (s *FSGitStorage) rewriteInboundLinksForMove(projectPath, srcRel, dstRel st
 // destination themselves) and returns the slash-relative paths whose inbound
 // links to srcRel would change — the candidate set MoveFile then locks and
 // re-checks authoritatively. .git and .drafts are skipped.
+// pass: held at fixlinks.scan
 func (s *FSGitStorage) discoverReferrers(projectPath, srcRel, dstRel string) ([]string, error) {
 	if _, err := os.Stat(projectPath); err != nil {
 		// No project directory: there are no referrers to find. The locked phase

@@ -485,6 +485,7 @@ func (s *FSGitStorage) termSourceFor(namespace, projectName string, qterms []str
 // time (internal/storage/index/lexical.go) and a search reads them. This runs only when
 // there are none to read — see lexicalStatsFor for the exact conditions — and when the
 // repair sweep rebuilds them.
+// pass: none, one search's own count where no index answers, holding no lock
 func buildLexicalStats(projectPath string, orderOf func(rel string) recency.Order) (*lexicalStats, error) {
 	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{},
 		dfs: map[string]int{}, order: map[string]recency.Order{}}

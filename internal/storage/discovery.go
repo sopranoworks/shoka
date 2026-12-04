@@ -259,6 +259,7 @@ func ExactRows(matches []SearchMatch) []SearchMatch {
 //
 // It is told nothing about how many are wanted. The two consumers — exact mode and the
 // hybrid path's substring derivation — each apply their own ceiling by letting go.
+// pass: none, one search's own walk, holding no lock
 func (s *FSGitStorage) walkMatches(namespace, projectName string, query document.Query, searchIn string, w search.Within) (iter.Seq[SearchMatch], error) {
 	within := rangeOf(w)
 	bounded := within.Set()

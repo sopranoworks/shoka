@@ -504,6 +504,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 
 	drainDone := make(chan struct{})
+	// pass: held by TestHub_AClientJoinsWhileAnotherHasStoppedReading
 	go func() {
 		defer close(drainDone)
 		for e := range events {

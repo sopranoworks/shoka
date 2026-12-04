@@ -623,6 +623,7 @@ func (s *FSGitStorage) discardAllVectorStores() {
 	var closed sync.WaitGroup
 	for key, st := range discarded {
 		closed.Add(1)
+		// pass: held at vector.discard
 		go func(key string, st *vectorindex.Store, done chan struct{}) {
 			defer closed.Done()
 			ns, proj := splitProjectKeyLocal(key)
