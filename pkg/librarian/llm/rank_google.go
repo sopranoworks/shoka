@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -74,8 +75,22 @@ type googleRanker struct {
 	project string
 	cred    credential
 
-	mu  sync.Mutex
-	src oauth2.TokenSource
+	// ceiling bounds one request of the token source's own, the way it bounds a ranking
+	// (LLMConfig.RequestTimeout); zero is none.
+	ceiling time.Duration
+
+	// mu guards the two fields below and is held across nothing that can wait.
+	mu       sync.Mutex
+	src      oauth2.TokenSource
+	fetching *tokenFetch
+}
+
+// tokenFetch is one asking of the credential for a token, shared by the rankings that arrive
+// while it lasts. tok and err are set before done is closed.
+type tokenFetch struct {
+	done chan struct{}
+	tok  string
+	err  error
 }
 
 // newGoogleRanker builds the provider. `rerank_project` is required — the endpoint is
@@ -92,6 +107,7 @@ func newGoogleRanker(cfg LLMConfig) (*listRanker, error) {
 		url:     endpointOr(cfg.BaseURL, fmt.Sprintf(googleRankURL, url.PathEscape(project))),
 		model:   strings.TrimSpace(cfg.Model),
 		project: project,
+		ceiling: cfg.RequestTimeout,
 	}
 	g.cred = credentialFor(cfg, g.token)
 	return &listRanker{
@@ -101,25 +117,56 @@ func newGoogleRanker(cfg LLMConfig) (*listRanker, error) {
 	}, nil
 }
 
-// token is the bearer token for one request, at Google's own endpoint.
+// token is the bearer token for one request, at Google's own endpoint. Looking the credential
+// up and asking it for a token go to the network and take no context, so they run apart from
+// any one ranking: each waits for the answer only as long as its own context lasts.
 func (g *googleRanker) token(ctx context.Context) (string, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.src == nil {
+	f := g.fetching
+	if f == nil {
+		f = &tokenFetch{done: make(chan struct{})}
+		g.fetching = f
 		// The credential is the process's, not a request's: a token source built on
 		// the request's context would refresh through a context that has since ended.
-		src, err := googleTokens(context.WithoutCancel(ctx))
-		if err != nil {
-			return "", &MissingCredentialError{Provider: RankProviderGoogle,
-				Detail: "no Application Default Credentials (" + googleCredentialEnv + ", the gcloud application-default file, or an attached service account): " + err.Error()}
+		go g.fetch(context.WithoutCancel(ctx), g.src, f)
+	}
+	g.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.tok, f.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// fetch asks src, or the credential looked up where there is none yet, for a token.
+func (g *googleRanker) fetch(ctx context.Context, src oauth2.TokenSource, f *tokenFetch) {
+	defer func() {
+		g.mu.Lock()
+		g.src, g.fetching = src, nil
+		g.mu.Unlock()
+		close(f.done)
+	}()
+	if src == nil {
+		if g.ceiling > 0 {
+			// CONFIGURED: `librarian.request_timeout`. A token endpoint that never
+			// answers must not be the one every later ranking waits on.
+			ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: g.ceiling})
 		}
-		g.src = src
+		found, err := googleTokens(ctx)
+		if err != nil {
+			f.err = &MissingCredentialError{Provider: RankProviderGoogle,
+				Detail: "no Application Default Credentials (" + googleCredentialEnv + ", the gcloud application-default file, or an attached service account): " + err.Error()}
+			return
+		}
+		src = found
 	}
-	tok, err := g.src.Token()
+	tok, err := src.Token()
 	if err != nil {
-		return "", &MissingCredentialError{Provider: RankProviderGoogle, Detail: "Application Default Credentials did not yield a token: " + err.Error()}
+		f.err = &MissingCredentialError{Provider: RankProviderGoogle, Detail: "Application Default Credentials did not yield a token: " + err.Error()}
+		return
 	}
-	return tok.AccessToken, nil
+	f.tok = tok.AccessToken
 }
 
 func (g *googleRanker) endpoint() string { return g.url }
