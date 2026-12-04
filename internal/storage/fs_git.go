@@ -83,6 +83,7 @@ type FSGitStorage struct {
 	// only the map.
 	idxMu   sync.Mutex
 	indexes map[string]*index.Index
+	idxOpen keyedMutex // each project's opening lock: see index_store.go
 
 	// deletedLogs holds one open per-project deleted-file log keyed by
 	// "<namespace>/<project>", at the sibling path <base>/<ns>/<project>.deleted.db.
@@ -94,6 +95,7 @@ type FSGitStorage struct {
 	// the commit; repair is the net.
 	dlMu        sync.Mutex
 	deletedLogs map[string]*deletedlog.Store
+	dlOpen      keyedMutex // each project's opening lock: see deletedlog_store.go
 	// dlLocks is each project's deleted-log lock: held for one change to it, or for the one
 	// replacement a rebuild ends with. dlRebuilds, under dlMu, is the rebuilds walking.
 	dlLocks        keyedMutex
@@ -742,26 +744,12 @@ func (s *FSGitStorage) Close() error {
 		delete(s.catalogs, key)
 	}
 	s.catMu.Unlock()
-	s.idxMu.Lock()
-	for key, ix := range s.indexes {
-		if ix != nil {
-			if err := ix.Close(); err != nil {
-				s.log().Warn("index close failed", "project", key, "err", err)
-			}
-		}
-		delete(s.indexes, key)
+	for _, key := range openKeys(&s.idxMu, s.indexes) {
+		s.closeIndex(splitProjectKeyLocal(key))
 	}
-	s.idxMu.Unlock()
-	s.dlMu.Lock()
-	for key, dl := range s.deletedLogs {
-		if dl != nil {
-			if err := dl.Close(); err != nil {
-				s.log().Warn("deleted-log close failed", "project", key, "err", err)
-			}
-		}
-		delete(s.deletedLogs, key)
+	for _, key := range openKeys(&s.dlMu, s.deletedLogs) {
+		s.evictDeletedLogHandle(splitProjectKeyLocal(key))
 	}
-	s.dlMu.Unlock()
 	s.vecStoreMu.Lock()
 	for key, st := range s.vecStores {
 		if st != nil {
@@ -778,6 +766,17 @@ func (s *FSGitStorage) Close() error {
 		}
 	}
 	return nil
+}
+
+// openKeys is the keys of a map of open handles as it is now.
+func openKeys[H any](mu *sync.Mutex, m map[string]H) []string {
+	mu.Lock()
+	defer mu.Unlock()
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
 }
 
 func projectKey(namespace, projectName string) string { return namespace + "/" + projectName }

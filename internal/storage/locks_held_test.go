@@ -57,6 +57,8 @@ func storeLocks() []heldChange {
 		{name: "opening a project's index", stage: "index.open", calls: theCalls(),
 			arrange: func(f *passFixture) func() error {
 				f.s.evictProjectHandles("ns", "big")
+				// And the other project's, so that its calls open one too.
+				f.s.evictProjectHandles("other", "small")
 				return func() error { _, err := f.s.indexFor("ns", "big"); return err }
 			}},
 		{name: "closing a project's index", stage: "index.close", calls: theCalls(),
@@ -70,6 +72,7 @@ func storeLocks() []heldChange {
 			arrange: func(f *passFixture) func() error {
 				gone(f, "ns/big", "was.md")
 				f.s.evictProjectHandles("ns", "big")
+				f.s.evictProjectHandles("other", "small")
 				return func() error { _, err := f.s.deletedLogFor("ns", "big"); return err }
 			}},
 		{name: "closing a project's deleted-file log", stage: "deletedlog.close",
