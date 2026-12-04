@@ -579,6 +579,19 @@ func (s *FSGitStorage) transferVectorReady(oldNs, oldProj, newNs, newProj string
 	s.vecStoreMu.Unlock()
 }
 
+// underFileLock runs fn holding the lock of the file at rel, for what Shoka keeps about it.
+func (s *FSGitStorage) underFileLock(ctx context.Context, namespace, projectName, rel string, fn func() error) error {
+	projectPath, err := s.getProjectPath(namespace, projectName)
+	if err != nil {
+		return err
+	}
+	full, _, err := relWithin(projectPath, rel)
+	if err != nil {
+		return err
+	}
+	return s.locks.Look(ctx, full, fn)
+}
+
 // workingTreeHas reports whether rel currently exists as a regular file in the
 // project's working tree. The vector embed presence guard uses it so a queued embed
 // can never resurrect a path removed since it was enqueued (fix-index-delete-race).
@@ -1222,20 +1235,25 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 			return dims, err
 		}
 	}
-	// Re-check existence just before the store write: the embed above may take many
-	// milliseconds (a network call per chunk) — and with the sweep holding handles,
-	// several files' worth of them — and a delete that COMPLETED during it has already
-	// os.Remove'd the file (delete_file removes the file under its lock). This shrinks
-	// the guard's TOCTOU window from the whole embed duration to the two adjacent
-	// statements below, so a concurrent delete cannot resurrect the path.
-	if !s.workingTreeHas(namespace, projectName, rel) {
-		s.vectorDelete(namespace, projectName, rel)
-		s.vecEmbedSkippedGone.Add(1)
-		return dims, nil
-	}
-	if err := st.PutFileChunks(rel, contentHash(content), cvs); err != nil {
+	// The embed above may have taken long, and a delete or a move may have removed the file
+	// meanwhile. Whether it is there and the write of the store are one under the file's lock,
+	// which a delete holds while it removes the file and its chunks.
+	gone := false
+	if err := s.underFileLock(ctx, namespace, projectName, rel, func() error {
+		if !s.workingTreeHas(namespace, projectName, rel) {
+			gone = true
+			s.vectorDelete(namespace, projectName, rel)
+			return nil
+		}
+		s.step("vector.put", namespace, projectName, rel)
+		return st.PutFileChunks(rel, contentHash(content), cvs)
+	}); err != nil {
 		s.vecFailedEmbed.Add(1)
 		return dims, err
+	}
+	if gone {
+		s.vecEmbedSkippedGone.Add(1)
+		return dims, nil
 	}
 	// It is in the index, so whatever the endpoint once said about it is spent: the
 	// hash the store now holds is what decides whether it is handed in again.
