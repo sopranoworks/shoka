@@ -89,15 +89,14 @@ func (s *FSGitStorage) StartLostFoundSweep(ctx context.Context, interval time.Du
 	}()
 }
 
-// sweepAllProjects waits for the WAL to drain (so no in-flight write is mistaken
-// for untracked content), then sweeps every project under the base directory.
+// sweepAllProjects sweeps every project under the base directory, each once its own commits
+// have landed (so none of its in-flight writes is mistaken for untracked content).
 func (s *FSGitStorage) sweepAllProjects() {
-	s.lostFoundSweeps.Add(1) // one per pass: initial + each tick, distinct from per-file actions
-	s.drain(walDrainCeilingSweep)
+	s.lostFoundSweeps.Add(1)            // one per pass: initial + each tick, distinct from per-file actions
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not swept here
-	for _, p := range projects {
+	s.whenCaughtUp(walDrainCeilingSweep, projects, func(p projectRef) {
 		s.sweepProject(p.namespace, p.name)
-	}
+	})
 }
 
 // sweepProject applies the three-way action to one project's untracked files. It
