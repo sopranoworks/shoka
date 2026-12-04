@@ -185,7 +185,7 @@ filelock:
   reaper_interval: 1s      # how often stale leases are scanned for
 
 # Write-ahead log. A write is appended here before the background worker commits it
-# to git; past max_entries writes are refused until it drains.
+# to git; once a project has max_entries waiting, its writes are refused until they land.
 wal:
   max_entries: 1000
 
