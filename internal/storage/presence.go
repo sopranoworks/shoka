@@ -19,6 +19,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -117,6 +118,34 @@ func (s *FSGitStorage) markUnwrittenNs(namespace string) error {
 // settle waits, for a project that has been marked, until the looks admitted before the mark are
 // over and the commits acknowledged for it have landed.
 func (s *FSGitStorage) settle(namespace string, projects ...string) error {
+	s.awaitLooks(namespace, projects...)
+	barrier := s.wal.NextSeq()
+	// A project whose commits are failing is refused at once: what it waits for is not coming
+	// while the fault lasts, and the names held meanwhile are other calls' to use.
+	var stuck error
+	err := s.waitCommitted(func() int {
+		n := 0
+		for _, p := range projects {
+			pending := s.wal.PendingInProject(namespace, p, barrier)
+			if pending == 0 {
+				continue
+			}
+			if f, bad := s.pool.Failing(namespace, p); bad {
+				stuck = fmt.Errorf("%d change(s) of %s are not committed and its commits are failing: %s",
+					pending, projectKey(namespace, p), f.Cause)
+				return 0
+			}
+			n += pending
+		}
+		return n
+	})
+	if stuck != nil {
+		return stuck
+	}
+	return err
+}
+
+func (s *FSGitStorage) awaitLooks(namespace string, projects ...string) {
 	for _, p := range projects {
 		s.movingMu.Lock()
 		looks := s.looks[projectKey(namespace, p)]
@@ -125,12 +154,4 @@ func (s *FSGitStorage) settle(namespace string, projects ...string) error {
 			looks.Wait()
 		}
 	}
-	barrier := s.wal.NextSeq()
-	return s.waitCommitted(func() int {
-		n := 0
-		for _, p := range projects {
-			n += s.wal.PendingInProject(namespace, p, barrier)
-		}
-		return n
-	})
 }

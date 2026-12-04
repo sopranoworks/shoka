@@ -24,7 +24,9 @@ Shoka is a single Go binary running two HTTP listeners (Source:
   the WAL and commits to Git asynchronously. The working tree is ground truth and
   the Git history is the audit trail. No database. (Source:
   `internal/storage/fs_git.go`, `internal/storage/wal`,
-  `internal/storage/walworker`.)
+  `internal/storage/walworker`.) A commit that fails is retried without limit: the entry
+  stays in the log, the project is reported `uncommitted`, and only the removal of the
+  project moves its pending changes to lost+found. (Source: `internal/storage/stuck.go`.)
 - **Catalog (project index)** — `internal/storage`, a bbolt database beside each
   project (`<base_dir>/<namespace>/<project>.db`). A rebuildable cache of the file
   set and each file's `etag`, so listings and lookups need not walk the working

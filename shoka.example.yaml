@@ -190,6 +190,7 @@ wal:
   max_entries: 1000
 
 # Background git-commit worker pool draining the WAL (per-project order preserved).
+# A commit that fails is retried without limit; its change stays in the WAL.
 wal_worker:
   min_workers: 1
   max_workers: 8

@@ -43,13 +43,13 @@ type fakeNSRecoverer struct {
 	adoptedNamespace string
 }
 
-func (f *fakeNSRecoverer) DropMissingNamespace(ns string) (bool, error) {
+func (f *fakeNSRecoverer) DropMissingNamespace(ns string) (bool, int, error) {
 	f.droppedNamespace = ns
-	return true, nil
+	return true, 0, nil
 }
-func (f *fakeNSRecoverer) DropMissingProject(ns, proj string) (bool, error) {
+func (f *fakeNSRecoverer) DropMissingProject(ns, proj string) (bool, int, error) {
 	f.droppedProject = ns + "/" + proj
-	return true, nil
+	return true, 0, nil
 }
 func (f *fakeNSRecoverer) CleanOrphanedSibling(ns, name string) (bool, error) { return true, nil }
 func (f *fakeNSRecoverer) AdoptForeign(ns, proj string) ([]string, error) {

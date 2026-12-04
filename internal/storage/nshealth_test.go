@@ -61,7 +61,7 @@ func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 		t.Fatal("health check must NOT auto-drop the missing project's registry record")
 	}
 	// DropMissingProject removes it only when explicitly called.
-	if _, err := s.DropMissingProject("ns", "gone"); err != nil {
+	if _, _, err := s.DropMissingProject("ns", "gone"); err != nil {
 		t.Fatal(err)
 	}
 	if rec, _, _ := s.nsReg.Get("ns"); contains(rec.Projects, "gone") {
@@ -71,7 +71,7 @@ func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 	if err := s.CreateProject("ns", "live"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DropMissingProject("ns", "live"); err == nil {
+	if _, _, err := s.DropMissingProject("ns", "live"); err == nil {
 		t.Fatal("DropMissingProject must refuse a present project")
 	}
 }

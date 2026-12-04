@@ -22,8 +22,8 @@ type namespaceHealthReader interface {
 }
 
 type namespaceRecoverer interface {
-	DropMissingNamespace(namespace string) (dropped bool, err error)
-	DropMissingProject(namespace, projectName string) (dropped bool, err error)
+	DropMissingNamespace(namespace string) (dropped bool, uncommitted int, err error)
+	DropMissingProject(namespace, projectName string) (dropped bool, uncommitted int, err error)
 	CleanOrphanedSibling(namespace, name string) (cleaned bool, err error)
 	AdoptForeign(namespace, projectName string) (adopted []string, err error)
 }
@@ -113,23 +113,23 @@ func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.Ca
 				if denied, ok := requireSuperUser(ctx); !ok {
 					return denied, NamespaceRecoverOutput{}, nil
 				}
-				dropped, err := s.DropMissingNamespace(input.Namespace)
+				dropped, uncommitted, err := s.DropMissingNamespace(input.Namespace)
 				if err != nil {
 					return lifecycleErr(fmt.Sprintf("drop_missing namespace: %v", err)), NamespaceRecoverOutput{}, nil
 				}
 				if !dropped {
 					return nil, NamespaceRecoverOutput{Message: "nothing to drop: namespace " + input.Namespace + " is not in the managed set"}, nil
 				}
-				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Dropped missing namespace %s from the managed set", input.Namespace)}, nil
+				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Dropped missing namespace %s from the managed set", input.Namespace) + keptUncommitted(uncommitted)}, nil
 			}
-			dropped, err := s.DropMissingProject(input.Namespace, input.ProjectName)
+			dropped, uncommitted, err := s.DropMissingProject(input.Namespace, input.ProjectName)
 			if err != nil {
 				return lifecycleErr(fmt.Sprintf("drop_missing project: %v", err)), NamespaceRecoverOutput{}, nil
 			}
 			if !dropped {
 				return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("nothing to drop: %s/%s is not in the managed set", input.Namespace, input.ProjectName)}, nil
 			}
-			return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Dropped missing project %s/%s from the managed set", input.Namespace, input.ProjectName)}, nil
+			return nil, NamespaceRecoverOutput{Message: fmt.Sprintf("Dropped missing project %s/%s from the managed set", input.Namespace, input.ProjectName) + keptUncommitted(uncommitted)}, nil
 
 		case "clean_orphaned":
 			if nsLevel {
@@ -178,4 +178,13 @@ func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.Ca
 			return lifecycleErr("invalid action: must be drop_missing | clean_orphaned | adopt"), NamespaceRecoverOutput{}, nil
 		}
 	}
+}
+
+// keptUncommitted says, after a removal, that answered changes which had never been committed
+// went with it and where they are.
+func keptUncommitted(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nnever committed, kept in lost+found: %d change(s)", n)
 }
