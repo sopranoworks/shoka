@@ -317,6 +317,8 @@ var ErrStoreClosing = errors.New("storage is closing: commits acknowledged befor
 // waitCommitted returns once pending counts no commit. It gives up with an error when the store
 // starts closing (the pool that would commit is being shut down) or when the bound passes with
 // an acknowledged commit still pending; it never answers as if they had landed.
+//
+// waits: own, the commits its caller's count names; a count of the whole log is judged at the call.
 func (s *FSGitStorage) waitCommitted(pending func() int) error {
 	s.barrierWaiting.Add(1)
 	defer s.barrierWaiting.Add(-1)

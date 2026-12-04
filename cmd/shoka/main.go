@@ -787,12 +787,14 @@ func main() {
 	// `http response dump` per request on all three surfaces, correlated by request_id.
 	logger.Info("startup http dump", "enabled", dumpHTTP)
 
+	// waits: own, the servers main started.
 	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("server error", "error", err)
 		os.Exit(1)
 	}
 
 	// Drain any in-flight webhook deliveries before exiting.
+	// waits: own, the deliveries the process's notifier started.
 	notifier.Wait()
 
 	logger.Info("servers shut down gracefully")
@@ -1281,6 +1283,8 @@ func isLoopbackHost(host string) bool {
 // localhost with a WARN) so profiling is never reachable off-box. Block and
 // mutex profiling are enabled here — and only here — so they cost nothing when
 // the --profile-addr flag is absent. The server shuts down when ctx is done.
+//
+// waits: own, the end of the server this listener belongs to.
 func startProfileServer(ctx context.Context, addr string, logger *slog.Logger, grace time.Duration) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -1326,6 +1330,8 @@ func startProfileServer(ctx context.Context, addr string, logger *slog.Logger, g
 // metrics.addr config is non-empty. The server shuts down when ctx is done. The
 // variadic extras are optional bridge sources (e.g. the UI manager for the
 // notify-drop counter) passed through to metrics.Handler; a nil extra is safe.
+//
+// waits: own, the end of the server this listener belongs to.
 func startMetricsServer(ctx context.Context, addr string, grace time.Duration, src metrics.Source, logger *slog.Logger, extras ...any) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -1427,6 +1433,7 @@ func stopGracefully(srv *http.Server, unstarted *unstartedConns, name string, gr
 	closed := unstarted.closeAll()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
+	// waits: wide, every request under way on this server; because the server is ending.
 	err := srv.Shutdown(shutdownCtx)
 	if err != nil {
 		// The grace is spent and something is STILL running. End it deliberately rather

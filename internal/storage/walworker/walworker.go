@@ -184,6 +184,9 @@ func (p *Pool) Notify() {
 // The timeout is the CALLER'S, and every caller states where its number came from — there is
 // no default here, because a pool embedded in a test that commits three files and a pool
 // draining a deployment's queue are not waiting for the same thing.
+//
+// waits: wide, every commit under way in the pool; because the pool is ending and what its
+// workers hold must not be cut off.
 func (p *Pool) Shutdown(timeout time.Duration) error {
 	p.stopOnce.Do(func() { p.stopCancel() })
 	done := make(chan struct{})
@@ -245,6 +248,8 @@ func (p *Pool) FailingProjects() []string {
 
 // Suspend stops commits of a project: it waits for an attempt under way to end, and none begins
 // until resume is called.
+//
+// waits: own, the attempt under way for the one project.
 func (p *Pool) Suspend(namespace, project string) (resume func()) {
 	key := namespace + "/" + project
 	p.mu.Lock()

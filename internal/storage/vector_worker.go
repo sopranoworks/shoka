@@ -56,6 +56,8 @@ func (s *FSGitStorage) StartVectorWorker(ctx context.Context, interval time.Dura
 
 // endVectorWorker ends the worker's context and returns once the worker has. The store is
 // marked closed first, so none is started after.
+//
+// waits: own, the worker this store started.
 func (s *FSGitStorage) endVectorWorker() {
 	s.vecWorkerMu.Lock()
 	if s.vecWorkerStop != nil {
@@ -78,6 +80,8 @@ func (s *FSGitStorage) endVectorWorker() {
 // removed its temp directory in the same breath — os.RemoveAll racing whatever write the
 // worker's goroutine was still mid-flight on, the identical "directory not empty" failure
 // this package's own tests hit under `-race -count=30` before they started joining it.
+//
+// waits: own, the worker this store started.
 func (s *FSGitStorage) WaitVectorWorkerStopped(ctx context.Context) bool {
 	done := make(chan struct{})
 	// pass: none, waits for the worker to end

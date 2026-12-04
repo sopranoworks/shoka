@@ -176,6 +176,8 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	// on-disk .vector.db files are left; the sweep or next write detects the
 	// BuildConditions mismatch and rebuilds from scratch.
 	if oldCfg != nil && cfg != nil && oldCfg.Model != cfg.Model {
+		// waits: wide, the close of the vector store of every project; because a model change
+		// replaces them all.
 		s.discardAllVectorStores()
 		s.vecStoreMu.Lock()
 		s.vecPass = make(map[string]vecPassResult)
@@ -616,6 +618,9 @@ func (s *FSGitStorage) VectorEmbedSkippedGone() int64 { return s.vecEmbedSkipped
 // discardAllVectorStores closes and removes all in-memory vector store handles.
 // The on-disk files remain — they are rebuilt by the sweep when it detects the
 // model mismatch.
+//
+// waits: wide, the close of the vector store of every project; because a change of model
+// discards them all and the call answers once they are closed.
 func (s *FSGitStorage) discardAllVectorStores() {
 	s.vecStoreMu.Lock()
 	s.vecDiscards++
@@ -722,6 +727,8 @@ func (s *FSGitStorage) cachedVectorStore(key string) *vectorindex.Store {
 }
 
 // lockVectorStore takes a project's opening lock, once a discard of its store has closed it.
+//
+// waits: own, the close of this project's store.
 func (s *FSGitStorage) lockVectorStore(key string) (unlock func()) {
 	unlock = s.vecOpen.lock(key)
 	s.vecStoreMu.Lock()

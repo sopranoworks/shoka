@@ -611,6 +611,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the channel so the drain goroutine exits. Ordering avoids send-on-closed.
 	unsubscribe()
 	close(events)
+	// waits: own, this connection's forwarding goroutine.
 	<-drainDone
 }
 

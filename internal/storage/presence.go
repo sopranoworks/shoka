@@ -164,6 +164,7 @@ func (s *FSGitStorage) committed(namespace string, projects ...string) error {
 	return err
 }
 
+// waits: own, the looks at the projects named.
 func (s *FSGitStorage) awaitLooks(namespace string, projects ...string) {
 	for _, p := range projects {
 		s.movingMu.Lock()
