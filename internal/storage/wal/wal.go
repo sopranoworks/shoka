@@ -374,21 +374,6 @@ func (l *Log) NextSeq() uint64 {
 	return l.nextSeq
 }
 
-// PendingBelow is the number of pending entries with a sequence below seq: the entries of a
-// barrier taken with NextSeq that have not been committed (or quarantined) yet. Entries
-// appended after the barrier do not count.
-func (l *Log) PendingBelow(seq uint64) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	n := 0
-	for q := range l.pending {
-		if q < seq {
-			n++
-		}
-	}
-	return n
-}
-
 // PendingInProject counts the pending entries of a project below seq.
 func (l *Log) PendingInProject(namespace, project string, seq uint64) int {
 	l.mu.Lock()

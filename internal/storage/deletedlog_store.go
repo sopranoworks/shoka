@@ -265,10 +265,13 @@ func (s *FSGitStorage) ListDeleted(namespace, projectName string) ([]DeletedFile
 	}
 	// The log is written when a delete's commit LANDS, which is after the delete was
 	// acknowledged (the WAL commits asynchronously). A list asked right after an acknowledged
-	// delete must include it, so the commits acknowledged BEFORE THIS CALL are let to land
-	// first: a barrier at the WAL's position now, not "until the WAL is empty" (which under a
-	// steady stream of writes never comes, and would wait for writes that arrived later).
-	if err := s.waitForAcknowledged(); err != nil {
+	// delete must include it, so this project's commits acknowledged BEFORE THIS CALL are let
+	// to land first: a barrier at the WAL's position now, not "until the WAL is empty" (which
+	// under a steady stream of writes never comes), and not on any other project's commits.
+	if namespace == "" {
+		namespace = DefaultNamespace
+	}
+	if err := s.committed(namespace, projectName); err != nil {
 		return nil, err
 	}
 	if !s.deletedLogExists(namespace, projectName) {
@@ -311,18 +314,9 @@ var ErrCommitsCannotLand = errors.New("the commit worker is stopped: commits ack
 // ErrStoreClosing is returned by a wait for acknowledged commits when the store is being closed.
 var ErrStoreClosing = errors.New("storage is closing: commits acknowledged before this call may not have landed")
 
-// waitForAcknowledged returns once every WAL entry acknowledged before the call has been
-// committed (or given up with its project). It is a barrier: the WAL's position when it is called, nothing
-// later - entries appended afterwards, by anyone, are not waited for, so a steady stream of
-// writes to the project does not delay it. It gives up with an error when the store starts
-// closing (the pool that would commit is being shut down) or when the bound passes with an
-// acknowledged commit still pending; it never answers as if they had landed.
-func (s *FSGitStorage) waitForAcknowledged() error {
-	barrier := s.wal.NextSeq()
-	return s.waitCommitted(func() int { return s.wal.PendingBelow(barrier) })
-}
-
-// waitCommitted is waitForAcknowledged over whatever commits pending counts.
+// waitCommitted returns once pending counts no commit. It gives up with an error when the store
+// starts closing (the pool that would commit is being shut down) or when the bound passes with
+// an acknowledged commit still pending; it never answers as if they had landed.
 func (s *FSGitStorage) waitCommitted(pending func() int) error {
 	s.barrierWaiting.Add(1)
 	defer s.barrierWaiting.Add(-1)
