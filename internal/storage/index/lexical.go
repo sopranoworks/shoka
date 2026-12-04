@@ -208,18 +208,19 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 // LexStream yields the documents containing one term, NEWEST FIRST, decoding each
 // document as it is yielded and not before.
 //
+// # Read, release, then yield
+//
+// The term's range is copied out in one read transaction, which has ended before the first
+// document is yielded: no transaction is open while the consumer scores. An open one holds
+// bbolt's mapping, so a write that has to grow the file would wait for the whole search. The
+// copy is of the keys and values as they lie, one range at one moment, and nothing of it is
+// decoded until it is pulled.
+//
 // # The rest of the query comes with it, and only when it is asked for
 //
 // Each posting is yielded with a function that returns that document's postings for
-// `alsoFor` — the query's other terms — read INSIDE this walk's own read transaction.
-//
-// That the read happens inside the transaction is the correctness of the whole seam. A
-// consumer that took a document from this stream and then opened a SECOND read
-// transaction to look its other terms up would be nesting read transactions on one bbolt
-// database — and bbolt's mmap lock is a sync.RWMutex, so a writer waiting between the two
-// (the commit-land funnel re-keying some other document, say) blocks the inner reader
-// behind it while the outer one is still open, and neither ever finishes. That deadlock
-// was real and observed; see the report. One transaction cannot deadlock against itself.
+// `alsoFor` — the query's other terms — read when it is called, in a transaction of its own
+// (LexPostingsAt, which finds a document that a commit has re-keyed since the walk).
 //
 // That it is a FUNCTION rather than a value is what keeps it from costing anything for a
 // document the consumer does not want. A term walk offers documents another of the
@@ -230,8 +231,8 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 // # It knows nothing of how many are wanted
 //
 // There is no limit parameter and there is no truncation. It yields; a consumer that has
-// what it needs stops ranging, the loop returns, and the read transaction closes. What is
-// decoded is therefore exactly what was pulled.
+// what it needs stops ranging and the loop returns. What is decoded is therefore exactly
+// what was pulled.
 //
 // # The order is the key's
 //
@@ -265,6 +266,8 @@ func (idx *Index) LexStream(term string, alsoFor []string, lo, hi string) iter.S
 		if len(lo) == width {
 			seek = append(append([]byte{}, prefix...), lo...)
 		}
+		type raw struct{ rest, value []byte }
+		var found []raw
 		_ = idx.db.View(func(tx *bolt.Tx) error {
 			b := tx.Bucket([]byte(lexPostingsBucket))
 			if b == nil {
@@ -281,23 +284,33 @@ func (idx *Index) LexStream(term string, alsoFor []string, lo, hi string) iter.S
 					// after this one that is inside it.
 					return nil
 				}
-				count, line, dl, ok := decodePosting(v)
-				if !ok {
-					continue // an undecodable posting is skipped, not fatal
-				}
-				order, path := string(rest[:width]), string(rest[width:])
-				p := LexPosting{Path: path, Order: order, Count: count, Line: line, DL: dl}
-				if !yield(p, func() map[string]LexPosting {
-					out := make(map[string]LexPosting, len(alsoFor)+1)
-					out[term] = p
-					readPostings(b, alsoFor, order, path, out)
-					return out
-				}) {
-					return nil
-				}
+				found = append(found, raw{bytes.Clone(rest), bytes.Clone(v)})
 			}
 			return nil
 		})
+		for _, f := range found {
+			count, line, dl, ok := decodePosting(f.value)
+			if !ok {
+				continue // an undecodable posting is skipped, not fatal
+			}
+			order, path := string(f.rest[:width]), string(f.rest[width:])
+			p := LexPosting{Path: path, Order: order, Count: count, Line: line, DL: dl}
+			if !yield(p, func() map[string]LexPosting {
+				out := map[string]LexPosting{term: p}
+				var others []string
+				for _, t := range alsoFor {
+					if t != term {
+						others = append(others, t)
+					}
+				}
+				for t, found := range idx.LexPostingsAt(others, order, path) {
+					out[t] = found
+				}
+				return out
+			}) {
+				return
+			}
+		}
 	}
 }
 
