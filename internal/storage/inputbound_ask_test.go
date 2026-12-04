@@ -451,3 +451,15 @@ func TestInputBound_ThePublishedNameStillAnswersForAManagedAPI(t *testing.T) {
 	assert.Equal(t, 512, set.Tokens,
 		"the operator stated a token limit, so the log line must be able to report it")
 }
+
+// boundBytes restates deriveInputBound's conversion for the tests that need to say what a
+// token limit costs in bytes.
+//
+// It is the CEILING: a token spans
+// at least one byte, so N tokens is satisfied by at most N bytes, exactly.
+func boundBytes(tokens int) int {
+	if tokens <= 0 {
+		return 0
+	}
+	return tokens
+}
