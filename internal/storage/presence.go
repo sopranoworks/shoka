@@ -119,6 +119,13 @@ func (s *FSGitStorage) markUnwrittenNs(namespace string) error {
 // over and the commits acknowledged for it have landed.
 func (s *FSGitStorage) settle(namespace string, projects ...string) error {
 	s.awaitLooks(namespace, projects...)
+	return s.committed(namespace, projects...)
+}
+
+// committed returns once the changes of those projects acknowledged before the call have been
+// committed. It is a barrier at the log's position now: what is appended afterwards, and what
+// any other project has pending, is not waited for.
+func (s *FSGitStorage) committed(namespace string, projects ...string) error {
 	barrier := s.wal.NextSeq()
 	// A project whose commits are failing is refused at once: what it waits for is not coming
 	// while the fault lasts, and the names held meanwhile are other calls' to use.

@@ -96,6 +96,9 @@ func TestStuck_AMoveIsRefusedWithTheCause(t *testing.T) {
 			t.Fatal("the refusal waited")
 		}
 	}
+	// So is its list of deleted files, which cannot answer for what has not landed.
+	_, err := s.ListDeleted("ns", "proj")
+	assert.ErrorContains(t, err, "commits are failing")
 	heal()
 	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
 	require.NoError(t, s.RenameProject(context.Background(), "ns", "proj", "other"))
