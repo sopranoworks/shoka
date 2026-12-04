@@ -869,11 +869,15 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 
 // createProjectLocked decides, holding the project's name, whether the project is there, and makes it if not.
 func (s *FSGitStorage) createProjectLocked(namespace, projectName string) (bool, error) {
-	defer s.lockNames(aProject(namespace, projectName))()
 	projectPath, err := s.getProjectPath(namespace, projectName) // validates names
 	if err != nil {
 		return false, err
 	}
+	unlock, err := s.lockForChange(aProject(namespace, projectName))
+	if err != nil {
+		return false, fmt.Errorf("cannot create project %s/%s: %w", namespace, projectName, err)
+	}
+	defer unlock()
 	// The decision is this look, taken under the lock. git's own refusal of a second init is not
 	// one: PlainInit reads HEAD and writes it in two steps, so two creates inside it can both win.
 	existed := reposcaffold.HasGitRepo(projectPath)
