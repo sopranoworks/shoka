@@ -46,6 +46,7 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 	go func() {
 		defer s.idxSweepWG.Done()
 		s.reconcileAllIndexes()
+		s.repairLinks(ctx) // what a move before the last stop still owes
 		// CONFIGURED: `storage.index.interval`. The sweep is a safety net under a
 		// path that already maintains the index synchronously, so how often the net is
 		// checked is a deployment's call. A non-positive value disables it above; there
@@ -58,12 +59,13 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 				return
 			case <-t.C:
 				s.reconcileAllIndexes()
-			case k := <-s.fixLinksKicks:
-				// Post-move fix_links (I3): drained immediately by this same
-				// goroutine (no new subsystem), delayed only while a reconcile pass
-				// above is mid-flight. fixLinks finds referrers via the index when
-				// healthy, else truth-scans; it never rewrites from a broken index.
-				s.fixLinks(ctx, k.namespace, k.project, k.src, k.dst)
+				s.repairLinks(ctx)
+			case <-s.fixLinksKicks:
+				// Post-move fix_links (I3): made by this same goroutine (no new
+				// subsystem), delayed only while a reconcile pass above is mid-flight.
+				// fixLinks finds referrers via the index when healthy, else
+				// truth-scans; it never rewrites from a broken index.
+				s.repairLinks(ctx)
 			}
 		}
 	}()

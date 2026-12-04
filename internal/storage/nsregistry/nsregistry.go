@@ -102,7 +102,7 @@ func Open(path string) (*Registry, error) {
 		return nil, fmt.Errorf("nsregistry: open %s: %w", path, err)
 	}
 	if err := db.Update(func(tx *bolt.Tx) error {
-		for _, b := range []string{namespacesBucket, journalBucket} {
+		for _, b := range []string{namespacesBucket, journalBucket, linkRepairBucket} {
 			if _, e := tx.CreateBucketIfNotExists([]byte(b)); e != nil {
 				return e
 			}
@@ -183,6 +183,11 @@ func (r *Registry) EnsureNamespace(ns string) error {
 // deregistering an unmanaged namespace is a no-op.
 func (r *Registry) RemoveNamespace(ns string) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
+		if err := eachLinkRepair(tx, func(l *LinkRepair) bool {
+			return l.Namespace != ns
+		}); err != nil {
+			return err
+		}
 		return tx.Bucket([]byte(namespacesBucket)).Delete([]byte(ns))
 	})
 }
@@ -220,6 +225,11 @@ func (r *Registry) AddProject(ns, proj string) error {
 // move seam: the remove half of a future MoveProject (see AddProject).
 func (r *Registry) RemoveProject(ns, proj string) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
+		if err := eachLinkRepair(tx, func(l *LinkRepair) bool {
+			return l.Namespace != ns || l.Project != proj
+		}); err != nil {
+			return err
+		}
 		b := tx.Bucket([]byte(namespacesBucket))
 		v := b.Get([]byte(ns))
 		if v == nil {
@@ -285,6 +295,14 @@ func loadRecord(b *bolt.Bucket, ns string) (Record, bool, error) {
 // swapped the registry). The bare-name-within-namespace keying makes this a clean re-key.
 func (r *Registry) MoveProject(oldNs, proj, newNs string) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
+		if err := eachLinkRepair(tx, func(l *LinkRepair) bool {
+			if l.Namespace == oldNs && l.Project == proj {
+				l.Namespace = newNs
+			}
+			return true
+		}); err != nil {
+			return err
+		}
 		b := tx.Bucket([]byte(namespacesBucket))
 
 		newRec, newFound, err := loadRecord(b, newNs)
@@ -355,6 +373,14 @@ func (r *Registry) HasNamespace(ns string) (bool, error) {
 // success (a prior partial rename already swapped the registry).
 func (r *Registry) RenameProject(ns, old, new string) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
+		if err := eachLinkRepair(tx, func(l *LinkRepair) bool {
+			if l.Namespace == ns && l.Project == old {
+				l.Project = new
+			}
+			return true
+		}); err != nil {
+			return err
+		}
 		b := tx.Bucket([]byte(namespacesBucket))
 		rec, found, err := loadRecord(b, ns)
 		if err != nil {
@@ -401,6 +427,14 @@ func (r *Registry) RenameProject(ns, old, new string) error {
 // but `new` already present, it is a no-op success (a prior partial rename already swapped).
 func (r *Registry) RenameNamespace(old, new string) error {
 	return r.db.Update(func(tx *bolt.Tx) error {
+		if err := eachLinkRepair(tx, func(l *LinkRepair) bool {
+			if l.Namespace == old {
+				l.Namespace = new
+			}
+			return true
+		}); err != nil {
+			return err
+		}
 		b := tx.Bucket([]byte(namespacesBucket))
 		oldRec, oldFound, err := loadRecord(b, old)
 		if err != nil {

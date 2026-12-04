@@ -42,7 +42,7 @@ type Source interface {
 	IndexSweepRuns() int64                             // index repair-sweep passes (I1)
 	IndexHealthStates() map[string]bool                // "namespace/project" -> index healthy (I1)
 	SearchFastpathStats() (fastpath, fallback int64)   // I2 content-search engage/fallback
-	FixLinksKickStats() (enqueued, dropped int64)      // I3 post-move kick enqueue vs full-channel drop
+	FixLinksKickStats() (enqueued, dropped int64)      // I3 post-move link repairs recorded vs not recorded
 	FixLinksWriteStats() (rewrites, conflicts int64)   // I3 referrer rewrites vs if_match conflicts
 	FixLinksReferrerLookups() (index, truthscan int64) // I3 referrer source: index vs truth-scan
 
@@ -207,7 +207,7 @@ func newCollector(src Source, extras ...any) *collector {
 		indexHealthy:   prometheus.NewDesc("shoka_index_healthy", "1 when a project's derivative index is open and current with HEAD, else 0.", []string{"namespace", "project"}, nil),
 		searchFastpath: prometheus.NewDesc("shoka_search_fastpath_total", "Content-search queries by index outcome: fastpath narrowed reads, fallback read every file.", []string{"outcome"}, nil),
 
-		fixlinksKicks:          prometheus.NewDesc("shoka_fixlinks_kicks_total", "Post-move fix_links kicks by outcome: enqueued, or dropped on a full channel (repairs lost).", []string{"outcome"}, nil),
+		fixlinksKicks:          prometheus.NewDesc("shoka_fixlinks_kicks_total", "Post-move link repairs by outcome: enqueued (recorded until made), or dropped because they could not be recorded (lost).", []string{"outcome"}, nil),
 		fixlinksRewrites:       prometheus.NewDesc("shoka_fixlinks_rewrites_total", "Successful fix_links referrer rewrites (if_match writes that repaired a link).", nil, nil),
 		fixlinksConflicts:      prometheus.NewDesc("shoka_fixlinks_conflicts_total", "fix_links rewrites that hit an if_match conflict and backed off (never clobbered).", nil, nil),
 		fixlinksReferrerLookup: prometheus.NewDesc("shoka_fixlinks_referrer_lookups_total", "fix_links referrer lookups by source: index (healthy) or truthscan (fallback).", []string{"source"}, nil),
