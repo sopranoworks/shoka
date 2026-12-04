@@ -125,7 +125,10 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	}
 	countWall := time.Since(embedStart)
 
-	// The bound is this test's own
+	// The count reaching the target is not the same as the project being READY: the sweep
+	// still has its last writes and its prune to do. Ask the store (WaitVectorReady) rather
+	// than searching: a hybrid search embeds the query, so polling with it sends embedding
+	// requests into the endpoint this test has just saturated. The bound is this test's own
 	// ctx, which already bounds the counter loop above.
 	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
 	ready := readyErr == nil

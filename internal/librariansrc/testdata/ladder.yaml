@@ -3,9 +3,11 @@
 #
 # WHAT THIS IS FOR
 #
-# It did not change WHERE a row runs. Whether one runs is
-# decided today by the `-run` pattern a caller supplies, and for `internal/librariansrc`
-# that pattern is derived in a shell script (`scripts/ci/go-test.sh`) from FILENAMES.
+# A tuned row declares which model it is calibrated against and takes that model's name
+# from configuration. That does not say WHERE a row runs. Whether one runs is decided by
+# the `-run` pattern a caller supplies, and for `internal/librariansrc` that pattern is
+# derived in a shell script (`scripts/ci/go-test.sh`) from FILENAMES, which cannot answer
+# "which rows does this configuration activate" without running them.
 #
 # This file is that answer, ahead of the run and offline. Each row states the configuration
 # keys it needs; `libbench.Activates` is the pure function that compares those against the

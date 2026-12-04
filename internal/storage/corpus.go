@@ -206,7 +206,9 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 // # It is not told how many are wanted
 //
 // It reads no seat count, truncates nothing and sorts nothing by anything a consumer
-// asked for.
+// asked for. What it yields, it yields because the postings hold it; what stops it is
+// the consumer letting go — and since its consumer keeps the BEST it is offered
+// rather than the first, the consumer lets go only when the postings run out.
 //
 // # It points at NO POSITION, and that is BM25 being honest
 //
@@ -288,7 +290,9 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 // # Which instrument answers, and why not the terms
 //
 // The part the document's OWN chunk vectors say is closest to what was asked — not the
-// line a matched term is on. So the passage is asked of the one thing
+// line a matched term is on. A term's position is where the WORD is, not where the
+// ANSWER is: a judgement can be shown a document's title and tags while the sentence
+// that answers sits far below them. So the passage is asked of the one thing
 // that measures passages.
 //
 // # A document nothing can measure
@@ -296,7 +300,8 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 // No embedder, a backend that would not answer, a document the indexer has not reached:
 // it comes back at NO position — line 0, the head of the file, no part. 0 is this path's
 // one spelling of "no position was determined" and it is never a claim that the answer is
-// on line 0.
+// on line 0. It is never dropped, because a derivation that removed a document BM25
+// ranked for want of a vector would lose a real match.
 //
 // # It is bounded by the seats, not by the corpus
 //
@@ -439,7 +444,8 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 // consumer here — Q.ToCexact pulls until a seat is refused — so recording on the way out
 // would mark the one document the seats turned away as retrieved-by-phrase, and a ranked
 // half seating that document afterwards would put `exact` on a row the walk does not
-// hold.
+// hold. The term side follows the same rule: no score is kept for a document the
+// candidate set does not have.
 //
 // # A filename-only match names no position in the document
 //

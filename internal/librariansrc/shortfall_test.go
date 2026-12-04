@@ -19,7 +19,8 @@ package librariansrc
 //     embedder refuses answers with SearchResult.Unindexed equal to what the DOOR says, and the
 //     door is asked separately so the number is proved carried rather than recounted.
 //   - TestAWholeProjectCarriesNoShortfallToTheResult: the complement, so the first cannot
-//     be satisfied by a field that is always set.
+//     be satisfied by a field that is always set — the shape
+//     TestAWholeProjectIsNotMarkedShort has.
 
 import (
 	"context"

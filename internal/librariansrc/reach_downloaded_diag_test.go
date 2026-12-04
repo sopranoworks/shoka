@@ -80,8 +80,9 @@ func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
 // TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack is the fused-route half of the
 // reach measurement, over the downloaded haystack.
 //
-// This runs the same
-// four downloaded-tier cases on both routes and reports them side by side.
+// Where no embedder is configured, `search.Q.ToCvec` returns `ErrNotEmbedded`, the door
+// runs `ToClex`, and every rank of a reach table comes from the term derivation. This runs
+// the four downloaded-tier cases on both routes and reports them side by side.
 //
 // It CANNOT say where a real embedder would put anything: the embedder here is
 // `libbench.HashEmbedder`, whose cosine is token overlap. What it can say is whether the

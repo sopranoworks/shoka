@@ -257,10 +257,7 @@ func TestGenRed_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
 	c, err := Generate(spec)
 	require.NoError(t, err)
 	// A fixed seed with the factorial OFF pins one exact corpus, so turning the
-	// factorial on for OTHER specs can never silently move this one. The value is
-	// MEASURED, not chosen. The earlier sweep's exact corpus remains reachable as
-	// the land sup-51eed01, whose loader verifies its content hash and never
-	// regenerates.
+	// factorial on for OTHER specs can never silently move this one.
 	assert.Equal(t, "3e3564f3385e3690", c.Fingerprint(),
 		"the redundancy factorial being off must pin this corpus exactly")
 	for _, q := range c.Questions {

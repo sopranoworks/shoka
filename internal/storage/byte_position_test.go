@@ -223,7 +223,8 @@ func mentionsNewline(exprs ...ast.Expr) bool {
 // about which functions are called — it removes the documents from the working tree and
 // derives anyway.
 //
-// The one
+// Everything that DECIDES survives that: the term derivation scores from the maintained
+// BM25 statistics and names its part from the stored spans and vectors. The one
 // thing that does not survive is the candidate's WORDS, and that is the point of carrying
 // them — words come from the document, so a document that is gone has none to give, and
 // the candidate says so by carrying nothing rather than by pointing at a file nobody can

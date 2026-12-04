@@ -16,6 +16,11 @@ import (
 
 // A lexical hit is excerpted from its nearest chunk.
 //
+// BM25 ranks whole documents and determines no span, so on its own a lexical hit carries
+// offset 0 and the head of the file — where the YAML frontmatter is. A judgement
+// asked about a question's answering document is then shown its title and tags,
+// while `MaxDepth = 3` sits at line 36 and never reaches the model.
+//
 // The position is not found by looking for the query's terms — a term's position is where
 // the word is, not where the answer is. The document's own chunk vectors already answer the
 // right question and are already stored.

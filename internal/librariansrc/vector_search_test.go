@@ -108,11 +108,12 @@ func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 //
 // # The coverage half
 //
-// Degraded means the SEMANTIC derivation did not run, and the TERM derivation — the one that measures
-// coverage — ran and measured. Discarding a measurement it had made the not-found detector
-// structurally inert wherever the vector half is absent (an embedder-less deployment, an unreadable
-// index, the degrade route). It now asserts the
-// rule: a degraded answer is still an answer, and its degrade facts are carried.
+// Degraded means the SEMANTIC derivation did not run, and
+// the TERM derivation — the one that measures coverage — ran and measured. Discarding a
+// measurement it had made the not-found detector structurally inert wherever the vector
+// half is absent (an embedder-less deployment, an unreadable index, the degrade route).
+// It now asserts the rule: a degraded answer is still an answer, and its degrade facts are
+// carried.
 func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestSearch_ADegradedAnswerIsStillAnAnswer")()
 	s := newStore(t)

@@ -12,10 +12,10 @@ package librariansrc_test
 
 // # What this is for
 //
-// Prose containing a paragraph long enough to fill a chunk is the other kind
-// of material: its parts say different things, so an offset inside the chunk PREDICTS which
-// window ought to win, and the maximum then has a prediction to be checked against rather
-// than an observation to be reported.
+// Prose containing a paragraph long enough to fill a chunk is
+// the other kind of material: its parts say different things, so an offset inside the chunk
+// PREDICTS which window ought to win, and the maximum then has a prediction to be checked
+// against rather than an observation to be reported.
 //
 // # The material is not here, is not named, and is never reproduced
 //

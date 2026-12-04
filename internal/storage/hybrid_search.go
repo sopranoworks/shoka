@@ -128,7 +128,10 @@ type HybridSearchResult struct {
 // the answer's own readable size, and reaching it is REPORTED), the other two bound a
 // POOL, because a fusion needs to see both axes' evidence before deciding.
 //
-// Both return the same C.
+// Both return the same C. A question whose phrase could not be embedded — no embedder
+// configured, or a backend that would not answer — is ToClex's, which is a whole
+// derivation and not a damaged ToCvec; that distinction is
+// the difference between calling one function and calling the other.
 //
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
 // index each return the term derivation's answer with Degraded=true and a Notice.

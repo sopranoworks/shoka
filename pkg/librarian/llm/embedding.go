@@ -39,8 +39,9 @@ import (
 //
 // # Why the number is a setting, and what the default is argued from
 //
-// That argument assumed the bound was
-// doing something. Now that a caller can hold
+// The bound does something only when a caller has more than one request outstanding: a
+// caller that waits for each answer before asking for the next puts one request at a time
+// at the endpoint, whatever the number. Because a caller can hold
 // several handles (Dispatcher), how many requests are at the endpoint at once is decided
 // here — and how many an endpoint can take is a property of THAT endpoint, which the
 // operator knows and this package cannot: one runner with one parallel slot answers two

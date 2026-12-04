@@ -5,9 +5,10 @@ package librariansrc_test
 //
 // # What was missing
 //
-// Whether one of the three ladder rows runs at all is decided by the `-run` pattern a caller
-// supplies, and for this package that pattern is derived by `scripts/ci/go-test.sh` in shell,
-// from FILENAMES. Two things follow, and neither is visible from inside a run:
+// Whether one of the three ladder rows runs at all is decided by the `-run`
+// pattern a caller supplies, and for this package that pattern is derived by
+// `scripts/ci/go-test.sh` in shell, from FILENAMES. Two things follow, and neither is
+// visible from inside a run:
 //
 //   - Nothing in the language guarantees a row is in that pattern. A row moved into a
 //     `*_diag_test.go` file, or a new one written there, leaves the ordinary suite silently,
@@ -501,6 +502,8 @@ func TestTheLadderActivationPlan(t *testing.T) {
 		"SHOKA_GATE_ALLOW_SKIP")
 }
 
+// ladderCalibrationPlan is the second half of what the configuration decides.
+//
 // A row is ACTIVATED when the configuration names the keys it needs. That is not enough to
 // say it will run: a row grading an element tuned to a model role also has to be asked of
 // the model its patterns are the patterns of, which is `requireCalibrated`'s comparison. The
@@ -543,6 +546,7 @@ const (
 )
 
 // # There is no MISMATCHED verdict
+//
 //
 // Whether the configured backend calls a tool at all is not a per-model calibration; it is
 // an access fact. No row is calibrated-but-not-refusing, so a verdict for that state would
@@ -709,7 +713,9 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	mismatched := mismatchedArm(matched)
 
 	// Direction one — the arm the repository commits. Every tuned row is calibrated against
-	// the model it names, so the plan predicts no refusal and no mis-calibrated run.
+	// the model it names, so the plan predicts no refusal and no mis-calibrated run. This
+	// direction holds by coincidence of the configuration, which is why it is asserted
+	// rather than assumed.
 	for _, r := range l.Rows {
 		vs, why := ladderCalibrationVerdicts(cal, r, matched)
 		for _, v := range vs {

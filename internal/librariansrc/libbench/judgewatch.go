@@ -4,7 +4,9 @@ package libbench
 //
 // # The silence this closes
 //
-// It lands in
+// A judge that stops answering is a `Warn` carrying `calls` and `degraded`, so that
+// "a configured judge that silently stopped answering" is not
+// indistinguishable from one that was never configured. It lands in
 // `internal/storage.FSGitStorage.noteJudgeOutcome`, which writes through `s.log()`.
 //
 // `FSGitStorage.Logger()` returns `slog.New(slog.DiscardHandler)` when nothing set a

@@ -13,7 +13,9 @@ package storage
 
 // The sweep holds handles.
 //
-// Now the sweep hands
+// A sweep that asks for a file's vectors and waits for them before it looks at the next
+// file has ONE request at the endpoint for the whole of a cold build, so the queue's
+// bound of two bounds nothing. The sweep instead hands
 // a file's chunks to the embedder's dispatcher and goes on to the next file; it writes each
 // file when its vectors are in, in the order the files were handed in, on its own goroutine.
 //

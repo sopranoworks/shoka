@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 // What the browser suite runs against is the product's frontend, built the way the README builds
 // it, from this tree. The container command (internal/e2e/playwright_test.go) hands in the id of
 // the tree; the page the server serves must carry that id, and the bundle it serves must be the
-// web-core the lock names (1.3.0 reads scope strings by asking the server) and not the one whose
+// web-core the lock names (one that reads scope strings by asking the server) and not the one whose
 // form took `*:rw` for a namespace called `*`.
 //
 // Outside that container (a developer's own `npx playwright test` after a build) there is no id and

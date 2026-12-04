@@ -4,6 +4,12 @@ package tests
 //
 // # What was wrong
 //
+// That site waits with one call to the store's own WaitVectorReady and sends nothing.
+// The gate set passes with a hybrid-search poll there AND with the wait deleted
+// outright, so without this pin a search put back would go unnoticed.
+// libbench/indexwait_test.go pins the same property one module over, with a counting
+// embedder.
+//
 // # Two directions, two instruments
 //
 // "It sends nothing" is a count, and a count is measured: the builder is run over a
@@ -11,9 +17,13 @@ package tests
 // the store alone. Put a search back and the count moves, because the door embeds the
 // query.
 //
-// "It waits" is not a count. So
-// that direction is read off the syntax tree of the builder: the call is there, and no
-// search is. A comment cannot satisfy it, because a comment is not a *ast.CallExpr.
+// "It waits" is not a count. With the stand-in, three documents through a hashing
+// embedder are indexed before the MCP client has connected, so a builder that did not
+// wait would hand over a built index anyway; and holding the embedder to make it slow
+// turns "it waited" into "it has not returned yet", which is observable only against a
+// clock — a shape these tests avoid.
+// So that direction is read off the syntax tree of the builder: the call is there, and
+// no search is. A comment cannot satisfy it, because a comment is not a *ast.CallExpr.
 
 import (
 	"context"

@@ -7,6 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestAProvisionalCandidateSurvivesEveryStage is the property that a file the index
+// does not hold stays findable, for one candidate set.
+//
 // A document the vector index does not hold — just written, not yet embedded, or a
 // corpus with no embedder at all — produces a candidate with a position and no part
 // and no vector. It used to be refused by the crossing between the two candidate
@@ -34,7 +37,7 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	fused, err := semPicks.RRF(picks)
 	require.NoError(t, err)
 	require.Contains(t, fused.Keys(), "just-written.md",
-		"a file the index does not hold must still be ranked; that is what 576f28d lost")
+		"a file the index does not hold must still be ranked")
 	require.Equal(t, 3, fused.Len())
 
 	for cd := range fused.All() {
@@ -46,6 +49,9 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	}
 }
 
+// TestMMRDoesNotRefuseASetItCannotFullyMeasure is the rule that keeps an unindexed
+// file from failing a search at the diversification stage.
+//
 // The term half's candidates are located chunks, and a document the vector index does
 // not hold is located at no position and carries no vector. A set-level vector
 // requirement would therefore fail EVERY search over a corpus holding one

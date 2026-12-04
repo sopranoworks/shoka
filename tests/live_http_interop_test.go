@@ -187,6 +187,11 @@ func launchProc(t *testing.T, cfgPath, logPath string) *liveProc {
 	if err != nil {
 		t.Fatalf("launchProc: create log: %v", err)
 	}
+	// NO CONTEXT, and the reason is that this one is ALREADY bounded: stop() below signals
+	// the process and gives it liveStopGrace before it kills it, and every caller runs
+	// stop() through the cleanup startLiveServer returns. liveStopGrace is DERIVED from
+	// the server's own shutdown grace (4x it, config.DefaultShutdownGrace) rather than
+	// being a second, independent number.
 	cmd := exec.Command(builtServerBin, "-config", cfgPath)
 	portsFile := logPath + ".ports.json"
 	cmd.Env = append(os.Environ(), "SHOKA_E2E_PORTS_FILE="+portsFile)

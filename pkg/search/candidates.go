@@ -48,7 +48,9 @@
 // material the caller had accumulated on the side. One set, one gate, and both
 // derivations return the same C.
 //
-// There is no vector rule at this gate at all — not one
+// One gate does not mean one VECTOR-SEARCH ADMISSION RULE: applied over a
+// whole search, such a rule would make a file the index does not yet
+// hold stop being findable. There is no vector rule at this gate at all — not one
 // that is skipped on some path, one that does not exist — so there is nothing for a
 // well-meaning hand to hoist.
 package search
@@ -248,7 +250,8 @@ type C struct {
 	// which a half's work follows the CORPUS: a query on a common word makes every
 	// document carrying it a candidate, each measured against every selected one.
 	//
-	// MMR selects half of what it is
+	// Twice what the answer offers is the width of each half, and
+	// what the doubling is for: MMR selects half of what it is
 	// shown, so at 1× it would permute and at 2× it declines. Only this package opens a
 	// set (Q.candidates is unexported), so this is not a dial a caller reaches.
 	seats int
@@ -581,7 +584,10 @@ func (c C) arranged(limit int) ([]Candidate, bool) {
 	// Whether there is anything to do, decided before anything is allocated. If the
 	// ordering placed every candidate where the set already held it and the additions
 	// fit, the answer's candidates ARE the set's, and building a second slice would be
-	// a copy of the whole set made to hand back the order it already had.
+	// a copy of the whole set made to hand back the order it already had. That is every
+	// mode:"exact" answer — a substring walk retrieves one way, so nothing is scored,
+	// nothing sorts and every candidate is exempt — and such a
+	// copy has a real cost on exactly that path.
 	bounded := c.q.in.answerBound
 	moved, additions := false, 0
 	for at, i := range order {

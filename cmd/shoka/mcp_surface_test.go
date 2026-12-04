@@ -4,6 +4,12 @@ package main
 //
 // # What was missing
 //
+// A handler called as a Go function, with a Go struct for input, is tested only
+// BELOW the MCP boundary, and a Go struct says nothing about what a client may
+// send, what the server refuses, or what a refusal looks like on the wire. Nor
+// does it answer two whole questions that live in the registration site's source:
+// whether a tool is registered at all, and at which authorization level.
+//
 // # No model, no backend, no credential
 //
 // Nothing here calls a model. Where a librarian must be configured for the tool to

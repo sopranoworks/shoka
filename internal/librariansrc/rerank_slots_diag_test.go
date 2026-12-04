@@ -13,10 +13,10 @@ package librariansrc_test
 // Does the shipped cross-encoder client produce the same scores at any slot count, and
 // while another client is calling the same server?
 //
-// What it cannot remove is a second caller: the model server fills one batch from every slot
-// that is processing, so another client's pair shares the decode exactly as a second document of
-// Shoka's own request would. This probe measures that through the ranking role's `crossencoder`
-// provider itself (pkg/librarian/llm) — the code that ships.
+// What it cannot remove is a second caller: the model server fills one
+// batch from every slot that is processing, so another client's
+// pair shares the decode exactly as a second document of Shoka's own request would. This
+// probe measures that through the ranking role's `crossencoder` provider itself (pkg/librarian/llm) — the code that ships.
 //
 // # It measures an endpoint AS IT IS RUNNING, and never varies it
 //

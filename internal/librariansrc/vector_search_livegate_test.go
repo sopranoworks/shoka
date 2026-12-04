@@ -50,8 +50,8 @@ import (
 // TestSearch_SemanticMatch_Integration tests with a REAL embedding service: the one the
 // REPOSITORY'S TEST CONFIGURATION names, read by `testEmbedderBackend`.
 //
-// It now reads `testdata/embedder.yaml`, through the same
-// ladder the fused-route reach gate walks.
+// It now reads `testdata/embedder.yaml`,
+// through the same ladder the fused-route reach gate walks.
 //
 // # It is on the ladder
 //

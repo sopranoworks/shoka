@@ -77,8 +77,7 @@ func (smokeCase) Paraphrases() []string { return needleParaphrases() }
 // mmlu-recall drops the LAST member — "On what date was the toolchain installation first
 // recorded?" — over the downloaded haystack.
 //
-// It
-// stays in smoke's family and in the generated twin's, where it is measured to hold.
+// It stays in smoke's family and in the generated twin's, where it is measured to hold.
 //
 // This drop is NOT measured against the member's wording: the downloaded tier is held out
 // of the hermetic gates and its own diagnostic needs a corpus copy, so the safe reading is

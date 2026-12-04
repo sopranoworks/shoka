@@ -232,6 +232,12 @@ type Spec struct {
 	DenseLineFraction float64 `json:"dense_line_fraction,omitempty"`
 	DenseLineBytes    int     `json:"dense_line_bytes,omitempty"`
 
+	// AnswerDupLevels are the RESTATEMENT counts an eligible question may draw: how
+	// many near-duplicates of its ANSWERING document the corpus carries, so the
+	// question's own retrieval surfaces them beside it. NearDupFraction duplicates
+	// FILLER — bulk the questions never look at; this knob puts the redundancy where
+	// the answer is.
+	//
 	// It is a LEVEL LIST for the same reason NearMissLevels is: every level is present
 	// in ONE corpus and a result groups by GenQuestion.AnswerDups. Levels are balanced
 	// across the ELIGIBLE questions — answerable, not superseded, not in the redundancy

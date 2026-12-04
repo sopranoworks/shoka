@@ -272,6 +272,4 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 //
 //
 //
-// A reading Shoka takes in advance adds nothing to
-// either outcome.
 //

@@ -45,7 +45,11 @@ import (
 // measured — so the one-pair form is this provider's for every server it addresses, and it
 // is not claimed for cross-encoders in general.
 //
-// The requests are issued sequentially by one pool worker.
+// The requests are issued sequentially by one pool worker. The measured backend
+// serialises scoring regardless of request shape (two concurrent single-pair requests
+// take the same wall as two sequential), so concurrent requests would buy queueing
+// rather than speed; and the pool is what keeps two of this process's rankings from
+// occupying two slots at once (DefaultRankInFlight).
 
 type crossEncoderRanker struct {
 	url   string

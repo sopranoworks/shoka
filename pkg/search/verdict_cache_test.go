@@ -26,6 +26,9 @@ var errFixtureJudge = errors.New("the fixture's judge refuses")
 // exactly the case pkg/librarian's reranker cached for (the composing loop, since removed, re-issuing a query) and
 // exactly the case that stopped being cached when the stage moved inside the path.
 //
+// With the lookup removed from C.rerank — the judge
+// asked unconditionally — the second ask reaches it:
+//
 //	--- FAIL: Not equal: expected: 1 actual: 2
 //	    Messages: the judge said what it had to say the first time
 func TestTheJudgeIsNotAskedTwiceForOneQuestion(t *testing.T) {

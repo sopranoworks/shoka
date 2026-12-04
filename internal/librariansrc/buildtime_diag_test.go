@@ -12,9 +12,11 @@ package librariansrc_test
 
 // Where the index build's time actually goes, and whether anything overlaps.
 //
-// The sweep now hands a file's chunks in and goes
-// on (internal/storage, reconcileProjectVectors; llm.Dispatcher), and this instrument's
-// question is whether anything overlaps: the PEAK number of requests in flight at once.
+// A sweep that waits for each file's vectors before handing in the next has an in-flight
+// count of ONE for the whole build, so the queue's bound of two bounds nothing. The sweep
+// hands a file's chunks in and goes on (internal/storage, reconcileProjectVectors;
+// llm.Dispatcher), and this instrument's question is whether anything overlaps: the PEAK
+// number of requests in flight at once.
 //
 // What is recorded:
 //
@@ -575,10 +577,10 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	buildEnd := time.Now()
 	_, _, embedded, failed, _, _ := s.VectorCounters()
 
-	// 5. The readiness wait: the store's own per-project flag (WaitVectorReady, 70e45411),
-	//    woken by the sweep's broadcast. It asks the store and SENDS NOTHING. The wait this
-	//    replaced ran a hybrid search every 200ms until it stopped reporting Degraded, and
-	//    that door embeds the query — so on the live arm it could have sent 600 embedding
+	// 5. The readiness wait: the store's own per-project flag (WaitVectorReady),
+	//    woken by the sweep's broadcast. It asks the store and SENDS NOTHING. Running a
+	//    hybrid search every 200ms until it stops reporting Degraded would not do: that
+	//    door embeds the query — so on the live arm it could send 600 embedding
 	//    requests (120s / 200ms) into the endpoint this build has just saturated, after
 	//    every run.
 	//

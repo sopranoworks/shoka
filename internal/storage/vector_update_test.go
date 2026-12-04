@@ -347,6 +347,9 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 	}
 }
 
+// TestVector_EmbedFailure_IsCountedOnceAndAWaiterTakingItsBaselineLateWaitsForever pins why
+// TestVector_EmbedFailure_DoesNotCrash takes its baseline BEFORE it writes.
+//
 // The old shape took the baseline after the write. A test goroutine that ran late took it after
 // the worker had already counted the failure, and then waited for a second failure that never
 // came. That is not a race to repeat but a fact about the counter, held here by making the test

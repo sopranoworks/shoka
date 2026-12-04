@@ -24,7 +24,7 @@ package librariansrc_test
 // an endpoint that is ALREADY RUNNING. It never starts, stops or inspects one, and it
 // reads no `/props`.
 //
-// AFTER is the shipped client,
+// BEFORE is a bare 30-pair loop with no verification and no gate; AFTER is the shipped client,
 // whose 31st request is the verification re-read and whose ranking passes through the
 // gate. Both send byte-identical passages to the same endpoint in the same process, and
 // the two are ALTERNATED so that a drift in the endpoint's load lands on both arms rather
@@ -82,7 +82,7 @@ func costPassages(n int) []string {
 	return out
 }
 
-// It is
+// costScoreOne is the bare request: one pair, no verification, no gate. It is
 // spelled out here rather than borrowed so the BEFORE arm cannot drift when the shipped
 // client changes — that is exactly the comparison being made.
 func costScoreOne(ctx context.Context, client *http.Client, url, query, passage string) error {

@@ -10,10 +10,6 @@ import { searchFiles } from '@shoka/web-core/repo-screens'
 
 // searchFiles returns the whole SEARCH_RESULT envelope, not just its rows.
 //
-// It used to return the rows alone — `return res.matches ?? []` — and this file
-// asserted that. 93e8961 repaired the function (web-core 1.2.0) and left the
-// assertion, so from that commit until 2026-08-21 these two cases were RED and
-// nobody saw it: nothing in the repository ran vitest, here or on a runner.
 describe('searchFiles', () => {
   beforeEach(() => {
     request.mockReset()

@@ -14,10 +14,13 @@ import (
 //
 // # What this replaces
 //
-// The request width (formerly the chunk-size bound) had two branches: one official model family got
-// its published limit, and every other endpoint in the world got one constant.
+// A request width taken from a table has two branches: one official model family gets its published
+// limit, and every other endpoint in the world gets one constant. A backend that is
+// "everything else" and takes less than that constant refuses what it is sent, and
+// the project does not index.
 //
-// **A guess that is corrected is
+// A correction — a file the endpoint refuses is re-split at a bound its
+// refusal gave — leaves the first guess a vendor constant. **A guess that is corrected is
 // still a guess**, and it costs a refused request per file on every backend that is not
 // that one family. So the limit is asked for, and the correction stays for what asking
 // cannot settle.
@@ -50,15 +53,16 @@ import (
 //
 // It does NOT establish a bytes-per-token ratio, and it is not used for one. A refusal
 // does carry a token count for a text of known length, so a ratio can be computed; it is
-// **that text's** ratio. The ratio varies with the MATERIAL, from chunk to chunk, so no
-// number attached to an endpoint can absorb it. Worse, it would err the unsafe way: probe
-// text is prose-like and tokenizes sparsely, so a bound derived from its ratio is larger
-// than one derived from the conservative constant, and the documents it then refuses are
-// the dense ones — which is the failure being fixed. The limit is asked for because it
-// belongs to the endpoint; the ratio stays a conservative first guess because it belongs
-// to the material, and the material is not known until it is chunked. That is the division
-// of labour between this and the per-file narrowing in internal/storage, and it is why
-// both exist.
+// **that text's** ratio. On real material it spreads widely — roughly 1.4 to 4.8 against
+// one tokenizer — so it is a property of the MATERIAL, and no number attached to an
+// endpoint can
+// absorb it. Worse, it would err the unsafe way: probe text is prose-like and tokenizes
+// sparsely, so a bound derived from its ratio is larger than one derived from the
+// conservative constant, and the documents it then refuses are the dense ones — which is
+// the failure to avoid. The limit is asked for because it belongs to the endpoint; the
+// ratio stays a conservative first guess because it belongs to the material, and the
+// material is not known until it is chunked. That is the division of labour between this
+// and the per-file narrowing in internal/storage, and it is why both exist.
 
 // Where an input capacity came from.
 const (

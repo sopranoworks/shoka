@@ -2,9 +2,9 @@ package librariansrc_test
 
 // The test configuration's reader.
 //
-// The rule that a test names no model requires it to take its endpoint and its model
-// from the repository's own test configuration rather than from a name in its source,
-// and forbids reading the deployment's file to get either.
+// A test takes its endpoint and its model from the repository's own test configuration
+// rather than from a name in its source, and does not read the deployment's file to get
+// either.
 //
 // # Why it is not livecfg
 //
@@ -106,7 +106,8 @@ func testBackendConfig(t *testing.T, unchecked string) (libbench.Config, string)
 //
 // An exported credential is always used and never overwritten. Absent one, a NON-loopback
 // endpoint is still an unmet precondition — the call would go somewhere that can refuse it.
-// "It is not a credential and grants
+// A loopback endpoint gets the same inert placeholder `internal/storage`'s `diagKey`
+// supplies, for the same stated reason: "It is not a credential and grants
 // nothing." Nothing is read from the environment except whether the variable is set, which
 // is `KeyPresent`'s own question, and no value is ever printed.
 //
@@ -194,14 +195,12 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	embedder.Provider, embedder.BaseURL = bcfg.EmbedderProvider(), bcfg.EmbedderBaseURL()
 	testBackendCredential(t, embedder, source, unchecked)
 
-	// The reachability rung: something is listening at the embedder's address. Without it, an
-	// endpoint that refused the connection read as the SUBJECT failing ("LIVE GATE FAIL: ...
-	// did not answer a one-word embedding: connection refused"), which an operator's declared
-	// opt-out does not cover. A host with no backend is the case that declaration exists for (CI
-	// declares nothing: it runs scripts/ci/go-test.sh --without-ladder-rows, so these rows are not in a
-	// runner's selection) - so the missing rung is an unmet precondition, and goes to livegate.Unmet like
-	// every other: a failure unless the operator declared SHOKA_GATE_ALLOW_SKIP=1 in the invocation, a
-	// skip that says what it did not check if they did.
+	// The reachability rung: something is listening at the embedder's address. A host with no
+	// backend is the case that declaration exists for (CI declares nothing: it runs
+	// scripts/ci/go-test.sh --without-ladder-rows, so these rows are not in a runner's
+	// selection) - so the missing rung is an unmet precondition, and goes to livegate.Unmet like
+	// every other: a failure unless the operator declared SHOKA_GATE_ALLOW_SKIP=1 in the
+	// invocation, a skip that says what it did not check if they did.
 	livegate.Reachable(t, livecfg.Backend{Source: source, Provider: embedder.Provider, BaseURL: embedder.BaseURL}, unchecked)
 
 	// There is no residency rung here.

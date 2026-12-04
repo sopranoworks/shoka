@@ -6,9 +6,8 @@ package librariansrc_test
 // written out in each diagnostic file, while `diagRerankURL` (librarian_livegate_test.go)
 // reads the address from a configuration: one question, one answer in one test package.
 //
-// A
-// value in fourteen places is a value with no home, and a value with no home is one nobody
-// can look up.
+// This is not tidiness. A value written in many places is a value with no home, and a value
+// with no home is one nobody can look up.
 
 import (
 	"os"

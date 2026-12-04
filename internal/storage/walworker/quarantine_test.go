@@ -191,8 +191,10 @@ func TestPool_DepositFailureKeepsEntry(t *testing.T) {
 // distinction; a transient failure is the same case as any other, judged by
 // TestPool_FailThenSucceedRemovesEntry.
 
-// The old order (remove, then count) left a window in which the WAL was
-// drained and Stats() still read zero.
+// TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted pins the order in
+// runQuarantine: the quarantine is counted BEFORE the entry
+// leaves the WAL. The opposite order (remove, then count) leaves a window in which the
+// WAL is drained and Stats() still reads zero.
 //
 // By a hold: the test-only seam sits between the two statements, whichever order they stand
 // in, and the test reads both facts there. With the count first, the entry is still pending

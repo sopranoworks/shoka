@@ -40,7 +40,7 @@ type ReachFinding struct {
 	// Reached reports that the document is among them.
 	Reached bool
 	// Route is which derivation produced the ranks: the term one alone, or the fused
-	// one.
+	// one. A table that does not say which it is cannot be read.
 	Route ReachRoute
 	// Scored is how many of the retrieved rows carried a cosine. A hit carries one
 	// exactly when its document has a stored vector (librarian.Hit.Similarity), so it
@@ -222,8 +222,10 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 //
 // Where a real embedder would put anything. HashEmbedder's cosine tracks TOKEN OVERLAP,
 // not meaning; two documents saying the same thing in different words are far apart here
-// and near each other under a model. Do not rewrite a fixture on a stand-in's
-// ranks.
+// and near each other under a model. The consequence is that with the stand-in in
+// play `mmlu-recall`'s needle can fall to rank 12 in the fused route with nothing competing
+// for it — so a disagreement between the two tables has three possible causes and the
+// stand-in's geometry is one of them. Do not rewrite a fixture on a stand-in's ranks.
 //
 // # What the loss looks like when it is the stand-in
 //

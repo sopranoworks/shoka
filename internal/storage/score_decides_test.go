@@ -62,9 +62,9 @@ func scoreFixture(t *testing.T) *FSGitStorage {
 // one of the query's two terms. It takes a seat because BM25 ranks it first, and it takes
 // the FIRST seat.
 //
-// With the gate keeping arrivals rather than the best
-// (search's keepArrival), the document is offered at position 101 of the most informative
-// term's stream, thirty seats are already taken by then, and it is not held at all.
+// With a gate that keeps arrivals rather than the best (search's keepArrival), the
+// document is offered at position 101 of the most informative term's stream, thirty
+// seats are already taken by then, and it is not held at all.
 func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAnOldDocumentCarryingEveryTermIsSeated")()
 	s := scoreFixture(t)
@@ -93,9 +93,9 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 // one is the OLDEST of them, and every place in the half goes to a newer document that
 // scores the same — so it is not retrieved at all. Two terms: it is first.
 //
-// The first assertion says "not held". The half is bounded, so the fact is read where it is
-// the fact — a document a hundred places down is not in a set of twenty — and
-// indexOfKey went with the assertion that needed it.
+// The first assertion says "not held": the half is bounded, so a document a hundred
+// places down is not in a set of twenty. Were the half opened at no width, the same
+// assertion would be one about the document's RANK.
 //
 // Either form holds the same thing, which is the second assertion: what a reader does to
 // reach that document is ADD A TERM, and the score must answer.

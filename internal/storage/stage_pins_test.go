@@ -168,9 +168,6 @@ func TestADocumentThatAnswersOnlyByMeaningIsInTheRows(t *testing.T) {
 // a different term and matches no posting.
 const stageWalkQuery = "lanternwick"
 
-// TestADocumentOnlyTheWalkCanFindIsInTheRows pins the case 576f28d broke: a document
-// findable by substring and by nothing else must reach the answer.
-//
 // # What already covers this
 //
 // TestTheLimitDoesNotBoundTheSubstringHalf and TestACutAnswerSaysItWasCut both drive the
@@ -253,7 +250,11 @@ const stageLimitQuery = "lantern"
 //
 // # Why the limit is applied last
 //
-// `limit` is applied LAST, to what the ordering produced (C.arranged).
+// `limit` is applied LAST, to what the ordering produced (C.arranged). Applying it first
+// — to the set, before anything is ordered or classified — is
+// not a different order of two independent steps: the exemption is decided per candidate
+// while the answer decides what it holds, so a cut that runs before that decision cannot
+// know which candidates it may not cut.
 //
 // With `c.items = c.items[:limit]` spliced into the
 // head of C.arranged — the limit applied to the set before C.places and orderByRanking
@@ -497,6 +498,12 @@ func stageWalkedRows(res HybridSearchResult) int {
 // With
 // Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer), the seats removed
 // and nothing else touched — the answer is not bounded by the seats.
+//
+// The second subtest is caught at the MERGE, and the number its refusal names follows the
+// ranked side rather than being a constant. The merged set is opened at PhraseSeats plus
+// what the ranked side actually holds (C.answerSeats) — here `limit` is 1, so the ranked
+// half is opened at 2 and brings 2, and the merge refuses the 202nd document an exact side
+// that broke its own bound offers it.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus")()
 	const corpus = search.PhraseSeats + 13
@@ -537,7 +544,10 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 //
 // # What already covers this
 //
-// Neither holds the second half for the WALK, and the walk is
+// TestANarrowedSearchNarrowsTheWholeAnswer holds the NARROWING at R over a
+// fixture of 32 documents, 10 in the range — and TestTheRangeBoundsThePostingsWalk holds
+// the POSTINGS side of the second half as a measurement, counting decoded postings
+// through a counting source. Neither holds the second half for the WALK, and the walk is
 // the side where the range is checked before the file is read.
 //
 // # What distinguishes bounding from filtering at R, since the rows would be the same

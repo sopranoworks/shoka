@@ -586,12 +586,13 @@ func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
 // then RRF, then this — because a reranker modifies a settled candidate list rather
 // than selecting one, and it is the only stage that costs a model round-trip.
 //
-// It is installed on the STORE and not on any one tool, because
+// cmd/shoka installs one here at startup, from librarian.rerank_url
+// (cmd/shoka/main.go). It is installed on the STORE and not on any one tool, because
 // re-ranking is a stage of the ranking rather than something a caller does with a
 // result: search_files in hybrid mode and ask_the_librarian rank the same corpus
 // through the same judge and cannot be made to rank it differently. The librarian
-// used to own a cross-encoder and rerank its own hits after receiving them; it does
-// not, and pkg/librarian is now only the client.
+// owns no cross-encoder and does not rerank its own hits; pkg/librarian is only
+// the client.
 //
 // It is ABSENT by default, and absent means absent: a deployment that names no
 // rerank_provider and no rerank_url has no judge, the owner installs nil, and

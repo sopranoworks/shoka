@@ -52,8 +52,8 @@ const windowHTTPTimeout = 3 * time.Second
 //
 // They are NOT "how gemini and anthropic answer". Those two providers' SDKs state a
 // model's window on a TYPED Models.Get (Model.InputTokenLimit, ModelInfo.MaxInputTokens),
-// which does not pass through this list; nothing in this package reads those typed
-// answers.
+// which never passed through this list; nothing in this package reads those typed answers
+// now.
 //
 // What they are is names a COMPATIBLE server may borrow — the same status as
 // max_model_len and loaded_context_length, neither more nor less. They earn their

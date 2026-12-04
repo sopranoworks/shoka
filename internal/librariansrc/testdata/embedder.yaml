@@ -4,20 +4,17 @@
 #
 # A test names no model; the test configuration names it instead, in a file of the
 # repository's own with its own shape, written for tests and not in the deployment's
-# config format. The deployment's
-# file is the live environment, which a test must not read.
+# config format. Before this file, twelve gates had no configuration at all.
 #
 # WHERE THE VALUES COME FROM
+#
+# They are the defaults of the test sources.
 #
 #   base_url    `http://localhost:11434/v1`, the default embedding base.
 #   embed_model `nomic-embed-text`, the default embedding model. `livecfg.SameTag`
 #               treats an absent tag as `:latest`, so `nomic-embed-text:latest` is the
 #               same value.
 #   provider    `openai` — the model server's OpenAI-compatible surface, which is what `/v1` is.
-#
-# `vector_search_test.go` says that backend is one "this deployment does not run", and
-# `llm/openai.go` says "this environment's ollama + nomic-embed-text". Neither statement
-# is the deployment's file; both are in the tree.
 #
 # THE FORMAT IS NOT THE DEPLOYMENT'S
 #
@@ -44,15 +41,16 @@
 #
 # WHAT IS STILL NOT HERE, AND WHY
 #
-# `max_steps`. Each gate states its own and
-# none of them reads one from a configuration, so there is nothing here for them to read.
+# `max_steps`. Not a key of this file: it is not a property of the backend, and the ask
+# path has no composing loop for a step budget to bound.
 #
 # `request_timeout`. Deliberately absent rather than typed in: the reader resolves an
 # omitted value to `livecfg.DefaultRequestTimeout`, which is the same resolution
 # `internal/config.applyDefaults` performs for the server. A deployment that omits the key
 # gets the ceiling it actually runs with, and so does a gate.
 #
-# The section below is theirs.
+# `rerank_url` / `rerank_model` are in the file, and `rerank_url` has an
+# address. The section below describes them.
 #
 # No credential, still. See above.
 #
@@ -117,12 +115,15 @@
 # In `configs:` below, the entry's own rerank_* keys name the decision model (`d1-3b` at
 # `/v1/systemone`); the two rerank values above are those of its `cross_encoder:` block.
 #
-# This backend NAMES its rerank model, and a named
-# model is sent. `calibration.yaml`'s reranker role still records the identity as
-# unverifiable-from-configuration; that entry is about what a tuned test could compare and is
-# not disturbed here.
+# This backend NAMES its rerank model, and a named model is sent. `calibration.yaml`'s
+# reranker role records the identity as unverifiable-from-configuration; that entry is
+# about what a tuned test can compare.
 #
 # `base_url` is UNCHANGED: `127.0.0.1:11434` is the address this value already resolves to.
+#
+# A row run against a model other than the one it is tuned to RUNS and records the
+# mismatch (`calibration.yaml`).
+# NOTHING here is re-registered or re-calibrated to make a row run.
 configs:
   - name: local-backend
     provider: openai

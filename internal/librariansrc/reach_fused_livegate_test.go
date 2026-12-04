@@ -17,8 +17,10 @@ package librariansrc_test
 //
 // # What this is
 //
-// A feature hash's cosine is token overlap, so a 25 kB document that answers
-// nothing outscores a 251-byte needle on breadth of bucket support alone.
+// A fused column built over `libbench.HashEmbedder` is worth little:
+// no row of it is a statement about production, whether it moves or agrees.
+// A feature hash's cosine is token overlap, so a 25 kB document that
+// answers nothing outscores a 251-byte needle on breadth of bucket support alone.
 //
 // `libbench.CheckSubjectsReachOnBothRoutes` takes its embedder from the caller's
 // `libbench.StandIn`. So the real measurement needs a CALLER and no new mechanism, and
@@ -50,8 +52,9 @@ package librariansrc_test
 //
 // **`SHOKA_CONFIG` is not consulted by this gate.**
 //
-// Its FIRST RUN is the experiment `0d86967` named and could not perform. If any
-// of them survives a real embedder, that row is a finding about the FIXTURE — the case's
+// It performs the experiment a hash-based column cannot. Crossings that are only the
+// hash's geometry leave this green. A row that crosses
+// under a real embedder is a finding about the FIXTURE — the case's
 // corpus or its question — and the failure names the document and both ranks. It is not
 // fixed by narrowing the finding: a document nothing serves is not made less inert by
 // being worded more precisely.
@@ -112,7 +115,10 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		"and so whether the crossings seen under the stand-in hash are the hash's " +
 		"geometry or the fixtures'"
 
-	// A different embedder's table is a different measurement, not a red. So it
+	// Where each subject lands on the fused route is the configured embedder's geometry —
+	// that is the whole reason this row exists rather than the stand-in answering it: a
+	// stand-in's geometry moves subjects across the cut on the same
+	// question. A different embedder's table is a different measurement, not a red. So it
 	// is a rung (calibration_test.go).
 	st := requireCalibrated(t, libbench.RoleEmbedder, unchecked)
 
@@ -352,6 +358,12 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 
 // timedEmbedder puts `livecfg.DefaultRequestTimeout` — the ceiling the SERVER resolves for a
 // deployment that names none — on each embedding REQUEST.
+//
+// It is not a number typed in here and not one measured from anything: it is the same
+// declaration the chat client has, applied one level down.
+// A gate that runs unbounded because nobody named a bound is the same defect
+// one level down, and a round-trip the server would have cut off is not one this gate should
+// wait on either.
 //
 // It implements EmbedBatch as well as Embed, because `libbench.CachingEmbedder` type-asserts
 // for `llm.BatchEmbedder` and a decorator that dropped the batch route would silently turn

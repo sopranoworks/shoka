@@ -91,10 +91,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 //
 // # Why what found a row does not follow `limit`
 //
-// TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow, which asked one corpus two
-// questions differing only in `limit` and read the PROVENANCE of a row: under the earlier
-// rule a narrow limit opened a narrow pool, so a document past it came back `exact` where a wider
-// pool said `both`. Under
+// Under
 //
 //	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
 //

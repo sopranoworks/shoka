@@ -103,9 +103,8 @@ type pathLine struct {
 //
 // # It was rewritten when the path was
 //
-// The stages it measured do still exist — what is admitted, what survives
-// the fusion, what reaches the answer — so it measures the same three, through the
-// path's own entrance.
+// The stages measured are what is admitted, what survives the fusion and what reaches
+// the answer, all through the path's own entrance.
 func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limit int) []stageSample {
 	t.Helper()
 	q, corpus := askProject(t, s, ns, proj, query, limit)

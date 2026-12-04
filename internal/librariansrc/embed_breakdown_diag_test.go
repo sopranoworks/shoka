@@ -12,9 +12,9 @@ package librariansrc_test
 
 // Where does the time of embedding a corpus go?
 //
-// This harness produces the breakdown before
-// anything is changed, because a guess about where the time goes, acted on, produces a
-// change nobody can attribute.
+// Embedding a 1000-document corpus can take many minutes, and a total says nothing about
+// where they are spent. This harness produces the breakdown, because a guess about where
+// the time goes, acted on, produces a change nobody can attribute.
 //
 // It separates the backend from everything else by running the SAME path twice over the
 // SAME corpus: once with a null embedder that returns instantly, and once with the real
@@ -141,6 +141,9 @@ func (n nullEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, 
 	return vector.New(make([]float64, n.dims))
 }
 
+// embreakRun writes a corpus into a fresh store, indexes it with the given embedder, and
+// returns the wall time from "start the worker" to "hybrid search stops reporting
+// Degraded".
 func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model string) (time.Duration, *storage.FSGitStorage, func()) {
 	t.Helper()
 	dir := t.TempDir()
@@ -159,13 +162,12 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 	start := time.Now()
 	storagetest.StartVectorWorker(t, s, 0)
 
-	// The measured quantity is unchanged: this still returns the
-	// wall from "start the worker" to "the index is built", which is what the search-based
-	// wait was standing in for. The two loops it replaced polled the counter and then ran a
-	// hybrid search every 200ms until it stopped reporting Degraded; that door embeds the
-	// query, so the second could have sent 22,500 embedding requests (75min / 200ms) into
-	// the endpoint this build has just saturated. The bound is the deadline this function
-	// already has.
+	// One wait, asking the store (WaitVectorReady): the per-project flag the sweep sets when
+	// this project's index is built, woken by its broadcast — no search, no interval, nothing
+	// sent. The measured quantity is the wall from "start the worker" to "the index is built".
+	// Polling a hybrid search until it stops reporting Degraded would not do: that door embeds
+	// the query, so the poll sends embedding requests into the endpoint this build has just
+	// saturated. The bound is the deadline this function already has.
 	deadline := time.Now().Add(75 * time.Minute)
 	wctx, wcancel := context.WithDeadline(ctx, deadline)
 	defer wcancel()

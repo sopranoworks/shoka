@@ -106,7 +106,7 @@ func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
 		}
 		if rec.Rerank.Refusals == 0 {
 			t.Errorf("the judge refused %d times and the record counts %d refusals — the "+
-				"refusal the record exists to make visible is discarded again", asked, rec.Rerank.Refusals)
+				"fact the store's Warn exists to make visible is discarded", asked, rec.Rerank.Refusals)
 		}
 		if rec.Rerank.Error == "" {
 			t.Errorf("the record carries no cause for the refusal; a gate that fails on this " +

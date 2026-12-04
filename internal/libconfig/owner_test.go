@@ -181,6 +181,9 @@ func libBlock(enabled bool, model, baseURL, rerankURL string, embedding bool) st
 	return b
 }
 
+// TestAReloadChangesWhatTheOwnerAnswers pins that a reload changes
+// the owner's answers.
+//
 // The owner is asked before and after, through the same call every write path takes. It is
 // not a log line that has to be read and it is not derived from a pointer: the generation
 // rises, and every answer follows the configuration that was applied.
@@ -211,6 +214,9 @@ func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
 	require.Empty(t, second.Failures)
 }
 
+// TestTheJudgeFollowsAReload pins that a reload re-installs the judge, in
+// both directions.
+//
 // A judge installed only at wiring time would leave an edited rerank_url without effect
 // until the process restarted, while the client, the budget, the window, the fingerprint
 // and the embedding role all followed the reload.
@@ -251,6 +257,9 @@ func TestTheJudgeFollowsAReload(t *testing.T) {
 	})
 }
 
+// TestJudgeConfiguredIsAnsweredFromTheConfiguration pins that "is a judge configured" is
+// answered from the configuration, against the shape it replaced.
+//
 // `judge != nil` at the caller would answer from a pointer the caller happens to hold.
 // The answer is read from the ADDRESS, and what is installed agrees with it at every
 // row, whitespace included.
@@ -275,8 +284,8 @@ func TestJudgeConfiguredIsAnsweredFromTheConfiguration(t *testing.T) {
 	}
 }
 
-// TestApplyIsAtomicUnderReadersAndReloads is ca60459d's concurrency claim, proved rather
-// than stated: a reload happens while searches are running.
+// TestApplyIsAtomicUnderReadersAndReloads is the concurrency claim, proved rather than
+// stated: a reload happens while searches are running.
 //
 // What protects the swap is one write lock over the WHOLE installation — so two reloads
 // cannot interleave, and "the generation rose" means every destination was reached — plus
@@ -336,7 +345,8 @@ func TestApplyIsAtomicUnderReadersAndReloads(t *testing.T) {
 		"the last application left the answer and the installation agreeing")
 }
 
-// State carries a description and no handle.
+// TestNothingIsHandedOutToNilCheck is the boundary, asserted on the type rather than argued
+// in a comment: State carries a description and no handle.
 //
 // A caller that could get the judge, the client or the embedder out of the owner would be
 // a caller that could decide for itself whether one was configured, which is the shape the

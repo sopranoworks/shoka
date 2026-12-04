@@ -23,12 +23,12 @@ package libbench
 //
 // # Where the model name is
 //
-// A role names the CONFIGURATION KEY its model
-// comes from (`model`, `embed_model`, `rerank_model`, the keys `testdata/embedder.yaml`
-// already holds) and the registry names the model each tuned test was calibrated against.
-// The two are separate documents on purpose: an edit to `embedder.yaml`'s `model:` then
-// makes the two disagree, which is the SKIP condition, instead of silently re-labelling
-// every tuned test as calibrated against whatever was just configured.
+// A role names the CONFIGURATION KEY its model comes from
+// (`model`, `embed_model`, `rerank_model`, the keys `testdata/embedder.yaml` already
+// holds) and the registry names the model each tuned test was calibrated against. The two
+// are separate documents on purpose: an edit to `embedder.yaml`'s `model:` then makes the
+// two disagree, which is the SKIP condition, instead of silently re-labelling every tuned
+// test as calibrated against whatever was just configured.
 //
 // # What the registry is for
 //
@@ -254,13 +254,11 @@ type TunedEntry struct {
 	// body calling `requireCalibrated`. Every reader of the field was a check holding the
 	// declaration against something else, and there were three:
 	//
-	//   - [CalibrationFile.Malformed] — a row entry had to state it, and no element entry
-	//     might. Both branches existed because the field existed.
-	//   - `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow` — then named
-	//     `…AndSkipsWhenItSaysItDoes`, and keyed on the flag: `true` meant the body must call
-	//     the helper, `false` meant it must not.
-	//   - `TestThePlanSaysWhatEachRowWillDoOnAMismatch` — no LADDER row's entry might say
-	//     `false`.
+	//   - [CalibrationFile.Malformed] — it checks what a row entry states.
+	//   - `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow` — it reads the body of
+	//     each ladder row for the call to the helper.
+	//   - `TestThePlanSaysWhatEachRowWillDoOnAMismatch` — it checks the activation plan
+	//     against what each row does.
 	//
 	// **Why the boundary did not survive.** Not because the state it guarded cannot be reached
 	// — it can. The reachability rungs decide ACCESS and never decide calibration: a ladder row

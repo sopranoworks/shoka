@@ -6,7 +6,9 @@ package libbench
 // recomputes thousands of them over many minutes and arrives at the same numbers, which is
 // the single largest avoidable cost in a matrix run.
 //
-// Most of those determine which TEXT is embedded rather
+// THE KEY. What determines a stored vector is the index's
+// BuildConditions: schema, chunker version, max_bytes, embed_input_version, provider,
+// base_url, model and model_identity. Most of those determine which TEXT is embedded rather
 // than what the model does with it — the chunker version and max_bytes decide the chunk
 // boundaries, embed_input_version decides what wrapping the text gets — and this cache sits
 // BELOW all of them, at the Embedder, where it sees the final text after every one of those

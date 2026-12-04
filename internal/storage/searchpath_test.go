@@ -82,7 +82,7 @@ func evaluationOf(c search.C, path string) float64 {
 //
 // It is READ FROM THE PATH rather than restated here — the path's own exported constant,
 // which is the contract's default — so a test moves with the number instead of drifting
-// from it.
+// from it. It is not a seat count, because there is not one.
 func searchSeats(t testing.TB, s *FSGitStorage, namespace, projectName string) int {
 	t.Helper()
 	_, _ = askProject(t, s, namespace, projectName, "seats", 0)

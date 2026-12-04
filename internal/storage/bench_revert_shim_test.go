@@ -10,7 +10,11 @@ import (
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// Two things are gone.
+// The shim: this file holds the parts of the benchmark that depend on storage's own
+// signatures, so that bench_revert_test.go does not.
+//
+// The closure below raises a question the way the door does: it passes no candidate
+// filter and no namespace.
 
 // hybridCandidatePool is the pool width the fixtures scan at. The seat count lives in
 // the path's package, so the name is supplied here, in the shim, rather than a second

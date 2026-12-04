@@ -19,7 +19,14 @@ import (
 // make possible.
 //
 // With no embedding model there is no vector arithmetic anywhere in the search, so
-// there is nothing for a vector rule to protect and none is applied.
+// there is nothing for a vector rule to protect and none is applied. The question is
+// ToClex's — a whole derivation, not a damaged ToCvec — and the gate that seats its
+// candidates has no vector rule at all, so there is nothing for a well-meaning hand to
+// hoist over the path.
+//
+// What is checked here is the consequence a caller sees: every document BM25 ranked
+// reaches the caller, in BM25's order, with BM25's score, and none of them carries an
+// invented similarity.
 func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestNoEmbeddingPathAppliesNoVectorRule")()
 	s, _ := newStore(t, Options{})
@@ -379,8 +386,11 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 // TestATermCandidatePointsAtThePartThatAnswers is what
 // TestATermCandidatesPositionIsInThePartItsTermsAreIn became.
 //
-// The claim it pinned was that a term candidate's position lands in the section holding
-// the query's terms, and that the stored part containing that position is that section.
+// A term candidate's position does NOT land in the section holding the query's terms, ON
+// PURPOSE: a term's position is where the WORD is, not where the ANSWER is (a judgement
+// can be shown a document's title while the sentence that answers sits far down the
+// body). So the term retrieval points at the part the document's own vectors say is
+// closest to the question, and the term's own line has no reader.
 //
 // The fixture makes the two disagree deliberately. Each document puts the query's terms
 // in a different, known section, and the BEST-scoring part is a different, known section

@@ -9,7 +9,9 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
 
-// Benchmarks for the 576f28d revert.
+// Benchmarks for the per-search full scans, which take no candidate filter. Everything
+// that depends on storage's own signatures (lexicalHalf's, for one) lives in
+// bench_revert_shim_test.go.
 //
 // No embedder, no LLM, no reranker, no network: benchEmbedder is a pure function of its
 // input string and the document vectors are written into the index directly.
@@ -73,7 +75,9 @@ func benchDoc(i int) string {
 }
 
 // benchFixture builds a project of benchFiles documents in a temp dir with a fully
-// populated chunk-vector index, and returns the storage and that index.
+// populated chunk-vector index, and returns the storage and that index. Every file is
+// indexed, so a candidate filter over indexed paths would admit all of them: a
+// comparison with and without one is of cost, not of two different result sets.
 func benchFixture(b *testing.B) (*FSGitStorage, *vectorindex.Store) {
 	b.Helper()
 	dir := b.TempDir()

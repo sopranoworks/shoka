@@ -827,11 +827,11 @@ func (o embedWaitOutcome) err() error {
 // embeddingWait — and never written as a duration. `ceiling` is the trial's own
 // Config.RequestTimeout, the same field the embedder is built with.
 //
-// A FAILED embedding is a failure here, and that is the substantive change. The old
-// condition — embedded+failed >= target — treated "the backend refused this document"
-// as "this document is done", so a corpus could reach the ranking with documents that
-// carry no vector at all, silently and in whatever number. It is not a degraded trial;
-// it is a different corpus.
+// A FAILED embedding is a failure here. A condition of embedded+failed >= target
+// would treat "the backend refused this document" as "this document is done", so a
+// corpus could reach the ranking with documents that carry no vector at all, silently
+// and in whatever number: a file with no vector index, present in the corpus and absent
+// from the measurement. It is not a degraded trial; it is a different corpus.
 func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) error {
 	wait := embeddingWait(target, ceiling)
 	start := time.Now()

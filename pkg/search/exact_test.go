@@ -48,6 +48,9 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 // past its own number. It is the property the seats existed for: what a search holds is
 // a function of the caller's number and never of the corpus.
 //
+// Every set is bounded, the ranked halves included, although the
+// expression
+//
 //	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
 //
 // Unbounded is a width, and it is the one at which a half's work follows the
@@ -206,7 +209,7 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 // TestTheMeaningStreamIsNotPulledPastTheHalfsWidth is the same property for the
 // retrieval whose order has to be computed rather than stored.
 //
-// That premise is gone: the half is bounded again, the meaning retrieval hands its
+// The half is bounded, the meaning retrieval hands its
 // candidates back best first, and a bounded arrival set full of better candidates is a
 // stream that stops.
 //
@@ -214,6 +217,11 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 // retrieval's — is not this test's to hold, and it lives where the cut is:
 // TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt over C.arranged, which is where
 // `limit` is applied and where the exemption and the recency place are known.
+//
+// The two numbers are the point: the stream
+// is pulled 2n+1 times, because that is how many candidates MMR is given to choose from,
+// and the set that leaves holds 2n — the n MMR selected, then what it declined, which
+// the answer's own arrangement may still reach (C.diversified).
 func TestTheMeaningStreamIsNotPulledPastTheHalfsWidth(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheMeaningStreamIsNotPulledPastTheHalfsWidth")()
 	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}

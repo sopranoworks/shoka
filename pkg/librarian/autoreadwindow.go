@@ -13,6 +13,13 @@ import (
 // returns from there to the end of the file. When the match sits near the end, that window
 // is far SMALLER than the allowance, and the rest of the allowance is simply not spent.
 //
+// Take a long report whose match sits near its end: the window from the match to the
+// end of the file can be a few hundred characters of a closing section, while the
+// report states its outcome in its opening, thousands of characters before the
+// window. Shorter documents in the same context arrive whole, so a model can see the
+// older statements they carry and never the newer one, although the long document is
+// granted far more characters than it uses.
+//
 // # What this does
 //
 // The matched passage is kept exactly as it is — reading AT

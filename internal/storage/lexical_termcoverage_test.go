@@ -66,6 +66,10 @@ func TestTermCoverage_DuplicatesCollapse(t *testing.T) {
 	assert.Equal(t, []string{"helm"}, cov.Absent)
 }
 
+// TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent pins that scripts without word
+// spacing are split before their terms are judged: a Japanese query left as ONE token
+// would be present in no term table, so a per-term rule would read every such
+// query as wholly absent and refuse it on sight.
 func TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent")()
 	_, path := tcProject(t, map[string]string{

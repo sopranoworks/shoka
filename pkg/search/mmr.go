@@ -56,8 +56,11 @@ var (
 // is the safe direction, because the alternative is dropping a document for a reason
 // nobody could take.
 //
-// It used to refuse the whole set — one unmeasurable candidate, ErrNilVector, no
-// selection at all. The requirement is per PAIR,
+// It does not refuse the whole set over one unmeasurable candidate (ErrNilVector, no
+// selection at all). The TERM half's
+// candidates are located chunks, and a document the vector index does not yet hold is
+// located at no position and carries no vector, so a single unindexed file in the corpus
+// would fail EVERY search the moment lambda leaves 1. The requirement is per PAIR,
 // at the moment the pair is compared (maxSelectedSimilarity), and not a property of the
 // set.
 //

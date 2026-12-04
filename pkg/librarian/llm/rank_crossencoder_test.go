@@ -141,8 +141,8 @@ func TestCrossEncoder_ScoresAreReturnedInPassageOrder(t *testing.T) {
 	assert.False(t, hasModel, "an unset model is omitted, not sent empty")
 }
 
-// TestCrossEncoder_OnePairPerRequest pins sending one pair per request, at the request
-// level: N passages are N requests, each carrying exactly one document.
+// TestCrossEncoder_OnePairPerRequest pins the one-pair form at the request level:
+// N passages are N requests, each carrying exactly one document.
 func TestCrossEncoder_OnePairPerRequest(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_OnePairPerRequest")()
 	s := newRerankServer(t)

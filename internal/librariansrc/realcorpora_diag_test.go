@@ -2,9 +2,8 @@ package librariansrc_test
 
 // A decision model as a ranking provider, over real corpora
 //
-// The questions are ones with a known answering document: two over one real project and one
-// over another. NO question is written here to make up a number; the operator supplies more
-// if more are wanted.
+// NO question is written here
+// to make up a number.
 //
 // Each embedder gets its own prepared copy of the two projects (the caller `cp -a`s the
 // projects out of the corpus store, leaving the vector and index databases out, so the index is built

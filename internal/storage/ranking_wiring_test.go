@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property that a newly
+// written, never embedded file is findable, asserted rather than argued.
+//
 // The vector index is CONFIGURED, POPULATED and READY — the exact condition under
 // which the removed admission rule used to fire — and two files are written and
 // never embedded. One contains the query as a literal phrase; the other contains its

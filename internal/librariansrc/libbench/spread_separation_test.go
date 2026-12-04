@@ -272,12 +272,13 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		spec.NearMissLevels = []int{0}
 		spec.MinLines = 40
 		spec.MaxLines = 40
-		//   - ONE DOCUMENT SHAPE on the headings facet. Since chunking.RuleVersion 4 a
-		//     document with `##` headings is chunked by them and a document without is one
-		//     section divided at its paragraphs — a heading-only row, a body row — so the
-		//     generator's balanced facet made two populations on an axis the pin does not
-		//     vary, and the separation stopped being disjoint (30 of 60 documents had no
-		//     headings). Every document has headings here, and the require below holds it:
+		//   - ONE DOCUMENT SHAPE on the headings facet. Under
+		//     chunking.RuleVersion 4 a document with `##` headings is chunked by
+		//     them and a document without is one section divided at its
+		//     paragraphs — a heading-only row, a body row — so the generator's
+		//     balanced facet would make two populations on an axis the pin does not
+		//     vary, and the separation would stop being disjoint.
+		//     Every document has headings here, and the require below holds it:
 		//     every document is chunked by its headings alone.
 		spec.HeadingsLevels = []bool{true}
 		if answerDups > 0 {

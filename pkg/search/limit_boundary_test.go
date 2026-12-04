@@ -99,6 +99,10 @@ func TestALimitedAnswerStillHoldsEverySubstringMatch(t *testing.T) {
 // the switch was read. That assertion was the defect's shape written down: an answer whose
 // ordering was chosen on part of its own evidence. `late` is a term match either way, so
 // this search HAS a lexical axis, and the answer it produces is the fused one.
+//
+// The order below is what the limit-last
+// arrangement produces for this fixture. `truncated` is reported here:
+// three candidates match and two are offered.
 func TestTheOrderingsSwitchIsSettledByEveryCandidate(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheOrderingsSwitchIsSettledByEveryCandidate")()
 	corpus := &testCorpus{

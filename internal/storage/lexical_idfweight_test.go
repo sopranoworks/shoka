@@ -2,6 +2,12 @@ package storage
 
 // idf as a WEIGHT, not as a ranking.
 //
+// An idf-RANKED coverage rule fails on an arithmetic identity: absent terms all
+// share the maximum idf, so "is the most informative term present" collapses to "are all
+// terms present". That rules out the ranking but not the statistic: there is still idf
+// as a WEIGHT, a coverage fraction in which a rare absent term counts for more than
+// a common one.
+//
 // The weight fails too, and by a second identity rather than by a measurement, because the
 // question turns out to be decidable from the formula:
 //

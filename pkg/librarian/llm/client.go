@@ -79,6 +79,8 @@ type Block struct {
 	// the thoughtSignature it issued, or the request is rejected with 400 and the
 	// tool-calling conversation cannot continue past its second round-trip.
 	//
+	// # Why the bytes are carried rather than a conclusion
+	//
 	// The overflow seam (since removed) faced the same question and answered it by carrying the
 	// CONCLUSION across while each provider kept its evidence in its own file. That
 	// works when the provider-specific material reduces to something shared. This does
