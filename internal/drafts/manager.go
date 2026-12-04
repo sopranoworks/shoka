@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/internal/utils"
@@ -15,7 +16,8 @@ import (
 // Manager handles draft persistence via WebSockets.
 type Manager struct {
 	baseDir       string
-	mu            sync.Mutex
+	drafts        sync.Map     // draft path → *sync.Mutex, that draft's own
+	saving        atomic.Int64 // saves under way (an observable for tests)
 	originChecker func(*http.Request) bool
 	upgrader      websocket.Upgrader
 }
@@ -86,9 +88,9 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, namesp
 	defer conn.Close()
 
 	// Send initial state
-	m.mu.Lock()
+	unlock := m.lockDraft(draftPath)
 	content, err := os.ReadFile(draftPath)
-	m.mu.Unlock()
+	unlock()
 	if err == nil {
 		if err := conn.WriteMessage(websocket.TextMessage, content); err != nil {
 			return
@@ -113,9 +115,19 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, namesp
 	}
 }
 
+// lockDraft takes one draft's lock, which a read or a save of that draft holds: no other draft
+// waits for it. Entries are never removed, one mutex a draft for the process lifetime.
+func (m *Manager) lockDraft(draftPath string) (unlock func()) {
+	own, _ := m.drafts.LoadOrStore(draftPath, new(sync.Mutex))
+	mu := own.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 func (m *Manager) SaveDraft(draftPath string, content []byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.lockDraft(draftPath)()
+	m.saving.Add(1)
+	defer m.saving.Add(-1)
 
 	if err := os.MkdirAll(filepath.Dir(draftPath), 0755); err != nil {
 		return fmt.Errorf("failed to create draft directory: %w", err)
