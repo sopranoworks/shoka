@@ -962,10 +962,27 @@ func (s *FSGitStorage) Write(ctx context.Context, sessionID, namespace, projectN
 	return s.write(ctx, sessionID, namespace, projectName, path, content, ifMatch)
 }
 
+// Create writes a file only where there is none, decided under the lock it writes under; a file
+// already there is a *VersionConflictError carrying its etag.
+func (s *FSGitStorage) Create(ctx context.Context, sessionID, namespace, projectName, path, content string) (string, error) {
+	out, err := s.writeTransformed(ctx, sessionID, namespace, projectName, path, nil, requireAbsent, false, "",
+		func(_ []byte) ([]byte, error) { return []byte(content), nil })
+	return out.ETag, err
+}
+
+// filePresence is what a write requires of the path it writes to.
+type filePresence int
+
+const (
+	eitherWay       filePresence = iota // the file is made or replaced
+	requireExisting                     // an edit of a file that is there
+	requireAbsent                       // the making of a file that is not
+)
+
 // WriteReporting is Write returning what it did: whether the path held a file, and whether that
 // file already held these bytes, both read under the per-file lock the write is made under.
 func (s *FSGitStorage) WriteReporting(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (WriteOutcome, error) {
-	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, false, "",
+	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, eitherWay, false, "",
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 }
 
@@ -1007,7 +1024,7 @@ func wantsFile(path string) error {
 // for a partial edit the only LLM-mediated bytes are whatever it splices in. No
 // new lock, WAL op, commit branch, or NOTIFY kind: append/patch are, to every
 // observer, just file writes.
-func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting, keepIfSame bool, subject string, transform func(current []byte) ([]byte, error)) (WriteOutcome, error) {
+func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, presence filePresence, keepIfSame bool, subject string, transform func(current []byte) ([]byte, error)) (WriteOutcome, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return WriteOutcome{}, err
@@ -1054,7 +1071,7 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		// existence — creation is write_file's job (and its allowlist gate). An
 		// append to an absent path is a typed error that writes nothing. The check
 		// is inside the per-file lock, so it cannot race a concurrent create.
-		if requireExisting && os.IsNotExist(readErr) {
+		if presence == requireExisting && os.IsNotExist(readErr) {
 			return ErrFileNotFound
 		}
 		// What cannot be read cannot be put back.
@@ -1064,6 +1081,9 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		currentEtag := sha256Hex(current)
 		if ifMatch != nil && *ifMatch != currentEtag {
 			return &VersionConflictError{Expected: *ifMatch, Current: currentEtag}
+		}
+		if presence == requireAbsent && readErr == nil {
+			return &VersionConflictError{Current: currentEtag}
 		}
 		newContent, terr := transform(current)
 		if terr != nil {
