@@ -11,6 +11,7 @@
 package uiws
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -93,6 +94,15 @@ func (c *Client) Scope() string {
 // global-read result filter, B-28 stage 3).
 func (c *Client) CanRead(namespace string) bool {
 	return authz.Authorize(c.Scope(), namespace, "", authz.LevelRead) == nil
+}
+
+// Context is the context of the connection's request, which ends when the request does. It
+// is context.Background for a Client built without a request.
+func (c *Client) Context() context.Context {
+	if c.req == nil {
+		return context.Background()
+	}
+	return c.req.Context()
 }
 
 // WriteMessage marshals and sends one {type,payload} frame under the write mutex.

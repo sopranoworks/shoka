@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -95,7 +94,7 @@ func (m *Manager) handleGetHistory(client *uiws.Client, payload json.RawMessage)
 		limit = defaultHistoryLimit
 	}
 
-	commits, err := m.storage.GetHistory(context.Background(), p.Namespace, p.ProjectName, p.Path, limit)
+	commits, err := m.storage.GetHistory(client.Context(), p.Namespace, p.ProjectName, p.Path, limit)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to get history: %v", err))
 		return
@@ -133,8 +132,8 @@ func (m *Manager) handleGetFileAt(client *uiws.Client, payload json.RawMessage) 
 
 // handleGetDiff returns the structured diff of one file between two explicit
 // commits via the phase-1 lock-free storage.DiffVersions, serialised verbatim.
-// The read loop has no per-request context; DiffVersions applies its own
-// deadline internally (context.WithTimeout), so the phase-1 time-cap still holds.
+// It runs under the connection's request context; DiffVersions applies its own deadline
+// within it (context.WithTimeout), so the phase-1 time-cap still holds.
 func (m *Manager) handleGetDiff(client *uiws.Client, payload json.RawMessage) {
 	var p GetDiffPayload
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -142,7 +141,7 @@ func (m *Manager) handleGetDiff(client *uiws.Client, payload json.RawMessage) {
 		return
 	}
 
-	diff, err := m.storage.DiffVersions(context.Background(), p.Namespace, p.ProjectName, p.Path, p.FromHash, p.ToHash)
+	diff, err := m.storage.DiffVersions(client.Context(), p.Namespace, p.ProjectName, p.Path, p.FromHash, p.ToHash)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to diff versions: %v", err))
 		return
