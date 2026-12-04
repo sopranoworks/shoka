@@ -577,7 +577,7 @@ On-demand: `shoka snapshot [--scope …]` triggers a snapshot cycle on the **run
 | Key | Type | Required | Default | Meaning |
 |-----|------|----------|---------|---------|
 | `filelock.max_lease_duration` / `.reaper_interval` | duration | no | `5m` / `1s` | Per-file write-lock lease length and the stale-lease reaper cadence (reads take no lock). |
-| `wal.max_entries` | int | no | `1000` | Write-ahead-log depth threshold; once exceeded, writes are refused (write-disabled mode) until the WAL drains. |
+| `wal.max_entries` | int | no | `1000` | Write-ahead-log depth threshold, per project; once a project's waiting changes reach it, that project's writes are refused (write-disabled mode) until they land. |
 | `wal_worker.min_workers` / `.max_workers` | int | no | `1` / `8` | Bounds of the background git-commit worker pool that drains the WAL (per-project order preserved). |
 | `wal_worker.idle_timeout` / `.scan_interval` | duration | no | `30s` / `100ms` | Worker idle-shutdown timeout and WAL poll cadence. |
 | `wal_worker.backoff_initial` / `.backoff_max` | duration | no | `100ms` / `30s` | Commit-retry backoff bounds. A failing commit is retried without limit; `namespace_health` reports its project `uncommitted` until the fault is cleared. |

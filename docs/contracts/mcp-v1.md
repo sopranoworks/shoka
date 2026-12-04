@@ -540,8 +540,8 @@ Apply to every tool unless noted:
   - `wal_pending` absent: no entry awaits its background git commit (otherwise N
     entries do). `wal_oldest_entry_age_s` absent: nothing is waiting; otherwise the
     age of the oldest waiting entry, whole seconds.
-  - `wal_write_disabled` present: the WAL has backed up past its threshold and
-    writes are refused (§ 7); absent: writes are accepted.
+  - `wal_write_disabled` present: some project's waiting changes have reached the
+    threshold and its writes are refused (§ 7); absent: every project's are accepted.
   These mirror the metrics endpoint (§ 7.1) so an operator without Prometheus can
   observe write-path health over MCP. `storage DIR` is the server's data directory,
   the one place a server path is printed on purpose. (Source:
@@ -2177,10 +2177,10 @@ storage redesign).
   entry. So `get_history`/`read_file_at_version`/`list_files_since` reflect a write
   only after its commit lands (typically within milliseconds; observable via
   `get_server_info`'s `wal_pending`).
-- **Write-disabled mode:** if the WAL backs up past its configured threshold,
-  `write_file`/`delete_file` (and every other writer) are refused with `writes are
-  temporarily disabled (write-ahead log is full); retry once it drains` until it
-  drains. Reads are unaffected.
+- **Write-disabled mode:** if a project's changes waiting in the WAL reach the
+  configured threshold, `write_file`/`delete_file` (and every other writer) of **that
+  project** are refused with `writes are temporarily disabled (write-ahead log is full);
+  retry once it drains` until it drains. Other projects, and reads, are unaffected.
 - **Per-project state:** a project is `healthy`, `corrupted` (working tree drifted
   from git HEAD outside the write path), or `dangerous` (`.git` unreadable).
   `corrupted`/`dangerous` projects refuse writes (`project is in a corrupted state

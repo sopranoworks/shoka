@@ -159,6 +159,7 @@ type Log struct {
 	nextSeq      uint64
 	pending      map[uint64]EntryHead
 	pendingBytes int64
+	inProject    map[string]int // pending entries by namespace/project
 
 	logger *slog.Logger
 }
@@ -174,6 +175,7 @@ func Open(baseDir string) (*Log, error) {
 		corruptedDir: filepath.Join(baseDir, ".shoka", "wal-corrupted"),
 		nextSeq:      1,
 		pending:      make(map[uint64]EntryHead),
+		inProject:    make(map[string]int),
 		logger:       slog.Default(),
 	}
 	if err := os.MkdirAll(l.tmpDir, 0o755); err != nil {
@@ -206,8 +208,7 @@ func (l *Log) scan() error {
 			l.quarantine(full, de.Name(), err)
 			continue
 		}
-		l.pending[seq] = headOf(e)
-		l.pendingBytes += e.Size
+		l.add(seq, headOf(e))
 		if seq > maxSeq {
 			maxSeq = seq
 		}
@@ -256,8 +257,7 @@ func (l *Log) Append(e Entry) (uint64, error) {
 		return 0, fmt.Errorf("wal: rename: %w", err)
 	}
 
-	l.pending[seq] = headOf(e)
-	l.pendingBytes += e.Size
+	l.add(seq, headOf(e))
 	l.nextSeq++
 	return seq, nil
 }
@@ -374,6 +374,45 @@ func (l *Log) NextSeq() uint64 {
 	return l.nextSeq
 }
 
+// add and drop keep the pending set and what is counted from it. l.mu is held, or the log is
+// not yet open.
+func (l *Log) add(seq uint64, h EntryHead) {
+	l.pending[seq] = h
+	l.pendingBytes += h.Size
+	l.inProject[h.Namespace+"/"+h.Project]++
+}
+
+func (l *Log) drop(seq uint64) {
+	h, ok := l.pending[seq]
+	if !ok {
+		return
+	}
+	delete(l.pending, seq)
+	l.pendingBytes -= h.Size
+	key := h.Namespace + "/" + h.Project
+	if l.inProject[key]--; l.inProject[key] == 0 {
+		delete(l.inProject, key)
+	}
+}
+
+// ProjectCount is the number of entries a project has pending.
+func (l *Log) ProjectCount(namespace, project string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.inProject[namespace+"/"+project]
+}
+
+// FullestCount is the largest number of entries any one project has pending.
+func (l *Log) FullestCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	most := 0
+	for _, n := range l.inProject {
+		most = max(most, n)
+	}
+	return most
+}
+
 // PendingInProject counts the pending entries of a project below seq.
 func (l *Log) PendingInProject(namespace, project string, seq uint64) int {
 	l.mu.Lock()
@@ -431,10 +470,7 @@ func (l *Log) ReadByID(seq uint64) (Entry, error) {
 	if err != nil {
 		l.quarantine(full, seqName(seq), err)
 		l.mu.Lock()
-		if _, ok := l.pending[seq]; ok {
-			l.pendingBytes -= l.pending[seq].Size
-			delete(l.pending, seq)
-		}
+		l.drop(seq)
 		l.mu.Unlock()
 		return Entry{}, err
 	}
@@ -450,10 +486,7 @@ func (l *Log) Remove(seq uint64) error {
 		return fmt.Errorf("wal: remove %d: %w", seq, err)
 	}
 	l.mu.Lock()
-	if h, ok := l.pending[seq]; ok {
-		l.pendingBytes -= h.Size
-		delete(l.pending, seq)
-	}
+	l.drop(seq)
 	l.mu.Unlock()
 	return nil
 }

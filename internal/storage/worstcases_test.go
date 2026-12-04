@@ -45,9 +45,12 @@ func TestWorstCase_ABacklogElsewhereDoesNotHoldTheDeletedList(t *testing.T) {
 		}}}, func() { close(gate) })
 }
 
-// With the write-ahead log at its cap, which is one for the whole store, a write is refused in
-// the documented words and changes nothing, reads answer, and writes are accepted again once
-// the backlog has landed.
+// With a project's share of the write-ahead log at its cap, a write to it is refused in the
+// documented words and changes nothing, reads answer, another project's writes are accepted, and
+// its own are again once the backlog has landed.
+//
+// Changed 2026-12-04: it required the other project's write to be refused, the cap being one for
+// the whole store. One project's backlog no longer stops another.
 func TestWorstCase_ABacklogAtItsCap(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestWorstCase_ABacklogAtItsCap")()
 	ctx := context.Background()
@@ -64,15 +67,18 @@ func TestWorstCase_ABacklogAtItsCap(t *testing.T) {
 		_, err := s.Write(ctx, "", "ns", "big", fmt.Sprintf("f%d.md", i), "x\n", nil)
 		require.NoError(t, err)
 	}
-	_, err = s.Write(ctx, "", "other", "small", "refused.md", "x\n", nil)
+	_, err = s.Write(ctx, "", "ns", "big", "refused.md", "x\n", nil)
 	assert.ErrorIs(t, err, ErrWriteDisabled)
-	assert.NoFileExists(t, filepath.Join(dir, "other", "small", "refused.md"))
+	assert.NoFileExists(t, filepath.Join(dir, "ns", "big", "refused.md"))
+	assert.True(t, s.WALWriteDisabled())
+	_, err = s.Write(ctx, "", "other", "small", "beside.md", "x\n", nil)
+	assert.NoError(t, err, "a project with no backlog")
 	content, err := s.ReadFile("other", "small", "kept.md")
 	require.NoError(t, err)
 	assert.Equal(t, "kept\n", content)
 	close(gate)
 	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
-	_, err = s.Write(ctx, "", "other", "small", "after.md", "x\n", nil)
+	_, err = s.Write(ctx, "", "ns", "big", "after.md", "x\n", nil)
 	assert.NoError(t, err)
 	require.True(t, s.WaitForWAL(walDrainCeilingSweep))
 }
