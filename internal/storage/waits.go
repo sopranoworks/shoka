@@ -70,7 +70,7 @@ const walDrainCeilingSweep = 2 * time.Minute
 // under a thousandth of the measured mean (91.629 ms) while polling 200 times a second.
 const walPollInterval = 5 * time.Millisecond
 
-// commitBarrierDefaultBound bounds waitForAcknowledged in service.
+// commitBarrierDefaultBound bounds waitCommitted in service.
 //
 // DERIVED: the slowest drain of a WHOLE queue ever measured is walDrainMeasured (9.581 s, under
 // -race); a barrier covers only the entries ahead of one call, so it is never longer than a

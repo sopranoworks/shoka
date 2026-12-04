@@ -52,7 +52,7 @@ type FSGitStorage struct {
 	// closed is set when Close begins: a barrier wait gives up instead of waiting for a pool
 	// that is being shut down.
 	closed atomic.Bool
-	// barrierWaiting counts callers inside waitForAcknowledged (an observable for tests).
+	// barrierWaiting counts callers inside waitCommitted (an observable for tests).
 	barrierWaiting atomic.Int64
 	// lfSweepWG tracks the lost+found sweep goroutine, so a test can join it after cancelling.
 	lfSweepWG sync.WaitGroup

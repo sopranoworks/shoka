@@ -1583,8 +1583,11 @@ Apply to every tool unless noted:
   ```text
   plans/q1-moved.md 2026-12-01T15:30:16Z 25b1d8e1646c
   ```
+  The list includes every delete of the project answered before the call: it waits for
+  that project's commits, and for no other's.
 - **Errors:** `project_name is required`; the bad-name error; `failed to list deleted
-  files: …`.
+  files: …`, among them, where the project's own commits are failing, `… N change(s) of
+  NAMESPACE/PROJECT are not committed and its commits are failing: CAUSE`.
 - **Permission:** **admin** (`LevelAdmin`) on the target namespace.
 - **Side effects:** none (read-only). (Source: `internal/tools/deleted.go`;
   `cmd/shoka/main.go`.)
