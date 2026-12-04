@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -213,4 +214,36 @@ func TestBackgroundPasses_AQueuedNamespaceChangeDoesNotHoldTheOtherProjects(t *t
 	}, func() { close(gate) })
 	assert.NoError(t, finishes(t, deleted, "the delete did not finish after the commit landed"))
 	assert.NoError(t, finishes(t, renamed, "the rename did not finish after the delete"))
+}
+
+// What is deleted and revived while a rebuild's new set is being written is in the set that
+// takes the log's place.
+func TestDeletedLogRebuild_WhatLandsWhileTheNewSetIsWrittenIsKept(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLogRebuild_WhatLandsWhileTheNewSetIsWrittenIsKept")()
+	f := newPassFixture(t)
+	from := gone(f, "ns/big", "revived.md")
+	gone(f, "ns/big", "stays.md")
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	hook := func(stage, ns, proj, _ string) {
+		if stage == "deletedlog.replace" && ns == "ns" && proj == "big" {
+			once.Do(func() { close(reached); <-release })
+		}
+	}
+	f.s.passStep.Store(&hook)
+	done := make(chan error, 1)
+	go func() { done <- f.s.rebuildDeletedLog("ns", "big") }()
+	reaches(t, reached, "the rebuild was never held")
+	require.NoError(t, f.s.ReviveFile(context.Background(), "ns", "big", "revived.md", from, nil))
+	gone(f, "ns/big", "since.md")
+	close(release)
+	require.NoError(t, finishes(t, done, "the rebuild did not finish"))
+
+	listed, err := f.s.ListDeleted("ns", "big")
+	require.NoError(t, err)
+	var paths []string
+	for _, d := range listed {
+		paths = append(paths, d.Path)
+	}
+	assert.ElementsMatch(t, []string{"stays.md", "since.md"}, paths)
 }
