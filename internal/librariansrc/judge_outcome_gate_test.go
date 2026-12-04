@@ -17,7 +17,7 @@ package librariansrc_test
 //
 // # The silence this closes
 //
-// `f2c00758` made a judge that stops answering a `Warn` carrying `calls` and `degraded`,
+// `d2f02d77` made a judge that stops answering a `Warn` carrying `calls` and `degraded`,
 // on the argument that "a configured judge that silently stopped answering is
 // indistinguishable from one that was never configured". Running the twelve on 2026-08-28
 // established that the fix had landed in a harness that could not hear it: the store's
@@ -118,7 +118,7 @@ func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
 		}
 		if rec.Rerank.Refusals == 0 {
 			t.Errorf("the judge refused %d times and the record counts %d refusals — the "+
-				"fact f2c00758 exists to make visible is discarded again", asked, rec.Rerank.Refusals)
+				"fact d2f02d77 exists to make visible is discarded again", asked, rec.Rerank.Refusals)
 		}
 		if rec.Rerank.Error == "" {
 			t.Errorf("the record carries no cause for the refusal; a gate that fails on this " +

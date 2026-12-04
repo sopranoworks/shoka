@@ -2,7 +2,7 @@ package librariansrc
 
 // The shortfall reaches the librarian's answer (2026-09-03, AK).
 //
-// `4508a689` established one number — how many of a project's documents the chunk index
+// `9c8a07ce` established one number — how many of a project's documents the chunk index
 // does not hold, as of the pass that last concluded — and carried it to the search door,
 // onto `search_files`' wire answer and into the contract. It stopped at THIS adapter: the
 // librarian read the same result, took its rows, and dropped the
@@ -19,7 +19,7 @@ package librariansrc
 //     embedder refuses answers with SearchResult.Unindexed equal to what the DOOR says, and the
 //     door is asked separately so the number is proved carried rather than recounted.
 //   - TestAWholeProjectCarriesNoShortfallToTheResult: the complement, so the first cannot
-//     be satisfied by a field that is always set — the shape 4508a689's
+//     be satisfied by a field that is always set — the shape 9c8a07ce's
 //     TestAWholeProjectIsNotMarkedShort has.
 
 import (

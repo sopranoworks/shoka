@@ -288,7 +288,7 @@ func (q Q) toClex(seats int, bound seating) (C, error) {
 //
 // A document the corpus can measure nothing for is kept, unchanged, at no position: that
 // is what an unbuilt vector index means for a document BM25 ranked, and dropping it here
-// would be 8cb435c again.
+// would be e18b6d7 again.
 func (c C) measured() (C, error) {
 	if c.q.in.corpus == nil {
 		return c, ErrNoCorpus
@@ -343,7 +343,7 @@ func (c C) measured() (C, error) {
 //
 // A document the corpus cannot locate anything in is kept, at no position: that is what
 // Corpus.Locate answers for a document nothing can measure, and dropping it instead
-// would let an unbuilt vector index remove a document BM25 ranked — which is 8cb435c.
+// would let an unbuilt vector index remove a document BM25 ranked — which is e18b6d7.
 func (c C) located(n int) (C, error) {
 	if c.q.in.corpus == nil {
 		return c, ErrNoCorpus
@@ -388,7 +388,7 @@ func (c C) located(n int) (C, error) {
 //
 // It is ToClex's. This returns ErrNotEmbedded and an empty C, and the door runs the
 // other derivation — which is a whole derivation, not a degraded version of this one.
-// The distinction matters because it is the one 8cb435c lost: a path that performs no
+// The distinction matters because it is the one e18b6d7 lost: a path that performs no
 // vector arithmetic must have no vector rule applied to it, and the way to guarantee
 // that is for it not to be this function.
 //
@@ -424,7 +424,7 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	// common word makes every document carrying it a candidate, and every one of them
 	// is then measured against every selected one by MMR. The bound is what makes the
 	// half's work follow the question's number instead, and it is the shape seats had
-	// before c384542 removed it.
+	// before f34d796 removed it.
 	n := additions(qv.in.limit)
 
 	meanings, err := qv.in.corpus.Meanings(ctx, qv)

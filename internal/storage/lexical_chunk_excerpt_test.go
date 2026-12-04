@@ -17,7 +17,7 @@ import (
 // A lexical hit is excerpted from its nearest chunk (2026-08-08).
 //
 // BM25 ranks whole documents and determines no span, so a lexical hit carried offset 0 and
-// the head of the file — the YAML frontmatter in this corpus. 1820fec measured the
+// the head of the file — the YAML frontmatter in this corpus. 22b910f measured the
 // consequence: a judgement asked about Q2's answering document was shown its title and tags,
 // while `MaxDepth = 3` sat at line 36 and never reached the model.
 //

@@ -48,7 +48,7 @@
 // material the caller had accumulated on the side. One set, one gate, and both
 // derivations return the same C.
 //
-// What it does NOT restore is the failure the split was a reaction to. 8cb435c applied
+// What it does NOT restore is the failure the split was a reaction to. e18b6d7 applied
 // a VECTOR-SEARCH ADMISSION RULE over a whole search, and a file the index did not yet
 // hold stopped being findable. There is no vector rule at this gate at all — not one
 // that is skipped on some path, one that does not exist — so there is nothing for a
@@ -250,8 +250,8 @@ type C struct {
 	// which a half's work follows the CORPUS: a query on a common word makes every
 	// document carrying it a candidate, each measured against every selected one.
 	//
-	// Twice what the answer offers is the width the halves carried before c384542, and
-	// what the doubling has been for since 3ac3707: MMR selects half of what it is
+	// Twice what the answer offers is the width the halves carried before f34d796, and
+	// what the doubling has been for since d3e2213: MMR selects half of what it is
 	// shown, so at 1× it would permute and at 2× it declines. Only this package opens a
 	// set (Q.candidates is unexported), so this is not a dial a caller reaches.
 	seats int
@@ -591,7 +591,7 @@ func (c C) arranged(limit int) ([]Candidate, bool) {
 	// fit, the answer's candidates ARE the set's, and building a second slice would be
 	// a copy of the whole set made to hand back the order it already had. That is every
 	// mode:"exact" answer — a substring walk retrieves one way, so nothing is scored,
-	// nothing sorts and every candidate is exempt — and d3961a8 measured what such a
+	// nothing sorts and every candidate is exempt — and 455d36c measured what such a
 	// copy costs on exactly that path.
 	bounded := c.q.in.answerBound
 	moved, additions := false, 0

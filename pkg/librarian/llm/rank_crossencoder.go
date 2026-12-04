@@ -31,7 +31,7 @@ import (
 // # What the measurements established, and what they did not
 //
 // The one-pair form: two byte-identical pairs in one request score differently by
-// position — sixty copies of one passage alternate between two values (d09e40b) — so an
+// position — sixty copies of one passage alternate between two values (eb5b29a) — so an
 // ordering built over a shared batch compares numbers that are functions of WHERE a
 // passage sat. Sending each pair alone removes the position for the artefact to depend
 // on: there is no index but 0, and the request bytes for a passage are identical whatever
@@ -57,7 +57,7 @@ import (
 // is not claimed for cross-encoders in general.
 //
 // The requests are issued sequentially by one pool worker. The measured backend
-// serialises scoring regardless of request shape (54e79061: two concurrent single-pair
+// serialises scoring regardless of request shape (09483ddf: two concurrent single-pair
 // requests take the same wall as two sequential), so concurrent requests would buy
 // queueing rather than speed; and the pool is what keeps two of this process's rankings
 // from occupying two slots at once (DefaultRankInFlight).

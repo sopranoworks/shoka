@@ -2,7 +2,7 @@ package storage
 
 // idf as a WEIGHT, not as a ranking (2026-08-09).
 //
-// 1d0f39c killed the idf-RANKED coverage rule on an arithmetic identity: absent terms all
+// a2621a0 killed the idf-RANKED coverage rule on an arithmetic identity: absent terms all
 // share the maximum idf, so "is the most informative term present" collapses to "are all
 // terms present". That closed the rule but not the statistic — what had never been measured
 // was idf as a WEIGHT: a coverage fraction in which a rare absent term counts for more than
@@ -28,7 +28,7 @@ package storage
 // NUMERICALLY on searches where some terms are present and some are not, but that number is
 // reported in the trace and nothing acts on it.
 //
-// This is the same class of finding as 1d0f39c and is recorded the same way — as a test that
+// This is the same class of finding as a2621a0 and is recorded the same way — as a test that
 // names the rejected variant and asserts the shape it fails on — so it cannot rot silently.
 
 import (

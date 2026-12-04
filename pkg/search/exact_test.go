@@ -49,7 +49,7 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 // a function of the caller's number and never of the corpus.
 //
 // It carried the name TestEverySetThatBoundsAnAnswerRefusesPastItsNumber for one commit,
-// and the narrowing was c384542's doing: that commit opened both ranked halves at no
+// and the narrowing was f34d796's doing: that commit opened both ranked halves at no
 // width, on the reading that
 //
 //	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
@@ -212,7 +212,7 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 // retrieval whose order has to be computed rather than stored.
 //
 // It was TestTheMeaningStreamIsNotPulledPastTheWindow, and for one commit
-// (c384542) it was TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit,
+// (f34d796) it was TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit,
 // which asserted that the stream is consumed whole because MMR's input is the retrieval.
 // That premise is gone: the half is bounded again, the meaning retrieval hands its
 // candidates back best first, and a bounded arrival set full of better candidates is a
@@ -223,7 +223,7 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 // TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt over C.arranged, which is where
 // `limit` is applied and where the exemption and the recency place are known.
 //
-// The two numbers are the point and they are the same two as before c384542: the stream
+// The two numbers are the point and they are the same two as before f34d796: the stream
 // is pulled 2n+1 times, because that is how many candidates MMR is given to choose from,
 // and the set that leaves holds 2n — the n MMR selected, then what it declined, which
 // the answer's own arrangement may still reach (C.diversified).

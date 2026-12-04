@@ -17,10 +17,10 @@ package librariansrc_test
 // Where the index build's time actually goes, and whether anything overlaps (2026-08-30
 // directives "where-the-build-spends-its-time" and "dispatch-the-work").
 //
-// b2c20aaa §4 reported a cold build of the 157-document generated corpus reaching 119
+// 414f690c §4 reported a cold build of the 157-document generated corpus reaching 119
 // documents in the 180 seconds libbench.waitEmbeddings allows — about 1.5 s a document,
 // against an endpoint that answers a one-word embedding in under a third of one. This
-// measured it, with every interval RECORDED rather than averaged, and found (da8a46db) that
+// measured it, with every interval RECORDED rather than averaged, and found (7b09146a) that
 // 99.3% of the build is inside the embedding call and that the in-flight count was ONE for
 // the whole build: the sweep waited for each file's vectors before handing in the next, so
 // the queue's bound of two bounded nothing. The sweep now hands a file's chunks in and goes
@@ -108,7 +108,7 @@ import (
 )
 
 const (
-	buildtimeCase = "generated-compound" // the 157-document generated corpus b2c20aaa §4 measured
+	buildtimeCase = "generated-compound" // the 157-document generated corpus 414f690c §4 measured
 	buildtimeNS   = "buildtime"
 	buildtimeProj = "corpus"
 )
@@ -588,7 +588,7 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	buildEnd := time.Now()
 	_, _, embedded, failed, _, _ := s.VectorCounters()
 
-	// 5. The readiness wait: the store's own per-project flag (WaitVectorReady, 9b0fbc1d),
+	// 5. The readiness wait: the store's own per-project flag (WaitVectorReady, f097dd4e),
 	//    woken by the sweep's broadcast. It asks the store and SENDS NOTHING. The wait this
 	//    replaced ran a hybrid search every 200ms until it stopped reporting Degraded, and
 	//    that door embeds the query — so on the live arm it could have sent 600 embedding

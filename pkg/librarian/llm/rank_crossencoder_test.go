@@ -144,7 +144,7 @@ func TestCrossEncoder_ScoresAreReturnedInPassageOrder(t *testing.T) {
 
 // TestCrossEncoder_OnePairPerRequest is the 2026-08-10 directive's fix, pinned at the
 // request level: N passages are N requests, each carrying exactly one document. The
-// batch dimension is what made the endpoint's scores position-dependent (d09e40b), so a
+// batch dimension is what made the endpoint's scores position-dependent (eb5b29a), so a
 // request that carries two documents is the regression this test exists to catch.
 func TestCrossEncoder_OnePairPerRequest(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_OnePairPerRequest")()

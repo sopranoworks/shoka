@@ -91,7 +91,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 // # What it replaces, and why that pin could no longer say anything
 //
 // TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow, which asked one corpus two
-// questions differing only in `limit` and read the PROVENANCE of a row: under 603af47 a
+// questions differing only in `limit` and read the PROVENANCE of a row: under 996c793 a
 // narrow limit opened a narrow pool, so a document past it came back `exact` where a wider
 // pool said `both`. Under
 //

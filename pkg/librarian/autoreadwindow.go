@@ -18,7 +18,7 @@ import (
 // 179 of 191, window **504 characters** — its §7 Commit trailer. The documents it corrects
 // are shorter, arrive whole, and quote `PlainInit(projPath, false)` at repo.go:96. Across
 // that context the model saw `false` five times and `true` zero times and answered
-// non-bare (5ce0601 §5). The report's own statement of the change sits at character 840,
+// non-bare (70e25af §5). The report's own statement of the change sits at character 840,
 // in its frontmatter summary, and again at 5,516 — both thousands of characters before the
 // window, and the document was granted 1,500 characters of which it used 504.
 //

@@ -43,7 +43,7 @@ import (
 // configuration key is an invitation to raise it. That argument assumed the bound was
 // doing something. It was not: the one caller with more than one request to make — the
 // index build — waited for each answer before asking for the next, so the endpoint saw
-// one request at a time and the constant bounded nothing (measured at da8a46db: the
+// one request at a time and the constant bounded nothing (measured at 7b09146a: the
 // in-flight count was one for the whole of a 242-second build). Now that a caller can hold
 // several handles (Dispatcher), how many requests are at the endpoint at once is decided
 // here — and how many an endpoint can take is a property of THAT endpoint, which the

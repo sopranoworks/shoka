@@ -193,7 +193,7 @@ func TestPool_DepositFailureKeepsEntry(t *testing.T) {
 // TestPool_FailThenSucceedRemovesEntry.
 
 // TestPool_AnEntryIsNeverGoneFromTheWALBeforeItsQuarantineIsCounted pins the order the
-// 2026-08-09 fix (f83e304) put in runQuarantine: the quarantine is counted BEFORE the entry
+// 2026-08-09 fix (a7e3ac7) put in runQuarantine: the quarantine is counted BEFORE the entry
 // leaves the WAL. The old order (remove, then count) left a window in which the WAL was
 // drained and Stats() still read zero.
 //

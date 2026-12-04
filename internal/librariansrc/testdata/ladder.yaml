@@ -3,7 +3,7 @@
 #
 # WHAT THIS IS FOR
 #
-# `a9d63410` made a tuned row declare which model it was calibrated against and take that
+# `a12e4d75` made a tuned row declare which model it was calibrated against and take that
 # model's name from configuration. It did not change WHERE a row runs. Whether one runs is
 # decided today by the `-run` pattern a caller supplies, and for `internal/librariansrc`
 # that pattern is derived in a shell script (`scripts/ci/go-test.sh`) from FILENAMES. So the

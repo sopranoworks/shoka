@@ -108,8 +108,8 @@ func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 //
 // # Re-pinned 2026-08-30, on the coverage half
 //
-// Until `ead5b163` (2026-08-29) this test also asserted that a degraded search reports
-// UNKNOWN coverage "whatever its answer's Terms say". That was wrong, and `ead5b163` said
+// Until `e6f9ed11` (2026-08-29) this test also asserted that a degraded search reports
+// UNKNOWN coverage "whatever its answer's Terms say". That was wrong, and `e6f9ed11` said
 // why when it changed the adapter: Degraded means the SEMANTIC derivation did not run, and
 // the TERM derivation — the one that measures coverage — ran and measured. Discarding a
 // measurement it had made the not-found detector structurally inert wherever the vector

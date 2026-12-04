@@ -18,7 +18,7 @@ package librariansrc_test
 // while another client is calling the same server? (2026-08-11 directive "same score at
 // any slot count", §1-§3)
 //
-// `54e7906` sends one (query, passage) pair per request, which removes the WITHIN-request
+// `09483dd` sends one (query, passage) pair per request, which removes the WITHIN-request
 // position artefact. What it cannot remove is a second caller: llama-server fills one
 // batch from every slot that is processing (server-context.cpp:3115), so another client's
 // pair shares the decode exactly as a second document of Shoka's own request would. This

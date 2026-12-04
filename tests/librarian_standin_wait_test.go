@@ -4,11 +4,11 @@ package tests
 //
 // # What was wrong
 //
-// 7421ba66 replaced the 100 ms hybrid-search poll at that site with one call to the
+// fc8a59db replaced the 100 ms hybrid-search poll at that site with one call to the
 // store's own WaitVectorReady, and then measured that the gate set passes with the poll
 // put back AND with the wait deleted outright. The site carried a change whose whole
 // point was that it stops sending, and a session that put the search back would not
-// have been told. 9b0fbc1d pinned the same property one module over, in
+// have been told. f097dd4e pinned the same property one module over, in
 // libbench/indexwait_test.go, with a counting embedder; this site got the replacement
 // and not the pin.
 //
@@ -23,7 +23,7 @@ package tests
 // embedder are indexed before the MCP client has connected, so a builder that did not
 // wait would hand over a built index anyway; and holding the embedder to make it slow
 // turns "it waited" into "it has not returned yet", which is observable only against a
-// clock — the shape 9b0fbc1d §2.4 refused for the broadcast beside the readiness flag.
+// clock — the shape f097dd4e §2.4 refused for the broadcast beside the readiness flag.
 // So that direction is read off the syntax tree of the builder: the call is there, and
 // no search is. A comment cannot satisfy it, because a comment is not a *ast.CallExpr.
 

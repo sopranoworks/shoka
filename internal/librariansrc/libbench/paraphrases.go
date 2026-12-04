@@ -88,7 +88,7 @@ func (smokeCase) Paraphrases() []string { return needleParaphrases() }
 // Measured 2026-08-26, when that member read "On what date were the instructions for
 // getting the toolchain working first published?": it serves the answerer
 // benchmark/quality/article003.md, article001.md and article005.md, and the needle is not
-// in the ranked ten at all, so `date`, `tool` and `doc` are all INERT under it. `0b50d62`
+// in the ranked ten at all, so `date`, `tool` and `doc` are all INERT under it. `f674be5`
 // §2.2 kept it here on the reasoning that "a real embedder ranks it" — that was a claim,
 // not a measurement, and the measurement is the other way on the route this suite can run.
 // It stays in smoke's family and in the generated twin's, where it is measured to hold.

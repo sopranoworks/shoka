@@ -61,7 +61,7 @@ func scoreFixture(t *testing.T) *FSGitStorage {
 // one of the query's two terms. It takes a seat because BM25 ranks it first, and it takes
 // the FIRST seat.
 //
-// It fails on 5502afb's behaviour. With the gate keeping arrivals rather than the best
+// It fails on d8c04e4's behaviour. With the gate keeping arrivals rather than the best
 // (search's keepArrival), the document is offered at position 101 of the most informative
 // term's stream, thirty seats are already taken by then, and it is not held at all.
 func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
@@ -92,7 +92,7 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 // one is the OLDEST of them, and every place in the half goes to a newer document that
 // scores the same — so it is not retrieved at all. Two terms: it is first.
 //
-// The first assertion says "not held" again. It said so until c384542, which opened the
+// The first assertion says "not held" again. It said so until f34d796, which opened the
 // half at no width and made every document the term stream reached a member; the
 // assertion then became one about the document's RANK, since the only thing that had
 // changed was where it sat. The half is bounded again, so the fact is read where it is

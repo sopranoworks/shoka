@@ -9,10 +9,10 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
 
-// Benchmarks for the 8cb435c revert. They exist to answer one question — did removing
+// Benchmarks for the e18b6d7 revert. They exist to answer one question — did removing
 // the candidate filter make anything slower — and they are built to be runnable
-// UNCHANGED at 8cb435c and at the reverted tip. Everything that must differ between the
-// two commits (lexicalHalf's signature, and IndexedPaths, which only exists at 8cb435c)
+// UNCHANGED at e18b6d7 and at the reverted tip. Everything that must differ between the
+// two commits (lexicalHalf's signature, and IndexedPaths, which only exists at e18b6d7)
 // lives in bench_revert_shim_test.go, which is the only file that differs.
 //
 // No embedder, no LLM, no reranker, no network: benchEmbedder is a pure function of its
@@ -78,7 +78,7 @@ func benchDoc(i int) string {
 
 // benchFixture builds a project of benchFiles documents in a temp dir with a fully
 // populated chunk-vector index, and returns the storage and that index. Every file is
-// indexed, so the candidate filter at 8cb435c admits all of them: the benchmark
+// indexed, so the candidate filter at e18b6d7 admits all of them: the benchmark
 // compares the cost of the two code paths, not two different result sets.
 func benchFixture(b *testing.B) (*FSGitStorage, *vectorindex.Store) {
 	b.Helper()

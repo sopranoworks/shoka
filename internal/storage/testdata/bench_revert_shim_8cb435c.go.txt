@@ -7,7 +7,7 @@ import (
 )
 
 // The BEFORE shim: this file is the only part of the benchmark that differs between
-// 8cb435c and the reverted tip. It binds lexicalHalf's candidate-filter argument, which
+// e18b6d7 and the reverted tip. It binds lexicalHalf's candidate-filter argument, which
 // does not exist after the revert, and it holds the IndexedPaths benchmark, whose
 // subject does not exist after the revert either.
 
@@ -24,7 +24,7 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 }
 
 // BenchmarkIndexedPathsScan_Revert measures the filemeta scan the revert removes, on
-// its own, so its per-search cost is on the record. It exists only at 8cb435c.
+// its own, so its per-search cost is on the record. It exists only at e18b6d7.
 func BenchmarkIndexedPathsScan_Revert(b *testing.B) {
 	_, st := benchFixture(b)
 	b.ReportAllocs()

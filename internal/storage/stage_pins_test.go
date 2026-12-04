@@ -172,7 +172,7 @@ func TestADocumentThatAnswersOnlyByMeaningIsInTheRows(t *testing.T) {
 // a different term and matches no posting.
 const stageWalkQuery = "lanternwick"
 
-// TestADocumentOnlyTheWalkCanFindIsInTheRows is §2c, and it is the case 8cb435c broke: a
+// TestADocumentOnlyTheWalkCanFindIsInTheRows is §2c, and it is the case e18b6d7 broke: a
 // document findable by substring and by nothing else must reach the answer.
 //
 // # What already covers this
@@ -263,7 +263,7 @@ const stageLimitQuery = "lantern"
 // # The break, and why it is this one
 //
 // `limit` is applied LAST, to what the ordering produced (C.arranged). Applying it first
-// — to the set, before anything is ordered or classified — is what 9ba4bf3 did, and it is
+// — to the set, before anything is ordered or classified — is what fdecb33 did, and it is
 // not a different order of two independent steps: the exemption is decided per candidate
 // while the answer decides what it holds, so a cut that runs before that decision cannot
 // know which candidates it may not cut.
@@ -534,7 +534,7 @@ func stageWalkedRows(res HybridSearchResult) int {
 // ranked side actually holds (C.answerSeats) — here `limit` is 1, so the ranked half is
 // opened at 2 and brings 2, and the merge refuses the 202nd document an exact side that
 // broke its own bound offered it. The number has been three things and each was right when
-// it was: 206 at 7290a03 (PhraseSeats + 2×the halves' seats), a row count at c384542 (the
+// it was: 206 at 36785e1 (PhraseSeats + 2×the halves' seats), a row count at f34d796 (the
 // ranked side uncut, so the sum could never refuse), and 202 now.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus")()
@@ -578,7 +578,7 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 //
 // # What already covers this
 //
-// TestANarrowedSearchNarrowsTheWholeAnswer holds the NARROWING at R over 05b33fc's
+// TestANarrowedSearchNarrowsTheWholeAnswer holds the NARROWING at R over 46987ed's
 // fixture — 32 documents, 10 in the range — and TestTheRangeBoundsThePostingsWalk holds
 // the POSTINGS side of the second half as a measurement, counting decoded postings
 // through a counting source. Neither holds the second half for the WALK, and the walk is
@@ -597,7 +597,7 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 //
 // BREAK AND RESTORE (2026-08-22 §2g): with the range test removed from the head of
 // FSGitStorage.walkMatches — the walk unbounded — and the equivalent test applied to the
-// answer's rows in FSGitStorage.searchHybrid instead, which is the arrangement 876859b
+// answer's rows in FSGitStorage.searchHybrid instead, which is the arrangement 8b8814a
 // replaced:
 //
 //	--- FAIL: TestARangeBoundsTheWalkRatherThanFilteringItsOutput/the_narrowed_answer_is_the_documents_asked_for

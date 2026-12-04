@@ -19,7 +19,7 @@ package librariansrc_test
 //
 // # What this is for
 //
-// `f1425364` embeds a chunk the endpoint refuses as OVERLAPPING WINDOWS and scores the chunk
+// `12edd410` embeds a chunk the endpoint refuses as OVERLAPPING WINDOWS and scores the chunk
 // by the best of them (`document.Chunk.Meets`). The rule has run once on real material — a
 // generated corpus whose density came from a punctuation run — and there the windows of one
 // chunk scored within 0.068 of each other, too alike for a maximum to choose between, so no

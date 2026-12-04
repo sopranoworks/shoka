@@ -25,7 +25,7 @@ package librariansrc_test
 // This probe states, for whatever endpoint is configured, which of five independence
 // properties it actually satisfies. It exists because the property was assumed for a week
 // and then quietly violated: 2026-08-08 measured the same pair scoring −2.913695335 alone,
-// −2.909044504 among ten and −2.910993576 among sixty, and d1a409b attributed that to "the
+// −2.909044504 among ten and −2.910993576 among sixty, and 22c1079 attributed that to "the
 // batch shape" from SCORES ALONE without ever printing the payloads. Printing them is what
 // settled it, so this probe prints them.
 //
@@ -219,7 +219,7 @@ func TestCrossEncoderIndependence(t *testing.T) {
 // passage scored alone, at index 0, at index 29 and at index 59 of what would have been
 // a batch must produce ONE number.
 //
-// The raw endpoint fails this (TestCrossEncoderIndependence properties 3–5, d09e40b);
+// The raw endpoint fails this (TestCrossEncoderIndependence properties 3–5, eb5b29a);
 // the client passes it because it no longer gives the server a batch to vary by — every
 // pair travels in its own request. So this test is the fix's proof, the probe above is
 // the defect's record, and both stay runnable against any endpoint.
@@ -254,7 +254,7 @@ func TestCrossEncoderClientPositionIndependence(t *testing.T) {
 	under := field[0]
 
 	// The passage under test alone, then inside 30- and 60-candidate sets at the first
-	// and last index of each — the positions d09e40b measured the batch artefact at.
+	// and last index of each — the positions eb5b29a measured the batch artefact at.
 	at := func(size, idx int) float64 {
 		docs := make([]string, size)
 		copy(docs, field[1:])

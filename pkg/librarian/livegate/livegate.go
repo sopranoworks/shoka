@@ -302,7 +302,7 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 // **Why the claim is withdrawn.** Two reasons, and the second is the one that decides it.
 // First, on the backend this branch runs against it never asserted anything: the reading
 // went to a route that endpoint does not serve, so before and after were both empty and
-// the check could not fail. `83514f0a` fixed that half — an unanswered reading stopped
+// the check could not fail. `bc487871` fixed that half — an unanswered reading stopped
 // being indistinguishable from an empty one. Second, and fatally: **the harm it was
 // evidence about is not harm.** An endpoint that evicts what it holds in order to serve
 // the model it is configured for is behaving as configured, and its own logs are where

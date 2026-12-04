@@ -39,7 +39,7 @@
 # `manifest/never.md`: "A test names no model. The test configuration does." and "No model
 # name, endpoint or key in a source file." A tuned test declares its ROLE and its PROPERTY
 # at its own site and nothing else; which model that role is calibrated against is read
-# from here. `34e5c42` removed the last model name from a source file and none comes back.
+# from here. `0de797c` removed the last model name from a source file and none comes back.
 #
 # `principles/gate-test-acceptance.md` §8 asks for more than one model, and was read on
 # 2026-08-27 as conflicting with `manifest/never.md`. It does not conflict: "no model name
@@ -133,12 +133,12 @@ tuned:
   # only write `false`: their bodies cannot reach the rung without reading a configuration
   # they exist not to read. The two embedder entries, whose rows ARE ladder rows, could only
   # write `true`: a pin in `ladder_activation_test.go` forbade a ladder row from declaring
-  # `false`, and that pin was the last reason the field was kept (`f064b041`).
+  # `false`, and that pin was the last reason the field was kept (`84dcbbee`).
   #
   # The pin observed this DECLARATION when the body is what decides. It is replaced by
   # `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow`, which asks `ladder.yaml` which
   # registered rows reach a backend and reads their bodies. `reason:` below is unaffected —
-  # it was made unconditional at `f064b041` (item AR) and was never a consequence of the
+  # it was made unconditional at `84dcbbee` (item AR) and was never a consequence of the
   # flag.
   #
   # The key is now UNWRITABLE, not merely forbidden: this file decodes with

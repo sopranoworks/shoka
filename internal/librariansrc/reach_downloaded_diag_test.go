@@ -80,7 +80,7 @@ func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
 // TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack is the fused-route half of the
 // reach measurement, over the corpus `principles/gate-test-acceptance.md` §4 requires.
 //
-// `92f8fb1` §6.1 named what was missing: both reach tables — this file's and libbench's —
+// `40519d8` §6.1 named what was missing: both reach tables — this file's and libbench's —
 // were built where no embedder was configured, so `search.Q.ToCvec` returned
 // `ErrNotEmbedded`, the door ran `ToClex`, and every rank came from the term derivation.
 // This runs the same four downloaded-tier cases on both routes and reports them side by

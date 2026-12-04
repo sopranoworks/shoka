@@ -5,7 +5,7 @@ package librariansrc_test
 //
 // # What was missing
 //
-// `a9d63410` separated the tuned tests, made them declare their model, and made the model
+// `a12e4d75` separated the tuned tests, made them declare their model, and made the model
 // come from configuration. It changed nothing about WHERE they run. Whether one of the
 // three rows `manifest/always-hold.md` §4 holds runs at all is decided by the `-run`
 // pattern a caller supplies, and for this package that pattern is derived by
@@ -508,7 +508,7 @@ func TestTheLadderActivationPlan(t *testing.T) {
 }
 
 // ladderCalibrationPlan is the second half of what the configuration decides, and it is the
-// half `a9d63410` built and did not use for this.
+// half `a12e4d75` built and did not use for this.
 //
 // A row is ACTIVATED when the configuration names the keys it needs. That is not enough to
 // say it will run: a row grading an element tuned to a model role also has to be asked of
@@ -553,7 +553,7 @@ const (
 
 // # MISMATCHED stood here and is REMOVED — 2026-09-03, open.md item AQ
 //
-// L added a fourth verdict on 2026-09-03 (`83514f0a`) for the one row that was declared
+// L added a fourth verdict on 2026-09-03 (`bc487871`) for the one row that was declared
 // `skip_on_mismatch: false` and would therefore RUN against a model it was not calibrated
 // against. Its whole subject was `TestAsk_ConfiguredBackendEndToEnd` [llm] — one row, one
 // role, the only such declaration among the thirteen.
@@ -737,7 +737,7 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	// Direction one — the arm the repository commits. Every tuned row is calibrated against
 	// the model it names, so the plan predicts no refusal and no mis-calibrated run. This is
 	// the direction that is true today by coincidence of the configuration, which is why it
-	// is asserted rather than assumed: it is what `59bb737a` made true and what made L
+	// is asserted rather than assumed: it is what `1e936ba4` made true and what made L
 	// invisible.
 	for _, r := range l.Rows {
 		vs, why := ladderCalibrationVerdicts(cal, r, matched)
@@ -809,7 +809,7 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	//
 	// On an arm naming a model nothing has in scope the plan says REFUSED (the row is tuned
 	// and will not run) or GENERAL (it is not tuned). A THIRD state — tuned, mismatched, and
-	// running anyway — is what `MISMATCHED` was added for on 2026-09-03 (`83514f0a`) and what
+	// running anyway — is what `MISMATCHED` was added for on 2026-09-03 (`bc487871`) and what
 	// item AQ removed the same day.
 	//
 	// A pin stood here asserting that **no ladder row's registry entry declares

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property 8cb435c broke
+// TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property e18b6d7 broke
 // and this design must not break again, asserted rather than argued.
 //
 // The vector index is CONFIGURED, POPULATED and READY — the exact condition under

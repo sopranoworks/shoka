@@ -140,7 +140,7 @@ type HybridSearchResult struct {
 //
 // Both return the same C. A question whose phrase could not be embedded — no embedder
 // configured, or a backend that would not answer — is ToClex's, which is a whole
-// derivation and not a damaged ToCvec; that distinction is the one 8cb435c lost, and
+// derivation and not a damaged ToCvec; that distinction is the one e18b6d7 lost, and
 // it is now the difference between calling one function and calling the other.
 //
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable

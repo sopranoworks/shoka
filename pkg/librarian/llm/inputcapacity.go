@@ -17,9 +17,9 @@ import (
 // The request width (until 2026-09-06 the chunk-size bound) had two branches: one official model family got its published
 // limit, and every other endpoint in the world got one constant. The configured backend is
 // "everything else", and on 2026-09-02 a 113-document project failed to index against it
-// because that constant was four times what the endpoint would take (`61c5a1c1` §5.1).
+// because that constant was four times what the endpoint would take (`4fedb909` §5.1).
 //
-// `61c5a1c1` added a correction — a file the endpoint refuses is re-split at a bound its
+// `4fedb909` added a correction — a file the endpoint refuses is re-split at a bound its
 // refusal gave — and left the first guess a vendor constant. **A guess that is corrected is
 // still a guess**, and it costs a refused request per file on every backend that is not
 // that one family. So the limit is asked for, and the correction stays for what asking
@@ -54,7 +54,7 @@ import (
 // It does NOT establish a bytes-per-token ratio, and it is not used for one. A refusal
 // does carry a token count for a text of known length, so a ratio can be computed; it is
 // **that text's** ratio. The spread measured on real material — 1.40 to 4.80 over 124
-// chunks (`61c5a1c1` §1.3) — was measured against ONE tokenizer on ONE endpoint, so what
+// chunks (`4fedb909` §1.3) — was measured against ONE tokenizer on ONE endpoint, so what
 // it documents is a property of the MATERIAL, and no number attached to an endpoint can
 // absorb it. Worse, it would err the unsafe way: probe text is prose-like and tokenizes
 // sparsely, so a bound derived from its ratio is larger than one derived from the

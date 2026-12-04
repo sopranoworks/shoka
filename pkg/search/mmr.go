@@ -57,7 +57,7 @@ var (
 // nobody could take.
 //
 // It used to refuse the whole set — one unmeasurable candidate, ErrNilVector, no
-// selection at all. That was 8cb435c's shape returning by another door: the TERM half's
+// selection at all. That was e18b6d7's shape returning by another door: the TERM half's
 // candidates are located chunks, and a document the vector index does not yet hold is
 // located at no position and carries no vector, so a single unindexed file in the corpus
 // would have failed EVERY search the moment lambda left 1. The requirement is per PAIR,

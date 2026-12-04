@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestAProvisionalCandidateSurvivesEveryStage is the 8cb435c property, restated for
+// TestAProvisionalCandidateSurvivesEveryStage is the e18b6d7 property, restated for
 // one candidate set.
 //
 // A document the vector index does not hold — just written, not yet embedded, or a
@@ -37,7 +37,7 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	fused, err := semPicks.RRF(picks)
 	require.NoError(t, err)
 	require.Contains(t, fused.Keys(), "just-written.md",
-		"a file the index does not hold must still be ranked; that is what 8cb435c lost")
+		"a file the index does not hold must still be ranked; that is what e18b6d7 lost")
 	require.Equal(t, 3, fused.Len())
 
 	for cd := range fused.All() {
@@ -49,7 +49,7 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	}
 }
 
-// TestMMRDoesNotRefuseASetItCannotFullyMeasure is the rule that keeps 8cb435c's shape
+// TestMMRDoesNotRefuseASetItCannotFullyMeasure is the rule that keeps e18b6d7's shape
 // from returning through the diversification stage.
 //
 // The term half's candidates are located chunks, and a document the vector index does

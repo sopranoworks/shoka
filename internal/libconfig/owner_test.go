@@ -185,7 +185,7 @@ func libBlock(enabled bool, model, baseURL, rerankURL string, embedding bool) st
 	return b
 }
 
-// TestAReloadChangesWhatTheOwnerAnswers is 8737e367 §4's first pin.
+// TestAReloadChangesWhatTheOwnerAnswers is 5f3cb2f5 §4's first pin.
 //
 // The owner is asked before and after, through the same call every write path takes. It is
 // not a log line that has to be read and it is not derived from a pointer: the generation
@@ -220,7 +220,7 @@ func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
 	require.Empty(t, second.Failures)
 }
 
-// TestTheJudgeFollowsAReload is 8737e367 §4's second pin, in both directions.
+// TestTheJudgeFollowsAReload is 5f3cb2f5 §4's second pin, in both directions.
 //
 // Before 2026-08-28 the judge was installed once, at wiring time, and no reload touched
 // it: an edited rerank_url did not take until the process restarted, while the client, the
@@ -266,7 +266,7 @@ func TestTheJudgeFollowsAReload(t *testing.T) {
 	})
 }
 
-// TestJudgeConfiguredIsAnsweredFromTheConfiguration pins 8737e367 §3's "answers the
+// TestJudgeConfiguredIsAnsweredFromTheConfiguration pins 5f3cb2f5 §3's "answers the
 // questions" against the shape it replaced.
 //
 // The old answer was `judge != nil` at the caller — a pointer the caller happened to hold,
@@ -294,7 +294,7 @@ func TestJudgeConfiguredIsAnsweredFromTheConfiguration(t *testing.T) {
 	}
 }
 
-// TestApplyIsAtomicUnderReadersAndReloads is 8737e367 §3's concurrency claim, proved rather
+// TestApplyIsAtomicUnderReadersAndReloads is 5f3cb2f5 §3's concurrency claim, proved rather
 // than stated: a reload happens while searches are running.
 //
 // What protects the swap is one write lock over the WHOLE installation — so two reloads
@@ -355,7 +355,7 @@ func TestApplyIsAtomicUnderReadersAndReloads(t *testing.T) {
 		"the last application left the answer and the installation agreeing")
 }
 
-// TestNothingIsHandedOutToNilCheck is the 8737e367 §3 boundary, asserted on the type rather
+// TestNothingIsHandedOutToNilCheck is the 5f3cb2f5 §3 boundary, asserted on the type rather
 // than argued in a comment: State carries a description and no handle.
 //
 // A caller that could get the judge, the client or the embedder out of the owner would be

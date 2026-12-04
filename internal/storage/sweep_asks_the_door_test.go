@@ -48,7 +48,7 @@ import (
 // asks for (llm.Held). A document the endpoint gave a VERDICT on never stops a pass and is
 // not handed in again until its content changes; a document that was NOT SERVED is
 // remembered by nothing and the next pass hands it in again. The decision is
-// progress/2026-09-08-what-the-sweep-stops-on.md §5; the state it rests on is f9eb3897.
+// progress/2026-09-08-what-the-sweep-stops-on.md §5; the state it rests on is 4b9a71b2.
 
 // standInEndpoint is an embedder with a DOOR: it answers what it is told to answer, and it
 // answers the one question the sweep now asks — whether it has stopped serving.

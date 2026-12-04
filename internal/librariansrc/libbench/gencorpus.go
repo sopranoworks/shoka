@@ -242,7 +242,7 @@ type Spec struct {
 	// (2026-08-24 "a corpus whose redundancy reaches the answer"): how many
 	// near-duplicates of its ANSWERING document the corpus carries, so the question's
 	// own retrieval surfaces them beside it. NearDupFraction duplicates FILLER — bulk
-	// the questions never look at, which is why 5c8f374 measured three shapes as one;
+	// the questions never look at, which is why 8545bdd measured three shapes as one;
 	// this knob puts the redundancy where the answer is.
 	//
 	// It is a LEVEL LIST for the same reason NearMissLevels is: every level is present

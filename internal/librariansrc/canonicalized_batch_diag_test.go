@@ -17,15 +17,15 @@ package librariansrc_test
 // Does canonicalizing the judge's state make a BATCH score as stably as thirty separate
 // calls? (2026-08-10 directive "is one pair still necessary")
 //
-// 54e7906 split the reranker into one request per pair because d09e40b measured a
+// 09483dd split the reranker into one request per pair because eb5b29a measured a
 // passage's score moving with its position in a batch. d6dab38 then named the chat
 // model's quantity — the cached-prefix state the evaluation starts from — and answered it
 // by displacing state, not by changing the request shape. If the judge's spread were the
 // same state effect, a canonicalized batch would be as stable as thirty calls and thirty
-// times cheaper. d09e40b's own record predicts the opposite: the position artefact was
+// times cheaper. eb5b29a's own record predicts the opposite: the position artefact was
 // deterministic WITHIN a single request (two identical pairs in one request differ,
 // reproducibly, across separate curl processes), which is a property displacement cannot
-// reach. This probe measures it rather than arguing it: every d09e40b position
+// reach. This probe measures it rather than arguing it: every eb5b29a position
 // measurement, each taken from a freshly canonicalized judge state, under two
 // displacement shapes (the shipped one-pair CanonicalizeJudgeState, and four distinct
 // 30-passage batches in case the displacement had to match the measured shape), with
@@ -65,7 +65,7 @@ func TestCanonicalizedBatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Minute)
 	defer cancel()
 
-	// The same realistic passage and companion field the d09e40b probe measures.
+	// The same realistic passage and companion field the eb5b29a probe measures.
 	s, corpus, _, _ := slotDiagCorpus(t)
 	defer s.Close()
 	hits, herr := corpus.Search(ctx, slotEnv("SHOKA_CEINDEP_QUERY", "Handler"), 30)
@@ -105,7 +105,7 @@ func TestCanonicalizedBatch(t *testing.T) {
 		return time.Since(start)
 	}
 
-	// One measurement of the full d09e40b position matrix, every request from a freshly
+	// One measurement of the full eb5b29a position matrix, every request from a freshly
 	// displaced state. Returns the readings and the distinct-value count over a-e.
 	type reading struct {
 		name string

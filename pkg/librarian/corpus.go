@@ -58,7 +58,7 @@ type Hit struct {
 	// substring's own line and the best passage was never consulted.
 	//
 	// It existed for the librarian's reranker, which judged a document on one window read
-	// at Offset. 125681f measured a document where that is the wrong page: the
+	// at Offset. 9b1634a measured a document where that is the wrong page: the
 	// corrective's literal match is at line 179, its statement of the current value at
 	// line 11, and line 11 is inside the document's highest-cosine chunk. The judge had
 	// never seen it.

@@ -25,7 +25,7 @@ package libbench
 //
 // # Where the model name is
 //
-// Not here, and not in any source file: `manifest/never.md` forbids that and `34e5c42`
+// Not here, and not in any source file: `manifest/never.md` forbids that and `0de797c`
 // removed the last of them. A role names the CONFIGURATION KEY its model comes from
 // (`model`, `embed_model`, `rerank_model`, the keys `testdata/embedder.yaml` already
 // holds) and the registry names the model each tuned test was calibrated against. The two
@@ -264,7 +264,7 @@ type TunedEntry struct {
 	//     `…AndSkipsWhenItSaysItDoes`, and keyed on the flag: `true` meant the body must call
 	//     the helper, `false` meant it must not.
 	//   - `TestThePlanSaysWhatEachRowWillDoOnAMismatch` — no LADDER row's entry might say
-	//     `false`. That was the boundary, and it was the reason `f064b041` kept the field.
+	//     `false`. That was the boundary, and it was the reason `84dcbbee` kept the field.
 	//
 	// **Why the boundary did not survive.** Not because the state it guarded cannot be reached
 	// — it can. The reachability rungs decide ACCESS and never decide calibration: a ladder row

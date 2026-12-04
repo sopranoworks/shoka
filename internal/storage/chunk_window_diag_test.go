@@ -16,7 +16,7 @@ package storage
 
 // Which chunk does a hit point at, and where does the statement sit? (2026-08-08)
 //
-// c59fe0d made a lexical hit excerpt from its nearest chunk. 5ce0601 §5 then measured the
+// 1e9b753 made a lexical hit excerpt from its nearest chunk. 70e25af §5 then measured the
 // consequence on a long corrective: the auto-read seeks to that offset and what arrives is
 // the document's tail. This reports, deterministically and with no model in the loop, every
 // chunk of a document with its cosine to the query, which one wins, and where a named

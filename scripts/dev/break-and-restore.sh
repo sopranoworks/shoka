@@ -6,7 +6,7 @@
 # quote green. The restore is the part that has gone wrong, three times, in three
 # different sessions of one branch:
 #
-#   94755aa §9, e33c4c8 §5, 2c45ce8 §11
+#   77a992a §9, 7ff98e3 §5, b0b480e §11
 #
 # Every one of them used `git checkout <path>` to undo a break, every one of them
 # discarded the uncommitted work that was in the same file, and every one of them wrote

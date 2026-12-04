@@ -15,7 +15,7 @@ import (
 //
 // The librarian's loop substituted a deterministic id for the one the backend minted (the
 // loop has since been removed), so each converter has to round-trip whatever it is given rather than anything it issued itself.
-// 8565b3a exercised only the openai path; these cover the three Shoka speaks.
+// 588d56c exercised only the openai path; these cover the three Shoka speaks.
 //
 // The constraint the providers actually impose is INTERNAL consistency — the tool result's
 // id must match the tool call's id in the messages the client SENDS — and both APIs are

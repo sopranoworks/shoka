@@ -76,7 +76,7 @@ export function backendCreateProject(
 //
 // It was written on 2026-08-20 to reach a capability the UI could not: the server
 // accepted `from`/`to` and @shoka/web-core's searchFiles sent four fixed keys. The
-// UI can send them now (web-core 1.2.0), so this is a CROSS-CHECK rather than a way
+// UI can send them now (since web-core 9b9b3b1), so this is a CROSS-CHECK rather than a way
 // round the client — a second, independent answer to the same question, from a
 // connection the page's own client code has no part in.
 export function backendSearch(

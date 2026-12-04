@@ -100,8 +100,8 @@ func TestALimitedAnswerStillHoldsEverySubstringMatch(t *testing.T) {
 // ordering was chosen on part of its own evidence. `late` is a term match either way, so
 // this search HAS a lexical axis, and the answer it produces is the fused one.
 //
-// The order below is what cd8fe4e produced for this fixture and what the limit-last
-// arrangement restores. `truncated` is the one thing cd8fe4e did NOT report here and 9ba4bf3
+// The order below is what 4f62e19 produced for this fixture and what the limit-last
+// arrangement restores. `truncated` is the one thing 4f62e19 did NOT report here and fdecb33
 // added: three candidates matched and two are offered.
 func TestTheOrderingsSwitchIsSettledByEveryCandidate(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheOrderingsSwitchIsSettledByEveryCandidate")()

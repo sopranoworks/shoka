@@ -22,11 +22,11 @@ import (
 // there is nothing for a vector rule to protect and none is applied. The question is
 // ToClex's — a whole derivation, not a damaged ToCvec — and the gate that seats its
 // candidates has no vector rule at all, so there is nothing for a well-meaning hand to
-// hoist over the path (which is what 8cb435c did).
+// hoist over the path (which is what e18b6d7 did).
 //
 // What is checked here is the consequence a caller sees: every document BM25 ranked
 // reaches the caller, in BM25's order, with BM25's score, and none of them carries an
-// invented similarity. 8cb435c is the commit that broke exactly this.
+// invented similarity. e18b6d7 is the commit that broke exactly this.
 func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestNoEmbeddingPathAppliesNoVectorRule")()
 	s, _ := newStore(t, Options{})
@@ -131,7 +131,7 @@ func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
 	fused, _, err := q.ToCvec(ctx)
 	require.NoError(t, err)
 	require.Contains(t, fused.Keys(), "unindexed.md",
-		"a file the index does not hold must still be ranked; that is what 8cb435c lost")
+		"a file the index does not hold must still be ranked; that is what e18b6d7 lost")
 
 	// 3. The search returns it, with no invented similarity.
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour beacon", "content", 10, "", "")
@@ -390,7 +390,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 // the query's terms, and that the stored part containing that position is that section.
 // The first half is now FALSE ON PURPOSE, and it is the 2026-08-08 decision made visible
 // at the candidate rather than applied to it afterwards: a term's position is where the
-// WORD is, not where the ANSWER is (1820fec measured a judgement being shown a
+// WORD is, not where the ANSWER is (22b910f measured a judgement being shown a
 // document's title while the sentence it answered with sat at line 36). So the term
 // retrieval points at the part the document's own vectors say is closest to the
 // question, and the term's own line has no reader left.

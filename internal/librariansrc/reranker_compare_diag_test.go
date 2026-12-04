@@ -535,9 +535,9 @@ var xrerankWindowRules = []xrerankWindowRule{
 	{
 		name:  "hit-only",
 		extra: func(librarian.Hit) []int { return nil },
-		verdict: "SUPERSEDED (until 2026-08-08, fe4c0a4). One 30-line window at the hit's " +
+		verdict: "SUPERSEDED (until 2026-08-08, caf0aca). One 30-line window at the hit's " +
 			"offset. Judges a document on the wrong page when its match and its answer are " +
-			"in different places: 125681f measured the same corrective at cross-encoder " +
+			"in different places: 9b1634a measured the same corrective at cross-encoder " +
 			"rank 3 on one query and 4 on another, identical fused rank 8, purely because " +
 			"offset 179 reads \"convert hosted repositories from non-bare to bare\" and " +
 			"offset 23 reads \"pull-from-seed WORKS today\". Scored <=3 11/13 | WITHOUT " +
@@ -552,7 +552,7 @@ var xrerankWindowRules = []xrerankWindowRule{
 			}
 			return []int{*h.ChunkOffset}
 		},
-		verdict: "SUPERSEDED (until 2026-08-10) — was the shipped rule from fe4c0a4. Adds the " +
+		verdict: "SUPERSEDED (until 2026-08-10) — was the shipped rule from caf0aca. Adds the " +
 			"document's best chunk against the QUERY when the corpus determined a different " +
 			"place, which is only an exact hit. Scored <=3 11/13 | WITHOUT 7/8 | WITH 4/5 — " +
 			"every row identical to hit-only on this corpus — at 1.08 windows per candidate " +
@@ -864,7 +864,7 @@ func TestRerankerChunkLevelDiag(t *testing.T) {
 
 // --- wire capture, for locating a cross-process difference (2026-08-08) ----------------
 //
-// e714626 recorded the same window rule scoring 12/13 in one process and 11/13 in another
+// 0513753 recorded the same window rule scoring 12/13 in one process and 11/13 in another
 // on an unchanged tree, and filed it as a backend property without a mechanism. A hash
 // cannot tell "Shoka sent different bytes" from "the server answered differently"; only the
 // bodies can. Set SHOKA_XRERANK_CAPTURE to a directory and every rerank request and

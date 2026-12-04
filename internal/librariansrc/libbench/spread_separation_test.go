@@ -295,7 +295,7 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		//     them and a document without is one section divided at its
 		//     paragraphs — a heading-only row, a body row — so the generator's
 		//     balanced facet made two populations on an axis the pin does not
-		//     vary, and the separation stopped being disjoint (green at c4b3337e,
+		//     vary, and the separation stopped being disjoint (green at 45a3e442,
 		//     red at the granularity commit; 30 of 60 documents had no headings).
 		//     Every document has headings here, and the require below holds it:
 		//     every document is chunked by its headings alone.

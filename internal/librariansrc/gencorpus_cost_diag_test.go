@@ -132,7 +132,7 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	// The count reaching the target is not the same as the project being READY: the sweep
 	// still has its last writes and its prune to do, and that gap is what made an earlier
 	// harness record "unmeasurable" for every trial. Ask the store (WaitVectorReady,
-	// 9b0fbc1d) rather than searching: the wait this replaced ran a hybrid search every
+	// f097dd4e) rather than searching: the wait this replaced ran a hybrid search every
 	// 500ms for ten minutes, and that door embeds the query — 1,200 embedding requests at
 	// worst into the endpoint this test has just saturated. The bound is this test's own
 	// ctx, which already bounds the counter loop above.

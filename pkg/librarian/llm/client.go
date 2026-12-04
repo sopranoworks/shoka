@@ -82,7 +82,7 @@ type Block struct {
 	// reports/2026-08-05-compare-four-synthesis-models-complete.md §4.4 — with the
 	// consequence that the librarian's loop (since removed) could not work on that provider.
 	//
-	// # Why not the 6e9fdfc treatment
+	// # Why not the 916eebe treatment
 	//
 	// The overflow seam (since removed) faced the same question and answered it by carrying the
 	// CONCLUSION across while each provider kept its evidence in its own file. That

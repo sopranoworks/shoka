@@ -16,7 +16,7 @@ package librariansrc_test
 
 // Where do the 808 seconds go? (2026-08-09)
 //
-// 9cfbdc7 measured embedding a 1000-document corpus at 807.9s — 1.2 docs/s, 830ms each,
+// 52e0052 measured embedding a 1000-document corpus at 807.9s — 1.2 docs/s, 830ms each,
 // against a 323 MB model — with no breakdown. This harness produces the breakdown before
 // anything is changed, because a guess about where the time goes, acted on, produces a
 // change nobody can attribute.
@@ -148,7 +148,7 @@ func (n nullEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, 
 
 // embreakRun writes a corpus into a fresh store, indexes it with the given embedder, and
 // returns the wall time from "start the worker" to "hybrid search stops reporting
-// Degraded" — the same definition 9cfbdc7 used, so the numbers are comparable.
+// Degraded" — the same definition 52e0052 used, so the numbers are comparable.
 func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model string) (time.Duration, *storage.FSGitStorage, func()) {
 	t.Helper()
 	dir := t.TempDir()
@@ -167,7 +167,7 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 	start := time.Now()
 	storagetest.StartVectorWorker(t, s, 0)
 
-	// One wait, asking the store (WaitVectorReady, 9b0fbc1d): the per-project flag the
+	// One wait, asking the store (WaitVectorReady, f097dd4e): the per-project flag the
 	// sweep sets when this project's index is built, woken by its broadcast — no search,
 	// no interval, nothing sent. The measured quantity is unchanged: this still returns the
 	// wall from "start the worker" to "the index is built", which is what the search-based
