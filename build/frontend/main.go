@@ -171,7 +171,7 @@ func noPackageFromDisk(metaJSON string) error {
 }
 
 // buildID names the inputs of a frontend build: the lock, web/package.json, every file under
-// web/src and every local tarball the lock names, each by content. It is written into the served
+// web/src, each by content (the lock names the web-core git reference, so the id changes with it). It is written into the served
 // index.html (<meta name="shoka-frontend-build">), and `go run . -id` prints it for the tree as
 // it is now, so a served page can be compared with the tree it is said to be built from.
 func buildID() (string, error) {
@@ -197,15 +197,6 @@ func buildID() (string, error) {
 		return add(path)
 	}); err != nil {
 		return "", err
-	}
-	tgz, err := filepath.Glob("web/vendor/*.tgz")
-	if err != nil {
-		return "", err
-	}
-	for _, f := range tgz {
-		if err := add(f); err != nil {
-			return "", err
-		}
 	}
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))

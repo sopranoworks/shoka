@@ -1,9 +1,6 @@
 package archlint
 
 import (
-	"archive/tar"
-	"compress/gzip"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,8 +22,7 @@ import (
 //   - Go: a string function (split, cut, prefix/suffix test, index, contains) whose arguments
 //     are a scope separator or a level or the `namespace:` prefix, or whose subject is named
 //     for a scope and whose separator is "," or ":".
-//   - TypeScript/TSX (web/src, and the sources of the vendored @shoka/web-core that the Web UI
-//     is built from): the same, in the JavaScript spellings, plus a comparison of an
+//   - TypeScript/TSX (web/src, the Web UI's own sources): the same, in the JavaScript spellings, plus a comparison of an
 //     already-split piece with a level word.
 //
 // A reading that is not one of those shapes is not found here; that is the limit of a shape.
@@ -172,7 +168,7 @@ func TestOnlyPkgAuthzReadsAScopeString_Go(t *testing.T) {
 	}
 }
 
-// The Web UI: web/src, and the sources of the web-core tarball it is built from.
+// The Web UI's own sources: web/src.
 func TestOnlyPkgAuthzReadsAScopeString_WebUI(t *testing.T) {
 	root := moduleRoot(t)
 	var found []scopeFinding
@@ -198,42 +194,6 @@ func TestOnlyPkgAuthzReadsAScopeString_WebUI(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	tgz, _ := filepath.Glob(filepath.Join(root, "web", "vendor", "shoka-web-core-*.tgz"))
-	if len(tgz) != 1 {
-		t.Fatalf("web/vendor holds %d web-core tarballs, want exactly one: %v", len(tgz), tgz)
-	}
-	f, err := os.Open(tgz[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tr := tar.NewReader(zr)
-	scanned := 0
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h.Typeflag != tar.TypeReg || !(strings.HasSuffix(h.Name, ".ts") || strings.HasSuffix(h.Name, ".tsx")) {
-			continue
-		}
-		b, err := io.ReadAll(tr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		scanned++
-		scanTS(filepath.Base(tgz[0])+":"+h.Name, string(b))
-	}
-	if scanned < 50 {
-		t.Fatalf("scanned %d sources of %s; the tarball's layout changed and this test is looking at nothing", scanned, tgz[0])
 	}
 	for _, f := range found {
 		t.Errorf("%s:%d reads a scope string in the Web UI: %s\n\tthe page keeps no grammar: ask the server (SCOPE_ANALYZE, SCOPE_COMPLETE)", f.file, f.line, f.text)
